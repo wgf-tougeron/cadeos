@@ -28,7 +28,11 @@
 #include <QJsonArray>
 #include <QHeaderView>
 #include <QLabel>
+#include <QAbstractSpinBox>
+#include <QKeyEvent>
 #include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -51,11 +55,13 @@ constexpr int kColEye = 1;   // visibility eye, displayed to the left of the nam
 
 const char* kBrepFilter = "BREP files (*.brep *.brp);;All files (*)";
 
-Quantity_Color paletteColor(int i) {
-    static const double c[][3] = {{0.85, 0.72, 0.30}, {0.40, 0.60, 0.82}, {0.55, 0.75, 0.45},
-                                  {0.80, 0.50, 0.40}, {0.65, 0.55, 0.80}, {0.45, 0.75, 0.75}};
-    const auto& v = c[i % 6];
-    return Quantity_Color(v[0], v[1], v[2], Quantity_TOC_sRGB);
+/// Default colors: pure blue for points and vectors (like OZ), light gray otherwise.
+Quantity_Color defaultColor(PrimKind kind) {
+    const bool isPointOrVector = kind == PrimKind::Point || kind == PrimKind::Vector;
+    const char* hex = isPointOrVector ? "#0000ff" : "#c0bfbc";
+    Quantity_Color color;
+    Quantity_Color::ColorFromHex(hex, color);
+    return color;
 }
 
 /// Compound of all the edges of a shape with faces; empty for wireframe or
@@ -128,13 +134,26 @@ QColor toQColor(const Quantity_Color& c) {
     return QColor::fromRgbF(float(r), float(g), float(b));
 }
 
+// Standard views and their numeric keypad shortcuts (Blender-like): 1 front,
+// 3 right, 7 top, 0 iso; Ctrl + the same key looks from the opposite side.
+// Without NumLock the keypad sends End, PageDown, Home and Insert: also bound.
 struct StandardView {
     const char* label;
     V3d_TypeOfOrientation orientation;
+    Qt::Key key;        // keypad key, NumLock on
+    Qt::Key keyNoLock;  // same keypad key, NumLock off
+    bool ctrl;          // opposite view of the key's view
+    bool inToolbar;
 };
 const StandardView kStandardViews[] = {
-    {"Iso", V3d_XposYnegZpos}, {"Top", V3d_Zpos},  {"Bottom", V3d_Zneg}, {"Front", V3d_Yneg},
-    {"Back", V3d_Ypos},        {"Left", V3d_Xneg}, {"Right", V3d_Xpos},
+    {"Iso", V3d_XposYnegZpos, Qt::Key_0, Qt::Key_Insert, false, true},
+    {"Top", V3d_Zpos, Qt::Key_7, Qt::Key_Home, false, true},
+    {"Bottom", V3d_Zneg, Qt::Key_7, Qt::Key_Home, true, true},
+    {"Front", V3d_Yneg, Qt::Key_1, Qt::Key_End, false, true},
+    {"Back", V3d_Ypos, Qt::Key_1, Qt::Key_End, true, true},
+    {"Left", V3d_Xneg, Qt::Key_3, Qt::Key_PageDown, true, true},
+    {"Right", V3d_Xpos, Qt::Key_3, Qt::Key_PageDown, false, true},
+    {"Opposite iso", V3d_XnegYposZneg, Qt::Key_0, Qt::Key_Insert, true, false},
 };
 
 const PrimKind kPrimitives[] = {PrimKind::Point, PrimKind::Vector,   PrimKind::Box,
@@ -151,6 +170,7 @@ constexpr int kLayoutVersion = 1;
 }  // namespace
 
 MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPath) {
+    setWindowTitle("Cadeos[*]");  // the [*] placeholder must exist before setWindowModified()
     resize(1400, 900);
 
     myViewer = new Viewer(this);
@@ -161,6 +181,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     createActions();
     restoreLayout();
     watchLayoutChanges();
+    qApp->installEventFilter(this);  // numeric keypad view keys, see handleKeypadView()
 
     statusBar()->showMessage(
         "Left drag: rotate (in screen plane when started far from center)  |  "
@@ -243,7 +264,13 @@ void MainWindow::createActions() {
         const V3d_TypeOfOrientation o = v.orientation;
         QAction* a = viewMenu->addAction(icons::view(o), QString(v.label) + " view", this,
                                          [this, o] { myViewer->setStandardView(o); });
-        viewActs.push_back(a);
+        // Not a QAction shortcut (see myKeypadViews): the key is only shown.
+        const QString keyText =
+            QString("%1Num %2").arg(v.ctrl ? "Ctrl+" : "", QKeySequence(v.key).toString());
+        a->setText(a->text() + "\t" + keyText);
+        a->setToolTip(QString("%1 view (%2)").arg(v.label, keyText));
+        myKeypadViews.push_back({v.key, v.keyNoLock, v.ctrl, a});
+        if (v.inToolbar) viewActs.push_back(a);
     }
     viewMenu->addSeparator();
     // Toggle button: stays pressed while hover highlighting is active.
@@ -517,7 +544,7 @@ QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetI
 /// Adds a new part created by the user to the active collection (or the root)
 /// and selects it.
 void MainWindow::addPart(std::unique_ptr<Part> part) {
-    part->color = paletteColor(int(myParts.size()));
+    part->color = defaultColor(part->kind);
     if (part->shape.IsNull()) part->setShape(part->buildShape());
     QTreeWidgetItem* item = insertPart(std::move(part), targetCollection());
 
@@ -908,7 +935,37 @@ void MainWindow::watchLayoutChanges() {
     connect(myHoverAct, &QAction::toggled, this, &MainWindow::scheduleLayoutSave);
 }
 
+/// Numeric keypad: 1 / 3 / 7 / 0 = front / right / top / iso view, Ctrl = opposite
+/// view. Ignored while typing in a text field (numbers can be typed on the keypad).
+bool MainWindow::handleKeypadView(QKeyEvent* event) {
+    if (!(event->modifiers() & Qt::KeypadModifier)) return false;
+    if (QApplication::activeWindow() != this) return false;
+    QWidget* focus = QApplication::focusWidget();
+    if (qobject_cast<QLineEdit*>(focus) || qobject_cast<QAbstractSpinBox*>(focus) ||
+        qobject_cast<QTextEdit*>(focus) || qobject_cast<QPlainTextEdit*>(focus))
+        return false;
+    const Qt::KeyboardModifiers others =
+        event->modifiers() & ~(Qt::KeypadModifier | Qt::ControlModifier);
+    if (others != Qt::NoModifier) return false;
+    const bool ctrl = event->modifiers() & Qt::ControlModifier;
+    for (const KeypadView& v : myKeypadViews) {
+        if ((event->key() == v.key || event->key() == v.keyNoLock) && ctrl == v.ctrl) {
+            v.action->trigger();
+            return true;
+        }
+    }
+    return false;
+}
+
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::KeyPress && handleKeypadView(static_cast<QKeyEvent*>(event)))
+        return true;  // consumed
+    // Layout changes: only the toolbars and the scene panel are watched (the
+    // filter is installed on the application and sees every widget).
+    const bool layoutWidget =
+        watched == myDock || (qobject_cast<QToolBar*>(watched) &&
+                              static_cast<QWidget*>(watched)->parentWidget() == this);
+    if (!layoutWidget) return QMainWindow::eventFilter(watched, event);
     switch (event->type()) {
         case QEvent::Move:
         case QEvent::Resize:
@@ -1048,6 +1105,9 @@ void MainWindow::showMouseControls() {
         "<tr><td colspan=2><br></td></tr>"
         "<tr><td><b>F</b></td><td>Fit all</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
+        "<tr><td><b>Numpad 1 / 3 / 7 / 0</b></td><td>Front / right / top / iso view</td></tr>"
+        "<tr><td><b>Ctrl + numpad 1 / 3 / 7 / 0</b></td><td>Same view from the opposite side "
+        "(back / left / bottom / opposite iso)</td></tr>"
         "<tr><td><b>Del</b></td><td>Delete selection</td></tr>"
         "</table>");
 }

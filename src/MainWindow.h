@@ -9,6 +9,7 @@
 #include <vector>
 
 class QAction;
+class QKeyEvent;
 class QDockWidget;
 class QSplitter;
 class QTimer;
@@ -105,6 +106,16 @@ private:
     QAction* myHoverAct = nullptr;
     QTimer* myLayoutTimer = nullptr;
     QTreeWidgetItem* myActiveCollection = nullptr;  // receives new objects; null = tree root
+
+    // Numeric keypad view shortcuts, handled in eventFilter(): Qt on Linux does
+    // not match shortcuts that use Qt::KeypadModifier.
+    struct KeypadView {
+        Qt::Key key, keyNoLock;
+        bool ctrl;
+        QAction* action;
+    };
+    std::vector<KeypadView> myKeypadViews;
+    bool handleKeypadView(QKeyEvent* event);
     std::map<DisplayMode, QAction*> myDisplayActions;
 
     std::vector<std::unique_ptr<Part>> myParts;
