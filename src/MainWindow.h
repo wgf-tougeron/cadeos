@@ -2,9 +2,11 @@
 
 #include "Model.h"
 
+#include <TopAbs_ShapeEnum.hxx>
 #include <QJsonObject>
 #include <QMainWindow>
 #include <map>
+#include <set>
 #include <memory>
 #include <vector>
 
@@ -60,6 +62,19 @@ private:
     void saveLayout();
     void scheduleLayoutSave();
     void watchLayoutChanges();
+
+    // Sub-shape selection (vertices, edges, faces, solids of the visible objects)
+    struct SubShape {
+        Part* part;
+        TopoDS_Shape shape;
+    };
+    void setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable);
+    void applySelectionModes(Part* part);
+    void resyncSelection();
+    std::vector<SubShape> selectedSubShapes() const;
+
+    // Building shapes from the selection (edge, wire, face, shell, solid, compound)
+    void buildFromSelection(PrimKind kind);
 
     // Display modes
     void setDisplayMode(DisplayMode mode);
@@ -117,6 +132,7 @@ private:
     std::vector<KeypadView> myKeypadViews;
     bool handleKeypadView(QKeyEvent* event);
     std::map<DisplayMode, QAction*> myDisplayActions;
+    std::set<TopAbs_ShapeEnum> mySubShapeTypes;  // empty: whole objects are selected
 
     std::vector<std::unique_ptr<Part>> myParts;
     std::map<PrimKind, int> myCounters;  // to name Box_1, Box_2...

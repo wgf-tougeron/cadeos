@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Build.h"
 #include "Icons.h"
 #include "Study.h"
 #include "Viewer.h"
@@ -12,6 +13,8 @@
 #include <TColStd_HArray1OfByte.hxx>
 #include <TopExp_Explorer.hxx>
 #include <Standard_Version.hxx>
+#include <StdSelect_BRepOwner.hxx>
+#include <TColStd_ListOfInteger.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS_Compound.hxx>
@@ -55,13 +58,32 @@ constexpr int kColEye = 1;   // visibility eye, displayed to the left of the nam
 
 const char* kBrepFilter = "BREP files (*.brep *.brp);;All files (*)";
 
-/// Default colors: pure blue for points and vectors (like OZ), light gray otherwise.
+/// Default colors: pure blue for points and lines (vectors, edges, wires, like OZ),
+/// light gray otherwise.
 Quantity_Color defaultColor(PrimKind kind) {
-    const bool isPointOrVector = kind == PrimKind::Point || kind == PrimKind::Vector;
-    const char* hex = isPointOrVector ? "#0000ff" : "#c0bfbc";
+    const bool pointOrLine = kind == PrimKind::Point || kind == PrimKind::Vector ||
+                             kind == PrimKind::Edge || kind == PrimKind::Wire;
+    const char* hex = pointOrLine ? "#0000ff" : "#c0bfbc";
     Quantity_Color color;
     Quantity_Color::ColorFromHex(hex, color);
     return color;
+}
+
+TopoDS_Shape emptyCompound() {
+    TopoDS_Compound empty;
+    BRep_Builder().MakeCompound(empty);
+    return empty;
+}
+
+/// Compound of all the distinct sub-shapes of the given type.
+TopoDS_Shape subShapesOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum type) {
+    TopTools_IndexedMapOfShape map;
+    TopExp::MapShapes(shape, type, map);
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    for (int i = 1; i <= map.Extent(); ++i) builder.Add(compound, map(i));
+    return compound;
 }
 
 /// Compound of all the edges of a shape with faces; empty for wireframe or
@@ -116,16 +138,24 @@ void applyAppearance(Part& part) {
 /// (OCCT highlighting would otherwise recolor the edges as well).
 void updatePresentation(Part& part) {
     const TopoDS_Shape shown = part.displayShape();
+    // Vertices of the geometry itself (not of display decorations); a point
+    // object already shows its vertex.
+    const TopoDS_Shape vertices =
+        part.kind == PrimKind::Point ? TopoDS_Shape() : subShapesOf(part.shape, TopAbs_VERTEX);
     if (part.ais.IsNull()) {
         part.ais = new AIS_Shape(shown);
         part.edges = new AIS_Shape(edgesOf(shown));
+        part.vertices = new AIS_Shape(vertices.IsNull() ? emptyCompound() : vertices);
     } else {
         part.ais->SetShape(shown);
         part.edges->SetShape(edgesOf(shown));
+        part.vertices->SetShape(vertices.IsNull() ? emptyCompound() : vertices);
     }
     applyAppearance(part);
     part.edges->SetColor(Quantity_NOC_BLACK);
     part.edges->SetWidth(1.5);
+    part.vertices->SetColor(Quantity_NOC_BLACK);
+    part.vertices->Attributes()->SetPointAspect(pointAspect(Quantity_NOC_BLACK));
 }
 
 QColor toQColor(const Quantity_Color& c) {
@@ -311,6 +341,35 @@ void MainWindow::createActions() {
         primActs.push_back(a);
     }
 
+    // --- Build: new shapes from the selection ---
+    QMenu* buildMenu = menuBar()->addMenu("&Build");
+    std::vector<QAction*> buildActs;
+    for (PrimKind k : {PrimKind::Edge, PrimKind::Wire, PrimKind::Face, PrimKind::Shell,
+                       PrimKind::Solid, PrimKind::Compound}) {
+        QAction* a = buildMenu->addAction(icons::primitive(k), "New " + prim::kindName(k).toLower(),
+                                          this, [this, k] { buildFromSelection(k); });
+        a->setToolTip(QString("New %1 from the selection: %2")
+                          .arg(prim::kindName(k).toLower(), build::inputHint(k)));
+        buildActs.push_back(a);
+    }
+
+    // --- Selectable sub-shapes (Edit menu) ---
+    QMenu* selectMenu = editMenu->addMenu("Select &sub-shapes");
+    std::vector<QAction*> selectActs;
+    const std::pair<TopAbs_ShapeEnum, const char*> subTypes[] = {
+        {TopAbs_VERTEX, "Vertices"}, {TopAbs_EDGE, "Edges"}, {TopAbs_FACE, "Faces"},
+        {TopAbs_SOLID, "Solids"}};
+    for (const auto& [type, label] : subTypes) {
+        const TopAbs_ShapeEnum t = type;
+        QAction* a = selectMenu->addAction(icons::subShapeType(t), label);
+        a->setCheckable(true);
+        a->setToolTip(QString("Select the %1 of the visible objects (release all these buttons "
+                              "to select whole objects)")
+                          .arg(QString(label).toLower()));
+        connect(a, &QAction::toggled, this, [this, t](bool on) { setSubShapeSelectable(t, on); });
+        selectActs.push_back(a);
+    }
+
     // --- Help ---
     QMenu* helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("&Mouse controls", this, &MainWindow::showMouseControls);
@@ -345,13 +404,23 @@ void MainWindow::createActions() {
     for (DisplayMode m : kDisplayModes) displayBar->addAction(myDisplayActions[m]);
     updateDisplayActions();
 
+    QToolBar* selectBar = addToolBar("Selection");
+    selectBar->setObjectName("SelectionToolbar");
+    selectBar->setIconSize(iconSize);
+    for (QAction* a : selectActs) selectBar->addAction(a);
+
+    QToolBar* buildBar = addToolBar("Build");
+    buildBar->setObjectName("BuildToolbar");
+    buildBar->setIconSize(iconSize);
+    for (QAction* a : buildActs) buildBar->addAction(a);
+
     QToolBar* primBar = addToolBar("Primitives");
     primBar->setObjectName("PrimitivesToolbar");
     primBar->setIconSize(iconSize);
     for (QAction* a : primActs) primBar->addAction(a);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
-    for (QToolBar* bar : {fileBar, viewBar, displayBar, primBar})
+    for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, buildBar, primBar})
         toolbarsMenu->addAction(bar->toggleViewAction());
 }
 
@@ -579,6 +648,7 @@ void MainWindow::deleteSelection() {
         if (!p) return;
         ctx->Remove(p->ais, Standard_False);
         ctx->Remove(p->edges, Standard_False);
+        ctx->Remove(p->vertices, Standard_False);
         delete it;
         myParts.erase(std::remove_if(myParts.begin(), myParts.end(),
                                      [p](const auto& up) { return up.get() == p; }),
@@ -607,6 +677,7 @@ void MainWindow::clearScene() {
     for (const auto& p : myParts) {
         ctx->Remove(p->ais, Standard_False);
         ctx->Remove(p->edges, Standard_False);
+        ctx->Remove(p->vertices, Standard_False);
     }
     {
         QSignalBlocker block(myTree);
@@ -625,11 +696,31 @@ void MainWindow::rebuild(Part* part) {
     TopoDS_Shape shape = part->buildShape();
     if (shape.IsNull()) return;  // invalid parameters: keep the previous shape
     const auto& ctx = myViewer->context();
+
+    // The selection entries of the old geometry become invalid when it is
+    // recomputed (their highlight would stay stuck): deselect them first, and
+    // reselect the object afterwards. Its sub-shapes are not reselected (they
+    // no longer exist).
+    std::vector<Handle(SelectMgr_EntityOwner)> others;
+    bool wasSelected = false;
+    for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
+        const Handle(SelectMgr_EntityOwner) owner = ctx->SelectedOwner();
+        if (owner->Selectable().get() != part->ais.get())
+            others.push_back(owner);
+        else if (!owner->ComesFromDecomposition())
+            wasSelected = true;
+    }
+    ctx->ClearSelected(Standard_False);
+
     part->setShape(shape);
     updatePresentation(*part);
     ctx->Redisplay(part->ais, Standard_False);
     ctx->Redisplay(part->edges, Standard_False);
+    ctx->Redisplay(part->vertices, Standard_False);
     ctx->RecomputeSelectionOnly(part->ais);
+
+    for (const auto& owner : others) ctx->AddOrRemoveSelected(owner, Standard_False);
+    if (wasSelected) ctx->AddOrRemoveSelected(part->ais, Standard_False);
     ctx->UpdateCurrentViewer();
     setModified(true);
 }
@@ -686,7 +777,12 @@ void MainWindow::updateVisibility() {
             it->setIcon(kColEye, icons::eye(p->visible));
         }
         const int mode = p->display == DisplayMode::Wireframe ? AIS_WireFrame : AIS_Shaded;
-        const bool showEdges = p->visible && p->display == DisplayMode::ShadedWithEdges;
+        // Black edges: in "shading with edges", and in "shading" while edges are
+        // selectable (so that they can be seen and clicked).
+        const bool edgesSelectable = mySubShapeTypes.count(TopAbs_EDGE) > 0;
+        const bool showEdges = p->visible && (p->display == DisplayMode::ShadedWithEdges ||
+                                              (p->display == DisplayMode::Shaded && edgesSelectable));
+        const bool showVertices = p->visible && mySubShapeTypes.count(TopAbs_VERTEX) > 0;
 
         if (!p->visible) {
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
@@ -700,8 +796,117 @@ void MainWindow::updateVisibility() {
             ctx->Display(p->edges, AIS_WireFrame, -1, Standard_False);
         else if (!showEdges && ctx->IsDisplayed(p->edges))
             ctx->Erase(p->edges, Standard_False);
+        if (showVertices && !ctx->IsDisplayed(p->vertices))
+            ctx->Display(p->vertices, AIS_WireFrame, -1, Standard_False);
+        else if (!showVertices && ctx->IsDisplayed(p->vertices))
+            ctx->Erase(p->vertices, Standard_False);
+        applySelectionModes(p);
     }
     ctx->UpdateCurrentViewer();
+}
+
+// ---------------------------------------------------------------------------
+// Sub-shape selection
+// ---------------------------------------------------------------------------
+
+/// No selection button pressed: whole objects are selectable in the 3D view.
+/// Otherwise only their sub-shapes of the pressed types.
+void MainWindow::applySelectionModes(Part* p) {
+    const auto& ctx = myViewer->context();
+    if (!ctx->IsDisplayed(p->ais)) return;
+    std::vector<int> wanted;
+    if (mySubShapeTypes.empty()) wanted.push_back(0);
+    for (TopAbs_ShapeEnum type : mySubShapeTypes) wanted.push_back(AIS_Shape::SelectionMode(type));
+    TColStd_ListOfInteger active;
+    ctx->ActivatedModes(p->ais, active);
+    for (int mode : active)
+        if (std::find(wanted.begin(), wanted.end(), mode) == wanted.end())
+            ctx->Deactivate(p->ais, mode);
+    for (int mode : wanted) ctx->Activate(p->ais, mode);
+}
+
+void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
+    if (selectable)
+        mySubShapeTypes.insert(type);
+    else
+        mySubShapeTypes.erase(type);
+    updateVisibility();  // overlays and selection modes
+    resyncSelection();
+    refreshProperties();
+}
+
+/// Rebuilds the 3D selection: objects selected in the tree, plus the selected
+/// sub-shapes whose type is still selectable.
+void MainWindow::resyncSelection() {
+    const auto& ctx = myViewer->context();
+    std::vector<Handle(SelectMgr_EntityOwner)> kept;
+    for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
+        const Handle(SelectMgr_EntityOwner) owner = ctx->SelectedOwner();
+        const auto brep = Handle(StdSelect_BRepOwner)::DownCast(owner);
+        if (owner->ComesFromDecomposition() && !brep.IsNull() && brep->HasShape() &&
+            mySubShapeTypes.count(brep->Shape().ShapeType()))
+            kept.push_back(owner);
+    }
+    ctx->ClearSelected(Standard_False);
+    for (const auto& owner : kept) ctx->AddOrRemoveSelected(owner, Standard_False);
+    for (QTreeWidgetItem* it : myTree->selectedItems()) {
+        Part* p = partOf(it);
+        if (p && ctx->IsDisplayed(p->ais)) ctx->AddOrRemoveSelected(p->ais, Standard_False);
+    }
+    ctx->UpdateCurrentViewer();
+}
+
+/// Sub-shapes selected in the 3D view (display decorations such as arrow heads
+/// are ignored: they are not part of the object's geometry).
+std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
+    std::vector<SubShape> result;
+    const auto& ctx = myViewer->context();
+    for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
+        const Handle(SelectMgr_EntityOwner) owner = ctx->SelectedOwner();
+        const auto brep = Handle(StdSelect_BRepOwner)::DownCast(owner);
+        if (!owner->ComesFromDecomposition() || brep.IsNull() || !brep->HasShape()) continue;
+        Part* p = partOf(itemOf(ctx->SelectedInteractive()));
+        if (!p) continue;
+        TopTools_IndexedMapOfShape own;
+        TopExp::MapShapes(p->shape, own);
+        if (!own.Contains(brep->Shape())) continue;
+        result.push_back({p, brep->Shape()});
+    }
+    return result;
+}
+
+/// New edge / wire / face / shell / solid / compound from the selected
+/// sub-shapes and the objects selected in the tree.
+void MainWindow::buildFromSelection(PrimKind kind) {
+    static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
+        {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},
+        {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"},
+    };
+    std::vector<TopoDS_Shape> inputs;
+    QStringList names;
+    for (const SubShape& s : selectedSubShapes()) {
+        inputs.push_back(s.shape);
+        const auto it = typeNames.find(s.shape.ShapeType());
+        names << s.part->name + ":" + (it != typeNames.end() ? it->second : "shape");
+    }
+    for (Part* p : selectedParts()) {
+        inputs.push_back(p->shape);
+        names << p->name;
+    }
+
+    QString error;
+    const TopoDS_Shape shape = build::make(kind, inputs, &error);
+    if (shape.IsNull()) {
+        QMessageBox::warning(this, "New " + prim::kindName(kind).toLower(), error);
+        return;
+    }
+    auto part = std::make_unique<Part>();
+    part->kind = kind;
+    part->name = QString("%1_%2").arg(prim::kindName(kind)).arg(++myCounters[kind]);
+    part->inputs = names;
+    part->setShape(shape);
+    myViewer->context()->ClearSelected(Standard_False);  // inputs are consumed
+    addPart(std::move(part));
 }
 
 std::vector<Part*> MainWindow::selectedParts() const {
@@ -1134,13 +1339,7 @@ void MainWindow::showAbout() {
 void MainWindow::onTreeSelectionChanged() {
     if (!mySyncing) {
         mySyncing = true;
-        const auto& ctx = myViewer->context();
-        ctx->ClearSelected(Standard_False);
-        for (QTreeWidgetItem* it : myTree->selectedItems()) {
-            Part* p = partOf(it);
-            if (p && ctx->IsDisplayed(p->ais)) ctx->AddOrRemoveSelected(p->ais, Standard_False);
-        }
-        ctx->UpdateCurrentViewer();
+        resyncSelection();
         mySyncing = false;
     }
     refreshProperties();
@@ -1150,13 +1349,18 @@ void MainWindow::onViewerSelectionChanged() {
     if (mySyncing) return;
     mySyncing = true;
     const auto& ctx = myViewer->context();
-    myTree->clearSelection();
-    QTreeWidgetItem* first = nullptr;
+    // Collect first: changing the tree selection triggers code that iterates over
+    // the 3D selection too, and the context has a single selection iterator.
+    std::vector<QTreeWidgetItem*> items;
     for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
-        if (QTreeWidgetItem* it = itemOf(ctx->SelectedInteractive())) {
-            it->setSelected(true);
-            if (!first) first = it;
-        }
+        if (ctx->SelectedOwner()->ComesFromDecomposition()) continue;  // sub-shape
+        if (QTreeWidgetItem* it = itemOf(ctx->SelectedInteractive())) items.push_back(it);
+    }
+    QTreeWidgetItem* first = items.empty() ? nullptr : items.front();
+    {
+        QSignalBlocker block(myTree);
+        myTree->clearSelection();
+        for (QTreeWidgetItem* it : items) it->setSelected(true);
     }
     if (first) {
         myTree->setCurrentItem(first, kColName, QItemSelectionModel::NoUpdate);
@@ -1179,6 +1383,34 @@ void MainWindow::refreshProperties() {
     }
 
     const auto selected = myTree->selectedItems();
+
+    // Sub-shapes selected in the 3D view: summary only.
+    const auto subs = selectedSubShapes();
+    if (!subs.empty()) {
+        std::map<TopAbs_ShapeEnum, int> counts;
+        for (const SubShape& s : subs) ++counts[s.shape.ShapeType()];
+        struct Label {
+            TopAbs_ShapeEnum type;
+            const char* one;
+            const char* many;
+        };
+        const Label labels[] = {{TopAbs_VERTEX, "vertex", "vertices"},
+                                {TopAbs_EDGE, "edge", "edges"},
+                                {TopAbs_FACE, "face", "faces"},
+                                {TopAbs_SOLID, "solid", "solids"}};
+        QStringList parts;
+        for (const Label& l : labels)
+            if (counts[l.type])
+                parts << QString("%1 %2").arg(counts[l.type]).arg(counts[l.type] > 1 ? l.many : l.one);
+        QString text = "<b>Selected sub-shapes</b><br>" + parts.join(", ");
+        if (!selected.isEmpty())
+            text += QString("<br>+ %1 object(s) selected in the tree").arg(selected.size());
+        auto* summary = new QLabel(text);
+        summary->setWordWrap(true);
+        myPropsLayout->addWidget(summary);
+        return;
+    }
+
     Part* part = selected.size() == 1 ? partOf(selected.first()) : nullptr;
     if (!part) {
         auto* hint = new QLabel(selected.size() > 1
@@ -1239,9 +1471,16 @@ void MainWindow::refreshProperties() {
                                                  }));
         }
     } else {
-        auto* src = new QLabel(QFileInfo(part->sourceFile).fileName());
-        src->setToolTip(part->sourceFile);
-        form->addRow("Source", src);
+        if (!part->sourceFile.isEmpty()) {
+            auto* src = new QLabel(QFileInfo(part->sourceFile).fileName());
+            src->setToolTip(part->sourceFile);
+            form->addRow("Source", src);
+        }
+        if (!part->inputs.isEmpty()) {
+            auto* from = new QLabel(part->inputs.join(", "));
+            from->setWordWrap(true);
+            form->addRow("Built from", from);
+        }
     }
 
     auto* colorBtn = new QPushButton;

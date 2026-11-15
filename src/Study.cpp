@@ -99,7 +99,11 @@ QJsonObject recipeOf(const Part& p) {
         r["base"] = QJsonArray{p.base[0], p.base[1], p.base[2]};
         r["params"] = QJsonArray{p.params[0], p.params[1], p.params[2]};
     } else {
-        r["sourceFile"] = p.sourceFile;
+        if (!p.sourceFile.isEmpty()) r["sourceFile"] = p.sourceFile;
+        if (!p.inputs.isEmpty()) {
+            r["operation"] = prim::kindId(p.kind);
+            r["inputs"] = QJsonArray::fromStringList(p.inputs);
+        }
     }
     return r;
 }
@@ -112,6 +116,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
         if (i < params.size()) p.params[i] = params[i].toDouble();
     }
     p.sourceFile = r["sourceFile"].toString();
+    for (const QJsonValue& v : r["inputs"].toArray()) p.inputs << v.toString();
 }
 
 QString colorToString(const Quantity_Color& c) {

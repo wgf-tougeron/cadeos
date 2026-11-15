@@ -5,11 +5,22 @@
 #include <Quantity_Color.hxx>
 #include <TopoDS_Shape.hxx>
 #include <QString>
+#include <QStringList>
 #include <QUuid>
 #include <array>
 #include <vector>
 
-enum class PrimKind { Point, Vector, Box, Cylinder, Sphere, Cone, Torus, Imported };
+/// Object types. Point..Torus are parametric primitives; the others have a
+/// fixed geometry (built from other objects, or imported).
+enum class PrimKind {
+    Point, Vector, Box, Cylinder, Sphere, Cone, Torus,
+    Edge, Wire, Face, Shell, Solid, Compound,
+    Imported
+};
+constexpr PrimKind kAllKinds[] = {
+    PrimKind::Point, PrimKind::Vector, PrimKind::Box,   PrimKind::Cylinder, PrimKind::Sphere,
+    PrimKind::Cone,  PrimKind::Torus,  PrimKind::Edge,  PrimKind::Wire,     PrimKind::Face,
+    PrimKind::Shell, PrimKind::Solid,  PrimKind::Compound, PrimKind::Imported};
 
 /// How an object is drawn in the 3D view (as in Salome).
 enum class DisplayMode { ShadedWithEdges, Shaded, Wireframe };
@@ -30,6 +41,7 @@ struct Part {
     std::array<double, 3> base{0, 0, 0};  // base point, see prim::baseLabel()
     std::array<double, 3> params{0, 0, 0};
     QString sourceFile;                   // file an imported part comes from
+    QStringList inputs;                   // built parts: what they were built from (information)
     TopoDS_Shape shape;                   // current geometry
     QString geomKey;                      // identifies the current geometry in study files;
                                           // renewed whenever the geometry changes
@@ -37,9 +49,11 @@ struct Part {
     bool visible = true;
     DisplayMode display = DisplayMode::ShadedWithEdges;
     Handle(AIS_Shape) ais;    // shaded faces in the 3D view (selectable)
-    Handle(AIS_Shape) edges;  // B-Rep edges drawn on top, always black (not selectable)
+    Handle(AIS_Shape) edges;     // B-Rep edges drawn on top, always black (not selectable)
+    Handle(AIS_Shape) vertices;  // all vertices as black points, shown when vertices are
+                                 // selectable (not selectable themselves)
 
-    bool isParametric() const { return kind != PrimKind::Imported; }
+    bool isParametric() const;
 
     /// Builds the exact (B-Rep) geometry from the parameters (primitives), or
     /// returns the current geometry (imported parts).

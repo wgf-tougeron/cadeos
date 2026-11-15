@@ -60,6 +60,17 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
         style->SetDisplayMode(AIS_WireFrame);
         style->SetZLayer(Graphic3d_ZLayerId_Top);
     }
+    // Sub-shapes (vertices, edges, faces, solids): same colors, faces filled.
+    const std::pair<Prs3d_TypeOfHighlight, Quantity_NameOfColor> localHighlights[] = {
+        {Prs3d_TypeOfHighlight_LocalDynamic, Quantity_NOC_CYAN1},
+        {Prs3d_TypeOfHighlight_LocalSelected, Quantity_NOC_WHITE},
+    };
+    for (const auto& [type, color] : localHighlights) {
+        const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(type);
+        style->SetColor(color);
+        style->SetDisplayMode(AIS_Shaded);
+        style->SetZLayer(Graphic3d_ZLayerId_Top);
+    }
 
     myView = myViewer->CreateView();
     Handle(Xw_Window) window = new Xw_Window(display, (Aspect_Drawable)winId());

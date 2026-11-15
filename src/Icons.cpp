@@ -104,6 +104,80 @@ void paintVector(QPainter& p) {
     p.drawLine(b1, b2);
 }
 
+void paintEdge(QPainter& p) {
+    p.setPen(QPen(kOutline, 4.5, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(12, 50), QPointF(52, 14));
+    p.setPen(Qt::NoPen);
+    p.setBrush(kOutline);
+    p.drawEllipse(QPointF(12, 50), 6, 6);
+    p.drawEllipse(QPointF(52, 14), 6, 6);
+}
+
+void paintWire(QPainter& p) {
+    const QPointF pts[] = {{8, 50}, {24, 22}, {42, 40}, {56, 12}};
+    p.setPen(QPen(kOutline, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    p.drawPolyline(pts, 4);
+    p.setPen(Qt::NoPen);
+    p.setBrush(kOutline);
+    for (const QPointF& v : pts) p.drawEllipse(v, 4.5, 4.5);
+}
+
+void paintFace(QPainter& p) {
+    const QPointF quad[] = {{6, 40}, {30, 20}, {58, 24}, {34, 46}};
+    p.setPen(outlinePen());
+    p.setBrush(QColor(192, 191, 188));
+    p.drawPolygon(quad, 4);
+}
+
+void paintShell(QPainter& p) {
+    // Open box: three faces seen from inside, no front faces.
+    const QColor c(192, 191, 188);
+    drawFace(p, cubeFace(V3d_Zneg), c.darker(115), outlinePen());
+    drawFace(p, cubeFace(V3d_Ypos), c, outlinePen());
+    drawFace(p, cubeFace(V3d_Xneg), c.darker(130), outlinePen());
+}
+
+void paintSolid(QPainter& p) {
+    const QColor c(192, 191, 188);
+    drawIsoCube(p, c.lighter(115), c, c.darker(125));
+}
+
+void paintCompound(QPainter& p) {
+    p.save();
+    p.translate(-8, -6);
+    p.scale(0.7, 0.7);
+    paintSolid(p);
+    p.restore();
+    QRadialGradient g(QPointF(42, 40), 18);
+    g.setColorAt(0.0, QColor(235, 235, 232));
+    g.setColorAt(1.0, QColor(150, 149, 146));
+    p.setPen(outlinePen());
+    p.setBrush(g);
+    p.drawEllipse(QPointF(44, 44), 16, 16);
+}
+
+void paintSubShapeType(QPainter& p, TopAbs_ShapeEnum type) {
+    const QColor light(235, 235, 235);
+    if (type == TopAbs_SOLID) {
+        drawIsoCube(p, kHighlight.lighter(140), kHighlight, kHighlight.darker(130));
+        return;
+    }
+    drawIsoCube(p, light, light.darker(110), light.darker(125));
+    if (type == TopAbs_FACE) {
+        drawFace(p, cubeFace(V3d_Yneg), kHighlight, outlinePen());
+    } else if (type == TopAbs_EDGE) {
+        p.setPen(QPen(kHighlight, 6, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(iso(1, 0, 0), iso(1, 0, 1));
+    } else if (type == TopAbs_VERTEX) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(kHighlight);
+        for (const QPointF& v : {iso(0, 0, 1), iso(1, 0, 1), iso(1, 1, 1), iso(0, 1, 1),
+                                 iso(0, 0, 0), iso(1, 0, 0), iso(1, 1, 0)})
+            p.drawEllipse(v, 6, 6);
+    }
+}
+
 void paintBox(QPainter& p) {
     const QColor c(215, 175, 70);
     drawIsoCube(p, c.lighter(125), c, c.darker(125));
@@ -302,6 +376,12 @@ QIcon primitive(PrimKind kind) {
         case PrimKind::Sphere: return render(paintSphere);
         case PrimKind::Cone: return render(paintCone);
         case PrimKind::Torus: return render(paintTorus);
+        case PrimKind::Edge: return render(paintEdge);
+        case PrimKind::Wire: return render(paintWire);
+        case PrimKind::Face: return render(paintFace);
+        case PrimKind::Shell: return render(paintShell);
+        case PrimKind::Solid: return render(paintSolid);
+        case PrimKind::Compound: return render(paintCompound);
         case PrimKind::Imported: break;
     }
     return {};
@@ -309,6 +389,10 @@ QIcon primitive(PrimKind kind) {
 
 QIcon view(V3d_TypeOfOrientation orientation) {
     return render([orientation](QPainter& p) { paintView(p, orientation); });
+}
+
+QIcon subShapeType(TopAbs_ShapeEnum type) {
+    return render([type](QPainter& p) { paintSubShapeType(p, type); });
 }
 
 QIcon fitAll() {

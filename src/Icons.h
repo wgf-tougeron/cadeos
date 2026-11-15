@@ -3,6 +3,7 @@
 
 #include "Model.h"
 
+#include <TopAbs_ShapeEnum.hxx>
 #include <V3d_TypeOfOrientation.hxx>
 #include <QIcon>
 
@@ -11,6 +12,9 @@ QIcon primitive(PrimKind kind);
 /// Isometric cube with the face seen from the given standard view highlighted.
 QIcon view(V3d_TypeOfOrientation orientation);
 QIcon fitAll();
+/// Sub-shape selection buttons: a cube with its vertices / an edge / a face / the
+/// whole solid highlighted.
+QIcon subShapeType(TopAbs_ShapeEnum type);
 /// Mouse cursor over a highlighted shape (hover pre-selection toggle).
 QIcon hover();
 /// Display mode buttons: a cube drawn in that mode.

@@ -22,6 +22,21 @@
 //  - Cone     : base center at the base point, Z axis, radii R1 (bottom) / R2 (top)
 //  - Torus    : center at the base point, Z axis
 
+bool Part::isParametric() const {
+    switch (kind) {
+        case PrimKind::Point:
+        case PrimKind::Vector:
+        case PrimKind::Box:
+        case PrimKind::Cylinder:
+        case PrimKind::Sphere:
+        case PrimKind::Cone:
+        case PrimKind::Torus:
+            return true;
+        default:
+            return false;
+    }
+}
+
 TopoDS_Shape Part::buildShape() const {
     const gp_Pnt p(base[0], base[1], base[2]);
     const gp_Ax2 axis(p, gp::DZ());
@@ -45,7 +60,7 @@ TopoDS_Shape Part::buildShape() const {
                 return BRepPrimAPI_MakeCone(axis, a[0], a[1], a[2]).Shape();
             case PrimKind::Torus:
                 return BRepPrimAPI_MakeTorus(axis, a[0], a[1]).Shape();
-            case PrimKind::Imported:
+            default:  // fixed geometry: built or imported
                 return shape;
         }
     } catch (const Standard_Failure&) {
@@ -96,6 +111,12 @@ QString kindName(PrimKind k) {
         case PrimKind::Sphere: return "Sphere";
         case PrimKind::Cone: return "Cone";
         case PrimKind::Torus: return "Torus";
+        case PrimKind::Edge: return "Edge";
+        case PrimKind::Wire: return "Wire";
+        case PrimKind::Face: return "Face";
+        case PrimKind::Shell: return "Shell";
+        case PrimKind::Solid: return "Solid";
+        case PrimKind::Compound: return "Compound";
         case PrimKind::Imported: return "Imported shape";
     }
     return {};
@@ -110,14 +131,19 @@ QString kindId(PrimKind k) {
         case PrimKind::Sphere: return "sphere";
         case PrimKind::Cone: return "cone";
         case PrimKind::Torus: return "torus";
+        case PrimKind::Edge: return "edge";
+        case PrimKind::Wire: return "wire";
+        case PrimKind::Face: return "face";
+        case PrimKind::Shell: return "shell";
+        case PrimKind::Solid: return "solid";
+        case PrimKind::Compound: return "compound";
         case PrimKind::Imported: return "imported";
     }
     return {};
 }
 
 bool kindFromId(const QString& id, PrimKind& kind) {
-    for (PrimKind k : {PrimKind::Point, PrimKind::Vector, PrimKind::Box, PrimKind::Cylinder,
-                       PrimKind::Sphere, PrimKind::Cone, PrimKind::Torus, PrimKind::Imported}) {
+    for (PrimKind k : kAllKinds) {
         if (kindId(k) == id) {
             kind = k;
             return true;
@@ -146,9 +172,8 @@ std::vector<ParamDef> params(PrimKind k) {
         case PrimKind::Sphere: return {{"Radius", 75, 1e-6}};
         case PrimKind::Cone: return {{"Bottom radius", 60, 0}, {"Top radius", 20, 0}, {"Height", 120, 1e-6}};
         case PrimKind::Torus: return {{"Major radius", 80, 1e-6}, {"Minor radius", 20, 1e-6}};
-        case PrimKind::Imported: return {};
+        default: return {};
     }
-    return {};
 }
 
 }  // namespace prim
