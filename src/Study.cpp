@@ -14,6 +14,7 @@
 #include <QSqlRecord>
 #include <QUuid>
 #include <QVariant>
+#include <algorithm>
 #include <sstream>
 
 namespace {
@@ -153,8 +154,8 @@ QJsonObject fromJson(const QString& s) {
 
 namespace study {
 
-bool save(const QString& path, const std::vector<CollectionToSave>& collections,
-          const Content& content, QString* error) {
+bool save(const QString& path, const std::vector<EntryToSave>& entries, const Content& content,
+          QString* error) {
     if (isForeignFile(path) && !QFile::remove(path)) {
         if (error) *error = "Cannot replace the existing file.";
         return false;
@@ -213,43 +214,50 @@ bool save(const QString& path, const std::vector<CollectionToSave>& collections,
         while (q.next()) storedShapes.insert(q.value(0).toString());
     }
 
-    int collPos = 0;
-    for (const auto& coll : collections) {
+    // Writes one object (and its geometry if not already in the file).
+    auto writeObject = [&](const Part* p, const QVariant& collId, int position) {
+        if (!p->geomKey.isEmpty() && !storedShapes.contains(p->geomKey) && !p->shape.IsNull()) {
+            QSqlQuery qs(db);
+            qs.prepare("INSERT INTO shapes (key, format, data) VALUES (?, ?, ?)");
+            qs.addBindValue(p->geomKey);
+            qs.addBindValue(kShapeFormat);
+            qs.addBindValue(shapeToBytes(p->shape));
+            if (!exec(qs, error)) return false;
+            storedShapes.insert(p->geomKey);
+        }
+        QSqlQuery qo(db);
+        qo.prepare(
+            "INSERT INTO objects (collection_id, position, name, type, visible, color,"
+            " recipe, geometry, display) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        qo.addBindValue(collId);
+        qo.addBindValue(position);
+        qo.addBindValue(p->name);
+        qo.addBindValue(prim::kindId(p->kind));
+        qo.addBindValue(p->visible ? 1 : 0);
+        qo.addBindValue(colorToString(p->color));
+        qo.addBindValue(toJson(recipeOf(*p)));
+        qo.addBindValue(p->geomKey);
+        qo.addBindValue(display::id(p->display));
+        return exec(qo, error);
+    };
+
+    int position = 0;
+    for (const auto& entry : entries) {
+        const int entryPos = position++;
+        if (entry.part) {  // object at the root
+            if (!writeObject(entry.part, QVariant(QMetaType::fromType<qlonglong>()), entryPos))
+                return fail();
+            continue;
+        }
         QSqlQuery qc(db);
-        qc.prepare("INSERT INTO collections (position, name, visible) VALUES (?, ?, ?)");
-        qc.addBindValue(collPos++);
-        qc.addBindValue(coll.name);
-        qc.addBindValue(coll.visible ? 1 : 0);
+        qc.prepare("INSERT INTO collections (position, name, visible) VALUES (?, ?, 1)");
+        qc.addBindValue(entryPos);
+        qc.addBindValue(entry.collection);
         if (!exec(qc, error)) return fail();
         const qlonglong collId = qc.lastInsertId().toLongLong();
-
         int objPos = 0;
-        for (const Part* p : coll.parts) {
-            if (!p->geomKey.isEmpty() && !storedShapes.contains(p->geomKey) && !p->shape.IsNull()) {
-                QSqlQuery qs(db);
-                qs.prepare("INSERT INTO shapes (key, format, data) VALUES (?, ?, ?)");
-                qs.addBindValue(p->geomKey);
-                qs.addBindValue(kShapeFormat);
-                qs.addBindValue(shapeToBytes(p->shape));
-                if (!exec(qs, error)) return fail();
-                storedShapes.insert(p->geomKey);
-            }
-
-            QSqlQuery qo(db);
-            qo.prepare(
-                "INSERT INTO objects (collection_id, position, name, type, visible, color,"
-                " recipe, geometry, display) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-            qo.addBindValue(collId);
-            qo.addBindValue(objPos++);
-            qo.addBindValue(p->name);
-            qo.addBindValue(prim::kindId(p->kind));
-            qo.addBindValue(p->visible ? 1 : 0);
-            qo.addBindValue(colorToString(p->color));
-            qo.addBindValue(toJson(recipeOf(*p)));
-            qo.addBindValue(p->geomKey);
-            qo.addBindValue(display::id(p->display));
-            if (!exec(qo, error)) return fail();
-        }
+        for (const Part* p : entry.parts)
+            if (!writeObject(p, collId, objPos++)) return fail();
     }
 
     // Geometry no longer used by any object.
@@ -264,7 +272,7 @@ bool save(const QString& path, const std::vector<CollectionToSave>& collections,
     return true;
 }
 
-bool load(const QString& path, std::vector<LoadedCollection>& collections, Content& content,
+bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& content,
           QString* error) {
     if (!QFile::exists(path)) {
         if (error) *error = "File not found.";
@@ -291,44 +299,60 @@ bool load(const QString& path, std::vector<LoadedCollection>& collections, Conte
     content.app = fromJson(readMeta(db, "app"));
 
     const QString displayColumn = hasColumn(db, "objects", "display") ? "o.display" : "NULL";
+    const QString select =
+        "SELECT o.name, o.type, o.visible, o.color, o.recipe, o.geometry, s.data, " +
+        displayColumn + ", o.position FROM objects o LEFT JOIN shapes s ON s.key = o.geometry ";
 
-    collections.clear();
+    // Reads the current row of an object query; null if the object is unusable.
+    auto readObject = [](const QSqlQuery& q) -> std::unique_ptr<Part> {
+        auto part = std::make_unique<Part>();
+        part->name = q.value(0).toString();
+        if (!prim::kindFromId(q.value(1).toString(), part->kind)) return nullptr;  // unknown type
+        part->visible = q.value(2).toInt() != 0;
+        part->color = colorFromString(q.value(3).toString());
+        applyRecipe(*part, fromJson(q.value(4).toString()));
+        part->geomKey = q.value(5).toString();
+        display::fromId(q.value(7).toString(), part->display);  // keeps default if unknown
+        TopoDS_Shape shape;
+        if (shapeFromBytes(q.value(6).toByteArray(), shape))
+            part->shape = shape;
+        else if (part->isParametric())
+            part->setShape(part->buildShape());  // geometry missing: rebuild from the recipe
+        if (part->shape.IsNull()) return nullptr;
+        return part;
+    };
+
+    // Top-level entries (collections and root objects) sorted by their shared position.
+    std::vector<std::pair<int, LoadedEntry>> sorted;
+
+    QSqlQuery qr(db);
+    qr.prepare(select + "WHERE o.collection_id IS NULL");
+    if (!exec(qr, error)) return false;
+    while (qr.next()) {
+        LoadedEntry entry;
+        entry.part = readObject(qr);
+        if (entry.part) sorted.emplace_back(qr.value(8).toInt(), std::move(entry));
+    }
+
     QSqlQuery qc(db);
-    qc.prepare("SELECT id, name, visible FROM collections ORDER BY position");
+    qc.prepare("SELECT id, name, position FROM collections");
     if (!exec(qc, error)) return false;
     while (qc.next()) {
-        LoadedCollection coll;
-        coll.name = qc.value(1).toString();
-        coll.visible = qc.value(2).toInt() != 0;
-
+        LoadedEntry entry;
+        entry.collection = qc.value(1).toString();
         QSqlQuery qo(db);
-        qo.prepare(
-            "SELECT o.name, o.type, o.visible, o.color, o.recipe, o.geometry, s.data, " +
-            displayColumn +
-            " FROM objects o LEFT JOIN shapes s ON s.key = o.geometry"
-            " WHERE o.collection_id = ? ORDER BY o.position");
+        qo.prepare(select + "WHERE o.collection_id = ? ORDER BY o.position");
         qo.addBindValue(qc.value(0));
         if (!exec(qo, error)) return false;
-        while (qo.next()) {
-            auto part = std::make_unique<Part>();
-            part->name = qo.value(0).toString();
-            if (!prim::kindFromId(qo.value(1).toString(), part->kind)) continue;  // unknown type
-            part->visible = qo.value(2).toInt() != 0;
-            part->color = colorFromString(qo.value(3).toString());
-            applyRecipe(*part, fromJson(qo.value(4).toString()));
-            part->geomKey = qo.value(5).toString();
-            display::fromId(qo.value(7).toString(), part->display);  // keeps default if unknown
-            TopoDS_Shape shape;
-            if (shapeFromBytes(qo.value(6).toByteArray(), shape)) {
-                part->shape = shape;
-            } else if (part->isParametric()) {
-                part->setShape(part->buildShape());  // geometry missing: rebuild from the recipe
-            }
-            if (part->shape.IsNull()) continue;
-            coll.parts.push_back(std::move(part));
-        }
-        collections.push_back(std::move(coll));
+        while (qo.next())
+            if (auto part = readObject(qo)) entry.parts.push_back(std::move(part));
+        sorted.emplace_back(qc.value(2).toInt(), std::move(entry));
     }
+
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    entries.clear();
+    for (auto& [pos, entry] : sorted) entries.push_back(std::move(entry));
     return true;
 }
 

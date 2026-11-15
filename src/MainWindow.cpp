@@ -184,7 +184,6 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     }
     if (!restored) {
         createBaseObjects();
-        addCollection("Collection");
         myModified = false;
     }
     updateTitle();
@@ -336,11 +335,17 @@ void MainWindow::createSidePanel() {
     myTree->header()->moveSection(kColEye, 0);
     myTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     myTree->setDragDropMode(QAbstractItemView::InternalMove);
-    myTree->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
-    // Objects can only be dropped into a collection, not at the root.
-    myTree->invisibleRootItem()->setFlags(myTree->invisibleRootItem()->flags() &
-                                          ~Qt::ItemIsDropEnabled);
+    // Rename with F2 or the context menu; double-click activates a collection.
+    myTree->setEditTriggers(QAbstractItemView::EditKeyPressed);
+    myTree->setExpandsOnDoubleClick(false);
     myTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(myTree, &QTreeWidget::itemDoubleClicked, this,
+            [this](QTreeWidgetItem* item, int column) {
+                if (isCollection(item))
+                    setActiveCollection(item == myActiveCollection ? nullptr : item);
+                else if (column == kColName)
+                    myTree->editItem(item, kColName);
+            });
 
     connect(myTree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onTreeSelectionChanged);
     connect(myTree, &QTreeWidget::itemChanged, this, &MainWindow::onItemChanged);
@@ -361,7 +366,16 @@ void MainWindow::createSidePanel() {
     connect(myTree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu menu;
         menu.addAction("New collection", this, &MainWindow::newCollection);
-        if (QTreeWidgetItem* it = myTree->itemAt(pos)) {
+        QTreeWidgetItem* it = myTree->itemAt(pos);
+        if (isCollection(it)) {
+            menu.addSeparator();
+            if (it == myActiveCollection)
+                menu.addAction("Deactivate", this, [this] { setActiveCollection(nullptr); });
+            else
+                menu.addAction("Activate", this, [this, it] { setActiveCollection(it); });
+        }
+        if (it) {
+            menu.addSeparator();
             menu.addAction("Rename", this, [this, it] { myTree->editItem(it, kColName); });
             menu.addAction("Delete", this, &MainWindow::deleteSelection);
         }
@@ -424,14 +438,21 @@ bool MainWindow::isCollection(QTreeWidgetItem* item) {
     return item && item->data(kColName, kRoleIsColl).toBool();
 }
 
-QTreeWidgetItem* MainWindow::itemOf(const Handle(AIS_InteractiveObject)& obj) const {
+/// Tree items of all objects, at the root or in collections, in tree order.
+std::vector<QTreeWidgetItem*> MainWindow::partItems() const {
+    std::vector<QTreeWidgetItem*> items;
     for (int i = 0; i < myTree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* coll = myTree->topLevelItem(i);
-        for (int j = 0; j < coll->childCount(); ++j) {
-            Part* p = partOf(coll->child(j));
-            if (p && p->ais == obj) return coll->child(j);
-        }
+        QTreeWidgetItem* top = myTree->topLevelItem(i);
+        if (partOf(top)) items.push_back(top);
+        for (int j = 0; j < top->childCount(); ++j)
+            if (partOf(top->child(j))) items.push_back(top->child(j));
     }
+    return items;
+}
+
+QTreeWidgetItem* MainWindow::itemOf(const Handle(AIS_InteractiveObject)& obj) const {
+    for (QTreeWidgetItem* it : partItems())
+        if (partOf(it)->ais == obj) return it;
     return nullptr;
 }
 
@@ -442,11 +463,11 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name) {
     item->setText(kColName, name);
     item->setIcon(kColName, style()->standardIcon(QStyle::SP_DirIcon));
     item->setData(kColName, kRoleIsColl, true);
-    QFont f = item->font(kColName);
-    f.setBold(true);
-    item->setFont(kColName, f);
+    item->setToolTip(kColName, "Double-click to activate: new objects are added to the "
+                               "active collection");
     // A collection is a plain folder: it accepts objects but cannot be dropped
-    // into another one (for now), and has no visibility of its own.
+    // into another one (for now), and has no visibility of its own. It is
+    // inactive when created.
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDropEnabled);
     item->setExpanded(true);
@@ -459,14 +480,21 @@ QTreeWidgetItem* MainWindow::newCollection() {
     return c;
 }
 
-/// Collection receiving new objects: the current item's collection, otherwise
-/// the last one; creates one if there is none.
-QTreeWidgetItem* MainWindow::targetCollection() {
-    QTreeWidgetItem* cur = myTree->currentItem();
-    if (cur && isCollection(cur)) return cur;
-    if (cur && cur->parent()) return cur->parent();
-    if (myTree->topLevelItemCount() > 0) return myTree->topLevelItem(myTree->topLevelItemCount() - 1);
-    return addCollection("Collection");
+/// At most one collection is active (shown in bold): new objects are added to
+/// it, or to the root of the tree when none is active.
+void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
+    QSignalBlocker block(myTree);
+    for (QTreeWidgetItem* c : {myActiveCollection, collection}) {
+        if (!c) continue;
+        QFont f = c->font(kColName);
+        f.setBold(c == collection);
+        c->setFont(kColName, f);
+    }
+    myActiveCollection = collection;
+    statusBar()->showMessage(collection ? "New objects go to collection " +
+                                              collection->text(kColName)
+                                        : QString("New objects go to the root of the tree"),
+                             4000);
 }
 
 /// Creates the presentation and the tree item of a part (display happens in
@@ -474,19 +502,20 @@ QTreeWidgetItem* MainWindow::targetCollection() {
 QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* coll) {
     updatePresentation(*part);
     QSignalBlocker block(myTree);
-    auto* item = new QTreeWidgetItem(coll);
+    auto* item = coll ? new QTreeWidgetItem(coll) : new QTreeWidgetItem(myTree);
     item->setText(kColName, part->name);
     item->setIcon(kColName, icons::primitive(part->kind));
     item->setData(kColName, kRolePart, quintptr(part.get()));
     item->setToolTip(kColEye, "Show / hide");
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDragEnabled);
-    coll->setExpanded(true);
+    if (coll) coll->setExpanded(true);
     myParts.push_back(std::move(part));
     return item;
 }
 
-/// Adds a new part created by the user to the target collection and selects it.
+/// Adds a new part created by the user to the active collection (or the root)
+/// and selects it.
 void MainWindow::addPart(std::unique_ptr<Part> part) {
     part->color = paletteColor(int(myParts.size()));
     if (part->shape.IsNull()) part->setShape(part->buildShape());
@@ -531,6 +560,7 @@ void MainWindow::deleteSelection() {
     for (QTreeWidgetItem* it : toDelete) {
         if (!isCollection(it)) continue;
         while (it->childCount() > 0) removePart(it->child(0));
+        if (it == myActiveCollection) myActiveCollection = nullptr;
         delete it;
     }
     block.unblock();
@@ -551,6 +581,7 @@ void MainWindow::clearScene() {
         myTree->clear();
     }
     myParts.clear();
+    myActiveCollection = nullptr;
     myCounters.clear();
     myCollectionCounter = 0;
     ctx->UpdateCurrentViewer();
@@ -593,7 +624,7 @@ void MainWindow::createBaseObjects() {
         part->setShape(part->buildShape());
         insertPart(std::move(part), coll);
     };
-    make(PrimKind::Point, "O", {0, 0, 0}, "#ff7700");
+    make(PrimKind::Point, "O", {0, 0, 0}, "#000000");
     make(PrimKind::Vector, "OX", {100, 0, 0}, "#ff0000");
     make(PrimKind::Vector, "OY", {0, 100, 0}, "#00ff00");
     make(PrimKind::Vector, "OZ", {0, 0, 100}, "#0000ff");
@@ -616,32 +647,27 @@ void MainWindow::toggleSelectionVisibility() {
 /// updates the eyes in the tree.
 void MainWindow::updateVisibility() {
     const auto& ctx = myViewer->context();
-    for (int i = 0; i < myTree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* coll = myTree->topLevelItem(i);
-        for (int j = 0; j < coll->childCount(); ++j) {
-            QTreeWidgetItem* it = coll->child(j);
-            Part* p = partOf(it);
-            if (!p) continue;
-            {
-                QSignalBlocker block(myTree);
-                it->setIcon(kColEye, icons::eye(p->visible));
-            }
-            const int mode = p->display == DisplayMode::Wireframe ? AIS_WireFrame : AIS_Shaded;
-            const bool showEdges = p->visible && p->display == DisplayMode::ShadedWithEdges;
-
-            if (!p->visible) {
-                if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
-            } else if (!ctx->IsDisplayed(p->ais)) {
-                ctx->Display(p->ais, mode, 0, Standard_False);
-            } else if (p->ais->DisplayMode() != mode) {
-                ctx->SetDisplayMode(p->ais, mode, Standard_False);
-            }
-            // Black edges: a separate, non-selectable object (selection mode -1).
-            if (showEdges && !ctx->IsDisplayed(p->edges))
-                ctx->Display(p->edges, AIS_WireFrame, -1, Standard_False);
-            else if (!showEdges && ctx->IsDisplayed(p->edges))
-                ctx->Erase(p->edges, Standard_False);
+    for (QTreeWidgetItem* it : partItems()) {
+        Part* p = partOf(it);
+        {
+            QSignalBlocker block(myTree);
+            it->setIcon(kColEye, icons::eye(p->visible));
         }
+        const int mode = p->display == DisplayMode::Wireframe ? AIS_WireFrame : AIS_Shaded;
+        const bool showEdges = p->visible && p->display == DisplayMode::ShadedWithEdges;
+
+        if (!p->visible) {
+            if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
+        } else if (!ctx->IsDisplayed(p->ais)) {
+            ctx->Display(p->ais, mode, 0, Standard_False);
+        } else if (p->ais->DisplayMode() != mode) {
+            ctx->SetDisplayMode(p->ais, mode, Standard_False);
+        }
+        // Black edges: a separate, non-selectable object (selection mode -1).
+        if (showEdges && !ctx->IsDisplayed(p->edges))
+            ctx->Display(p->edges, AIS_WireFrame, -1, Standard_False);
+        else if (!showEdges && ctx->IsDisplayed(p->edges))
+            ctx->Erase(p->edges, Standard_False);
     }
     ctx->UpdateCurrentViewer();
 }
@@ -715,7 +741,6 @@ void MainWindow::newStudy() {
     if (!maybeSave()) return;
     clearScene();
     createBaseObjects();
-    addCollection("Collection");
     myStudyPath.clear();
     myModified = false;
     updateTitle();
@@ -766,15 +791,20 @@ bool MainWindow::saveStudyTo(const QString& path) {
 /// Writes the current scene to a study file. extraAppData is merged into the
 /// application data (used by the development mode).
 bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData, QString* error) {
-    std::vector<study::CollectionToSave> collections;
+    std::vector<study::EntryToSave> entries;
+    int activeIndex = -1;
     for (int i = 0; i < myTree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* coll = myTree->topLevelItem(i);
-        study::CollectionToSave c;
-        c.name = coll->text(kColName);
-        c.visible = true;  // collections are plain folders
-        for (int j = 0; j < coll->childCount(); ++j)
-            if (const Part* p = partOf(coll->child(j))) c.parts.push_back(p);
-        collections.push_back(std::move(c));
+        QTreeWidgetItem* top = myTree->topLevelItem(i);
+        study::EntryToSave e;
+        if (const Part* p = partOf(top)) {
+            e.part = p;
+        } else {
+            e.collection = top->text(kColName);
+            for (int j = 0; j < top->childCount(); ++j)
+                if (const Part* p = partOf(top->child(j))) e.parts.push_back(p);
+            if (top == myActiveCollection) activeIndex = i;
+        }
+        entries.push_back(std::move(e));
     }
 
     study::Content content;
@@ -783,25 +813,34 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     for (const auto& [kind, n] : myCounters) counters[prim::kindId(kind)] = n;
     content.app["counters"] = counters;
     content.app["collectionCounter"] = myCollectionCounter;
+    content.app["activeCollection"] = activeIndex;  // index among top-level items, -1 if none
     for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
         content.app[it.key()] = it.value();
 
-    return study::save(path, collections, content, error);
+    return study::save(path, entries, content, error);
 }
 
 /// Replaces the current scene with the content of a study file.
 /// On failure the current scene is left untouched.
 bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* error) {
-    std::vector<study::LoadedCollection> collections;
+    std::vector<study::LoadedEntry> entries;
     study::Content content;
-    if (!study::load(path, collections, content, error)) return false;
+    if (!study::load(path, entries, content, error)) return false;
 
     myLoading = true;
     clearScene();
-    for (auto& coll : collections) {
-        QTreeWidgetItem* item = addCollection(coll.name);
-        for (auto& part : coll.parts) insertPart(std::move(part), item);
+    for (auto& entry : entries) {
+        if (entry.part) {
+            insertPart(std::move(entry.part), nullptr);
+            continue;
+        }
+        QTreeWidgetItem* item = addCollection(entry.collection);
+        for (auto& part : entry.parts) insertPart(std::move(part), item);
     }
+    const int activeIndex = content.app["activeCollection"].toInt(-1);
+    if (activeIndex >= 0 && activeIndex < myTree->topLevelItemCount() &&
+        isCollection(myTree->topLevelItem(activeIndex)))
+        setActiveCollection(myTree->topLevelItem(activeIndex));
     const QJsonObject counters = content.app["counters"].toObject();
     for (auto it = counters.begin(); it != counters.end(); ++it) {
         PrimKind kind;

@@ -66,7 +66,7 @@ TopoDS_Shape Part::displayShape() const {
     const gp_Dir dir(v);
     const gp_Pnt tip = start.Translated(v);
     const double headLength = 0.1 * length;
-    const double headRadius = 0.35 * headLength;
+    const double headRadius = 0.175 * headLength;
     const gp_Ax2 axis(tip.Translated(-gp_Vec(dir) * headLength), dir);
 
     TopoDS_Compound compound;

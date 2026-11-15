@@ -39,7 +39,9 @@ private:
     // Collections and objects
     QTreeWidgetItem* addCollection(const QString& name);
     QTreeWidgetItem* newCollection();
-    QTreeWidgetItem* targetCollection();
+    QTreeWidgetItem* targetCollection() const { return myActiveCollection; }
+    void setActiveCollection(QTreeWidgetItem* collection);
+    std::vector<QTreeWidgetItem*> partItems() const;
     QTreeWidgetItem* insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* collection);
     void addPart(std::unique_ptr<Part> part);
     void addPrimitive(PrimKind kind);
@@ -102,6 +104,7 @@ private:
     QSplitter* mySplitter = nullptr;
     QAction* myHoverAct = nullptr;
     QTimer* myLayoutTimer = nullptr;
+    QTreeWidgetItem* myActiveCollection = nullptr;  // receives new objects; null = tree root
     std::map<DisplayMode, QAction*> myDisplayActions;
 
     std::vector<std::unique_ptr<Part>> myParts;

@@ -4,7 +4,7 @@
 //   meta        (key, value)        format, version, view (camera), application data
 //   collections (id, position, name, visible)
 //   objects     (id, collection_id, position, name, type, visible, color, recipe, geometry,
-//                display)
+//                display) — collection_id is NULL for objects at the root of the tree
 //   shapes      (key, format, data) geometry as OpenCascade binary BREP
 //
 // - "recipe" is JSON describing how the object was made (primitive parameters,
@@ -27,17 +27,18 @@ constexpr int kFormatVersion = 1;
 constexpr const char* kFileFilter = "Cadeos studies (*.cadeos);;All files (*)";
 constexpr const char* kSuffix = "cadeos";
 
-/// A collection to save; parts are owned by the caller.
-struct CollectionToSave {
-    QString name;
-    bool visible = true;
+/// A top-level entry of the scene tree to save: an object at the root (part set),
+/// or a collection with its objects. Parts are owned by the caller.
+struct EntryToSave {
+    const Part* part = nullptr;
+    QString collection;
     std::vector<const Part*> parts;
 };
 
-/// A collection read from a file; parts have their shape set, no presentation yet.
-struct LoadedCollection {
-    QString name;
-    bool visible = true;
+/// A top-level entry read from a file; parts have their shape set, no presentation yet.
+struct LoadedEntry {
+    std::unique_ptr<Part> part;  // object at the root, or null for a collection
+    QString collection;
     std::vector<std::unique_ptr<Part>> parts;
 };
 
@@ -46,10 +47,12 @@ struct Content {
     QJsonObject app;   // application data (name counters, dev-mode session state...)
 };
 
-bool save(const QString& path, const std::vector<CollectionToSave>& collections,
-          const Content& content, QString* error);
+/// Entries are saved in order; collections and root objects share the same
+/// position numbering (objects of a collection have their own).
+bool save(const QString& path, const std::vector<EntryToSave>& entries, const Content& content,
+          QString* error);
 
-bool load(const QString& path, std::vector<LoadedCollection>& collections, Content& content,
+bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& content,
           QString* error);
 
 }  // namespace study
