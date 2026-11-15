@@ -22,6 +22,8 @@ case "${1:-}" in
     *) echo "Unknown option: $1" >&2; exit 1 ;;
 esac
 
+BUILD_TYPE=Dev  # fast to compile, see CMakeLists.txt
+
 # A build directory created at another path (project moved) cannot be reused.
 if [ -f "$BUILD_DIR/CMakeCache.txt" ] &&
    ! grep -q "^CMAKE_HOME_DIRECTORY:INTERNAL=$SOURCE_DIR\$" "$BUILD_DIR/CMakeCache.txt"; then
@@ -29,8 +31,9 @@ if [ -f "$BUILD_DIR/CMakeCache.txt" ] &&
     rm -rf "$BUILD_DIR"
 fi
 
-if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
-    cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -Wno-dev
+if [ ! -f "$BUILD_DIR/CMakeCache.txt" ] ||
+   ! grep -q "^CMAKE_BUILD_TYPE:STRING=$BUILD_TYPE\$" "$BUILD_DIR/CMakeCache.txt"; then
+    cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=$BUILD_TYPE -Wno-dev
 fi
 cmake --build "$BUILD_DIR" -j"$(nproc)"
 

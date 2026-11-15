@@ -7,6 +7,10 @@ set(CMAKE_AUTOMOC ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+# "Dev" build type (used by run.sh): no optimization, compiles about twice as
+# fast. The heavy computations run in the OpenCascade libraries, which are
+# optimized anyway. Release stays the default for deployment.
+set(CMAKE_CXX_FLAGS_DEV "-O0" CACHE STRING "Flags of the Dev build type")
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
 # OpenCascade CMake targets are not used: on Ubuntu they needlessly require
@@ -31,6 +35,33 @@ add_executable(cadeos
 )
 
 target_include_directories(cadeos SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+
+# Precompiled headers: the OpenCascade and Qt headers amount to ~200,000 lines
+# per source file; parsing them once speeds up every rebuild.
+target_precompile_headers(cadeos PRIVATE
+  <QtCore/QString>
+  <QtCore/QJsonObject>
+  <QtCore/QTimer>
+  <QtGui/QIcon>
+  <QtGui/QPainter>
+  <QtWidgets/QApplication>
+  <QtWidgets/QMainWindow>
+  <QtWidgets/QTreeWidget>
+  <QtWidgets/QWidget>
+  <AIS_InteractiveContext.hxx>
+  <AIS_Shape.hxx>
+  <BRep_Builder.hxx>
+  <BRep_Tool.hxx>
+  <Quantity_Color.hxx>
+  <Standard_Failure.hxx>
+  <TopExp.hxx>
+  <TopExp_Explorer.hxx>
+  <TopTools_IndexedMapOfShape.hxx>
+  <TopoDS.hxx>
+  <TopoDS_Shape.hxx>
+  <V3d_View.hxx>
+  <V3d_Viewer.hxx>
+)
 target_link_libraries(cadeos PRIVATE
   Qt6::Widgets
   Qt6::Sql

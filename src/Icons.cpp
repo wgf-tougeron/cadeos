@@ -131,11 +131,11 @@ void paintFace(QPainter& p) {
 }
 
 void paintShell(QPainter& p) {
-    // Open box: three faces seen from inside, no front faces.
+    // Only two faces sharing an edge, seen from the inside (a floor and a back
+    // wall): it reads as a thin, hollow surface, not as a solid.
     const QColor c(192, 191, 188);
-    drawFace(p, cubeFace(V3d_Zneg), c.darker(115), outlinePen());
-    drawFace(p, cubeFace(V3d_Ypos), c, outlinePen());
-    drawFace(p, cubeFace(V3d_Xneg), c.darker(130), outlinePen());
+    drawFace(p, cubeFace(V3d_Ypos), c.darker(120), outlinePen());
+    drawFace(p, cubeFace(V3d_Zneg), c, outlinePen());
 }
 
 void paintSolid(QPainter& p) {
