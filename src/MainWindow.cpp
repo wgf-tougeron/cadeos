@@ -376,7 +376,8 @@ void MainWindow::createActions() {
     transformMenu->addSeparator();
     QAction* grabAct = transformMenu->addAction("Move with the mouse", this, &MainWindow::startGrab);
     grabAct->setShortcut(Qt::Key_T);
-    grabAct->setToolTip("T, then move the mouse; X / Y / Z: axis, Return: validate, Esc: cancel");
+    grabAct->setToolTip("T, then move the mouse; X / Y / Z: axis; Return, Esc or a click: stop");
+    mySelectionActions = {translateAct, rotateAct, grabAct};
 
     // --- Selectable sub-shapes (Edit menu) ---
     QMenu* selectMenu = editMenu->addMenu("Select &sub-shapes");
@@ -790,11 +791,7 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
 void MainWindow::startTransform(bool rotation) {
     if (myTransform) finishTransform();
     const auto parts = selectedParts();
-    if (parts.empty()) {
-        QMessageBox::information(this, rotation ? "Rotation" : "Translation",
-                                 "Select the objects to move first (in the tree or the 3D view).");
-        return;
-    }
+    if (parts.empty()) return;  // the actions are disabled without a selection
     myTransformed.clear();
     QStringList names;
     for (Part* p : parts) {
@@ -870,10 +867,7 @@ void MainWindow::finishTransform() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::startGrab() {
-    if (selectedParts().empty()) {
-        statusBar()->showMessage("Select the objects to move first.", 4000);
-        return;
-    }
+    if (selectedParts().empty()) return;  // T is disabled without a selection
     startTransform(false);
     if (!myTransform) return;
 
@@ -1240,9 +1234,11 @@ void MainWindow::setDisplayMode(DisplayMode mode) {
     updateDisplayActions();
 }
 
-/// Pressed buttons = display modes of the selected objects.
+/// Pressed buttons = display modes of the selected objects. Actions working on
+/// the selected objects are disabled when nothing is selected.
 void MainWindow::updateDisplayActions() {
     const auto parts = selectedParts();
+    for (QAction* a : mySelectionActions) a->setEnabled(!parts.empty());
     for (auto& [mode, action] : myDisplayActions) {
         const DisplayMode m = mode;
         action->setEnabled(!parts.empty());

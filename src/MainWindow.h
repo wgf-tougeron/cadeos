@@ -193,6 +193,7 @@ private:
     std::vector<KeypadView> myKeypadViews;
     bool handleKeypadView(QKeyEvent* event);
     std::map<DisplayMode, QAction*> myDisplayActions;
+    std::vector<QAction*> mySelectionActions;  // enabled only when objects are selected
     std::set<TopAbs_ShapeEnum> mySubShapeTypes;  // empty: whole objects are selected
 
     std::vector<std::unique_ptr<Part>> myParts;
