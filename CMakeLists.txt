@@ -32,6 +32,7 @@ add_executable(cadeos
   src/Icons.cpp      src/Icons.h
   src/Study.cpp      src/Study.h
   src/Build.cpp      src/Build.h
+  src/TransformPanel.cpp src/TransformPanel.h
 )
 
 target_include_directories(cadeos SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})

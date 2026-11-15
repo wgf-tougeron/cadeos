@@ -3,7 +3,9 @@
 
 #include <AIS_Shape.hxx>
 #include <Quantity_Color.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopoDS_Shape.hxx>
+#include <gp_Trsf.hxx>
 #include <QString>
 #include <QStringList>
 #include <QUuid>
@@ -42,9 +44,11 @@ struct Part {
     std::array<double, 3> params{0, 0, 0};
     QString sourceFile;                   // file an imported part comes from
     QStringList inputs;                   // built parts: what they were built from (information)
-    TopoDS_Shape shape;                   // current geometry
-    QString geomKey;                      // identifies the current geometry in study files;
-                                          // renewed whenever the geometry changes
+    TopoDS_Shape geometry;                // geometry before placement (saved in study files)
+    QString geomKey;                      // identifies `geometry` in study files; renewed
+                                          // whenever the geometry changes
+    gp_Trsf placement;                    // translation / rotation applied to the geometry
+    TopoDS_Shape shape;                   // placed geometry: what is displayed, exported...
     Quantity_Color color;
     bool visible = true;
     DisplayMode display = DisplayMode::ShadedWithEdges;
@@ -56,7 +60,7 @@ struct Part {
     bool isParametric() const;
 
     /// Builds the exact (B-Rep) geometry from the parameters (primitives), or
-    /// returns the current geometry (imported parts).
+    /// returns the current geometry (other objects), before placement.
     /// Returns a null shape if the parameters are invalid.
     TopoDS_Shape buildShape() const;
 
@@ -64,10 +68,23 @@ struct Part {
     /// decorations (the arrow head of a vector). Never saved nor exported.
     TopoDS_Shape displayShape() const;
 
-    /// Replaces the current geometry (and marks it as new for the next save).
-    void setShape(const TopoDS_Shape& newShape) {
-        shape = newShape;
+    /// Replaces the geometry (and marks it as new for the next save).
+    void setShape(const TopoDS_Shape& newGeometry) {
+        geometry = newGeometry;
         geomKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        updatePlacedShape();
+    }
+
+    /// Moves the object; the geometry itself is unchanged (nothing new to save).
+    void setPlacement(const gp_Trsf& newPlacement) {
+        placement = newPlacement;
+        updatePlacedShape();
+    }
+
+    void updatePlacedShape() {
+        shape = geometry.IsNull() || placement.Form() == gp_Identity
+                    ? geometry
+                    : geometry.Moved(TopLoc_Location(placement));
     }
 };
 

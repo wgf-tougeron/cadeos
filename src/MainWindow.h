@@ -5,12 +5,15 @@
 #include <TopAbs_ShapeEnum.hxx>
 #include <QJsonObject>
 #include <QMainWindow>
+#include <functional>
 #include <map>
 #include <set>
 #include <memory>
 #include <vector>
 
 class QAction;
+class QScrollArea;
+class TransformPanel;
 class QKeyEvent;
 class QDockWidget;
 class QSplitter;
@@ -52,6 +55,7 @@ private:
     void toggleSelectionVisibility();
     void deleteSelection();
     void rebuild(Part* part);
+    void refreshGeometry(Part* part, const std::function<void()>& change);
     void recolor(Part* part);
     void updateVisibility();
     void clearScene();
@@ -75,6 +79,23 @@ private:
 
     // Building shapes from the selection (edge, wire, face, shell, solid, compound)
     void buildFromSelection(PrimKind kind);
+
+    // Translation / rotation, edited in real time in a side panel
+    void startTransform(bool rotation);
+    void finishTransform(bool keep);
+
+    // Interactive translation (Blender-like "grab"): T, then the mouse moves the
+    // selection; X / Y / Z constrain the axis; Return validates, Esc cancels.
+    void startGrab();
+    void endGrab(bool keep);
+    void updateGrab(const QPoint& pixel);
+    bool handleGrabEvent(QObject* watched, QEvent* event);
+    bool cursorRay(const QPoint& pixel, gp_Pnt& origin, gp_Dir& direction) const;
+    bool grabPosition(const QPoint& pixel, gp_Vec& position) const;
+    bool myGrabbing = false;
+    int myGrabAxis = -1;      // -1: free (camera plane), 0 / 1 / 2: X / Y / Z
+    gp_Pnt myGrabCenter;      // center of the selection when the grab started
+    QPoint myGrabStartPixel;  // cursor position when the grab started
 
     // Display modes
     void setDisplayMode(DisplayMode mode);
@@ -118,6 +139,10 @@ private:
     QWidget* myProps = nullptr;
     QVBoxLayout* myPropsLayout = nullptr;
     QSplitter* mySplitter = nullptr;
+    QScrollArea* myPropsScroll = nullptr;
+    TransformPanel* myTransform = nullptr;                 // open transformation panel
+    std::vector<std::pair<Part*, gp_Trsf>> myTransformed;  // objects and their placement
+                                                           // when the panel was opened
     QAction* myHoverAct = nullptr;
     QTimer* myLayoutTimer = nullptr;
     QTreeWidgetItem* myActiveCollection = nullptr;  // receives new objects; null = tree root

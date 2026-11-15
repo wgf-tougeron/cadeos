@@ -4,7 +4,9 @@
 //   meta        (key, value)        format, version, view (camera), application data
 //   collections (id, position, name, visible)
 //   objects     (id, collection_id, position, name, type, visible, color, recipe, geometry,
-//                display) — collection_id is NULL for objects at the root of the tree
+//                display, placement) — collection_id is NULL for objects at the root
+//                of the tree; placement is the 3x4 matrix of the object's translation /
+//                rotation (JSON array, row by row), the stored geometry being unplaced
 //   shapes      (key, format, data) geometry as OpenCascade binary BREP
 //
 // - "recipe" is JSON describing how the object was made (primitive parameters,

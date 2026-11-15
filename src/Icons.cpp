@@ -158,6 +158,50 @@ void paintCompound(QPainter& p) {
     p.drawEllipse(QPointF(44, 44), 16, 16);
 }
 
+void drawArrowHead(QPainter& p, const QPointF& tip, const QPointF& dir, const QColor& c) {
+    const double len = std::hypot(dir.x(), dir.y());
+    const QPointF d = dir / len, n(-d.y(), d.x());
+    QPointF head[] = {tip, tip - d * 13 + n * 8, tip - d * 13 - n * 8};
+    p.setPen(Qt::NoPen);
+    p.setBrush(c);
+    p.drawPolygon(head, 3);
+}
+
+void paintTranslation(QPainter& p) {
+    // Ghost cube, arrow, solid cube further.
+    p.save();
+    p.translate(-14, 10);
+    p.scale(0.55, 0.55);
+    QColor ghost(192, 191, 188, 110);
+    drawIsoCube(p, ghost, ghost, ghost);
+    p.restore();
+    p.save();
+    p.translate(22, -14);
+    p.scale(0.6, 0.6);
+    const QColor c(192, 191, 188);
+    drawIsoCube(p, c.lighter(115), c, c.darker(125));
+    p.restore();
+    const QColor green(40, 160, 70);
+    p.setPen(QPen(green, 5, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(14, 44), QPointF(36, 30));
+    drawArrowHead(p, QPointF(44, 25), QPointF(22, -14), green);
+}
+
+void paintRotation(QPainter& p) {
+    p.save();
+    p.translate(14, 14);
+    p.scale(0.55, 0.55);
+    const QColor c(192, 191, 188);
+    drawIsoCube(p, c.lighter(115), c, c.darker(125));
+    p.restore();
+    // Circular arrow around the cube.
+    const QColor green(40, 160, 70);
+    p.setPen(QPen(green, 5, Qt::SolidLine, Qt::RoundCap));
+    p.setBrush(Qt::NoBrush);
+    p.drawArc(QRectF(6, 6, 52, 52), 100 * 16, 250 * 16);
+    drawArrowHead(p, QPointF(30, 7), QPointF(1, -0.15), green);
+}
+
 void paintSubShapeType(QPainter& p, TopAbs_ShapeEnum type) {
     const QColor light(235, 235, 235);
     if (type == TopAbs_SOLID) {
@@ -394,6 +438,14 @@ QIcon view(V3d_TypeOfOrientation orientation) {
 
 QIcon subShapeType(TopAbs_ShapeEnum type) {
     return render([type](QPainter& p) { paintSubShapeType(p, type); });
+}
+
+QIcon translation() {
+    return render(paintTranslation);
+}
+
+QIcon rotation() {
+    return render(paintRotation);
 }
 
 QIcon fitAll() {

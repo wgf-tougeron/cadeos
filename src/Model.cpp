@@ -61,7 +61,7 @@ TopoDS_Shape Part::buildShape() const {
             case PrimKind::Torus:
                 return BRepPrimAPI_MakeTorus(axis, a[0], a[1]).Shape();
             default:  // fixed geometry: built or imported
-                return shape;
+                return geometry;
         }
     } catch (const Standard_Failure&) {
         // Invalid parameters (e.g. a cone with R1 = R2 = 0): return a null shape.
@@ -70,7 +70,7 @@ TopoDS_Shape Part::buildShape() const {
 }
 
 TopoDS_Shape Part::displayShape() const {
-    if (kind != PrimKind::Vector || shape.IsNull()) return shape;
+    if (kind != PrimKind::Vector || geometry.IsNull()) return shape;
 
     // Wireframe arrow head at the tip: lines from the tip spreading backwards,
     // closed by a circle at the base of the cone.
@@ -87,7 +87,7 @@ TopoDS_Shape Part::displayShape() const {
     TopoDS_Compound compound;
     BRep_Builder builder;
     builder.MakeCompound(compound);
-    builder.Add(compound, shape);
+    builder.Add(compound, geometry);
     constexpr int kLines = 8;
     for (int i = 0; i < kLines; ++i) {
         const double angle = 2 * M_PI * i / kLines;
@@ -97,7 +97,9 @@ TopoDS_Shape Part::displayShape() const {
         builder.Add(compound, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
     }
     builder.Add(compound, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
-    return compound;
+    // Built in the vector's own coordinates, then placed like the vector.
+    return placement.Form() == gp_Identity ? TopoDS_Shape(compound)
+                                           : compound.Moved(TopLoc_Location(placement));
 }
 
 namespace prim {

@@ -25,7 +25,8 @@ const char* kSchema[] = {
     "  id INTEGER PRIMARY KEY, position INTEGER, name TEXT, visible INTEGER)",
     "CREATE TABLE IF NOT EXISTS objects ("
     "  id INTEGER PRIMARY KEY, collection_id INTEGER, position INTEGER, name TEXT,"
-    "  type TEXT, visible INTEGER, color TEXT, recipe TEXT, geometry TEXT, display TEXT)",
+    "  type TEXT, visible INTEGER, color TEXT, recipe TEXT, geometry TEXT, display TEXT,"
+    "  placement TEXT)",
     "CREATE TABLE IF NOT EXISTS shapes (key TEXT PRIMARY KEY, format TEXT, data BLOB)",
 };
 constexpr const char* kShapeFormat = "occt-bin";  // OpenCascade binary BREP (BinTools)
@@ -147,6 +148,29 @@ bool shapeFromBytes(const QByteArray& bytes, TopoDS_Shape& shape) {
     }
 }
 
+/// 3x4 matrix of a transformation, row by row; empty for the identity.
+QString placementToJson(const gp_Trsf& t) {
+    if (t.Form() == gp_Identity) return QString();
+    QJsonArray values;
+    for (int row = 1; row <= 3; ++row)
+        for (int col = 1; col <= 4; ++col) values.append(t.Value(row, col));
+    return QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact));
+}
+
+gp_Trsf placementFromJson(const QString& s) {
+    gp_Trsf t;
+    const QJsonArray v = QJsonDocument::fromJson(s.toUtf8()).array();
+    if (v.size() != 12) return t;
+    try {
+        t.SetValues(v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), v[3].toDouble(),
+                    v[4].toDouble(), v[5].toDouble(), v[6].toDouble(), v[7].toDouble(),
+                    v[8].toDouble(), v[9].toDouble(), v[10].toDouble(), v[11].toDouble());
+    } catch (const Standard_Failure&) {
+        return gp_Trsf();  // not a valid rigid transformation
+    }
+    return t;
+}
+
 QString toJson(const QJsonObject& o) {
     return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
@@ -179,9 +203,10 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
     for (const char* sql : kSchema)
         if (!exec(db, sql, error)) return false;
     // Columns added after format version 1 was introduced (files stay readable).
-    if (!hasColumn(db, "objects", "display") &&
-        !exec(db, "ALTER TABLE objects ADD COLUMN display TEXT", error))
-        return false;
+    for (const char* column : {"display", "placement"})
+        if (!hasColumn(db, "objects", column) &&
+            !exec(db, QString("ALTER TABLE objects ADD COLUMN %1 TEXT").arg(column), error))
+            return false;
 
     if (!db.transaction()) {
         if (error) *error = db.lastError().text();
@@ -221,19 +246,19 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
 
     // Writes one object (and its geometry if not already in the file).
     auto writeObject = [&](const Part* p, const QVariant& collId, int position) {
-        if (!p->geomKey.isEmpty() && !storedShapes.contains(p->geomKey) && !p->shape.IsNull()) {
+        if (!p->geomKey.isEmpty() && !storedShapes.contains(p->geomKey) && !p->geometry.IsNull()) {
             QSqlQuery qs(db);
             qs.prepare("INSERT INTO shapes (key, format, data) VALUES (?, ?, ?)");
             qs.addBindValue(p->geomKey);
             qs.addBindValue(kShapeFormat);
-            qs.addBindValue(shapeToBytes(p->shape));
+            qs.addBindValue(shapeToBytes(p->geometry));
             if (!exec(qs, error)) return false;
             storedShapes.insert(p->geomKey);
         }
         QSqlQuery qo(db);
         qo.prepare(
             "INSERT INTO objects (collection_id, position, name, type, visible, color,"
-            " recipe, geometry, display) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            " recipe, geometry, display, placement) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         qo.addBindValue(collId);
         qo.addBindValue(position);
         qo.addBindValue(p->name);
@@ -243,6 +268,7 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
         qo.addBindValue(toJson(recipeOf(*p)));
         qo.addBindValue(p->geomKey);
         qo.addBindValue(display::id(p->display));
+        qo.addBindValue(placementToJson(p->placement));
         return exec(qo, error);
     };
 
@@ -304,9 +330,12 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
     content.app = fromJson(readMeta(db, "app"));
 
     const QString displayColumn = hasColumn(db, "objects", "display") ? "o.display" : "NULL";
+    const QString placementColumn =
+        hasColumn(db, "objects", "placement") ? "o.placement" : "NULL";
     const QString select =
         "SELECT o.name, o.type, o.visible, o.color, o.recipe, o.geometry, s.data, " +
-        displayColumn + ", o.position FROM objects o LEFT JOIN shapes s ON s.key = o.geometry ";
+        displayColumn + ", o.position, " + placementColumn +
+        " FROM objects o LEFT JOIN shapes s ON s.key = o.geometry ";
 
     // Reads the current row of an object query; null if the object is unusable.
     auto readObject = [](const QSqlQuery& q) -> std::unique_ptr<Part> {
@@ -318,11 +347,14 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         applyRecipe(*part, fromJson(q.value(4).toString()));
         part->geomKey = q.value(5).toString();
         display::fromId(q.value(7).toString(), part->display);  // keeps default if unknown
-        TopoDS_Shape shape;
-        if (shapeFromBytes(q.value(6).toByteArray(), shape))
-            part->shape = shape;
-        else if (part->isParametric())
+        part->placement = placementFromJson(q.value(9).toString());
+        TopoDS_Shape geometry;
+        if (shapeFromBytes(q.value(6).toByteArray(), geometry)) {
+            part->geometry = geometry;
+            part->updatePlacedShape();
+        } else if (part->isParametric()) {
             part->setShape(part->buildShape());  // geometry missing: rebuild from the recipe
+        }
         if (part->shape.IsNull()) return nullptr;
         return part;
     };

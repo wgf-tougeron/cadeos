@@ -2,9 +2,15 @@
 #include "Build.h"
 #include "Icons.h"
 #include "Study.h"
+#include "TransformPanel.h"
 #include "Viewer.h"
 
+#include <BRepBndLib.hxx>
 #include <BRepTools.hxx>
+#include <Bnd_Box.hxx>
+#include <Graphic3d_Camera.hxx>
+#include <QCursor>
+#include <QMouseEvent>
 #include <BRep_Builder.hxx>
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_IsoAspect.hxx>
@@ -353,6 +359,19 @@ void MainWindow::createActions() {
         buildActs.push_back(a);
     }
 
+    // --- Transform: translation / rotation of the selected objects ---
+    QMenu* transformMenu = menuBar()->addMenu("&Transform");
+    QAction* translateAct = transformMenu->addAction(icons::translation(), "&Translation", this,
+                                                     [this] { startTransform(false); });
+    translateAct->setToolTip("Move the selected objects");
+    QAction* rotateAct = transformMenu->addAction(icons::rotation(), "&Rotation", this,
+                                                  [this] { startTransform(true); });
+    rotateAct->setToolTip("Rotate the selected objects");
+    transformMenu->addSeparator();
+    QAction* grabAct = transformMenu->addAction("Move with the mouse", this, &MainWindow::startGrab);
+    grabAct->setShortcut(Qt::Key_T);
+    grabAct->setToolTip("T, then move the mouse; X / Y / Z: axis, Return: validate, Esc: cancel");
+
     // --- Selectable sub-shapes (Edit menu) ---
     QMenu* selectMenu = editMenu->addMenu("Select &sub-shapes");
     std::vector<QAction*> selectActs;
@@ -414,13 +433,19 @@ void MainWindow::createActions() {
     buildBar->setIconSize(iconSize);
     for (QAction* a : buildActs) buildBar->addAction(a);
 
+    QToolBar* transformBar = addToolBar("Transform");
+    transformBar->setObjectName("TransformToolbar");
+    transformBar->setIconSize(iconSize);
+    transformBar->addAction(translateAct);
+    transformBar->addAction(rotateAct);
+
     QToolBar* primBar = addToolBar("Primitives");
     primBar->setObjectName("PrimitivesToolbar");
     primBar->setIconSize(iconSize);
     for (QAction* a : primActs) primBar->addAction(a);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
-    for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, buildBar, primBar})
+    for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, buildBar, transformBar, primBar})
         toolbarsMenu->addAction(bar->toggleViewAction());
 }
 
@@ -509,6 +534,7 @@ void MainWindow::createSidePanel() {
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setWidget(myProps);
+    myPropsScroll = scroll;
 
     auto* split = new QSplitter(Qt::Vertical);
     split->setObjectName("SidePanelSplitter");
@@ -639,6 +665,7 @@ void MainWindow::addPrimitive(PrimKind kind) {
 }
 
 void MainWindow::deleteSelection() {
+    finishTransform(true);  // the panel may refer to the objects being deleted
     const auto& ctx = myViewer->context();
     const auto selected = myTree->selectedItems();
     std::vector<QTreeWidgetItem*> toDelete(selected.begin(), selected.end());
@@ -673,6 +700,7 @@ void MainWindow::deleteSelection() {
 
 /// Removes everything from the scene (before loading or creating a study).
 void MainWindow::clearScene() {
+    finishTransform(true);
     const auto& ctx = myViewer->context();
     for (const auto& p : myParts) {
         ctx->Remove(p->ais, Standard_False);
@@ -695,6 +723,12 @@ void MainWindow::clearScene() {
 void MainWindow::rebuild(Part* part) {
     TopoDS_Shape shape = part->buildShape();
     if (shape.IsNull()) return;  // invalid parameters: keep the previous shape
+    refreshGeometry(part, [&] { part->setShape(shape); });
+    setModified(true);
+}
+
+/// Applies a change of geometry or placement (`change`) and updates the 3D view.
+void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change) {
     const auto& ctx = myViewer->context();
 
     // The selection entries of the old geometry become invalid when it is
@@ -712,7 +746,7 @@ void MainWindow::rebuild(Part* part) {
     }
     ctx->ClearSelected(Standard_False);
 
-    part->setShape(shape);
+    change();
     updatePresentation(*part);
     ctx->Redisplay(part->ais, Standard_False);
     ctx->Redisplay(part->edges, Standard_False);
@@ -722,7 +756,232 @@ void MainWindow::rebuild(Part* part) {
     for (const auto& owner : others) ctx->AddOrRemoveSelected(owner, Standard_False);
     if (wasSelected) ctx->AddOrRemoveSelected(part->ais, Standard_False);
     ctx->UpdateCurrentViewer();
-    setModified(true);
+}
+
+// ---------------------------------------------------------------------------
+// Translation / rotation
+// ---------------------------------------------------------------------------
+
+/// Opens the transformation panel for the selected objects: every change of a
+/// parameter moves them immediately; Done keeps the result, Cancel restores.
+void MainWindow::startTransform(bool rotation) {
+    if (myTransform) finishTransform(true);
+    const auto parts = selectedParts();
+    if (parts.empty()) {
+        QMessageBox::information(this, rotation ? "Rotation" : "Translation",
+                                 "Select the objects to move first (in the tree or the 3D view).");
+        return;
+    }
+    myTransformed.clear();
+    QStringList names;
+    for (Part* p : parts) {
+        myTransformed.emplace_back(p, p->placement);
+        names << p->name;
+    }
+
+    // Inputs taken from the current selection (sub-shapes first, then objects).
+    auto pickEdge = [this](TopoDS_Edge& edge, QString& name) {
+        for (const SubShape& s : selectedSubShapes())
+            if (s.shape.ShapeType() == TopAbs_EDGE) {
+                edge = TopoDS::Edge(s.shape);
+                name = s.part->name + ":edge";
+                return true;
+            }
+        for (Part* p : selectedParts())
+            if (p->shape.ShapeType() == TopAbs_EDGE) {
+                edge = TopoDS::Edge(p->shape);
+                name = p->name;
+                return true;
+            }
+        return false;
+    };
+    auto pickPoint = [this](gp_Pnt& point, QString& name) {
+        for (const SubShape& s : selectedSubShapes())
+            if (s.shape.ShapeType() == TopAbs_VERTEX) {
+                point = BRep_Tool::Pnt(TopoDS::Vertex(s.shape));
+                name = s.part->name + ":vertex";
+                return true;
+            }
+        for (Part* p : selectedParts())
+            if (p->shape.ShapeType() == TopAbs_VERTEX) {
+                point = BRep_Tool::Pnt(TopoDS::Vertex(p->shape));
+                name = p->name;
+                return true;
+            }
+        return false;
+    };
+
+    myTransform = new TransformPanel(
+        rotation ? TransformPanel::Kind::Rotation : TransformPanel::Kind::Translation,
+        names.join(", "), pickEdge, pickPoint);
+    connect(myTransform, &TransformPanel::changed, this, [this](const gp_Trsf& t) {
+        for (auto& [part, start] : myTransformed) {
+            Part* p = part;
+            const gp_Trsf placement = t * start;
+            refreshGeometry(p, [p, placement] { p->setPlacement(placement); });
+        }
+        setModified(true);
+    });
+    connect(myTransform, &TransformPanel::finished, this, &MainWindow::finishTransform);
+    myPropsScroll->hide();
+    mySplitter->insertWidget(1, myTransform);
+}
+
+void MainWindow::finishTransform(bool keep) {
+    if (!myTransform) return;
+    if (myGrabbing) {
+        myGrabbing = false;
+        statusBar()->clearMessage();
+    }
+    if (!keep) {
+        for (auto& [part, start] : myTransformed) {
+            Part* p = part;
+            const gp_Trsf placement = start;
+            refreshGeometry(p, [p, placement] { p->setPlacement(placement); });
+        }
+    }
+    myTransformed.clear();
+    myTransform->deleteLater();
+    myTransform = nullptr;
+    myPropsScroll->show();
+    refreshProperties();
+}
+
+// ---------------------------------------------------------------------------
+// Interactive translation ("grab")
+// ---------------------------------------------------------------------------
+
+void MainWindow::startGrab() {
+    if (selectedParts().empty()) {
+        statusBar()->showMessage("Select the objects to move first.", 4000);
+        return;
+    }
+    startTransform(false);
+    if (!myTransform) return;
+
+    // Center of the selection: the movement plane passes through it.
+    Bnd_Box box;
+    for (auto& [part, start] : myTransformed) BRepBndLib::Add(part->shape, box);
+    if (box.IsVoid()) return;
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    myGrabCenter = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+
+    const double r = myViewer->devicePixelRatioF();
+    const QPoint local = myViewer->mapFromGlobal(QCursor::pos());
+    myGrabStartPixel = QPoint(int(local.x() * r), int(local.y() * r));
+    myGrabAxis = -1;
+    myGrabbing = true;
+    myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
+    statusBar()->showMessage(
+        "Move the mouse  |  X / Y / Z: constrain to an axis  |  "
+        "Return or left click: validate  |  Esc or right click: cancel");
+}
+
+/// Return: the panel stays open with the values, which can still be edited.
+/// Esc: everything is cancelled and the panel closed.
+void MainWindow::endGrab(bool keep) {
+    if (!myGrabbing) return;
+    myGrabbing = false;
+    statusBar()->clearMessage();
+    if (!keep) finishTransform(false);
+}
+
+/// Ray going through a pixel of the view (physical pixels).
+bool MainWindow::cursorRay(const QPoint& pixel, gp_Pnt& origin, gp_Dir& direction) const {
+    Standard_Real x, y, z, vx, vy, vz;
+    myViewer->view()->ConvertWithProj(pixel.x(), pixel.y(), x, y, z, vx, vy, vz);
+    const gp_Vec v(vx, vy, vz);
+    if (v.Magnitude() < 1e-12) return false;
+    origin.SetCoord(x, y, z);
+    direction = gp_Dir(v);
+    return true;
+}
+
+/// Position under the cursor: on the plane facing the camera through the
+/// selection's center (free move), or along the constraint axis (closest
+/// point between the axis and the cursor ray). Relative to the center.
+bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position) const {
+    gp_Pnt o;
+    gp_Dir d;
+    if (!cursorRay(pixel, o, d)) return false;
+    if (myGrabAxis < 0) {
+        const gp_Dir n = myViewer->view()->Camera()->Direction();
+        const double denom = gp_Vec(d).Dot(gp_Vec(n));
+        if (std::abs(denom) < 1e-12) return false;
+        const double t = gp_Vec(o, myGrabCenter).Dot(gp_Vec(n)) / denom;
+        position = gp_Vec(myGrabCenter, o.Translated(gp_Vec(d) * t));
+        return true;
+    }
+    const gp_Vec u(myGrabAxis == 0 ? 1 : 0, myGrabAxis == 1 ? 1 : 0, myGrabAxis == 2 ? 1 : 0);
+    const gp_Vec v(d);
+    const gp_Vec w0(o, myGrabCenter);
+    const double b = u.Dot(v), c = v.Dot(v), dd = u.Dot(w0), e = v.Dot(w0);
+    const double denom = c - b * b;  // u is a unit vector
+    if (std::abs(denom) < 1e-9) return false;  // axis seen end-on
+    position = u * ((b * e - c * dd) / denom);
+    return true;
+}
+
+void MainWindow::updateGrab(const QPoint& pixel) {
+    gp_Vec start, current;
+    if (!grabPosition(myGrabStartPixel, start) || !grabPosition(pixel, current)) return;
+    myTransform->setComponents(current - start);
+}
+
+bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
+    if (!myTransform) {
+        myGrabbing = false;
+        return false;
+    }
+    if (event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        switch (key->key()) {
+            case Qt::Key_X:
+            case Qt::Key_Y:
+            case Qt::Key_Z: {
+                // As in Blender, the constraint applies to the whole movement
+                // since the grab started; the same key again removes it.
+                const int axis = key->key() - Qt::Key_X;
+                myGrabAxis = axis == myGrabAxis ? -1 : axis;
+                const double r = myViewer->devicePixelRatioF();
+                const QPoint local = myViewer->mapFromGlobal(QCursor::pos());
+                updateGrab(QPoint(int(local.x() * r), int(local.y() * r)));
+                return true;
+            }
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+                endGrab(true);
+                return true;
+            case Qt::Key_Escape:
+                endGrab(false);
+                return true;
+            default:
+                return false;
+        }
+    }
+    // Mouse: only in the 3D view (the rest of the window keeps working).
+    if (watched != myViewer) return false;
+    switch (event->type()) {
+        case QEvent::MouseMove: {
+            auto* m = static_cast<QMouseEvent*>(event);
+            const double r = myViewer->devicePixelRatioF();
+            updateGrab(QPoint(int(m->position().x() * r), int(m->position().y() * r)));
+            return true;
+        }
+        case QEvent::MouseButtonPress: {
+            auto* m = static_cast<QMouseEvent*>(event);
+            if (m->button() == Qt::LeftButton) endGrab(true);
+            if (m->button() == Qt::RightButton) endGrab(false);
+            return true;
+        }
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::Wheel:
+            return true;
+        default:
+            return false;
+    }
 }
 
 /// Applies a new color (the geometry is unchanged).
@@ -1168,6 +1427,7 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
     if (event->type() == QEvent::KeyPress && handleKeypadView(static_cast<QKeyEvent*>(event)))
         return true;  // consumed
     // Layout changes: only the toolbars and the scene panel are watched (the
@@ -1315,6 +1575,8 @@ void MainWindow::showMouseControls() {
         "<tr><td colspan=2><br></td></tr>"
         "<tr><td><b>F</b></td><td>Fit all</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
+        "<tr><td><b>T</b></td><td>Move the selection with the mouse; then X / Y / Z: along an "
+        "axis, Return or left click: validate, Esc or right click: cancel</td></tr>"
         "<tr><td><b>E / S / W</b></td><td>Shading with edges / shading / wireframe "
         "(selection)</td></tr>"
         "<tr><td><b>Numpad 1 / 3 / 7 / 0</b></td><td>Front / right / top / iso view</td></tr>"
