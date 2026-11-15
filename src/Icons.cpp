@@ -1,0 +1,237 @@
+#include "Icons.h"
+
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <array>
+#include <functional>
+
+namespace {
+
+// All icons are drawn on a 64x64 logical canvas and rendered at several sizes.
+using Painter = std::function<void(QPainter&)>;
+
+QIcon render(const Painter& paint) {
+    QIcon icon;
+    for (int size : {16, 24, 32, 48, 64}) {
+        QPixmap pm(size, size);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(size / 64.0, size / 64.0);
+        paint(p);
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+const QColor kOutline(40, 40, 40);
+const QColor kHighlight(60, 130, 220);
+
+QPen outlinePen(double width = 2.5) {
+    QPen pen(kOutline, width);
+    pen.setJoinStyle(Qt::RoundJoin);
+    pen.setCapStyle(Qt::RoundCap);
+    return pen;
+}
+
+QLinearGradient sideGradient(const QColor& base, double x0, double x1) {
+    QLinearGradient g(x0, 0, x1, 0);
+    g.setColorAt(0.0, base.lighter(130));
+    g.setColorAt(1.0, base.darker(130));
+    return g;
+}
+
+// --- Isometric unit cube ----------------------------------------------------
+// Projection matching the "Iso" view (V3d_XposYnegZpos): X goes right-down,
+// Y goes right-up, Z goes up. Visible faces are +X (right), -Y (front), +Z (top).
+
+QPointF iso(double x, double y, double z) {
+    const double s = 26.0;  // edge length in pixels
+    return QPointF(32 + (x + y - 1.0) * 0.866 * s, 32 + ((x - y) * 0.5 - z + 0.5) * s);
+}
+
+using Face = std::array<QPointF, 4>;
+
+Face cubeFace(V3d_TypeOfOrientation o) {
+    switch (o) {
+        case V3d_Zpos: return {iso(0, 0, 1), iso(1, 0, 1), iso(1, 1, 1), iso(0, 1, 1)};
+        case V3d_Zneg: return {iso(0, 0, 0), iso(1, 0, 0), iso(1, 1, 0), iso(0, 1, 0)};
+        case V3d_Yneg: return {iso(0, 0, 0), iso(1, 0, 0), iso(1, 0, 1), iso(0, 0, 1)};
+        case V3d_Ypos: return {iso(0, 1, 0), iso(1, 1, 0), iso(1, 1, 1), iso(0, 1, 1)};
+        case V3d_Xpos: return {iso(1, 0, 0), iso(1, 1, 0), iso(1, 1, 1), iso(1, 0, 1)};
+        case V3d_Xneg: return {iso(0, 0, 0), iso(0, 1, 0), iso(0, 1, 1), iso(0, 0, 1)};
+        default: return {};
+    }
+}
+
+bool isVisibleFace(V3d_TypeOfOrientation o) {
+    return o == V3d_Zpos || o == V3d_Yneg || o == V3d_Xpos;
+}
+
+void drawFace(QPainter& p, const Face& f, const QBrush& brush, const QPen& pen) {
+    p.setBrush(brush);
+    p.setPen(pen);
+    p.drawPolygon(f.data(), 4);
+}
+
+void drawIsoCube(QPainter& p, const QColor& top, const QColor& front, const QColor& right) {
+    drawFace(p, cubeFace(V3d_Yneg), front, outlinePen());
+    drawFace(p, cubeFace(V3d_Xpos), right, outlinePen());
+    drawFace(p, cubeFace(V3d_Zpos), top, outlinePen());
+}
+
+// --- Primitives ---------------------------------------------------------------
+
+void paintBox(QPainter& p) {
+    const QColor c(215, 175, 70);
+    drawIsoCube(p, c.lighter(125), c, c.darker(125));
+}
+
+void paintCylinder(QPainter& p) {
+    const QColor c(90, 140, 210);
+    const QRectF top(14, 6, 36, 14), bottom(14, 44, 36, 14);
+    QPainterPath body;
+    body.moveTo(14, 13);
+    body.lineTo(14, 51);
+    body.arcTo(bottom, 180, 180);
+    body.lineTo(50, 13);
+    body.closeSubpath();
+    p.setPen(outlinePen());
+    p.setBrush(sideGradient(c, 14, 50));
+    p.drawPath(body);
+    p.setBrush(c.lighter(140));
+    p.drawEllipse(top);
+}
+
+void paintSphere(QPainter& p) {
+    QRadialGradient g(QPointF(25, 23), 30);
+    g.setColorAt(0.0, QColor(200, 235, 180));
+    g.setColorAt(1.0, QColor(70, 140, 60));
+    p.setPen(outlinePen());
+    p.setBrush(g);
+    p.drawEllipse(QPointF(32, 32), 25, 25);
+    // Equator, to suggest volume.
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(kOutline, 1.2, Qt::DashLine));
+    p.drawEllipse(QRectF(7, 26, 50, 12));
+}
+
+void paintCone(QPainter& p) {
+    const QColor c(220, 130, 100);
+    const QRectF base(10, 44, 44, 14);
+    QPainterPath body;
+    body.moveTo(32, 5);
+    body.lineTo(10, 51);
+    body.arcTo(base, 180, 180);
+    body.closeSubpath();
+    p.setPen(outlinePen());
+    p.setBrush(sideGradient(c, 10, 54));
+    p.drawPath(body);
+}
+
+void paintTorus(QPainter& p) {
+    QPainterPath ring;
+    ring.addEllipse(QRectF(5, 16, 54, 32));
+    ring.addEllipse(QRectF(21, 26, 22, 10));  // hole (odd-even fill)
+    QLinearGradient g(0, 16, 0, 48);
+    g.setColorAt(0.0, QColor(200, 175, 235));
+    g.setColorAt(1.0, QColor(120, 90, 170));
+    p.setPen(outlinePen());
+    p.setBrush(g);
+    p.drawPath(ring);
+}
+
+// --- View icons ---------------------------------------------------------------
+
+void paintView(QPainter& p, V3d_TypeOfOrientation o) {
+    const QColor face(225, 225, 225);
+    if (o == V3d_XposYnegZpos) {
+        // Iso: whole cube highlighted.
+        drawIsoCube(p, kHighlight.lighter(140), kHighlight, kHighlight.darker(130));
+        return;
+    }
+    if (!isVisibleFace(o)) {
+        // Hidden face: draw it first, the translucent cube on top, then its dashed outline.
+        drawFace(p, cubeFace(o), kHighlight, Qt::NoPen);
+        QColor glass = face;
+        glass.setAlpha(150);
+        drawIsoCube(p, glass, glass, glass);
+        QPen dashed(kHighlight.darker(150), 2.0, Qt::DashLine);
+        drawFace(p, cubeFace(o), Qt::NoBrush, dashed);
+    } else {
+        drawIsoCube(p, face, face.darker(110), face.darker(125));
+        drawFace(p, cubeFace(o), kHighlight, outlinePen());
+    }
+}
+
+void paintFitAll(QPainter& p) {
+    // Corner brackets around a small cube.
+    p.save();
+    p.translate(32, 32);
+    p.scale(0.55, 0.55);
+    p.translate(-32, -32);
+    const QColor c(200, 200, 200);
+    drawIsoCube(p, c.lighter(115), c, c.darker(120));
+    p.restore();
+    p.setPen(QPen(kHighlight, 4.5, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p.setBrush(Qt::NoBrush);
+    const double a = 6, b = 58, l = 15;
+    for (auto [x, dx] : {std::pair{a, 1.0}, {b, -1.0}})
+        for (auto [y, dy] : {std::pair{a, 1.0}, {b, -1.0}}) {
+            QPointF pts[] = {{x, y + dy * l}, {x, y}, {x + dx * l, y}};
+            p.drawPolyline(pts, 3);
+        }
+}
+
+void paintHover(QPainter& p) {
+    // A cube highlighted in cyan (like the hover highlight) with a mouse cursor on it.
+    p.save();
+    p.translate(-4, -4);
+    p.scale(0.85, 0.85);
+    const QColor cyan(0, 200, 230);
+    drawIsoCube(p, cyan.lighter(140), cyan, cyan.darker(130));
+    p.restore();
+    QPainterPath arrow;
+    arrow.moveTo(30, 26);
+    arrow.lineTo(30, 58);
+    arrow.lineTo(38, 50);
+    arrow.lineTo(44, 62);
+    arrow.lineTo(50, 59);
+    arrow.lineTo(44, 47);
+    arrow.lineTo(55, 47);
+    arrow.closeSubpath();
+    p.setPen(outlinePen(2.5));
+    p.setBrush(Qt::white);
+    p.drawPath(arrow);
+}
+
+}  // namespace
+
+namespace icons {
+
+QIcon primitive(PrimKind kind) {
+    switch (kind) {
+        case PrimKind::Box: return render(paintBox);
+        case PrimKind::Cylinder: return render(paintCylinder);
+        case PrimKind::Sphere: return render(paintSphere);
+        case PrimKind::Cone: return render(paintCone);
+        case PrimKind::Torus: return render(paintTorus);
+        case PrimKind::Imported: break;
+    }
+    return {};
+}
+
+QIcon view(V3d_TypeOfOrientation orientation) {
+    return render([orientation](QPainter& p) { paintView(p, orientation); });
+}
+
+QIcon fitAll() {
+    return render(paintFitAll);
+}
+
+QIcon hover() {
+    return render(paintHover);
+}
+
+}  // namespace icons
