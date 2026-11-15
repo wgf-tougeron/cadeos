@@ -11,6 +11,11 @@
 
 enum class PrimKind { Box, Cylinder, Sphere, Cone, Torus, Imported };
 
+/// How an object is drawn in the 3D view (as in Salome).
+enum class DisplayMode { ShadedWithEdges, Shaded, Wireframe };
+constexpr DisplayMode kDisplayModes[] = {DisplayMode::ShadedWithEdges, DisplayMode::Shaded,
+                                         DisplayMode::Wireframe};
+
 /// Describes one primitive parameter (used to build the properties UI).
 struct ParamDef {
     const char* label;
@@ -30,6 +35,7 @@ struct Part {
                                           // renewed whenever the geometry changes
     Quantity_Color color;
     bool visible = true;
+    DisplayMode display = DisplayMode::ShadedWithEdges;
     Handle(AIS_Shape) ais;    // shaded faces in the 3D view (selectable)
     Handle(AIS_Shape) edges;  // B-Rep edges drawn on top, always black (not selectable)
 
@@ -57,3 +63,10 @@ QString baseLabel(PrimKind k);
 /// Parameters of each primitive type (1 to 3, in Part::params order).
 std::vector<ParamDef> params(PrimKind k);
 }  // namespace prim
+
+namespace display {
+QString name(DisplayMode m);
+/// Stable identifier used in study files ("shaded_edges"...).
+QString id(DisplayMode m);
+bool fromId(const QString& id, DisplayMode& mode);
+}  // namespace display

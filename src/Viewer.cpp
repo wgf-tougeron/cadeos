@@ -6,6 +6,7 @@
 #include <Graphic3d_Camera.hxx>
 #include <OpenGl_GraphicDriver.hxx>
 #include <Prs3d_Drawer.hxx>
+#include <Prs3d_IsoAspect.hxx>
 #include <Xw_Window.hxx>
 #include <QJsonArray>
 #include <QMouseEvent>
@@ -39,18 +40,37 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
     myContext = new AIS_InteractiveContext(myViewer);
     myContext->SetDisplayMode(AIS_Shaded, false);
     // Hover (dynamic) and selection highlight colors.
-    myContext->HighlightStyle(Prs3d_TypeOfHighlight_Dynamic)->SetColor(Quantity_NOC_CYAN1);
-    myContext->HighlightStyle(Prs3d_TypeOfHighlight_Dynamic)->SetDisplayMode(AIS_Shaded);
-    myContext->HighlightStyle(Prs3d_TypeOfHighlight_Selected)->SetColor(Quantity_NOC_ORANGE);
-    myContext->HighlightStyle(Prs3d_TypeOfHighlight_Selected)->SetDisplayMode(AIS_Shaded);
+    // No isolines in wireframe (Salome GEOM default): wireframe shows the B-Rep edges only.
+    myContext->DefaultDrawer()->SetUIsoAspect(
+        new Prs3d_IsoAspect(Quantity_NOC_GRAY70, Aspect_TOL_SOLID, 1.0, 0));
+    myContext->DefaultDrawer()->SetVIsoAspect(
+        new Prs3d_IsoAspect(Quantity_NOC_GRAY70, Aspect_TOL_SOLID, 1.0, 0));
+
+    // Salome-like highlighting: the edges (wireframe presentation) are drawn on top
+    // of the object, cyan for hover (pre-selection) and white for selection, even
+    // when the object does not normally show its edges. Faces keep their color.
+    // The "Top" layer keeps depth testing, so hidden edges stay hidden.
+    const std::pair<Prs3d_TypeOfHighlight, Quantity_NameOfColor> highlights[] = {
+        {Prs3d_TypeOfHighlight_Dynamic, Quantity_NOC_CYAN1},
+        {Prs3d_TypeOfHighlight_Selected, Quantity_NOC_WHITE},
+    };
+    for (const auto& [type, color] : highlights) {
+        const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(type);
+        style->SetColor(color);
+        style->SetDisplayMode(AIS_WireFrame);
+        style->SetZLayer(Graphic3d_ZLayerId_Top);
+    }
 
     myView = myViewer->CreateView();
     Handle(Xw_Window) window = new Xw_Window(display, (Aspect_Drawable)winId());
     myView->SetWindow(window);
     if (!window->IsMapped()) window->Map();
 
-    myView->SetBgGradientColors(Quantity_Color(0.62, 0.68, 0.76, Quantity_TOC_sRGB),
-                                Quantity_Color(0.93, 0.94, 0.96, Quantity_TOC_sRGB),
+    // Salome's default background (light blue to blue).
+    Quantity_Color top, bottom;
+    Quantity_Color::ColorFromHex("#cddbff", top);
+    Quantity_Color::ColorFromHex("#698fff", bottom);
+    myView->SetBgGradientColors(top, bottom,
                                 Aspect_GradientFillMethod_Vertical, false);
     // Small orientation trihedron in the lower-left corner.
     myView->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_BLACK, 0.1, V3d_ZBUFFER);
@@ -59,6 +79,9 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
     Handle(AIS_Trihedron) axes = new AIS_Trihedron(new Geom_Axis2Placement(gp::XOY()));
     axes->SetDatumDisplayMode(Prs3d_DM_Shaded);
     axes->SetSize(100.0);
+    // Like Salome: ignored when computing the rotation center (gravity point) and
+    // when fitting the view.
+    axes->SetInfiniteState(Standard_True);
     const std::pair<Prs3d_DatumParts, Quantity_NameOfColor> colors[] = {
         {Prs3d_DatumParts_XAxis, Quantity_NOC_RED},  {Prs3d_DatumParts_XArrow, Quantity_NOC_RED},
         {Prs3d_DatumParts_YAxis, Quantity_NOC_GREEN}, {Prs3d_DatumParts_YArrow, Quantity_NOC_GREEN},
@@ -80,6 +103,8 @@ QPoint Viewer::toPixels(const QPointF& p) const {
 
 void Viewer::fitAll() {
     myView->FitAll(0.1, false);
+    // Empty scene (the axes are ignored): show a default area around the origin.
+    if (myView->View()->MinMaxValues().IsVoid()) myView->SetSize(400.0);
     myView->ZFitAll();
     myView->Redraw();
 }

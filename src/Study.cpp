@@ -11,6 +11,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
 #include <QUuid>
 #include <QVariant>
 #include <sstream>
@@ -23,7 +24,7 @@ const char* kSchema[] = {
     "  id INTEGER PRIMARY KEY, position INTEGER, name TEXT, visible INTEGER)",
     "CREATE TABLE IF NOT EXISTS objects ("
     "  id INTEGER PRIMARY KEY, collection_id INTEGER, position INTEGER, name TEXT,"
-    "  type TEXT, visible INTEGER, color TEXT, recipe TEXT, geometry TEXT)",
+    "  type TEXT, visible INTEGER, color TEXT, recipe TEXT, geometry TEXT, display TEXT)",
     "CREATE TABLE IF NOT EXISTS shapes (key TEXT PRIMARY KEY, format TEXT, data BLOB)",
 };
 constexpr const char* kShapeFormat = "occt-bin";  // OpenCascade binary BREP (BinTools)
@@ -77,6 +78,10 @@ QString readMeta(const QSqlDatabase& db, const QString& key) {
 
 bool hasTable(const QSqlDatabase& db, const QString& table) {
     return db.tables().contains(table);
+}
+
+bool hasColumn(const QSqlDatabase& db, const QString& table, const QString& column) {
+    return db.record(table).contains(column);
 }
 
 /// True if the file at path exists and is not a Cadeos study (it will be replaced).
@@ -167,6 +172,10 @@ bool save(const QString& path, const std::vector<CollectionToSave>& collections,
     if (!hasTable(db, "meta")) exec(db, "PRAGMA auto_vacuum = INCREMENTAL", nullptr);
     for (const char* sql : kSchema)
         if (!exec(db, sql, error)) return false;
+    // Columns added after format version 1 was introduced (files stay readable).
+    if (!hasColumn(db, "objects", "display") &&
+        !exec(db, "ALTER TABLE objects ADD COLUMN display TEXT", error))
+        return false;
 
     if (!db.transaction()) {
         if (error) *error = db.lastError().text();
@@ -229,7 +238,7 @@ bool save(const QString& path, const std::vector<CollectionToSave>& collections,
             QSqlQuery qo(db);
             qo.prepare(
                 "INSERT INTO objects (collection_id, position, name, type, visible, color,"
-                " recipe, geometry) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+                " recipe, geometry, display) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
             qo.addBindValue(collId);
             qo.addBindValue(objPos++);
             qo.addBindValue(p->name);
@@ -238,6 +247,7 @@ bool save(const QString& path, const std::vector<CollectionToSave>& collections,
             qo.addBindValue(colorToString(p->color));
             qo.addBindValue(toJson(recipeOf(*p)));
             qo.addBindValue(p->geomKey);
+            qo.addBindValue(display::id(p->display));
             if (!exec(qo, error)) return fail();
         }
     }
@@ -280,6 +290,8 @@ bool load(const QString& path, std::vector<LoadedCollection>& collections, Conte
     content.view = fromJson(readMeta(db, "view"));
     content.app = fromJson(readMeta(db, "app"));
 
+    const QString displayColumn = hasColumn(db, "objects", "display") ? "o.display" : "NULL";
+
     collections.clear();
     QSqlQuery qc(db);
     qc.prepare("SELECT id, name, visible FROM collections ORDER BY position");
@@ -291,7 +303,8 @@ bool load(const QString& path, std::vector<LoadedCollection>& collections, Conte
 
         QSqlQuery qo(db);
         qo.prepare(
-            "SELECT o.name, o.type, o.visible, o.color, o.recipe, o.geometry, s.data"
+            "SELECT o.name, o.type, o.visible, o.color, o.recipe, o.geometry, s.data, " +
+            displayColumn +
             " FROM objects o LEFT JOIN shapes s ON s.key = o.geometry"
             " WHERE o.collection_id = ? ORDER BY o.position");
         qo.addBindValue(qc.value(0));
@@ -304,6 +317,7 @@ bool load(const QString& path, std::vector<LoadedCollection>& collections, Conte
             part->color = colorFromString(qo.value(3).toString());
             applyRecipe(*part, fromJson(qo.value(4).toString()));
             part->geomKey = qo.value(5).toString();
+            display::fromId(qo.value(7).toString(), part->display);  // keeps default if unknown
             TopoDS_Shape shape;
             if (shapeFromBytes(qo.value(6).toByteArray(), shape)) {
                 part->shape = shape;

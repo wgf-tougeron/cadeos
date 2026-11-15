@@ -99,3 +99,35 @@ std::vector<ParamDef> params(PrimKind k) {
 }
 
 }  // namespace prim
+
+namespace display {
+
+QString name(DisplayMode m) {
+    switch (m) {
+        case DisplayMode::ShadedWithEdges: return "Shading with edges";
+        case DisplayMode::Shaded: return "Shading";
+        case DisplayMode::Wireframe: return "Wireframe";
+    }
+    return {};
+}
+
+QString id(DisplayMode m) {
+    switch (m) {
+        case DisplayMode::ShadedWithEdges: return "shaded_edges";
+        case DisplayMode::Shaded: return "shaded";
+        case DisplayMode::Wireframe: return "wireframe";
+    }
+    return {};
+}
+
+bool fromId(const QString& s, DisplayMode& mode) {
+    for (DisplayMode m : kDisplayModes) {
+        if (id(m) == s) {
+            mode = m;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace display

@@ -6,6 +6,7 @@
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <Prs3d_Drawer.hxx>
+#include <Prs3d_IsoAspect.hxx>
 #include <Prs3d_LineAspect.hxx>
 #include <Standard_Version.hxx>
 #include <TopExp.hxx>
@@ -41,8 +42,8 @@
 namespace {
 constexpr int kRolePart = Qt::UserRole;        // pointer to the Part (objects)
 constexpr int kRoleIsColl = Qt::UserRole + 1;  // true for a collection
-constexpr int kColName = 0;
-constexpr int kColVisible = 1;
+constexpr int kColName = 0;  // tree column (indented)
+constexpr int kColEye = 1;   // visibility eye, displayed to the left of the names
 
 const char* kBrepFilter = "BREP files (*.brep *.brp);;All files (*)";
 
@@ -77,6 +78,13 @@ void updatePresentation(Part& part, const TopoDS_Shape& shape) {
         part.edges->SetShape(edgesOf(shape));
     }
     part.ais->SetColor(part.color);
+    part.ais->SetWidth(1.5);  // wireframe mode and edge highlighting
+    // No isolines (Salome GEOM default): wireframe and highlighting show the edges
+    // only. Set per object: each object gets its own copy of these aspects.
+    part.ais->Attributes()->SetUIsoAspect(
+        new Prs3d_IsoAspect(Quantity_NOC_GRAY70, Aspect_TOL_SOLID, 1.0, 0));
+    part.ais->Attributes()->SetVIsoAspect(
+        new Prs3d_IsoAspect(Quantity_NOC_GRAY70, Aspect_TOL_SOLID, 1.0, 0));
     part.edges->SetColor(Quantity_NOC_BLACK);
     part.edges->SetWidth(1.5);
 }
@@ -200,6 +208,16 @@ void MainWindow::createActions() {
     hoverAct->setChecked(true);
     hoverAct->setToolTip("Highlight the object under the cursor (pre-selection)");
     connect(hoverAct, &QAction::toggled, myViewer, &Viewer::setHoverEnabled);
+    // Display mode of the selected objects: the pressed buttons show the modes
+    // of the selection; clicking one applies it to all selected objects.
+    QMenu* displayMenu = viewMenu->addMenu("&Display mode");
+    for (DisplayMode m : kDisplayModes) {
+        QAction* a = displayMenu->addAction(icons::displayMode(m), display::name(m), this,
+                                            [this, m] { setDisplayMode(m); });
+        a->setCheckable(true);
+        a->setToolTip(display::name(m) + " (selected objects)");
+        myDisplayActions[m] = a;
+    }
     viewMenu->addSeparator();
     viewMenu->addAction(myDock->toggleViewAction());
 
@@ -240,13 +258,20 @@ void MainWindow::createActions() {
     viewBar->addSeparator();
     viewBar->addAction(hoverAct);
 
+    QToolBar* displayBar = addToolBar("Display");
+    displayBar->setObjectName("DisplayToolbar");
+    displayBar->setIconSize(iconSize);
+    for (DisplayMode m : kDisplayModes) displayBar->addAction(myDisplayActions[m]);
+    updateDisplayActions();
+
     QToolBar* primBar = addToolBar("Primitives");
     primBar->setObjectName("PrimitivesToolbar");
     primBar->setIconSize(iconSize);
     for (QAction* a : primActs) primBar->addAction(a);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
-    for (QToolBar* bar : {fileBar, viewBar, primBar}) toolbarsMenu->addAction(bar->toggleViewAction());
+    for (QToolBar* bar : {fileBar, viewBar, displayBar, primBar})
+        toolbarsMenu->addAction(bar->toggleViewAction());
 }
 
 void MainWindow::createSidePanel() {
@@ -256,7 +281,9 @@ void MainWindow::createSidePanel() {
     myTree->setHeaderHidden(true);
     myTree->header()->setStretchLastSection(false);
     myTree->header()->setSectionResizeMode(kColName, QHeaderView::Stretch);
-    myTree->header()->setSectionResizeMode(kColVisible, QHeaderView::ResizeToContents);
+    myTree->header()->setSectionResizeMode(kColEye, QHeaderView::ResizeToContents);
+    // The eye column is shown first (left), the names keep the tree indentation.
+    myTree->header()->moveSection(kColEye, 0);
     myTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     myTree->setDragDropMode(QAbstractItemView::InternalMove);
     myTree->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
@@ -267,6 +294,15 @@ void MainWindow::createSidePanel() {
 
     connect(myTree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onTreeSelectionChanged);
     connect(myTree, &QTreeWidget::itemChanged, this, &MainWindow::onItemChanged);
+    // Click on the eye: show / hide the object.
+    connect(myTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
+        Part* p = partOf(item);
+        if (!p || column != kColEye) return;
+        p->visible = !p->visible;
+        updateVisibility();
+        onTreeSelectionChanged();  // a shown object may need its selection highlight
+        setModified(true);
+    });
     // After a drag and drop, visibility depends on the new collection.
     connect(myTree->model(), &QAbstractItemModel::rowsInserted, this, [this] {
         QTimer::singleShot(0, this, &MainWindow::updateVisibility);
@@ -347,21 +383,20 @@ QTreeWidgetItem* MainWindow::itemOf(const Handle(AIS_InteractiveObject)& obj) co
     return nullptr;
 }
 
-QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible) {
+QTreeWidgetItem* MainWindow::addCollection(const QString& name) {
     ++myCollectionCounter;
     QSignalBlocker block(myTree);
     auto* item = new QTreeWidgetItem(myTree);
     item->setText(kColName, name);
     item->setIcon(kColName, style()->standardIcon(QStyle::SP_DirIcon));
     item->setData(kColName, kRoleIsColl, true);
-    item->setCheckState(kColVisible, visible ? Qt::Checked : Qt::Unchecked);
-    item->setToolTip(kColVisible, "Visible");
     QFont f = item->font(kColName);
     f.setBold(true);
     item->setFont(kColName, f);
-    // A collection accepts objects but cannot be dropped into another one (for now).
+    // A collection is a plain folder: it accepts objects but cannot be dropped
+    // into another one (for now), and has no visibility of its own.
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
-                   Qt::ItemIsDropEnabled | Qt::ItemIsUserCheckable);
+                   Qt::ItemIsDropEnabled);
     item->setExpanded(true);
     return item;
 }
@@ -391,10 +426,9 @@ QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetI
     item->setText(kColName, part->name);
     item->setIcon(kColName, icons::primitive(part->kind));
     item->setData(kColName, kRolePart, quintptr(part.get()));
-    item->setCheckState(kColVisible, part->visible ? Qt::Checked : Qt::Unchecked);
-    item->setToolTip(kColVisible, "Visible");
+    item->setToolTip(kColEye, "Show / hide");
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
-                   Qt::ItemIsDragEnabled | Qt::ItemIsUserCheckable);
+                   Qt::ItemIsDragEnabled);
     coll->setExpanded(true);
     myParts.push_back(std::move(part));
     return item;
@@ -491,36 +525,70 @@ void MainWindow::recolor(Part* part) {
     setModified(true);
 }
 
-/// An object is displayed if both itself AND its collection are checked visible.
+/// Displays each object according to its visibility and display mode, and
+/// updates the eyes in the tree.
 void MainWindow::updateVisibility() {
     const auto& ctx = myViewer->context();
     for (int i = 0; i < myTree->topLevelItemCount(); ++i) {
         QTreeWidgetItem* coll = myTree->topLevelItem(i);
-        const bool collVisible = coll->checkState(kColVisible) == Qt::Checked;
         for (int j = 0; j < coll->childCount(); ++j) {
             QTreeWidgetItem* it = coll->child(j);
             Part* p = partOf(it);
             if (!p) continue;
-            p->visible = it->checkState(kColVisible) == Qt::Checked;
-            const bool show = collVisible && p->visible;
-            if (show && !ctx->IsDisplayed(p->ais)) {
-                ctx->Display(p->ais, AIS_Shaded, 0, Standard_False);
-                ctx->Display(p->edges, AIS_WireFrame, -1, Standard_False);  // -1: not selectable
-            } else if (!show && ctx->IsDisplayed(p->ais)) {
-                ctx->Erase(p->ais, Standard_False);
-                ctx->Erase(p->edges, Standard_False);
+            {
+                QSignalBlocker block(myTree);
+                it->setIcon(kColEye, icons::eye(p->visible));
             }
-            // Object hidden by its collection: grayed out in the tree.
-            it->setForeground(kColName, collVisible ? QBrush() : QBrush(Qt::gray));
+            const int mode = p->display == DisplayMode::Wireframe ? AIS_WireFrame : AIS_Shaded;
+            const bool showEdges = p->visible && p->display == DisplayMode::ShadedWithEdges;
+
+            if (!p->visible) {
+                if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
+            } else if (!ctx->IsDisplayed(p->ais)) {
+                ctx->Display(p->ais, mode, 0, Standard_False);
+            } else if (p->ais->DisplayMode() != mode) {
+                ctx->SetDisplayMode(p->ais, mode, Standard_False);
+            }
+            // Black edges: a separate, non-selectable object (selection mode -1).
+            if (showEdges && !ctx->IsDisplayed(p->edges))
+                ctx->Display(p->edges, AIS_WireFrame, -1, Standard_False);
+            else if (!showEdges && ctx->IsDisplayed(p->edges))
+                ctx->Erase(p->edges, Standard_False);
         }
     }
     ctx->UpdateCurrentViewer();
 }
 
-void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
-    if (column == kColVisible) {
+std::vector<Part*> MainWindow::selectedParts() const {
+    std::vector<Part*> parts;
+    for (QTreeWidgetItem* it : myTree->selectedItems())
+        if (Part* p = partOf(it)) parts.push_back(p);
+    return parts;
+}
+
+void MainWindow::setDisplayMode(DisplayMode mode) {
+    const auto parts = selectedParts();
+    for (Part* p : parts) p->display = mode;
+    if (!parts.empty()) {
         updateVisibility();
-    } else if (column == kColName) {
+        setModified(true);
+    }
+    updateDisplayActions();
+}
+
+/// Pressed buttons = display modes of the selected objects.
+void MainWindow::updateDisplayActions() {
+    const auto parts = selectedParts();
+    for (auto& [mode, action] : myDisplayActions) {
+        const DisplayMode m = mode;
+        action->setEnabled(!parts.empty());
+        action->setChecked(std::any_of(parts.begin(), parts.end(),
+                                       [m](const Part* p) { return p->display == m; }));
+    }
+}
+
+void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
+    if (column == kColName) {
         if (Part* p = partOf(item)) {
             p->name = item->text(kColName);
             refreshProperties();
@@ -615,7 +683,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
         QTreeWidgetItem* coll = myTree->topLevelItem(i);
         study::CollectionToSave c;
         c.name = coll->text(kColName);
-        c.visible = coll->checkState(kColVisible) == Qt::Checked;
+        c.visible = true;  // collections are plain folders
         for (int j = 0; j < coll->childCount(); ++j)
             if (const Part* p = partOf(coll->child(j))) c.parts.push_back(p);
         collections.push_back(std::move(c));
@@ -643,7 +711,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     myLoading = true;
     clearScene();
     for (auto& coll : collections) {
-        QTreeWidgetItem* item = addCollection(coll.name, coll.visible);
+        QTreeWidgetItem* item = addCollection(coll.name);
         for (auto& part : coll.parts) insertPart(std::move(part), item);
     }
     const QJsonObject counters = content.app["counters"].toObject();
@@ -838,6 +906,7 @@ void MainWindow::onViewerSelectionChanged() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::refreshProperties() {
+    updateDisplayActions();
     // Clear the panel.
     while (QLayoutItem* li = myPropsLayout->takeAt(0)) {
         if (li->widget()) li->widget()->deleteLater();

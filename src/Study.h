@@ -3,7 +3,8 @@
 // A study file is a SQLite database:
 //   meta        (key, value)        format, version, view (camera), application data
 //   collections (id, position, name, visible)
-//   objects     (id, collection_id, position, name, type, visible, color, recipe, geometry)
+//   objects     (id, collection_id, position, name, type, visible, color, recipe, geometry,
+//                display)
 //   shapes      (key, format, data) geometry as OpenCascade binary BREP
 //
 // - "recipe" is JSON describing how the object was made (primitive parameters,

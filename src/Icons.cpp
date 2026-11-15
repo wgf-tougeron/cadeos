@@ -232,6 +232,43 @@ void paintTransfer(QPainter& p, bool incoming) {
     p.drawPolygon(head, 3);
 }
 
+void paintDisplayMode(QPainter& p, DisplayMode mode) {
+    const QColor c(120, 160, 220);
+    switch (mode) {
+        case DisplayMode::ShadedWithEdges:
+            drawIsoCube(p, c.lighter(130), c, c.darker(130));
+            break;
+        case DisplayMode::Shaded: {
+            const QPen none(Qt::NoPen);
+            drawFace(p, cubeFace(V3d_Yneg), c, none);
+            drawFace(p, cubeFace(V3d_Xpos), c.darker(130), none);
+            drawFace(p, cubeFace(V3d_Zpos), c.lighter(130), none);
+            break;
+        }
+        case DisplayMode::Wireframe:
+            // Hidden edges thin and dashed, visible edges solid.
+            for (V3d_TypeOfOrientation f : {V3d_Zneg, V3d_Ypos, V3d_Xneg})
+                drawFace(p, cubeFace(f), Qt::NoBrush, QPen(kOutline, 1.2, Qt::DashLine));
+            for (V3d_TypeOfOrientation f : {V3d_Yneg, V3d_Xpos, V3d_Zpos})
+                drawFace(p, cubeFace(f), Qt::NoBrush, outlinePen(3.0));
+            break;
+    }
+}
+
+void paintEye(QPainter& p, bool visible) {
+    const QColor c = visible ? QColor(40, 40, 40) : QColor(185, 185, 185);
+    QPainterPath almond;
+    almond.moveTo(4, 32);
+    almond.quadTo(32, 4, 60, 32);
+    almond.quadTo(32, 60, 4, 32);
+    p.setPen(QPen(c, 4.5));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(almond);
+    p.setPen(Qt::NoPen);
+    p.setBrush(c);
+    p.drawEllipse(QPointF(32, 32), 10, 10);
+}
+
 }  // namespace
 
 namespace icons {
@@ -258,6 +295,17 @@ QIcon fitAll() {
 
 QIcon hover() {
     return render(paintHover);
+}
+
+QIcon displayMode(DisplayMode mode) {
+    return render([mode](QPainter& p) { paintDisplayMode(p, mode); });
+}
+
+QIcon eye(bool visible) {
+    // Built once: used for every row of the scene tree.
+    static const QIcon shown = render([](QPainter& p) { paintEye(p, true); });
+    static const QIcon hidden = render([](QPainter& p) { paintEye(p, false); });
+    return visible ? shown : hidden;
 }
 
 QIcon importShape() {
