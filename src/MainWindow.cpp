@@ -291,7 +291,12 @@ void MainWindow::createActions() {
         QAction* a = displayMenu->addAction(icons::displayMode(m), display::name(m), this,
                                             [this, m] { setDisplayMode(m); });
         a->setCheckable(true);
-        a->setToolTip(display::name(m) + " (selected objects)");
+        const QKeySequence key(m == DisplayMode::ShadedWithEdges ? Qt::Key_E
+                               : m == DisplayMode::Shaded        ? Qt::Key_S
+                                                                 : Qt::Key_W);
+        a->setShortcut(key);
+        a->setToolTip(QString("%1 of the selected objects (%2)")
+                          .arg(display::name(m), key.toString()));
         myDisplayActions[m] = a;
     }
     viewMenu->addSeparator();
@@ -651,7 +656,7 @@ void MainWindow::createBaseObjects() {
         part->setShape(part->buildShape());
         insertPart(std::move(part), coll);
     };
-    make(PrimKind::Point, "O", {0, 0, 0}, "#000000");
+    make(PrimKind::Point, "O", {0, 0, 0}, "#77767b");
     make(PrimKind::Vector, "OX", {100, 0, 0}, "#ff0000");
     make(PrimKind::Vector, "OY", {0, 100, 0}, "#00ff00");
     make(PrimKind::Vector, "OZ", {0, 0, 100}, "#0000ff");
@@ -1105,6 +1110,8 @@ void MainWindow::showMouseControls() {
         "<tr><td colspan=2><br></td></tr>"
         "<tr><td><b>F</b></td><td>Fit all</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
+        "<tr><td><b>E / S / W</b></td><td>Shading with edges / shading / wireframe "
+        "(selection)</td></tr>"
         "<tr><td><b>Numpad 1 / 3 / 7 / 0</b></td><td>Front / right / top / iso view</td></tr>"
         "<tr><td><b>Ctrl + numpad 1 / 3 / 7 / 0</b></td><td>Same view from the opposite side "
         "(back / left / bottom / opposite iso)</td></tr>"

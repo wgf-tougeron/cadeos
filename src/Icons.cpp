@@ -85,13 +85,13 @@ void drawIsoCube(QPainter& p, const QColor& top, const QColor& front, const QCol
 // --- Primitives ---------------------------------------------------------------
 
 void paintPoint(QPainter& p) {
-    p.setPen(outlinePen(2.0));
-    p.setBrush(QColor(255, 119, 0));  // Salome point color
+    p.setPen(Qt::NoPen);
+    p.setBrush(kOutline);
     p.drawEllipse(QPointF(32, 32), 13, 13);
 }
 
 void paintVector(QPainter& p) {
-    const QColor c(200, 40, 40);
+    const QColor c = kOutline;
     p.setPen(QPen(c, 4.5, Qt::SolidLine, Qt::RoundCap));
     p.drawLine(QPointF(10, 54), QPointF(46, 18));
     // Wireframe arrow head.
