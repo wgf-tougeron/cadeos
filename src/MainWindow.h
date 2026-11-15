@@ -88,7 +88,11 @@ private:
     // selection; X / Y / Z constrain the axis; Return validates, Esc cancels.
     void startGrab();
     void endGrab(bool keep);
-    void updateGrab(const QPoint& pixel);
+    void updateGrab(const QPoint& pixel, bool snap);
+    QPoint cursorPixel() const;
+    /// Snapping (Ctrl held during mouse operations): round step adapted to the
+    /// zoom, 1, 2 or 5 x 10^n, about kSnapPixels on screen.
+    double snapStep() const;
     bool handleGrabEvent(QObject* watched, QEvent* event);
     bool cursorRay(const QPoint& pixel, gp_Pnt& origin, gp_Dir& direction) const;
     bool grabPosition(const QPoint& pixel, gp_Vec& position) const;

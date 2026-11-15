@@ -4,7 +4,7 @@
 Usage: sendkeys.py DISPLAY ACTION [ACTION...]
   ACTION is an X keysym name (f, KP_1, KP_End, Num_Lock...), prefixed with "C-" for Ctrl,
   or move:X,Y (pointer to absolute screen coordinates), click:N (mouse button N),
-  sleep:SECONDS.
+  down:KEY / up:KEY (hold / release a key, e.g. down:Control_L), sleep:SECONDS.
 
 Run Cadeos on a nested X server so that keys never reach the user's windows:
   Xephyr :99 -screen 1400x900 -ac &
@@ -36,6 +36,13 @@ def main():
             xtest.fake_input(d, X.ButtonRelease, button)
             d.sync()
             time.sleep(0.4)
+            continue
+        if name.startswith("down:") or name.startswith("up:"):
+            press = name.startswith("down:")
+            code = d.keysym_to_keycode(XK.string_to_keysym(name.split(":", 1)[1]))
+            xtest.fake_input(d, X.KeyPress if press else X.KeyRelease, code)
+            d.sync()
+            time.sleep(0.3)
             continue
         if name.startswith("sleep:"):
             time.sleep(float(name[6:]))

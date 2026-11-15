@@ -874,7 +874,7 @@ void MainWindow::startGrab() {
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
     statusBar()->showMessage(
-        "Move the mouse  |  X / Y / Z: constrain to an axis  |  "
+        "Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: snap  |  "
         "Return or left click: validate  |  Esc or right click: cancel");
 }
 
@@ -923,16 +923,54 @@ bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position) const {
     return true;
 }
 
-void MainWindow::updateGrab(const QPoint& pixel) {
+/// Cursor position in the 3D view, in physical pixels.
+QPoint MainWindow::cursorPixel() const {
+    const double r = myViewer->devicePixelRatioF();
+    const QPoint local = myViewer->mapFromGlobal(QCursor::pos());
+    return QPoint(int(local.x() * r), int(local.y() * r));
+}
+
+double MainWindow::snapStep() const {
+    constexpr int kSnapPixels = 15;
+    const double raw = myViewer->view()->Convert(kSnapPixels);  // model units
+    if (raw <= 0) return 1.0;
+    const double power = std::pow(10.0, std::floor(std::log10(raw)));
+    const double m = raw / power;
+    return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * power;
+}
+
+void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
     gp_Vec start, current;
     if (!grabPosition(myGrabStartPixel, start) || !grabPosition(pixel, current)) return;
-    myTransform->setComponents(current - start);
+    gp_Vec delta = current - start;
+    QString message =
+        "Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: snap  |  "
+        "Return or left click: validate  |  Esc or right click: cancel";
+    if (snap) {
+        const double step = snapStep();
+        auto round = [step](double v) { return std::round(v / step) * step; };
+        if (myGrabAxis < 0) {
+            delta.SetCoord(round(delta.X()), round(delta.Y()), round(delta.Z()));
+        } else {  // along the axis: round the distance
+            const double d = delta.Coord(myGrabAxis + 1);
+            delta = gp_Vec(0, 0, 0);
+            delta.SetCoord(myGrabAxis + 1, round(d));
+        }
+        message = QString("Snapping to multiples of %1  |  ").arg(step) + message;
+    }
+    statusBar()->showMessage(message);
+    myTransform->setComponents(delta);
 }
 
 bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
     if (!myTransform) {
         myGrabbing = false;
         return false;
+    }
+    if (event->type() == QEvent::KeyRelease &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Control) {
+        updateGrab(cursorPixel(), false);  // snapping off, at once
+        return true;
     }
     if (event->type() == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);
@@ -944,11 +982,12 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 // since the grab started; the same key again removes it.
                 const int axis = key->key() - Qt::Key_X;
                 myGrabAxis = axis == myGrabAxis ? -1 : axis;
-                const double r = myViewer->devicePixelRatioF();
-                const QPoint local = myViewer->mapFromGlobal(QCursor::pos());
-                updateGrab(QPoint(int(local.x() * r), int(local.y() * r)));
+                updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
                 return true;
             }
+            case Qt::Key_Control:  // snapping on, at once
+                updateGrab(cursorPixel(), true);
+                return true;
             case Qt::Key_Return:
             case Qt::Key_Enter:
                 endGrab(true);
@@ -966,7 +1005,8 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
         case QEvent::MouseMove: {
             auto* m = static_cast<QMouseEvent*>(event);
             const double r = myViewer->devicePixelRatioF();
-            updateGrab(QPoint(int(m->position().x() * r), int(m->position().y() * r)));
+            updateGrab(QPoint(int(m->position().x() * r), int(m->position().y() * r)),
+                       m->modifiers() & Qt::ControlModifier);
             return true;
         }
         case QEvent::MouseButtonPress: {
@@ -1577,6 +1617,8 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
         "<tr><td><b>T</b></td><td>Move the selection with the mouse; then X / Y / Z: along an "
         "axis, Return or left click: validate, Esc or right click: cancel</td></tr>"
+        "<tr><td><b>Ctrl</b> (held)</td><td>During mouse operations: snap to round values "
+        "(step adapted to the zoom)</td></tr>"
         "<tr><td><b>E / S / W</b></td><td>Shading with edges / shading / wireframe "
         "(selection)</td></tr>"
         "<tr><td><b>Numpad 1 / 3 / 7 / 0</b></td><td>Front / right / top / iso view</td></tr>"
