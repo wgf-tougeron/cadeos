@@ -87,7 +87,7 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
     myView->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_BLACK, 0.1, V3d_ZBUFFER);
 
 
-    setStandardView(V3d_XposYnegZpos);
+    setStandardView(V3d_XnegYnegZpos);
 }
 
 QPoint Viewer::toPixels(const QPointF& p) const {

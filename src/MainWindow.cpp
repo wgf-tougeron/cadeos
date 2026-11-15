@@ -176,14 +176,14 @@ struct StandardView {
     bool inToolbar;
 };
 const StandardView kStandardViews[] = {
-    {"Iso", V3d_XposYnegZpos, Qt::Key_0, Qt::Key_Insert, false, true},
+    {"Iso", V3d_XnegYnegZpos, Qt::Key_0, Qt::Key_Insert, false, true},
     {"Top", V3d_Zpos, Qt::Key_7, Qt::Key_Home, false, true},
     {"Bottom", V3d_Zneg, Qt::Key_7, Qt::Key_Home, true, true},
     {"Front", V3d_Yneg, Qt::Key_1, Qt::Key_End, false, true},
     {"Back", V3d_Ypos, Qt::Key_1, Qt::Key_End, true, true},
     {"Left", V3d_Xneg, Qt::Key_3, Qt::Key_PageDown, true, true},
     {"Right", V3d_Xpos, Qt::Key_3, Qt::Key_PageDown, false, true},
-    {"Opposite iso", V3d_XnegYposZneg, Qt::Key_0, Qt::Key_Insert, true, false},
+    {"Opposite iso", V3d_XposYposZneg, Qt::Key_0, Qt::Key_Insert, true, false},
 };
 
 const PrimKind kPrimitives[] = {PrimKind::Point, PrimKind::Vector,   PrimKind::Box,
@@ -981,7 +981,7 @@ void MainWindow::newStudy() {
     myStudyPath.clear();
     myModified = false;
     updateTitle();
-    myViewer->setStandardView(V3d_XposYnegZpos);
+    myViewer->setStandardView(V3d_XnegYnegZpos);
 }
 
 void MainWindow::openStudy() {

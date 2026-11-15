@@ -44,12 +44,12 @@ QLinearGradient sideGradient(const QColor& base, double x0, double x1) {
 }
 
 // --- Isometric unit cube ----------------------------------------------------
-// Projection matching the "Iso" view (V3d_XposYnegZpos): X goes right-down,
-// Y goes right-up, Z goes up. Visible faces are +X (right), -Y (front), +Z (top).
+// Projection matching the "Iso" view (V3d_XnegYnegZpos): X goes right-up,
+// Y goes left-up, Z goes up. Visible faces are -X (left), -Y (right), +Z (top).
 
 QPointF iso(double x, double y, double z) {
     const double s = 26.0;  // edge length in pixels
-    return QPointF(32 + (x + y - 1.0) * 0.866 * s, 32 + ((x - y) * 0.5 - z + 0.5) * s);
+    return QPointF(32 + (x - y) * 0.866 * s, 32 + (1.0 - (x + y) * 0.5 - z) * s);
 }
 
 using Face = std::array<QPointF, 4>;
@@ -67,7 +67,7 @@ Face cubeFace(V3d_TypeOfOrientation o) {
 }
 
 bool isVisibleFace(V3d_TypeOfOrientation o) {
-    return o == V3d_Zpos || o == V3d_Yneg || o == V3d_Xpos;
+    return o == V3d_Zpos || o == V3d_Yneg || o == V3d_Xneg;
 }
 
 void drawFace(QPainter& p, const Face& f, const QBrush& brush, const QPen& pen) {
@@ -76,9 +76,10 @@ void drawFace(QPainter& p, const Face& f, const QBrush& brush, const QPen& pen) 
     p.drawPolygon(f.data(), 4);
 }
 
-void drawIsoCube(QPainter& p, const QColor& top, const QColor& front, const QColor& right) {
-    drawFace(p, cubeFace(V3d_Yneg), front, outlinePen());
-    drawFace(p, cubeFace(V3d_Xpos), right, outlinePen());
+/// Cube seen in the iso view: top, left (-X) and right (-Y) faces.
+void drawIsoCube(QPainter& p, const QColor& top, const QColor& left, const QColor& right) {
+    drawFace(p, cubeFace(V3d_Xneg), left, outlinePen());
+    drawFace(p, cubeFace(V3d_Yneg), right, outlinePen());
     drawFace(p, cubeFace(V3d_Zpos), top, outlinePen());
 }
 
@@ -173,7 +174,7 @@ void paintSubShapeType(QPainter& p, TopAbs_ShapeEnum type) {
         p.setPen(Qt::NoPen);
         p.setBrush(kHighlight);
         for (const QPointF& v : {iso(0, 0, 1), iso(1, 0, 1), iso(1, 1, 1), iso(0, 1, 1),
-                                 iso(0, 0, 0), iso(1, 0, 0), iso(1, 1, 0)})
+                                 iso(0, 0, 0), iso(1, 0, 0), iso(0, 1, 0)})
             p.drawEllipse(v, 6, 6);
     }
 }
@@ -241,7 +242,7 @@ void paintTorus(QPainter& p) {
 
 void paintView(QPainter& p, V3d_TypeOfOrientation o) {
     const QColor face(225, 225, 225);
-    if (o == V3d_XposYnegZpos) {
+    if (o == V3d_XnegYnegZpos) {
         // Iso: whole cube highlighted.
         drawIsoCube(p, kHighlight.lighter(140), kHighlight, kHighlight.darker(130));
         return;
@@ -334,16 +335,16 @@ void paintDisplayMode(QPainter& p, DisplayMode mode) {
             break;
         case DisplayMode::Shaded: {
             const QPen none(Qt::NoPen);
-            drawFace(p, cubeFace(V3d_Yneg), c, none);
-            drawFace(p, cubeFace(V3d_Xpos), c.darker(130), none);
+            drawFace(p, cubeFace(V3d_Xneg), c, none);
+            drawFace(p, cubeFace(V3d_Yneg), c.darker(130), none);
             drawFace(p, cubeFace(V3d_Zpos), c.lighter(130), none);
             break;
         }
         case DisplayMode::Wireframe:
             // Hidden edges thin and dashed, visible edges solid.
-            for (V3d_TypeOfOrientation f : {V3d_Zneg, V3d_Ypos, V3d_Xneg})
+            for (V3d_TypeOfOrientation f : {V3d_Zneg, V3d_Ypos, V3d_Xpos})
                 drawFace(p, cubeFace(f), Qt::NoBrush, QPen(kOutline, 1.2, Qt::DashLine));
-            for (V3d_TypeOfOrientation f : {V3d_Yneg, V3d_Xpos, V3d_Zpos})
+            for (V3d_TypeOfOrientation f : {V3d_Yneg, V3d_Xneg, V3d_Zpos})
                 drawFace(p, cubeFace(f), Qt::NoBrush, outlinePen(3.0));
             break;
     }
