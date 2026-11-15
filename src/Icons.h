@@ -13,4 +13,7 @@ QIcon view(V3d_TypeOfOrientation orientation);
 QIcon fitAll();
 /// Mouse cursor over a highlighted shape (hover pre-selection toggle).
 QIcon hover();
+/// Shape import / export (cube with an incoming / outgoing arrow).
+QIcon importShape();
+QIcon exportShape();
 }  // namespace icons

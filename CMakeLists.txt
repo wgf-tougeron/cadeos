@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(MiniCAD LANGUAGES CXX)
+project(Cadeos LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
 # OpenCascade CMake targets are not used: on Ubuntu they needlessly require
 # libtbb-dev. The shared libraries are linked directly instead.
 set(OpenCASCADE_INCLUDE_DIR /usr/include/opencascade)
@@ -20,16 +20,18 @@ foreach(lib ${OCCT_LIBS})
   list(APPEND OCCT_LIB_FILES ${${lib}_FILE})
 endforeach()
 
-add_executable(minicad
+add_executable(cadeos
   src/main.cpp
   src/MainWindow.cpp src/MainWindow.h
   src/Viewer.cpp     src/Viewer.h
   src/Model.cpp      src/Model.h
   src/Icons.cpp      src/Icons.h
+  src/Study.cpp      src/Study.h
 )
 
-target_include_directories(minicad SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
-target_link_libraries(minicad PRIVATE
+target_include_directories(cadeos SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+target_link_libraries(cadeos PRIVATE
   Qt6::Widgets
+  Qt6::Sql
   ${OCCT_LIB_FILES}
 )

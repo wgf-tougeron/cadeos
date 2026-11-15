@@ -4,6 +4,7 @@
 #include <AIS_InteractiveContext.hxx>
 #include <V3d_View.hxx>
 #include <V3d_Viewer.hxx>
+#include <QJsonObject>
 #include <QWidget>
 
 class Viewer : public QWidget {
@@ -18,6 +19,10 @@ public:
     void setStandardView(V3d_TypeOfOrientation orientation);
     /// Enables/disables highlighting of the object under the cursor.
     void setHoverEnabled(bool enabled);
+
+    /// Camera position/orientation/zoom, for saving in a study.
+    QJsonObject cameraState() const;
+    void setCameraState(const QJsonObject& state);
 
     // OpenGL renders straight into the native window: Qt must not paint this widget.
     QPaintEngine* paintEngine() const override { return nullptr; }

@@ -2,6 +2,7 @@
 
 #include "Model.h"
 
+#include <QJsonObject>
 #include <QMainWindow>
 #include <map>
 #include <memory>
@@ -17,7 +18,12 @@ class Viewer;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
-    MainWindow();
+    /// devStudyPath: development mode. When not empty, the session is saved to
+    /// this file on close (without asking) and restored from it on startup.
+    explicit MainWindow(const QString& devStudyPath = QString());
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     // UI construction
@@ -25,16 +31,31 @@ private:
     void createActions();
 
     // Collections and objects
-    QTreeWidgetItem* addCollection(const QString& name);
+    QTreeWidgetItem* addCollection(const QString& name, bool visible = true);
     QTreeWidgetItem* newCollection();
     QTreeWidgetItem* targetCollection();
+    QTreeWidgetItem* insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* collection);
     void addPart(std::unique_ptr<Part> part);
     void addPrimitive(PrimKind kind);
     void deleteSelection();
     void rebuild(Part* part);
+    void recolor(Part* part);
     void updateVisibility();
+    void clearScene();
 
-    // File
+    // Study files
+    void newStudy();
+    void openStudy();
+    bool saveStudy();
+    bool saveStudyAs();
+    bool saveStudyTo(const QString& path);
+    bool maybeSave();  // asks to save unsaved changes; false if the user cancels
+    bool writeStudy(const QString& path, const QJsonObject& extraAppData, QString* error);
+    bool readStudy(const QString& path, QJsonObject* appData, QString* error);
+    void setModified(bool modified);
+    void updateTitle();
+
+    // Import / export
     void importBrep();
     void exportBrep();
 
@@ -64,4 +85,9 @@ private:
     std::map<PrimKind, int> myCounters;  // to name Box_1, Box_2...
     int myCollectionCounter = 0;
     bool mySyncing = false;  // prevents selection sync loops
+    bool myLoading = false;  // true while a study is being loaded
+
+    QString myStudyPath;  // file of the current study, empty if never saved
+    bool myModified = false;
+    QString myDevStudyPath;
 };

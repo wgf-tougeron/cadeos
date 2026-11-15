@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "Icons.h"
+#include "Study.h"
 #include "Viewer.h"
 
 #include <BRepTools.hxx>
@@ -12,6 +13,7 @@
 #include <TopoDS_Compound.hxx>
 #include <QAction>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QColorDialog>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -19,6 +21,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QJsonArray>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -97,8 +100,7 @@ const PrimKind kPrimitives[] = {PrimKind::Box, PrimKind::Cylinder, PrimKind::Sph
                                 PrimKind::Cone, PrimKind::Torus};
 }  // namespace
 
-MainWindow::MainWindow() {
-    setWindowTitle("Mini CAD");
+MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPath) {
     resize(1400, 900);
 
     myViewer = new Viewer(this);
@@ -108,11 +110,31 @@ MainWindow::MainWindow() {
     createSidePanel();
     createActions();
 
-    addCollection("Collection");
-
     statusBar()->showMessage(
         "Left drag: rotate (in screen plane when started far from center)  |  "
         "Middle drag: pan  |  Wheel: zoom  |  Ctrl+Left/Middle/Right: zoom/pan/rotate (Salome)");
+
+    // Development mode: restore the session saved on the last close.
+    bool restored = false;
+    if (!myDevStudyPath.isEmpty() && QFileInfo::exists(myDevStudyPath)) {
+        QJsonObject app;
+        QString error;
+        restored = readStudy(myDevStudyPath, &app, &error);
+        if (restored) {
+            const QJsonObject dev = app["dev"].toObject();
+            myStudyPath = dev["studyPath"].toString();
+            myModified = dev["modified"].toBool();
+        } else {
+            QMessageBox::warning(this, "Development mode",
+                                 "Could not restore the session from\n" + myDevStudyPath +
+                                     "\n\n" + error);
+        }
+    }
+    if (!restored) {
+        addCollection("Collection");
+        myModified = false;
+    }
+    updateTitle();
 }
 
 // ---------------------------------------------------------------------------
@@ -122,12 +144,28 @@ MainWindow::MainWindow() {
 void MainWindow::createActions() {
     // --- File ---
     QMenu* fileMenu = menuBar()->addMenu("&File");
-    QAction* importAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_DialogOpenButton),
-                                             "&Import BREP...", this, &MainWindow::importBrep);
+    QAction* newAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_FileIcon), "&New study",
+                                          this, &MainWindow::newStudy);
+    newAct->setShortcut(QKeySequence::New);
+    newAct->setToolTip("New study (Ctrl+N)");
+    QAction* openAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_DialogOpenButton),
+                                           "&Open study...", this, &MainWindow::openStudy);
+    openAct->setShortcut(QKeySequence::Open);
+    openAct->setToolTip("Open a study (Ctrl+O)");
+    fileMenu->addSeparator();
+    QAction* saveAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_DialogSaveButton),
+                                           "&Save", this, &MainWindow::saveStudy);
+    saveAct->setShortcut(QKeySequence::Save);
+    saveAct->setToolTip("Save the study (Ctrl+S)");
+    QAction* saveAsAct = fileMenu->addAction("Save &as...", this, &MainWindow::saveStudyAs);
+    saveAsAct->setShortcut(QKeySequence("Ctrl+Shift+S"));
+    fileMenu->addSeparator();
+    QAction* importAct = fileMenu->addAction(icons::importShape(), "&Import BREP...", this,
+                                             &MainWindow::importBrep);
     importAct->setShortcut(QKeySequence("Ctrl+I"));
     importAct->setToolTip("Import BREP file(s) (Ctrl+I)");
-    QAction* exportAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_DialogSaveButton),
-                                             "&Export BREP...", this, &MainWindow::exportBrep);
+    QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export BREP...", this,
+                                             &MainWindow::exportBrep);
     exportAct->setShortcut(QKeySequence("Ctrl+E"));
     exportAct->setToolTip("Export the selected objects to a BREP file (Ctrl+E)");
     fileMenu->addSeparator();
@@ -178,7 +216,7 @@ void MainWindow::createActions() {
     QMenu* helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("&Mouse controls", this, &MainWindow::showMouseControls);
     helpMenu->addSeparator();
-    helpMenu->addAction("&About Mini CAD", this, &MainWindow::showAbout);
+    helpMenu->addAction("&About Cadeos", this, &MainWindow::showAbout);
     helpMenu->addAction("About &Qt", qApp, &QApplication::aboutQt);
 
     // --- Toolbars: one per group of icons ---
@@ -186,6 +224,10 @@ void MainWindow::createActions() {
     QToolBar* fileBar = addToolBar("File");
     fileBar->setObjectName("FileToolbar");
     fileBar->setIconSize(iconSize);
+    fileBar->addAction(newAct);
+    fileBar->addAction(openAct);
+    fileBar->addAction(saveAct);
+    fileBar->addSeparator();
     fileBar->addAction(importAct);
     fileBar->addAction(exportAct);
 
@@ -226,8 +268,10 @@ void MainWindow::createSidePanel() {
     connect(myTree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onTreeSelectionChanged);
     connect(myTree, &QTreeWidget::itemChanged, this, &MainWindow::onItemChanged);
     // After a drag and drop, visibility depends on the new collection.
-    connect(myTree->model(), &QAbstractItemModel::rowsInserted, this,
-            [this] { QTimer::singleShot(0, this, &MainWindow::updateVisibility); });
+    connect(myTree->model(), &QAbstractItemModel::rowsInserted, this, [this] {
+        QTimer::singleShot(0, this, &MainWindow::updateVisibility);
+        if (!myLoading) setModified(true);
+    });
     connect(myTree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu menu;
         menu.addAction("New collection", this, &MainWindow::newCollection);
@@ -303,14 +347,14 @@ QTreeWidgetItem* MainWindow::itemOf(const Handle(AIS_InteractiveObject)& obj) co
     return nullptr;
 }
 
-QTreeWidgetItem* MainWindow::addCollection(const QString& name) {
+QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible) {
     ++myCollectionCounter;
     QSignalBlocker block(myTree);
     auto* item = new QTreeWidgetItem(myTree);
     item->setText(kColName, name);
     item->setIcon(kColName, style()->standardIcon(QStyle::SP_DirIcon));
     item->setData(kColName, kRoleIsColl, true);
-    item->setCheckState(kColVisible, Qt::Checked);
+    item->setCheckState(kColVisible, visible ? Qt::Checked : Qt::Unchecked);
     item->setToolTip(kColVisible, "Visible");
     QFont f = item->font(kColName);
     f.setBold(true);
@@ -338,29 +382,32 @@ QTreeWidgetItem* MainWindow::targetCollection() {
     return addCollection("Collection");
 }
 
-/// Displays a new part, adds it to the target collection and selects it.
+/// Creates the presentation and the tree item of a part (display happens in
+/// updateVisibility()).
+QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* coll) {
+    updatePresentation(*part, part->shape);
+    QSignalBlocker block(myTree);
+    auto* item = new QTreeWidgetItem(coll);
+    item->setText(kColName, part->name);
+    item->setIcon(kColName, icons::primitive(part->kind));
+    item->setData(kColName, kRolePart, quintptr(part.get()));
+    item->setCheckState(kColVisible, part->visible ? Qt::Checked : Qt::Unchecked);
+    item->setToolTip(kColVisible, "Visible");
+    item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
+                   Qt::ItemIsDragEnabled | Qt::ItemIsUserCheckable);
+    coll->setExpanded(true);
+    myParts.push_back(std::move(part));
+    return item;
+}
+
+/// Adds a new part created by the user to the target collection and selects it.
 void MainWindow::addPart(std::unique_ptr<Part> part) {
     part->color = paletteColor(int(myParts.size()));
-    updatePresentation(*part, part->buildShape());
-    // Display happens in updateVisibility().
-
-    QTreeWidgetItem* coll = targetCollection();
-    QTreeWidgetItem* item;
-    {
-        QSignalBlocker block(myTree);
-        item = new QTreeWidgetItem(coll);
-        item->setText(kColName, part->name);
-        item->setIcon(kColName, icons::primitive(part->kind));
-        item->setData(kColName, kRolePart, quintptr(part.get()));
-        item->setCheckState(kColVisible, Qt::Checked);
-        item->setToolTip(kColVisible, "Visible");
-        item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
-                       Qt::ItemIsDragEnabled | Qt::ItemIsUserCheckable);
-        coll->setExpanded(true);
-    }
-    myParts.push_back(std::move(part));
+    if (part->shape.IsNull()) part->setShape(part->buildShape());
+    QTreeWidgetItem* item = insertPart(std::move(part), targetCollection());
 
     updateVisibility();
+    setModified(true);
     myTree->clearSelection();
     myTree->setCurrentItem(item);  // also selects it in the 3D view
     myViewer->context()->UpdateCurrentViewer();
@@ -403,6 +450,25 @@ void MainWindow::deleteSelection() {
     block.unblock();
     ctx->UpdateCurrentViewer();
     refreshProperties();
+    if (!toDelete.empty()) setModified(true);
+}
+
+/// Removes everything from the scene (before loading or creating a study).
+void MainWindow::clearScene() {
+    const auto& ctx = myViewer->context();
+    for (const auto& p : myParts) {
+        ctx->Remove(p->ais, Standard_False);
+        ctx->Remove(p->edges, Standard_False);
+    }
+    {
+        QSignalBlocker block(myTree);
+        myTree->clear();
+    }
+    myParts.clear();
+    myCounters.clear();
+    myCollectionCounter = 0;
+    ctx->UpdateCurrentViewer();
+    refreshProperties();
 }
 
 /// Rebuilds the geometry of a part after its parameters changed.
@@ -410,11 +476,19 @@ void MainWindow::rebuild(Part* part) {
     TopoDS_Shape shape = part->buildShape();
     if (shape.IsNull()) return;  // invalid parameters: keep the previous shape
     const auto& ctx = myViewer->context();
-    updatePresentation(*part, shape);
+    part->setShape(shape);
+    updatePresentation(*part, part->shape);
     ctx->Redisplay(part->ais, Standard_False);
     ctx->Redisplay(part->edges, Standard_False);
     ctx->RecomputeSelectionOnly(part->ais);
     ctx->UpdateCurrentViewer();
+    setModified(true);
+}
+
+/// Applies a new color (the geometry is unchanged).
+void MainWindow::recolor(Part* part) {
+    myViewer->context()->SetColor(part->ais, part->color, Standard_True);
+    setModified(true);
 }
 
 /// An object is displayed if both itself AND its collection are checked visible.
@@ -452,6 +526,167 @@ void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
             refreshProperties();
         }
     }
+    setModified(true);
+}
+
+// ---------------------------------------------------------------------------
+// Study files
+// ---------------------------------------------------------------------------
+
+void MainWindow::setModified(bool modified) {
+    if (myLoading) return;
+    myModified = modified;
+    setWindowModified(modified);
+}
+
+void MainWindow::updateTitle() {
+    const QString name = myStudyPath.isEmpty() ? "Untitled" : QFileInfo(myStudyPath).fileName();
+    QString title = name + "[*] - Cadeos";
+    if (!myDevStudyPath.isEmpty()) title += "  [development mode]";
+    setWindowTitle(title);
+    setWindowModified(myModified);
+}
+
+bool MainWindow::maybeSave() {
+    if (!myModified) return true;
+    const auto answer = QMessageBox::warning(
+        this, "Cadeos", "The study has unsaved changes. Save them?",
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (answer == QMessageBox::Save) return saveStudy();
+    return answer == QMessageBox::Discard;
+}
+
+void MainWindow::newStudy() {
+    if (!maybeSave()) return;
+    clearScene();
+    addCollection("Collection");
+    myStudyPath.clear();
+    myModified = false;
+    updateTitle();
+    myViewer->setStandardView(V3d_XposYnegZpos);
+}
+
+void MainWindow::openStudy() {
+    if (!maybeSave()) return;
+    const QString path = QFileDialog::getOpenFileName(this, "Open study", QString(),
+                                                      study::kFileFilter);
+    if (path.isEmpty()) return;
+    QString error;
+    if (!readStudy(path, nullptr, &error)) {
+        QMessageBox::warning(this, "Open study", "Could not open\n" + path + "\n\n" + error);
+        return;
+    }
+    myStudyPath = path;
+    myModified = false;
+    updateTitle();
+}
+
+bool MainWindow::saveStudy() {
+    return myStudyPath.isEmpty() ? saveStudyAs() : saveStudyTo(myStudyPath);
+}
+
+bool MainWindow::saveStudyAs() {
+    QString path = QFileDialog::getSaveFileName(
+        this, "Save study as", myStudyPath.isEmpty() ? "untitled.cadeos" : myStudyPath,
+        study::kFileFilter);
+    if (path.isEmpty()) return false;
+    if (QFileInfo(path).suffix().isEmpty()) path += QString(".") + study::kSuffix;
+    return saveStudyTo(path);
+}
+
+bool MainWindow::saveStudyTo(const QString& path) {
+    QString error;
+    if (!writeStudy(path, QJsonObject(), &error)) {
+        QMessageBox::warning(this, "Save study", "Could not save\n" + path + "\n\n" + error);
+        return false;
+    }
+    myStudyPath = path;
+    myModified = false;
+    updateTitle();
+    statusBar()->showMessage("Saved " + path, 5000);
+    return true;
+}
+
+/// Writes the current scene to a study file. extraAppData is merged into the
+/// application data (used by the development mode).
+bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData, QString* error) {
+    std::vector<study::CollectionToSave> collections;
+    for (int i = 0; i < myTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* coll = myTree->topLevelItem(i);
+        study::CollectionToSave c;
+        c.name = coll->text(kColName);
+        c.visible = coll->checkState(kColVisible) == Qt::Checked;
+        for (int j = 0; j < coll->childCount(); ++j)
+            if (const Part* p = partOf(coll->child(j))) c.parts.push_back(p);
+        collections.push_back(std::move(c));
+    }
+
+    study::Content content;
+    content.view = myViewer->cameraState();
+    QJsonObject counters;
+    for (const auto& [kind, n] : myCounters) counters[prim::kindId(kind)] = n;
+    content.app["counters"] = counters;
+    content.app["collectionCounter"] = myCollectionCounter;
+    for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
+        content.app[it.key()] = it.value();
+
+    return study::save(path, collections, content, error);
+}
+
+/// Replaces the current scene with the content of a study file.
+/// On failure the current scene is left untouched.
+bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* error) {
+    std::vector<study::LoadedCollection> collections;
+    study::Content content;
+    if (!study::load(path, collections, content, error)) return false;
+
+    myLoading = true;
+    clearScene();
+    for (auto& coll : collections) {
+        QTreeWidgetItem* item = addCollection(coll.name, coll.visible);
+        for (auto& part : coll.parts) insertPart(std::move(part), item);
+    }
+    const QJsonObject counters = content.app["counters"].toObject();
+    for (auto it = counters.begin(); it != counters.end(); ++it) {
+        PrimKind kind;
+        if (prim::kindFromId(it.key(), kind)) myCounters[kind] = it.value().toInt();
+    }
+    myCollectionCounter =
+        std::max(myCollectionCounter, content.app["collectionCounter"].toInt());
+    updateVisibility();
+    myTree->clearSelection();
+    myLoading = false;
+
+    // Restore the camera once the window has its final size.
+    const QJsonObject view = content.view;
+    if (view.isEmpty())
+        QTimer::singleShot(0, myViewer, &Viewer::fitAll);
+    else
+        QTimer::singleShot(0, myViewer, [this, view] { myViewer->setCameraState(view); });
+
+    if (appData) *appData = content.app;
+    return true;
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!myDevStudyPath.isEmpty()) {
+        // Development mode: save the whole session, including the current
+        // study path and its unsaved state, without asking.
+        QJsonObject dev;
+        dev["studyPath"] = myStudyPath;
+        dev["modified"] = myModified;
+        QString error;
+        if (!writeStudy(myDevStudyPath, QJsonObject{{"dev", dev}}, &error))
+            QMessageBox::warning(this, "Development mode",
+                                 "Could not save the session to\n" + myDevStudyPath + "\n\n" +
+                                     error);
+        event->accept();
+        return;
+    }
+    if (maybeSave())
+        event->accept();
+    else
+        event->ignore();
 }
 
 // ---------------------------------------------------------------------------
@@ -474,7 +709,7 @@ void MainWindow::importBrep() {
         auto part = std::make_unique<Part>();
         part->kind = PrimKind::Imported;
         part->name = QFileInfo(file).completeBaseName();
-        part->imported = shape;
+        part->setShape(shape);
         part->sourceFile = file;
         addPart(std::move(part));
     }
@@ -505,13 +740,13 @@ void MainWindow::exportBrep() {
     TopoDS_Shape shape;
     QString defaultName;
     if (parts.size() == 1) {
-        shape = parts.front()->ais->Shape();
+        shape = parts.front()->shape;
         defaultName = parts.front()->name;
     } else {
         TopoDS_Compound compound;
         BRep_Builder builder;
         builder.MakeCompound(compound);
-        for (Part* p : parts) builder.Add(compound, p->ais->Shape());
+        for (Part* p : parts) builder.Add(compound, p->shape);
         shape = compound;
         defaultName = "export";
     }
@@ -552,8 +787,8 @@ void MainWindow::showMouseControls() {
 }
 
 void MainWindow::showAbout() {
-    QMessageBox::about(this, "About Mini CAD",
-                       "<h3>Mini CAD</h3>"
+    QMessageBox::about(this, "About Cadeos",
+                       "<h3>Cadeos</h3>"
                        "<p>A simple B-Rep CAD application.</p>"
                        "<p>Built with OpenCascade " OCC_VERSION_COMPLETE " and Qt " QT_VERSION_STR
                        ".</p>");
@@ -628,7 +863,9 @@ void MainWindow::refreshProperties() {
 
     auto* name = new QLineEdit(part->name);
     connect(name, &QLineEdit::editingFinished, this, [this, part, name] {
+        if (name->text() == part->name) return;
         part->name = name->text();
+        setModified(true);
         if (QTreeWidgetItem* it = itemOf(part->ais)) {
             QSignalBlocker block(myTree);
             it->setText(kColName, part->name);
@@ -678,7 +915,7 @@ void MainWindow::refreshProperties() {
         if (!c.isValid()) return;
         part->color = Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB);
         colorBtn->setStyleSheet(QString("background-color: %1").arg(c.name()));
-        rebuild(part);
+        recolor(part);
     });
     form->addRow("Color", colorBtn);
 

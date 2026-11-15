@@ -5,6 +5,7 @@
 #include <Quantity_Color.hxx>
 #include <TopoDS_Shape.hxx>
 #include <QString>
+#include <QUuid>
 #include <array>
 #include <vector>
 
@@ -23,8 +24,10 @@ struct Part {
     PrimKind kind = PrimKind::Box;
     std::array<double, 3> base{0, 0, 0};  // base point, see prim::baseLabel()
     std::array<double, 3> params{0, 0, 0};
-    TopoDS_Shape imported;                // geometry of an imported part
     QString sourceFile;                   // file an imported part comes from
+    TopoDS_Shape shape;                   // current geometry
+    QString geomKey;                      // identifies the current geometry in study files;
+                                          // renewed whenever the geometry changes
     Quantity_Color color;
     bool visible = true;
     Handle(AIS_Shape) ais;    // shaded faces in the 3D view (selectable)
@@ -32,13 +35,24 @@ struct Part {
 
     bool isParametric() const { return kind != PrimKind::Imported; }
 
-    /// Builds the exact (B-Rep) geometry from the parameters.
+    /// Builds the exact (B-Rep) geometry from the parameters (primitives), or
+    /// returns the current geometry (imported parts).
     /// Returns a null shape if the parameters are invalid.
     TopoDS_Shape buildShape() const;
+
+    /// Replaces the current geometry (and marks it as new for the next save).
+    void setShape(const TopoDS_Shape& newShape) {
+        shape = newShape;
+        geomKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    }
 };
 
 namespace prim {
 QString kindName(PrimKind k);
+/// Stable identifier used in study files ("box", "cylinder"...).
+QString kindId(PrimKind k);
+/// Inverse of kindId(); returns false if the identifier is unknown.
+bool kindFromId(const QString& id, PrimKind& kind);
 QString baseLabel(PrimKind k);
 /// Parameters of each primitive type (1 to 3, in Part::params order).
 std::vector<ParamDef> params(PrimKind k);

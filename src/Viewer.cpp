@@ -3,9 +3,11 @@
 #include <AIS_Trihedron.hxx>
 #include <Aspect_DisplayConnection.hxx>
 #include <Geom_Axis2Placement.hxx>
+#include <Graphic3d_Camera.hxx>
 #include <OpenGl_GraphicDriver.hxx>
 #include <Prs3d_Drawer.hxx>
 #include <Xw_Window.hxx>
+#include <QJsonArray>
 #include <QMouseEvent>
 #include <QWheelEvent>
 
@@ -90,6 +92,45 @@ void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
 void Viewer::setHoverEnabled(bool enabled) {
     myHoverEnabled = enabled;
     if (!enabled) myContext->ClearDetected(Standard_True);  // remove current hover highlight
+}
+
+namespace {
+QJsonArray toArray(const gp_XYZ& v) {
+    return QJsonArray{v.X(), v.Y(), v.Z()};
+}
+bool fromArray(const QJsonValue& value, gp_XYZ& v) {
+    const QJsonArray a = value.toArray();
+    if (a.size() != 3) return false;
+    v.SetCoord(a[0].toDouble(), a[1].toDouble(), a[2].toDouble());
+    return true;
+}
+}  // namespace
+
+QJsonObject Viewer::cameraState() const {
+    const Handle(Graphic3d_Camera)& cam = myView->Camera();
+    QJsonObject s;
+    s["eye"] = toArray(cam->Eye().XYZ());
+    s["center"] = toArray(cam->Center().XYZ());
+    s["up"] = toArray(cam->Up().XYZ());
+    s["scale"] = cam->Scale();
+    s["projection"] = cam->IsOrthographic() ? "orthographic" : "perspective";
+    return s;
+}
+
+void Viewer::setCameraState(const QJsonObject& s) {
+    gp_XYZ eye, center, up;
+    if (!fromArray(s["eye"], eye) || !fromArray(s["center"], center) || !fromArray(s["up"], up) ||
+        s["scale"].toDouble() <= 0 || (eye - center).Modulus() < 1e-12 || up.Modulus() < 1e-12)
+        return;
+    const Handle(Graphic3d_Camera)& cam = myView->Camera();
+    cam->SetProjectionType(s["projection"].toString() == "perspective"
+                               ? Graphic3d_Camera::Projection_Perspective
+                               : Graphic3d_Camera::Projection_Orthographic);
+    cam->SetEyeAndCenter(gp_Pnt(eye), gp_Pnt(center));
+    cam->SetUp(gp_Dir(up));
+    cam->SetScale(s["scale"].toDouble());
+    myView->ZFitAll();
+    myView->Redraw();
 }
 
 void Viewer::paintEvent(QPaintEvent*) {

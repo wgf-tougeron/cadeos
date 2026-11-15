@@ -32,7 +32,7 @@ TopoDS_Shape Part::buildShape() const {
             case PrimKind::Torus:
                 return BRepPrimAPI_MakeTorus(axis, a[0], a[1]).Shape();
             case PrimKind::Imported:
-                return imported;
+                return shape;
         }
     } catch (const Standard_Failure&) {
         // Invalid parameters (e.g. a cone with R1 = R2 = 0): return a null shape.
@@ -52,6 +52,29 @@ QString kindName(PrimKind k) {
         case PrimKind::Imported: return "Imported shape";
     }
     return {};
+}
+
+QString kindId(PrimKind k) {
+    switch (k) {
+        case PrimKind::Box: return "box";
+        case PrimKind::Cylinder: return "cylinder";
+        case PrimKind::Sphere: return "sphere";
+        case PrimKind::Cone: return "cone";
+        case PrimKind::Torus: return "torus";
+        case PrimKind::Imported: return "imported";
+    }
+    return {};
+}
+
+bool kindFromId(const QString& id, PrimKind& kind) {
+    for (PrimKind k : {PrimKind::Box, PrimKind::Cylinder, PrimKind::Sphere, PrimKind::Cone,
+                       PrimKind::Torus, PrimKind::Imported}) {
+        if (kindId(k) == id) {
+            kind = k;
+            return true;
+        }
+    }
+    return false;
 }
 
 QString baseLabel(PrimKind k) {

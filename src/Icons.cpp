@@ -4,6 +4,7 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <array>
+#include <cmath>
 #include <functional>
 
 namespace {
@@ -206,6 +207,31 @@ void paintHover(QPainter& p) {
     p.drawPath(arrow);
 }
 
+/// Small cube in the lower-left corner with a green arrow: towards the cube
+/// (import) or away from it (export).
+void paintTransfer(QPainter& p, bool incoming) {
+    p.save();
+    p.translate(-8, 8);
+    p.scale(0.7, 0.7);
+    const QColor c(200, 200, 200);
+    drawIsoCube(p, c.lighter(115), c, c.darker(120));
+    p.restore();
+
+    const QColor green(40, 160, 70);
+    QPointF from(58, 6), to(30, 34);
+    if (!incoming) std::swap(from, to);
+    QPen pen(green, 6, Qt::SolidLine, Qt::RoundCap);
+    p.setPen(pen);
+    const QPointF dir = (to - from) / std::hypot(to.x() - from.x(), to.y() - from.y());
+    p.drawLine(from, to - dir * 8);
+    // Arrow head.
+    const QPointF n(-dir.y(), dir.x());
+    QPointF head[] = {to, to - dir * 14 + n * 9, to - dir * 14 - n * 9};
+    p.setPen(Qt::NoPen);
+    p.setBrush(green);
+    p.drawPolygon(head, 3);
+}
+
 }  // namespace
 
 namespace icons {
@@ -232,6 +258,14 @@ QIcon fitAll() {
 
 QIcon hover() {
     return render(paintHover);
+}
+
+QIcon importShape() {
+    return render([](QPainter& p) { paintTransfer(p, true); });
+}
+
+QIcon exportShape() {
+    return render([](QPainter& p) { paintTransfer(p, false); });
 }
 
 }  // namespace icons
