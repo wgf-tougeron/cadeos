@@ -99,18 +99,11 @@ TransformPanel::TransformPanel(Kind kind, const QString& targets, EdgePicker pic
     myStatus->setStyleSheet("color: #a03000");
     layout->addWidget(myStatus);
 
-    auto* buttons = new QHBoxLayout;
-    auto* done = new QPushButton("Done");
-    done->setDefault(true);
-    done->setToolTip("Keep the new position");
-    auto* cancel = new QPushButton("Cancel");
-    cancel->setToolTip("Put the objects back where they were");
-    connect(done, &QPushButton::clicked, this, [this] { emit finished(true); });
-    connect(cancel, &QPushButton::clicked, this, [this] { emit finished(false); });
-    buttons->addStretch();
-    buttons->addWidget(done);
-    buttons->addWidget(cancel);
-    layout->addLayout(buttons);
+    auto* hint = new QLabel("Changes apply immediately. Ctrl+Z undoes the whole operation; "
+                            "Esc closes this panel.");
+    hint->setWordWrap(true);
+    hint->setEnabled(false);
+    layout->addWidget(hint);
     layout->addStretch();
 }
 

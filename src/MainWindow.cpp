@@ -244,6 +244,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
         myModified = false;
     }
     updateTitle();
+    resetUndo();
 }
 
 // ---------------------------------------------------------------------------
@@ -283,6 +284,11 @@ void MainWindow::createActions() {
 
     // --- Edit ---
     QMenu* editMenu = menuBar()->addMenu("&Edit");
+    myUndoAct = editMenu->addAction("&Undo", this, &MainWindow::undo);
+    myUndoAct->setShortcut(QKeySequence::Undo);
+    myRedoAct = editMenu->addAction("&Redo", this, &MainWindow::redo);
+    myRedoAct->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
+    editMenu->addSeparator();
     editMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder), "New &collection",
                         this, &MainWindow::newCollection);
     // The Delete key itself is bound to the tree and the 3D view only (see
@@ -627,23 +633,32 @@ void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
 /// Creates the presentation and the tree item of a part (display happens in
 /// updateVisibility()).
 QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* coll) {
+    if (part->id == 0) part->id = myNextPartId++;
+    myNextPartId = std::max(myNextPartId, part->id + 1);
     updatePresentation(*part);
+    QTreeWidgetItem* item = createPartItem(part.get(), coll);
+    myParts.push_back(std::move(part));
+    return item;
+}
+
+/// Tree item of an object, at the root (collection null) or in a collection.
+QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
     QSignalBlocker block(myTree);
     auto* item = coll ? new QTreeWidgetItem(coll) : new QTreeWidgetItem(myTree);
     item->setText(kColName, part->name);
     item->setIcon(kColName, icons::primitive(part->kind));
-    item->setData(kColName, kRolePart, quintptr(part.get()));
+    item->setData(kColName, kRolePart, quintptr(part));
     item->setToolTip(kColEye, "Show / hide");
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDragEnabled);
     if (coll) coll->setExpanded(true);
-    myParts.push_back(std::move(part));
     return item;
 }
 
 /// Adds a new part created by the user to the active collection (or the root)
 /// and selects it.
 void MainWindow::addPart(std::unique_ptr<Part> part) {
+    finishTransform();  // another operation starts
     part->color = defaultColor(part->kind);
     if (part->shape.IsNull()) part->setShape(part->buildShape());
     QTreeWidgetItem* item = insertPart(std::move(part), targetCollection());
@@ -665,10 +680,20 @@ void MainWindow::addPrimitive(PrimKind kind) {
 }
 
 void MainWindow::deleteSelection() {
-    finishTransform(true);  // the panel may refer to the objects being deleted
+    finishTransform();  // the panel may refer to the objects being deleted
     const auto& ctx = myViewer->context();
-    const auto selected = myTree->selectedItems();
-    std::vector<QTreeWidgetItem*> toDelete(selected.begin(), selected.end());
+    // Sort the selection before deleting anything: deleted items must not be
+    // looked at again.
+    std::vector<QTreeWidgetItem*> objects, collections;
+    for (QTreeWidgetItem* it : myTree->selectedItems())
+        (isCollection(it) ? collections : objects).push_back(it);
+    // An object inside a selected collection is deleted with the collection.
+    objects.erase(std::remove_if(objects.begin(), objects.end(),
+                                 [&](QTreeWidgetItem* it) {
+                                     return std::find(collections.begin(), collections.end(),
+                                                      it->parent()) != collections.end();
+                                 }),
+                  objects.end());
 
     auto removePart = [&](QTreeWidgetItem* it) {
         Part* p = partOf(it);
@@ -683,11 +708,8 @@ void MainWindow::deleteSelection() {
     };
 
     QSignalBlocker block(myTree);
-    // Objects first, then collections (with their content).
-    for (QTreeWidgetItem* it : toDelete)
-        if (!isCollection(it)) removePart(it);
-    for (QTreeWidgetItem* it : toDelete) {
-        if (!isCollection(it)) continue;
+    for (QTreeWidgetItem* it : objects) removePart(it);
+    for (QTreeWidgetItem* it : collections) {  // with their content
         while (it->childCount() > 0) removePart(it->child(0));
         if (it == myActiveCollection) myActiveCollection = nullptr;
         delete it;
@@ -695,12 +717,12 @@ void MainWindow::deleteSelection() {
     block.unblock();
     ctx->UpdateCurrentViewer();
     refreshProperties();
-    if (!toDelete.empty()) setModified(true);
+    if (!objects.empty() || !collections.empty()) setModified(true);
 }
 
 /// Removes everything from the scene (before loading or creating a study).
 void MainWindow::clearScene() {
-    finishTransform(true);
+    finishTransform();
     const auto& ctx = myViewer->context();
     for (const auto& p : myParts) {
         ctx->Remove(p->ais, Standard_False);
@@ -763,9 +785,10 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
 // ---------------------------------------------------------------------------
 
 /// Opens the transformation panel for the selected objects: every change of a
-/// parameter moves them immediately; Done keeps the result, Cancel restores.
+/// parameter moves them immediately. The whole session is one undo step; the
+/// panel closes with Esc or when another operation starts.
 void MainWindow::startTransform(bool rotation) {
-    if (myTransform) finishTransform(true);
+    if (myTransform) finishTransform();
     const auto parts = selectedParts();
     if (parts.empty()) {
         QMessageBox::information(this, rotation ? "Rotation" : "Translation",
@@ -822,29 +845,24 @@ void MainWindow::startTransform(bool rotation) {
         }
         setModified(true);
     });
-    connect(myTransform, &TransformPanel::finished, this, &MainWindow::finishTransform);
     myPropsScroll->hide();
     mySplitter->insertWidget(1, myTransform);
+    beginUndoGroup();
 }
 
-void MainWindow::finishTransform(bool keep) {
+/// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
+void MainWindow::finishTransform() {
     if (!myTransform) return;
     if (myGrabbing) {
         myGrabbing = false;
         statusBar()->clearMessage();
-    }
-    if (!keep) {
-        for (auto& [part, start] : myTransformed) {
-            Part* p = part;
-            const gp_Trsf placement = start;
-            refreshGeometry(p, [p, placement] { p->setPlacement(placement); });
-        }
     }
     myTransformed.clear();
     myTransform->deleteLater();
     myTransform = nullptr;
     myPropsScroll->show();
     refreshProperties();
+    endUndoGroup();
 }
 
 // ---------------------------------------------------------------------------
@@ -875,16 +893,15 @@ void MainWindow::startGrab() {
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
     statusBar()->showMessage(
         "Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: snap  |  "
-        "Return or left click: validate  |  Esc or right click: cancel");
+        "Return, Esc or a click: stop (Ctrl+Z undoes)");
 }
 
-/// Return: the panel stays open with the values, which can still be edited.
-/// Esc: everything is cancelled and the panel closed.
-void MainWindow::endGrab(bool keep) {
+/// Ends the mouse movement; the result is kept and the panel stays open with
+/// the values, which can still be edited (Ctrl+Z undoes the whole operation).
+void MainWindow::endGrab() {
     if (!myGrabbing) return;
     myGrabbing = false;
     statusBar()->clearMessage();
-    if (!keep) finishTransform(false);
 }
 
 /// Ray going through a pixel of the view (physical pixels).
@@ -945,7 +962,7 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
     gp_Vec delta = current - start;
     QString message =
         "Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: snap  |  "
-        "Return or left click: validate  |  Esc or right click: cancel";
+        "Return, Esc or a click: stop (Ctrl+Z undoes)";
     if (snap) {
         const double step = snapStep();
         auto round = [step](double v) { return std::round(v / step) * step; };
@@ -990,10 +1007,8 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 return true;
             case Qt::Key_Return:
             case Qt::Key_Enter:
-                endGrab(true);
-                return true;
             case Qt::Key_Escape:
-                endGrab(false);
+                endGrab();
                 return true;
             default:
                 return false;
@@ -1011,8 +1026,7 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
         }
         case QEvent::MouseButtonPress: {
             auto* m = static_cast<QMouseEvent*>(event);
-            if (m->button() == Qt::LeftButton) endGrab(true);
-            if (m->button() == Qt::RightButton) endGrab(false);
+            if (m->button() == Qt::LeftButton || m->button() == Qt::RightButton) endGrab();
             return true;
         }
         case QEvent::MouseButtonRelease:
@@ -1177,6 +1191,7 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
 /// New edge / wire / face / shell / solid / compound from the selected
 /// sub-shapes and the objects selected in the tree.
 void MainWindow::buildFromSelection(PrimKind kind) {
+    finishTransform();  // another operation starts
     static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
         {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},
         {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"},
@@ -1254,6 +1269,7 @@ void MainWindow::setModified(bool modified) {
     if (myLoading) return;
     myModified = modified;
     setWindowModified(modified);
+    if (modified) noteChange();  // a step for undo
 }
 
 void MainWindow::updateTitle() {
@@ -1280,6 +1296,7 @@ void MainWindow::newStudy() {
     myStudyPath.clear();
     myModified = false;
     updateTitle();
+    resetUndo();
     myViewer->setStandardView(V3d_XnegYnegZpos);
 }
 
@@ -1396,6 +1413,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         QTimer::singleShot(0, myViewer, [this, view] { myViewer->setCameraState(view); });
 
     if (appData) *appData = content.app;
+    resetUndo();
     return true;
 }
 
@@ -1468,6 +1486,11 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
+    if (myTransform && event->type() == QEvent::KeyPress &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        finishTransform();  // closes the panel, keeps the result
+        return true;
+    }
     if (event->type() == QEvent::KeyPress && handleKeypadView(static_cast<QKeyEvent*>(event)))
         return true;  // consumed
     // Layout changes: only the toolbars and the scene panel are watched (the
@@ -1616,7 +1639,10 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>F</b></td><td>Fit all</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
         "<tr><td><b>T</b></td><td>Move the selection with the mouse; then X / Y / Z: along an "
-        "axis, Return or left click: validate, Esc or right click: cancel</td></tr>"
+        "axis; Return, Esc or a click: stop</td></tr>"
+        "<tr><td><b>Ctrl+Z</b></td><td>Undo (a whole operation at once)</td></tr>"
+        "<tr><td><b>Ctrl+Y / Ctrl+Shift+Z</b></td><td>Redo</td></tr>"
+        "<tr><td><b>Esc</b></td><td>Close the operation panel (nothing is undone)</td></tr>"
         "<tr><td><b>Ctrl</b> (held)</td><td>During mouse operations: snap to round values "
         "(step adapted to the zoom)</td></tr>"
         "<tr><td><b>E / S / W</b></td><td>Shading with edges / shading / wireframe "
@@ -1758,6 +1784,7 @@ void MainWindow::refreshProperties() {
         const char* axes[] = {"X", "Y", "Z"};
         for (int i = 0; i < 3; ++i) {
             form->addRow(axes[i], makeSpin(part->base[i], -1e6, [this, part, i](double v) {
+                             myMergeKey = QString("base:%1:%2").arg(part->id).arg(i);
                              part->base[i] = v;
                              rebuild(part);
                          }));
@@ -1770,6 +1797,8 @@ void MainWindow::refreshProperties() {
         for (size_t i = 0; i < defs.size(); ++i) {
             form->addRow(defs[i].label, makeSpin(part->params[i], defs[i].minValue,
                                                  [this, part, i](double v) {
+                                                     myMergeKey = QString("param:%1:%2")
+                                                                      .arg(part->id).arg(i);
                                                      part->params[i] = v;
                                                      rebuild(part);
                                                  }));

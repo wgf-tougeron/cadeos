@@ -1,0 +1,253 @@
+// Undo / redo of the scene, based on snapshots.
+//
+// A snapshot copies the tree (collections, order, active collection) and every
+// object's data. Geometries are shared between copies (OpenCascade shapes are
+// reference counted), so snapshots are cheap even for large models. Restoring
+// only rebuilds the presentation of the objects that actually changed.
+//
+// Steps: every change marks the study modified (setModified), which schedules a
+// commit at the end of the current event; several changes made by one user
+// action therefore form one step. An operation session (transformation panel,
+// T grab) is one step from its start to its end. Consecutive changes of the
+// same field (myMergeKey) also make one step.
+
+#include "MainWindow.h"
+#include "Viewer.h"
+
+#include <QAction>
+#include <QStatusBar>
+#include <QTimer>
+#include <QTreeWidget>
+#include <set>
+
+namespace {
+
+constexpr int kColName = 0;           // name column of the scene tree (see MainWindow.cpp)
+constexpr size_t kMaxUndoSteps = 200;
+
+bool samePlacement(const gp_Trsf& a, const gp_Trsf& b) {
+    for (int row = 1; row <= 3; ++row)
+        for (int col = 1; col <= 4; ++col)
+            if (std::abs(a.Value(row, col) - b.Value(row, col)) > 1e-12) return false;
+    return true;
+}
+
+/// Same saved data (presentation handles are ignored).
+bool samePart(const Part& a, const Part& b) {
+    return a.id == b.id && a.name == b.name && a.kind == b.kind && a.base == b.base &&
+           a.params == b.params && a.geomKey == b.geomKey &&
+           samePlacement(a.placement, b.placement) && a.color.IsEqual(b.color) &&
+           a.visible == b.visible && a.display == b.display && a.inputs == b.inputs &&
+           a.sourceFile == b.sourceFile;
+}
+
+/// Copy of an object's data without its presentations (they are not needed in
+/// a snapshot and would keep deleted objects' presentations in memory).
+Part dataOf(const Part& p) {
+    Part copy = p;
+    copy.ais.Nullify();
+    copy.edges.Nullify();
+    copy.vertices.Nullify();
+    return copy;
+}
+
+}  // namespace
+
+MainWindow::SceneState MainWindow::captureScene() const {
+    SceneState state;
+    for (int i = 0; i < myTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* top = myTree->topLevelItem(i);
+        SceneState::Entry entry;
+        if (const Part* p = partOf(top)) {
+            entry.parts.push_back(dataOf(*p));
+        } else {
+            entry.isCollection = true;
+            entry.name = top->text(kColName);
+            entry.active = top == myActiveCollection;
+            for (int j = 0; j < top->childCount(); ++j)
+                if (const Part* p = partOf(top->child(j))) entry.parts.push_back(dataOf(*p));
+        }
+        state.entries.push_back(std::move(entry));
+    }
+    return state;
+}
+
+void MainWindow::restoreScene(const SceneState& state) {
+    myLoading = true;  // no modification tracking while restoring
+    const auto& ctx = myViewer->context();
+    ctx->ClearSelected(Standard_False);
+
+    std::map<int, Part*> current;
+    for (const auto& up : myParts) current[up->id] = up.get();
+    {
+        QSignalBlocker block(myTree);
+        myTree->clear();
+    }
+    myActiveCollection = nullptr;
+    const int collectionCounter = myCollectionCounter;
+
+    std::set<int> kept;
+    for (const auto& entry : state.entries) {
+        QTreeWidgetItem* coll = nullptr;
+        if (entry.isCollection) {
+            coll = addCollection(entry.name);
+            if (entry.active) {
+                myActiveCollection = coll;
+                QFont f = coll->font(kColName);
+                f.setBold(true);
+                coll->setFont(kColName, f);
+            }
+        }
+        for (const Part& saved : entry.parts) {
+            kept.insert(saved.id);
+            const auto it = current.find(saved.id);
+            if (it == current.end()) {  // deleted since: recreate it
+                auto part = std::make_unique<Part>(saved);
+                part->updatePlacedShape();
+                insertPart(std::move(part), coll);
+                continue;
+            }
+            Part* p = it->second;
+            const bool geometryChanged =
+                p->geomKey != saved.geomKey || !samePlacement(p->placement, saved.placement);
+            const bool colorChanged = !p->color.IsEqual(saved.color);
+            auto apply = [p, &saved] {
+                const Handle(AIS_Shape) ais = p->ais, edges = p->edges, vertices = p->vertices;
+                *p = saved;
+                p->ais = ais;
+                p->edges = edges;
+                p->vertices = vertices;
+                p->updatePlacedShape();
+            };
+            if (geometryChanged) {
+                refreshGeometry(p, apply);
+            } else {
+                apply();
+                if (colorChanged) recolor(p);
+            }
+            createPartItem(p, coll);
+        }
+    }
+    myCollectionCounter = collectionCounter;
+
+    // Objects created since the snapshot.
+    for (auto it = myParts.begin(); it != myParts.end();) {
+        if (kept.count((*it)->id)) {
+            ++it;
+            continue;
+        }
+        ctx->Remove((*it)->ais, Standard_False);
+        ctx->Remove((*it)->edges, Standard_False);
+        ctx->Remove((*it)->vertices, Standard_False);
+        it = myParts.erase(it);
+    }
+
+    updateVisibility();
+    myLoading = false;
+    refreshProperties();
+    ctx->UpdateCurrentViewer();
+}
+
+void MainWindow::noteChange() {
+    if (myLoading || myUndoGroup > 0 || myCommitPending) return;
+    myCommitPending = true;
+    QTimer::singleShot(0, this, [this] {
+        myCommitPending = false;
+        commitUndoStep();
+    });
+}
+
+void MainWindow::commitUndoStep() {
+    SceneState now = captureScene();
+    const auto sameScene = [](const SceneState& a, const SceneState& b) {
+        if (a.entries.size() != b.entries.size()) return false;
+        for (size_t i = 0; i < a.entries.size(); ++i) {
+            const auto& ea = a.entries[i];
+            const auto& eb = b.entries[i];
+            if (ea.isCollection != eb.isCollection || ea.name != eb.name ||
+                ea.active != eb.active || ea.parts.size() != eb.parts.size())
+                return false;
+            for (size_t j = 0; j < ea.parts.size(); ++j)
+                if (!samePart(ea.parts[j], eb.parts[j])) return false;
+        }
+        return true;
+    };
+    if (sameScene(now, myUndoBase)) {
+        myMergeKey.clear();
+        return;
+    }
+    const bool merge = !myMergeKey.isEmpty() && myMergeKey == myLastMergeKey && !myUndoSteps.empty();
+    if (!merge) {
+        myUndoSteps.push_back(std::move(myUndoBase));
+        if (myUndoSteps.size() > kMaxUndoSteps) myUndoSteps.erase(myUndoSteps.begin());
+    }
+    myUndoBase = std::move(now);
+    myLastMergeKey = myMergeKey;
+    myMergeKey.clear();
+    myRedoSteps.clear();
+    updateUndoActions();
+}
+
+/// Starts an operation session: everything until endUndoGroup() is one step.
+void MainWindow::beginUndoGroup() {
+    if (myUndoGroup++ == 0) {
+        commitUndoStep();  // what was done before is a separate step
+        myLastMergeKey.clear();
+    }
+}
+
+void MainWindow::endUndoGroup() {
+    if (myUndoGroup == 0 || --myUndoGroup > 0) return;
+    myMergeKey.clear();
+    myLastMergeKey.clear();
+    commitUndoStep();
+    myLastMergeKey.clear();
+}
+
+/// Forgets the history (new or opened study).
+void MainWindow::resetUndo() {
+    myUndoSteps.clear();
+    myRedoSteps.clear();
+    myUndoBase = captureScene();
+    myMergeKey.clear();
+    myLastMergeKey.clear();
+    updateUndoActions();
+}
+
+void MainWindow::undo() {
+    finishTransform();  // ends a running operation (it becomes a step)
+    if (myCommitPending) commitUndoStep();
+    if (myUndoSteps.empty()) {
+        statusBar()->showMessage("Nothing to undo.", 3000);
+        return;
+    }
+    myRedoSteps.push_back(std::move(myUndoBase));
+    myUndoBase = std::move(myUndoSteps.back());
+    myUndoSteps.pop_back();
+    restoreScene(myUndoBase);
+    myLastMergeKey.clear();
+    setModified(true);
+    updateUndoActions();
+}
+
+void MainWindow::redo() {
+    finishTransform();
+    if (myCommitPending) commitUndoStep();
+    if (myRedoSteps.empty()) {
+        statusBar()->showMessage("Nothing to redo.", 3000);
+        return;
+    }
+    myUndoSteps.push_back(std::move(myUndoBase));
+    myUndoBase = std::move(myRedoSteps.back());
+    myRedoSteps.pop_back();
+    restoreScene(myUndoBase);
+    myLastMergeKey.clear();
+    setModified(true);
+    updateUndoActions();
+}
+
+/// The actions stay enabled (a step may be pending); their text shows the counts.
+void MainWindow::updateUndoActions() {
+    if (myUndoAct) myUndoAct->setText(QString("&Undo (%1)").arg(myUndoSteps.size()));
+    if (myRedoAct) myRedoAct->setText(QString("&Redo (%1)").arg(myRedoSteps.size()));
+}

@@ -39,8 +39,6 @@ public:
 signals:
     /// Emitted whenever a parameter changes.
     void changed(const gp_Trsf& transformation);
-    /// Done (keep = true) or Cancel (keep = false).
-    void finished(bool keep);
 
 private:
     // An input taken from the selection: a read-only field and a "<" button.

@@ -49,6 +49,7 @@ private:
     void setActiveCollection(QTreeWidgetItem* collection);
     std::vector<QTreeWidgetItem*> partItems() const;
     QTreeWidgetItem* insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* collection);
+    QTreeWidgetItem* createPartItem(Part* part, QTreeWidgetItem* collection);
     void addPart(std::unique_ptr<Part> part);
     void addPrimitive(PrimKind kind);
     void createBaseObjects();
@@ -82,12 +83,12 @@ private:
 
     // Translation / rotation, edited in real time in a side panel
     void startTransform(bool rotation);
-    void finishTransform(bool keep);
+    void finishTransform();
 
     // Interactive translation (Blender-like "grab"): T, then the mouse moves the
     // selection; X / Y / Z constrain the axis; Return validates, Esc cancels.
     void startGrab();
-    void endGrab(bool keep);
+    void endGrab();
     void updateGrab(const QPoint& pixel, bool snap);
     QPoint cursorPixel() const;
     /// Snapping (Ctrl held during mouse operations): round step adapted to the
@@ -100,6 +101,37 @@ private:
     int myGrabAxis = -1;      // -1: free (camera plane), 0 / 1 / 2: X / Y / Z
     gp_Pnt myGrabCenter;      // center of the selection when the grab started
     QPoint myGrabStartPixel;  // cursor position when the grab started
+
+    // Undo / redo (MainWindowUndo.cpp). Every committed change of the scene is
+    // a step; operation sessions (transformation panel, T) are one step.
+    struct SceneState {
+        struct Entry {
+            bool isCollection = false;
+            QString name;  // collection name
+            bool active = false;
+            std::vector<Part> parts;  // collection content, or the single root object
+        };
+        std::vector<Entry> entries;
+    };
+    SceneState captureScene() const;
+    void restoreScene(const SceneState& state);
+    void noteChange();
+    void commitUndoStep();
+    void beginUndoGroup();
+    void endUndoGroup();
+    void resetUndo();
+    void undo();
+    void redo();
+    void updateUndoActions();
+    SceneState myUndoBase;  // state after the last committed step
+    std::vector<SceneState> myUndoSteps, myRedoSteps;
+    int myUndoGroup = 0;    // > 0: an operation session is open
+    bool myCommitPending = false;
+    QString myMergeKey;      // set before a change: consecutive changes with the
+    QString myLastMergeKey;  // same key (e.g. one spin box) make a single step
+    QAction* myUndoAct = nullptr;
+    QAction* myRedoAct = nullptr;
+    int myNextPartId = 1;
 
     // Display modes
     void setDisplayMode(DisplayMode mode);

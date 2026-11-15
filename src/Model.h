@@ -38,6 +38,7 @@ struct ParamDef {
 
 /// A scene object: either a parametric primitive or a shape imported from a file.
 struct Part {
+    int id = 0;  // unique in the session (identifies the object across undo / redo)
     QString name;
     PrimKind kind = PrimKind::Box;
     std::array<double, 3> base{0, 0, 0};  // base point, see prim::baseLabel()
