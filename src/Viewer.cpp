@@ -1,8 +1,6 @@
 #include "Viewer.h"
 
-#include <AIS_Trihedron.hxx>
 #include <Aspect_DisplayConnection.hxx>
-#include <Geom_Axis2Placement.hxx>
 #include <Graphic3d_Camera.hxx>
 #include <OpenGl_GraphicDriver.hxx>
 #include <Prs3d_Drawer.hxx>
@@ -39,6 +37,8 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
 
     myContext = new AIS_InteractiveContext(myViewer);
     myContext->SetDisplayMode(AIS_Shaded, false);
+    // Easier to pick thin lines and points.
+    myContext->SetPixelTolerance(3);
     // Hover (dynamic) and selection highlight colors.
     // No isolines in wireframe (Salome GEOM default): wireframe shows the B-Rep edges only.
     myContext->DefaultDrawer()->SetUIsoAspect(
@@ -75,23 +75,6 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
     // Small orientation trihedron in the lower-left corner.
     myView->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_BLACK, 0.1, V3d_ZBUFFER);
 
-    // Reference axes at the origin: X red, Y green, Z blue (not selectable).
-    Handle(AIS_Trihedron) axes = new AIS_Trihedron(new Geom_Axis2Placement(gp::XOY()));
-    axes->SetDatumDisplayMode(Prs3d_DM_Shaded);
-    axes->SetSize(100.0);
-    // Like Salome: ignored when computing the rotation center (gravity point) and
-    // when fitting the view.
-    axes->SetInfiniteState(Standard_True);
-    const std::pair<Prs3d_DatumParts, Quantity_NameOfColor> colors[] = {
-        {Prs3d_DatumParts_XAxis, Quantity_NOC_RED},  {Prs3d_DatumParts_XArrow, Quantity_NOC_RED},
-        {Prs3d_DatumParts_YAxis, Quantity_NOC_GREEN}, {Prs3d_DatumParts_YArrow, Quantity_NOC_GREEN},
-        {Prs3d_DatumParts_ZAxis, Quantity_NOC_BLUE1}, {Prs3d_DatumParts_ZArrow, Quantity_NOC_BLUE1},
-    };
-    for (const auto& [part, color] : colors) axes->SetDatumPartColor(part, color);
-    axes->SetDatumPartColor(Prs3d_DatumParts_Origin, Quantity_NOC_GRAY40);
-    axes->SetTextColor(Quantity_NOC_BLACK);
-    myContext->Display(axes, Standard_False);
-    myContext->Deactivate(axes);
 
     setStandardView(V3d_XposYnegZpos);
 }
@@ -103,7 +86,7 @@ QPoint Viewer::toPixels(const QPointF& p) const {
 
 void Viewer::fitAll() {
     myView->FitAll(0.1, false);
-    // Empty scene (the axes are ignored): show a default area around the origin.
+    // Empty scene: show a default area around the origin.
     if (myView->View()->MinMaxValues().IsVoid()) myView->SetSize(400.0);
     myView->ZFitAll();
     myView->Redraw();

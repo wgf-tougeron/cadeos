@@ -1,6 +1,11 @@
 #include "Model.h"
 
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
+#include <gp_Circ.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
@@ -9,6 +14,8 @@
 #include <gp_Ax2.hxx>
 
 // Conventions follow Salome GEOM:
+//  - Point    : at the base point
+//  - Vector   : from the base point, components DX, DY, DZ
 //  - Box      : corner at the base point, dimensions DX, DY, DZ
 //  - Cylinder : base center at the base point, Z axis
 //  - Sphere   : center at the base point
@@ -21,6 +28,13 @@ TopoDS_Shape Part::buildShape() const {
     const auto& a = params;
     try {
         switch (kind) {
+            case PrimKind::Point:
+                return BRepBuilderAPI_MakeVertex(p).Shape();
+            case PrimKind::Vector: {
+                const gp_Vec v(a[0], a[1], a[2]);
+                if (v.Magnitude() < 1e-9) return TopoDS_Shape();  // null vector
+                return BRepBuilderAPI_MakeEdge(p, p.Translated(v)).Shape();
+            }
             case PrimKind::Box:
                 return BRepPrimAPI_MakeBox(p, a[0], a[1], a[2]).Shape();
             case PrimKind::Cylinder:
@@ -40,10 +54,43 @@ TopoDS_Shape Part::buildShape() const {
     return TopoDS_Shape();
 }
 
+TopoDS_Shape Part::displayShape() const {
+    if (kind != PrimKind::Vector || shape.IsNull()) return shape;
+
+    // Wireframe arrow head at the tip: lines from the tip spreading backwards,
+    // closed by a circle at the base of the cone.
+    const gp_Pnt start(base[0], base[1], base[2]);
+    const gp_Vec v(params[0], params[1], params[2]);
+    const double length = v.Magnitude();
+    if (length < 1e-9) return shape;
+    const gp_Dir dir(v);
+    const gp_Pnt tip = start.Translated(v);
+    const double headLength = 0.1 * length;
+    const double headRadius = 0.35 * headLength;
+    const gp_Ax2 axis(tip.Translated(-gp_Vec(dir) * headLength), dir);
+
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    builder.Add(compound, shape);
+    constexpr int kLines = 8;
+    for (int i = 0; i < kLines; ++i) {
+        const double angle = 2 * M_PI * i / kLines;
+        const gp_Pnt rim = axis.Location()
+                               .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
+                               .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
+        builder.Add(compound, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
+    }
+    builder.Add(compound, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
+    return compound;
+}
+
 namespace prim {
 
 QString kindName(PrimKind k) {
     switch (k) {
+        case PrimKind::Point: return "Point";
+        case PrimKind::Vector: return "Vector";
         case PrimKind::Box: return "Box";
         case PrimKind::Cylinder: return "Cylinder";
         case PrimKind::Sphere: return "Sphere";
@@ -56,6 +103,8 @@ QString kindName(PrimKind k) {
 
 QString kindId(PrimKind k) {
     switch (k) {
+        case PrimKind::Point: return "point";
+        case PrimKind::Vector: return "vector";
         case PrimKind::Box: return "box";
         case PrimKind::Cylinder: return "cylinder";
         case PrimKind::Sphere: return "sphere";
@@ -67,8 +116,8 @@ QString kindId(PrimKind k) {
 }
 
 bool kindFromId(const QString& id, PrimKind& kind) {
-    for (PrimKind k : {PrimKind::Box, PrimKind::Cylinder, PrimKind::Sphere, PrimKind::Cone,
-                       PrimKind::Torus, PrimKind::Imported}) {
+    for (PrimKind k : {PrimKind::Point, PrimKind::Vector, PrimKind::Box, PrimKind::Cylinder,
+                       PrimKind::Sphere, PrimKind::Cone, PrimKind::Torus, PrimKind::Imported}) {
         if (kindId(k) == id) {
             kind = k;
             return true;
@@ -79,6 +128,8 @@ bool kindFromId(const QString& id, PrimKind& kind) {
 
 QString baseLabel(PrimKind k) {
     switch (k) {
+        case PrimKind::Point: return "Coordinates";
+        case PrimKind::Vector: return "Start point";
         case PrimKind::Box: return "Corner";
         case PrimKind::Sphere:
         case PrimKind::Torus: return "Center";
@@ -88,6 +139,8 @@ QString baseLabel(PrimKind k) {
 
 std::vector<ParamDef> params(PrimKind k) {
     switch (k) {
+        case PrimKind::Point: return {};
+        case PrimKind::Vector: return {{"DX", 100, -1e6}, {"DY", 0, -1e6}, {"DZ", 0, -1e6}};
         case PrimKind::Box: return {{"DX", 100, 1e-6}, {"DY", 100, 1e-6}, {"DZ", 100, 1e-6}};
         case PrimKind::Cylinder: return {{"Radius", 50, 1e-6}, {"Height", 150, 1e-6}};
         case PrimKind::Sphere: return {{"Radius", 75, 1e-6}};

@@ -84,6 +84,26 @@ void drawIsoCube(QPainter& p, const QColor& top, const QColor& front, const QCol
 
 // --- Primitives ---------------------------------------------------------------
 
+void paintPoint(QPainter& p) {
+    p.setPen(outlinePen(2.0));
+    p.setBrush(QColor(255, 119, 0));  // Salome point color
+    p.drawEllipse(QPointF(32, 32), 13, 13);
+}
+
+void paintVector(QPainter& p) {
+    const QColor c(200, 40, 40);
+    p.setPen(QPen(c, 4.5, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(10, 54), QPointF(46, 18));
+    // Wireframe arrow head.
+    p.setPen(QPen(c, 2.5, Qt::SolidLine, Qt::RoundCap));
+    const QPointF tip(56, 8), b1(36, 16), b2(48, 28);
+    p.drawLine(tip, b1);
+    p.drawLine(tip, b2);
+    p.drawLine(tip, (b1 + b2) / 2);
+    p.setBrush(Qt::NoBrush);
+    p.drawLine(b1, b2);
+}
+
 void paintBox(QPainter& p) {
     const QColor c(215, 175, 70);
     drawIsoCube(p, c.lighter(125), c, c.darker(125));
@@ -275,6 +295,8 @@ namespace icons {
 
 QIcon primitive(PrimKind kind) {
     switch (kind) {
+        case PrimKind::Point: return render(paintPoint);
+        case PrimKind::Vector: return render(paintVector);
         case PrimKind::Box: return render(paintBox);
         case PrimKind::Cylinder: return render(paintCylinder);
         case PrimKind::Sphere: return render(paintSphere);

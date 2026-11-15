@@ -8,6 +8,9 @@
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_IsoAspect.hxx>
 #include <Prs3d_LineAspect.hxx>
+#include <Prs3d_PointAspect.hxx>
+#include <TColStd_HArray1OfByte.hxx>
+#include <TopExp_Explorer.hxx>
 #include <Standard_Version.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -30,6 +33,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QScrollArea>
 #include <QSplitter>
 #include <QStatusBar>
@@ -54,8 +58,14 @@ Quantity_Color paletteColor(int i) {
     return Quantity_Color(v[0], v[1], v[2], Quantity_TOC_sRGB);
 }
 
-/// Compound of all the edges of a shape.
+/// Compound of all the edges of a shape with faces; empty for wireframe or
+/// point objects (their lines keep their own color in every display mode).
 TopoDS_Shape edgesOf(const TopoDS_Shape& shape) {
+    if (!TopExp_Explorer(shape, TopAbs_FACE).More()) {
+        TopoDS_Compound empty;
+        BRep_Builder().MakeCompound(empty);
+        return empty;
+    }
     TopTools_IndexedMapOfShape map;
     TopExp::MapShapes(shape, TopAbs_EDGE, map);
     TopoDS_Compound compound;
@@ -65,18 +75,24 @@ TopoDS_Shape edgesOf(const TopoDS_Shape& shape) {
     return compound;
 }
 
-/// Builds the two presentations of a part from its geometry.
-/// The edges are a separate, non-selectable object: selection and hover
-/// highlighting recolor the faces only, so the edges always stay black
-/// (OCCT highlighting would otherwise recolor the edges as well).
-void updatePresentation(Part& part, const TopoDS_Shape& shape) {
-    if (part.ais.IsNull()) {
-        part.ais = new AIS_Shape(shape);
-        part.edges = new AIS_Shape(edgesOf(shape));
-    } else {
-        part.ais->SetShape(shape);
-        part.edges->SetShape(edgesOf(shape));
+/// Points are drawn as filled circles, whatever the display mode.
+Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color) {
+    constexpr int kSize = 11;  // pixels
+    constexpr int kRowBytes = (kSize + 7) / 8;
+    static Handle(TColStd_HArray1OfByte) bitmap;
+    if (bitmap.IsNull()) {
+        bitmap = new TColStd_HArray1OfByte(0, kSize * kRowBytes - 1, 0);
+        const double c = (kSize - 1) / 2.0;
+        for (int y = 0; y < kSize; ++y)
+            for (int x = 0; x < kSize; ++x)
+                if ((x - c) * (x - c) + (y - c) * (y - c) <= (c + 0.5) * (c + 0.5))
+                    bitmap->ChangeValue(y * kRowBytes + x / 8) |= Standard_Byte(0x80 >> (x % 8));
     }
+    return new Prs3d_PointAspect(color, kSize, kSize, bitmap);
+}
+
+/// Color, line width, isolines and point marker of a part.
+void applyAppearance(Part& part) {
     part.ais->SetColor(part.color);
     part.ais->SetWidth(1.5);  // wireframe mode and edge highlighting
     // No isolines (Salome GEOM default): wireframe and highlighting show the edges
@@ -85,6 +101,23 @@ void updatePresentation(Part& part, const TopoDS_Shape& shape) {
         new Prs3d_IsoAspect(Quantity_NOC_GRAY70, Aspect_TOL_SOLID, 1.0, 0));
     part.ais->Attributes()->SetVIsoAspect(
         new Prs3d_IsoAspect(Quantity_NOC_GRAY70, Aspect_TOL_SOLID, 1.0, 0));
+    part.ais->Attributes()->SetPointAspect(pointAspect(part.color));
+}
+
+/// Builds the two presentations of a part from its geometry.
+/// The edges are a separate, non-selectable object: selection and hover
+/// highlighting recolor the faces only, so the edges always stay black
+/// (OCCT highlighting would otherwise recolor the edges as well).
+void updatePresentation(Part& part) {
+    const TopoDS_Shape shown = part.displayShape();
+    if (part.ais.IsNull()) {
+        part.ais = new AIS_Shape(shown);
+        part.edges = new AIS_Shape(edgesOf(shown));
+    } else {
+        part.ais->SetShape(shown);
+        part.edges->SetShape(edgesOf(shown));
+    }
+    applyAppearance(part);
     part.edges->SetColor(Quantity_NOC_BLACK);
     part.edges->SetWidth(1.5);
 }
@@ -104,8 +137,17 @@ const StandardView kStandardViews[] = {
     {"Back", V3d_Ypos},        {"Left", V3d_Xneg}, {"Right", V3d_Xpos},
 };
 
-const PrimKind kPrimitives[] = {PrimKind::Box, PrimKind::Cylinder, PrimKind::Sphere,
-                                PrimKind::Cone, PrimKind::Torus};
+const PrimKind kPrimitives[] = {PrimKind::Point, PrimKind::Vector,   PrimKind::Box,
+                                PrimKind::Cylinder, PrimKind::Sphere, PrimKind::Cone,
+                                PrimKind::Torus};
+
+/// User preferences: ~/.config/cadeos/cadeos.ini (INI text file).
+std::unique_ptr<QSettings> openSettings() {
+    return std::make_unique<QSettings>(QSettings::IniFormat, QSettings::UserScope, "cadeos",
+                                       "cadeos");
+}
+/// Increase when toolbars/docks change so much that an old layout must be ignored.
+constexpr int kLayoutVersion = 1;
 }  // namespace
 
 MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPath) {
@@ -117,6 +159,8 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
 
     createSidePanel();
     createActions();
+    restoreLayout();
+    watchLayoutChanges();
 
     statusBar()->showMessage(
         "Left drag: rotate (in screen plane when started far from center)  |  "
@@ -139,6 +183,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
         }
     }
     if (!restored) {
+        createBaseObjects();
         addCollection("Collection");
         myModified = false;
     }
@@ -208,6 +253,11 @@ void MainWindow::createActions() {
     hoverAct->setChecked(true);
     hoverAct->setToolTip("Highlight the object under the cursor (pre-selection)");
     connect(hoverAct, &QAction::toggled, myViewer, &Viewer::setHoverEnabled);
+    myHoverAct = hoverAct;
+    QAction* hideAct = viewMenu->addAction("Show / &hide selection", this,
+                                           &MainWindow::toggleSelectionVisibility);
+    hideAct->setShortcut(Qt::Key_H);
+    viewMenu->addSeparator();
     // Display mode of the selected objects: the pressed buttons show the modes
     // of the selection; clicking one applies it to all selected objects.
     QMenu* displayMenu = viewMenu->addMenu("&Display mode");
@@ -346,9 +396,11 @@ void MainWindow::createSidePanel() {
     scroll->setWidget(myProps);
 
     auto* split = new QSplitter(Qt::Vertical);
+    split->setObjectName("SidePanelSplitter");
     split->addWidget(treeBox);
     split->addWidget(scroll);
     split->setSizes({450, 350});
+    mySplitter = split;
 
     myDock = new QDockWidget("Scene", this);
     myDock->setObjectName("SceneDock");
@@ -420,7 +472,7 @@ QTreeWidgetItem* MainWindow::targetCollection() {
 /// Creates the presentation and the tree item of a part (display happens in
 /// updateVisibility()).
 QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* coll) {
-    updatePresentation(*part, part->shape);
+    updatePresentation(*part);
     QSignalBlocker block(myTree);
     auto* item = new QTreeWidgetItem(coll);
     item->setText(kColName, part->name);
@@ -511,7 +563,7 @@ void MainWindow::rebuild(Part* part) {
     if (shape.IsNull()) return;  // invalid parameters: keep the previous shape
     const auto& ctx = myViewer->context();
     part->setShape(shape);
-    updatePresentation(*part, part->shape);
+    updatePresentation(*part);
     ctx->Redisplay(part->ais, Standard_False);
     ctx->Redisplay(part->edges, Standard_False);
     ctx->RecomputeSelectionOnly(part->ais);
@@ -521,7 +573,42 @@ void MainWindow::rebuild(Part* part) {
 
 /// Applies a new color (the geometry is unchanged).
 void MainWindow::recolor(Part* part) {
-    myViewer->context()->SetColor(part->ais, part->color, Standard_True);
+    applyAppearance(*part);
+    myViewer->context()->Redisplay(part->ais, Standard_True);
+    setModified(true);
+}
+
+/// Origin and base vectors, created in every new study (as Salome GEOM does),
+/// in their own "Origin" collection.
+void MainWindow::createBaseObjects() {
+    QTreeWidgetItem* coll = addCollection("Origin");
+    --myCollectionCounter;  // not counted when naming new collections
+    auto make = [&](PrimKind kind, const QString& name, std::array<double, 3> params,
+                    const char* hexColor) {
+        auto part = std::make_unique<Part>();
+        part->kind = kind;
+        part->name = name;
+        part->params = params;
+        Quantity_Color::ColorFromHex(hexColor, part->color);
+        part->setShape(part->buildShape());
+        insertPart(std::move(part), coll);
+    };
+    make(PrimKind::Point, "O", {0, 0, 0}, "#ff7700");
+    make(PrimKind::Vector, "OX", {100, 0, 0}, "#ff0000");
+    make(PrimKind::Vector, "OY", {0, 100, 0}, "#00ff00");
+    make(PrimKind::Vector, "OZ", {0, 0, 100}, "#0000ff");
+    updateVisibility();
+}
+
+/// H: hides the selected objects, or shows them if they are all hidden.
+void MainWindow::toggleSelectionVisibility() {
+    const auto parts = selectedParts();
+    if (parts.empty()) return;
+    const bool anyVisible =
+        std::any_of(parts.begin(), parts.end(), [](const Part* p) { return p->visible; });
+    for (Part* p : parts) p->visible = !anyVisible;
+    updateVisibility();
+    onTreeSelectionChanged();  // shown objects get their selection highlight back
     setModified(true);
 }
 
@@ -627,6 +714,7 @@ bool MainWindow::maybeSave() {
 void MainWindow::newStudy() {
     if (!maybeSave()) return;
     clearScene();
+    createBaseObjects();
     addCollection("Collection");
     myStudyPath.clear();
     myModified = false;
@@ -736,7 +824,77 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Window layout
+// ---------------------------------------------------------------------------
+
+void MainWindow::restoreLayout() {
+    const auto s = openSettings();
+    restoreGeometry(s->value("window/geometry").toByteArray());
+    restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
+    mySplitter->restoreState(s->value("window/sidePanelSplitter").toByteArray());
+    myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
+}
+
+void MainWindow::saveLayout() {
+    const auto s = openSettings();
+    s->setValue("window/geometry", saveGeometry());
+    s->setValue("window/state", saveState(kLayoutVersion));  // toolbars and panels
+    s->setValue("window/sidePanelSplitter", mySplitter->saveState());
+    s->setValue("view/hoverHighlight", myHoverAct->isChecked());
+    s->sync();
+}
+
+/// Saves shortly after the last change (moving a toolbar emits many events).
+void MainWindow::scheduleLayoutSave() {
+    if (myLayoutTimer) myLayoutTimer->start();
+}
+
+void MainWindow::watchLayoutChanges() {
+    myLayoutTimer = new QTimer(this);
+    myLayoutTimer->setSingleShot(true);
+    myLayoutTimer->setInterval(300);
+    connect(myLayoutTimer, &QTimer::timeout, this, &MainWindow::saveLayout);
+
+    // Moving a toolbar within its area emits no signal, but moves the widget:
+    // watch move/show/hide events of toolbars and panels.
+    for (QToolBar* bar : findChildren<QToolBar*>()) {
+        bar->installEventFilter(this);
+        connect(bar, &QToolBar::topLevelChanged, this, &MainWindow::scheduleLayoutSave);
+    }
+    myDock->installEventFilter(this);
+    connect(myDock, &QDockWidget::dockLocationChanged, this, &MainWindow::scheduleLayoutSave);
+    connect(myDock, &QDockWidget::topLevelChanged, this, &MainWindow::scheduleLayoutSave);
+    connect(mySplitter, &QSplitter::splitterMoved, this, &MainWindow::scheduleLayoutSave);
+    connect(myHoverAct, &QAction::toggled, this, &MainWindow::scheduleLayoutSave);
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    switch (event->type()) {
+        case QEvent::Move:
+        case QEvent::Resize:
+        case QEvent::Show:
+        case QEvent::Hide:
+            scheduleLayoutSave();
+            break;
+        default:
+            break;
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::moveEvent(QMoveEvent* event) {
+    QMainWindow::moveEvent(event);
+    scheduleLayoutSave();
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    scheduleLayoutSave();
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
+    saveLayout();
     if (!myDevStudyPath.isEmpty()) {
         // Development mode: save the whole session, including the current
         // study path and its unsaved state, without asking.
@@ -850,6 +1008,7 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>Ctrl + Right drag</b></td><td>Rotate</td></tr>"
         "<tr><td colspan=2><br></td></tr>"
         "<tr><td><b>F</b></td><td>Fit all</td></tr>"
+        "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
         "<tr><td><b>Del</b></td><td>Delete selection</td></tr>"
         "</table>");
 }
@@ -962,8 +1121,10 @@ void MainWindow::refreshProperties() {
                          }));
         }
 
-        form->addRow(new QLabel("<i>Dimensions</i>"));
         const auto defs = prim::params(part->kind);
+        if (!defs.empty())
+            form->addRow(new QLabel(part->kind == PrimKind::Vector ? "<i>Components</i>"
+                                                                   : "<i>Dimensions</i>"));
         for (size_t i = 0; i < defs.size(); ++i) {
             form->addRow(defs[i].label, makeSpin(part->params[i], defs[i].minValue,
                                                  [this, part, i](double v) {

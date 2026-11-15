@@ -9,7 +9,7 @@
 #include <array>
 #include <vector>
 
-enum class PrimKind { Box, Cylinder, Sphere, Cone, Torus, Imported };
+enum class PrimKind { Point, Vector, Box, Cylinder, Sphere, Cone, Torus, Imported };
 
 /// How an object is drawn in the 3D view (as in Salome).
 enum class DisplayMode { ShadedWithEdges, Shaded, Wireframe };
@@ -45,6 +45,10 @@ struct Part {
     /// returns the current geometry (imported parts).
     /// Returns a null shape if the parameters are invalid.
     TopoDS_Shape buildShape() const;
+
+    /// Geometry shown in the 3D view: the geometry itself plus display-only
+    /// decorations (the arrow head of a vector). Never saved nor exported.
+    TopoDS_Shape displayShape() const;
 
     /// Replaces the current geometry (and marks it as new for the next save).
     void setShape(const TopoDS_Shape& newShape) {

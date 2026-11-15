@@ -8,7 +8,10 @@
 #include <memory>
 #include <vector>
 
+class QAction;
 class QDockWidget;
+class QSplitter;
+class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QVBoxLayout;
@@ -24,6 +27,9 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     // UI construction
@@ -37,12 +43,20 @@ private:
     QTreeWidgetItem* insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* collection);
     void addPart(std::unique_ptr<Part> part);
     void addPrimitive(PrimKind kind);
+    void createBaseObjects();
+    void toggleSelectionVisibility();
     void deleteSelection();
     void rebuild(Part* part);
     void recolor(Part* part);
     void updateVisibility();
     void clearScene();
     std::vector<Part*> selectedParts() const;
+
+    // Window layout (toolbars, panels, size), saved as soon as it changes
+    void restoreLayout();
+    void saveLayout();
+    void scheduleLayoutSave();
+    void watchLayoutChanges();
 
     // Display modes
     void setDisplayMode(DisplayMode mode);
@@ -85,6 +99,9 @@ private:
     QDockWidget* myDock = nullptr;
     QWidget* myProps = nullptr;
     QVBoxLayout* myPropsLayout = nullptr;
+    QSplitter* mySplitter = nullptr;
+    QAction* myHoverAct = nullptr;
+    QTimer* myLayoutTimer = nullptr;
     std::map<DisplayMode, QAction*> myDisplayActions;
 
     std::vector<std::unique_ptr<Part>> myParts;
