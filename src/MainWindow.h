@@ -221,7 +221,7 @@ private:
     gp_Pnt myNavOrbitCenter;           // computed when an orbit starts
     bool myNavOrbiting = false;
     bool myNavZooming = false;
-    std::optional<QPoint> myNavZoomAnchor;  // cursor at the start of a zoom (if in the view)
+    bool myNavZoomFollowsCursor = false;  // the zoom started with the cursor in the 3D view
     std::map<QAction*, QKeySequence> myOriginalShortcuts;
 
     struct KeypadView {

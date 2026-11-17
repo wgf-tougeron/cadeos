@@ -1883,17 +1883,17 @@ void MainWindow::navigationTick() {
         right = side * kNavPanSpeed * speed * dt;
         if (zoom != 0) factor = std::pow(kNavZoomSpeed, zoom * speed * dt);
     }
-    // Zoom towards the cursor (like the wheel), as it was when the zoom started;
-    // straight on when it was outside the 3D view.
+    // Zoom towards the cursor (like the wheel), following it continuously. If
+    // the zoom started with the cursor outside the 3D view, it goes straight on
+    // for its whole duration (the cursor entering the view later would make
+    // the zoom jump).
     const bool zooming = factor != 1.0;
-    if (zooming && !myNavZooming) {
-        const QPoint cursor = myViewer->mapFromGlobal(QCursor::pos());
-        myNavZoomAnchor = myViewer->rect().contains(cursor) ? std::optional<QPoint>(cursor)
-                                                           : std::nullopt;
-    }
+    const QPoint cursor = myViewer->mapFromGlobal(QCursor::pos());
+    if (zooming && !myNavZooming) myNavZoomFollowsCursor = myViewer->rect().contains(cursor);
     myNavZooming = zooming;
     myViewer->moveCamera(right, factor, yaw, pitch, roll, myNavOrbitCenter,
-                         zooming ? myNavZoomAnchor : std::nullopt);
+                         zooming && myNavZoomFollowsCursor ? std::optional<QPoint>(cursor)
+                                                           : std::nullopt);
 }
 
 /// The navigation keys win over shortcuts on the letters they type in the
