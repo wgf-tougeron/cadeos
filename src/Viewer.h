@@ -10,6 +10,23 @@
 #include <QWidget>
 #include <optional>
 
+/// Presentation of an object: an AIS_Shape with one more display mode used for
+/// highlighting, the wireframe with every edge solid (the wireframe display
+/// dashes the edges shared by several faces; a dashed highlight over the black
+/// edges of a shaded object would look broken).
+class PartPresentation : public AIS_Shape {
+public:
+    static constexpr int kHighlightMode = 3;
+    using AIS_Shape::AIS_Shape;
+    Standard_Boolean AcceptDisplayMode(const Standard_Integer mode) const override {
+        return mode == kHighlightMode || AIS_Shape::AcceptDisplayMode(mode);
+    }
+
+protected:
+    void Compute(const Handle(PrsMgr_PresentationManager)& manager,
+                 const Handle(Prs3d_Presentation)& prs, const Standard_Integer mode) override;
+};
+
 class Viewer : public QWidget {
     Q_OBJECT
 public:
@@ -65,8 +82,11 @@ public:
     QPaintEngine* paintEngine() const override { return nullptr; }
 
 signals:
-    /// Emitted when the selection changes after a click in the 3D view.
+    /// Emitted when the selection changes after a click (or a box / polygon) in
+    /// the 3D view.
     void selectionChanged();
+    /// A short message for the status bar.
+    void message(const QString& text);
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -75,9 +95,25 @@ protected:
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
+    void keyReleaseEvent(QKeyEvent*) override;
 
 private:
-    enum class Mode { None, PendingClick, Rotate, Pan, Zoom };
+    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect };
+
+    // Box selection (right drag): what is entirely inside, hidden or not.
+    // Polygon selection (Shift + right button held; left click: next vertex;
+    // releasing either closes it): what is inside or touches it.
+    void updateSelectionOverlay();
+    void finishBoxSelection();
+    void finishPolygonSelection();
+    void clearOverlay();
+    void addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor color, bool dashed);
+    /// True if the segment a-b crosses an edge of the open chain `chain`
+    /// (edges sharing an end point with a-b are not counted).
+    static bool crossesChain(const QPoint& a, const QPoint& b, const std::vector<QPoint>& chain);
+    static bool isSimplePolygon(const std::vector<QPoint>& polygon);
+    std::vector<QPoint> myPolygon;   // fixed vertices (physical pixels)
+    std::vector<Handle(AIS_Shape)> myOverlay;
 
     QPoint toPixels(const QPointF& p) const;
 

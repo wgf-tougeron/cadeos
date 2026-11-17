@@ -1,5 +1,7 @@
 #include "ShapeIO.h"
 
+#include <TDF_Tool.hxx>
+
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <IGESControl_Reader.hxx>
@@ -57,9 +59,11 @@ bool readStepAssembly(const QByteArray& file, std::vector<Item>& items, bool& is
     shapes->GetFreeShapes(roots);
 
     // label: a shape or a component (instance); location: accumulated placement.
-    std::function<void(const TDF_Label&, const TopLoc_Location&, bool, const Quantity_Color&)> visit =
-        [&](const TDF_Label& label, const TopLoc_Location& location, bool inheritedColor,
-            const Quantity_Color& inherited) {
+    using Path = std::vector<std::pair<QString, QString>>;
+    std::function<void(const TDF_Label&, const TopLoc_Location&, bool, const Quantity_Color&,
+                       const Path&, bool)>
+        visit = [&](const TDF_Label& label, const TopLoc_Location& location, bool inheritedColor,
+                    const Quantity_Color& inherited, const Path& path, bool root) {
             TDF_Label shapeLabel = label;
             if (XCAFDoc_ShapeTool::IsReference(label))
                 XCAFDoc_ShapeTool::GetReferredShape(label, shapeLabel);
@@ -69,11 +73,21 @@ bool readStepAssembly(const QByteArray& file, std::vector<Item>& items, bool& is
 
             if (XCAFDoc_ShapeTool::IsAssembly(shapeLabel)) {
                 isAssembly = true;
+                // A sub-assembly (not the file's top one) is a level of the path.
+                Path subPath = path;
+                if (!root) {
+                    QString name = nameOf(shapeLabel);
+                    if (name.isEmpty()) name = nameOf(label);
+                    TCollection_AsciiString key;
+                    TDF_Tool::Entry(label, key);  // the instance: two uses stay apart
+                    subPath.emplace_back(name, QString::fromLatin1(key.ToCString()));
+                }
                 TDF_LabelSequence components;
                 XCAFDoc_ShapeTool::GetComponents(shapeLabel, components);
                 for (int i = 1; i <= components.Length(); ++i) {
                     const TDF_Label& c = components.Value(i);
-                    visit(c, location * XCAFDoc_ShapeTool::GetLocation(c), hasColor, color);
+                    visit(c, location * XCAFDoc_ShapeTool::GetLocation(c), hasColor, color, subPath,
+                          false);
                 }
                 return;
             }
@@ -85,10 +99,12 @@ bool readStepAssembly(const QByteArray& file, std::vector<Item>& items, bool& is
             if (item.name.isEmpty()) item.name = nameOf(label);
             item.hasColor = hasColor;
             item.color = color;
+            item.assemblies = path;
             items.push_back(item);
         };
     for (int i = 1; i <= roots.Length(); ++i)
-        visit(roots.Value(i), XCAFDoc_ShapeTool::GetLocation(roots.Value(i)), false, Quantity_Color());
+        visit(roots.Value(i), XCAFDoc_ShapeTool::GetLocation(roots.Value(i)), false, Quantity_Color(),
+              {}, roots.Length() == 1);
     if (roots.Length() > 1) isAssembly = true;
     return !items.empty();
 }

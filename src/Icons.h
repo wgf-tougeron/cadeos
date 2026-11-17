@@ -29,7 +29,22 @@ enum class EyeState {
     Hidden,           // light gray: hidden itself
 };
 QIcon eye(EyeState state);
+/// "Selectable" check mark of the scene tree (same three shades as the eye).
+QIcon check(EyeState state);
 /// Shape import / export (cube with an incoming / outgoing arrow).
 QIcon importShape();
+/// Advanced shapes: a block between two quadrangles, a surface through curves.
+QIcon block();
+QIcon filling();
+QIcon extrusion();
+QIcon revolution();
+QIcon duplicate();
+QIcon scale();
+QIcon split();
+QIcon removeSubShapes();
+QIcon addSubShapes();
+QIcon fuse();
+QIcon common();
+QIcon cut();
 QIcon exportShape();
 }  // namespace icons

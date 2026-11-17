@@ -15,6 +15,8 @@
 #include <QUuid>
 #include <QVariant>
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <sstream>
 
 namespace {
@@ -207,6 +209,13 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
         if (!hasColumn(db, "objects", column) &&
             !exec(db, QString("ALTER TABLE objects ADD COLUMN %1 TEXT").arg(column), error))
             return false;
+    for (const char* table : {"objects", "collections"})
+        if (!hasColumn(db, table, "selectable") &&
+            !exec(db, QString("ALTER TABLE %1 ADD COLUMN selectable INTEGER").arg(table), error))
+            return false;
+    if (!hasColumn(db, "collections", "parent_id") &&  // nested collections
+        !exec(db, "ALTER TABLE collections ADD COLUMN parent_id INTEGER", error))
+        return false;
 
     if (!db.transaction()) {
         if (error) *error = db.lastError().text();
@@ -258,7 +267,8 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
         QSqlQuery qo(db);
         qo.prepare(
             "INSERT INTO objects (collection_id, position, name, type, visible, color,"
-            " recipe, geometry, display, placement) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            " recipe, geometry, display, placement, selectable)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         qo.addBindValue(collId);
         qo.addBindValue(position);
         qo.addBindValue(p->name);
@@ -269,28 +279,33 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
         qo.addBindValue(p->geomKey);
         qo.addBindValue(display::id(p->display));
         qo.addBindValue(placementToJson(p->placement));
+        qo.addBindValue(p->selectable ? 1 : 0);
         return exec(qo, error);
     };
 
+    // Objects and collections share one position numbering per level; the
+    // root level has no parent (NULL).
+    std::function<bool(const EntryToSave&, const QVariant&, int)> writeEntry =
+        [&](const EntryToSave& entry, const QVariant& parentId, int entryPos) {
+            if (entry.part) return writeObject(entry.part, parentId, entryPos);
+            QSqlQuery qc(db);
+            qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable)"
+                       " VALUES (?, ?, ?, ?, ?)");
+            qc.addBindValue(parentId);
+            qc.addBindValue(entryPos);
+            qc.addBindValue(entry.collection);
+            qc.addBindValue(entry.collectionVisible ? 1 : 0);
+            qc.addBindValue(entry.collectionSelectable ? 1 : 0);
+            if (!exec(qc, error)) return false;
+            const qlonglong collId = qc.lastInsertId().toLongLong();
+            int position = 0;
+            for (const EntryToSave& child : entry.children)
+                if (!writeEntry(child, collId, position++)) return false;
+            return true;
+        };
     int position = 0;
-    for (const auto& entry : entries) {
-        const int entryPos = position++;
-        if (entry.part) {  // object at the root
-            if (!writeObject(entry.part, QVariant(QMetaType::fromType<qlonglong>()), entryPos))
-                return fail();
-            continue;
-        }
-        QSqlQuery qc(db);
-        qc.prepare("INSERT INTO collections (position, name, visible) VALUES (?, ?, ?)");
-        qc.addBindValue(entryPos);
-        qc.addBindValue(entry.collection);
-        qc.addBindValue(entry.collectionVisible ? 1 : 0);
-        if (!exec(qc, error)) return fail();
-        const qlonglong collId = qc.lastInsertId().toLongLong();
-        int objPos = 0;
-        for (const Part* p : entry.parts)
-            if (!writeObject(p, collId, objPos++)) return fail();
-    }
+    for (const auto& entry : entries)
+        if (!writeEntry(entry, QVariant(QMetaType::fromType<qlonglong>()), position++)) return fail();
 
     // Geometry no longer used by any object.
     if (!exec(db, "DELETE FROM shapes WHERE key NOT IN (SELECT geometry FROM objects)", error))
@@ -333,10 +348,12 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
     const QString displayColumn = hasColumn(db, "objects", "display") ? "o.display" : "NULL";
     const QString placementColumn =
         hasColumn(db, "objects", "placement") ? "o.placement" : "NULL";
+    const QString selectableColumn =
+        hasColumn(db, "objects", "selectable") ? "o.selectable" : "NULL";
     const QString select =
         "SELECT o.name, o.type, o.visible, o.color, o.recipe, o.geometry, s.data, " +
-        displayColumn + ", o.position, " + placementColumn +
-        " FROM objects o LEFT JOIN shapes s ON s.key = o.geometry ";
+        displayColumn + ", o.position, " + placementColumn + ", " + selectableColumn +
+        ", o.collection_id FROM objects o LEFT JOIN shapes s ON s.key = o.geometry ";
 
     // Reads the current row of an object query; null if the object is unusable.
     auto readObject = [](const QSqlQuery& q) -> std::unique_ptr<Part> {
@@ -349,6 +366,7 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         part->geomKey = q.value(5).toString();
         display::fromId(q.value(7).toString(), part->display);  // keeps default if unknown
         part->placement = placementFromJson(q.value(9).toString());
+        part->selectable = q.value(10).isNull() || q.value(10).toInt() != 0;
         TopoDS_Shape geometry;
         if (shapeFromBytes(q.value(6).toByteArray(), geometry)) {
             part->geometry = geometry;
@@ -360,38 +378,56 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         return part;
     };
 
-    // Top-level entries (collections and root objects) sorted by their shared position.
-    std::vector<std::pair<int, LoadedEntry>> sorted;
+    // Entries per parent collection (-1: the root), with their position.
+    std::map<qlonglong, std::vector<std::pair<int, LoadedEntry>>> byParent;
+    std::map<qlonglong, std::pair<qlonglong, std::pair<int, LoadedEntry>>> collections;  // id -> parent
 
     QSqlQuery qr(db);
-    qr.prepare(select + "WHERE o.collection_id IS NULL");
+    qr.prepare(select);
     if (!exec(qr, error)) return false;
     while (qr.next()) {
         LoadedEntry entry;
         entry.part = readObject(qr);
-        if (entry.part) sorted.emplace_back(qr.value(8).toInt(), std::move(entry));
+        const qlonglong parent = qr.value(11).isNull() ? -1 : qr.value(11).toLongLong();
+        if (entry.part) byParent[parent].emplace_back(qr.value(8).toInt(), std::move(entry));
     }
 
+    const bool nested = hasColumn(db, "collections", "parent_id");
     QSqlQuery qc(db);
-    qc.prepare("SELECT id, name, position, visible FROM collections");
+    qc.prepare(QString("SELECT id, name, position, visible, %1, %2 FROM collections")
+                   .arg(hasColumn(db, "collections", "selectable") ? "selectable" : "NULL")
+                   .arg(nested ? "parent_id" : "NULL"));
     if (!exec(qc, error)) return false;
+    std::vector<std::pair<qlonglong, qlonglong>> collIds;  // id, parent
     while (qc.next()) {
         LoadedEntry entry;
         entry.collection = qc.value(1).toString();
         entry.collectionVisible = qc.value(3).isNull() || qc.value(3).toInt() != 0;
-        QSqlQuery qo(db);
-        qo.prepare(select + "WHERE o.collection_id = ? ORDER BY o.position");
-        qo.addBindValue(qc.value(0));
-        if (!exec(qo, error)) return false;
-        while (qo.next())
-            if (auto part = readObject(qo)) entry.parts.push_back(std::move(part));
-        sorted.emplace_back(qc.value(2).toInt(), std::move(entry));
+        entry.collectionSelectable = qc.value(4).isNull() || qc.value(4).toInt() != 0;
+        const qlonglong id = qc.value(0).toLongLong();
+        const qlonglong parent = qc.value(5).isNull() ? -1 : qc.value(5).toLongLong();
+        auto& slot = collections[id];
+        slot.first = parent;
+        slot.second.first = qc.value(2).toInt();
+        slot.second.second = std::move(entry);
+        collIds.emplace_back(id, parent);
     }
-
-    std::stable_sort(sorted.begin(), sorted.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
-    entries.clear();
-    for (auto& [pos, entry] : sorted) entries.push_back(std::move(entry));
+    // Builds the content of a level, sorted by position (recursively).
+    std::function<std::vector<LoadedEntry>(qlonglong)> level = [&](qlonglong parent) {
+        std::vector<std::pair<int, LoadedEntry>> sorted = std::move(byParent[parent]);
+        for (const auto& [id, p] : collIds) {
+            if (p != parent) continue;
+            auto& [position, entry] = collections[id].second;
+            entry.children = level(id);
+            sorted.emplace_back(position, std::move(entry));
+        }
+        std::stable_sort(sorted.begin(), sorted.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<LoadedEntry> result;
+        for (auto& [pos, entry] : sorted) result.push_back(std::move(entry));
+        return result;
+    };
+    entries = level(-1);
     return true;
 }
 

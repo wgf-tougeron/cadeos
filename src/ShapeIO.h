@@ -33,11 +33,14 @@ struct Item {
     TopoDS_Shape shape;
     bool hasColor = false;
     Quantity_Color color;
+    /// STEP: the sub-assemblies it is in, from the top one down (name, and a key
+    /// telling apart two instances of the same sub-assembly).
+    std::vector<std::pair<QString, QString>> assemblies;
 };
 
 /// Reads a file as separate parts. For a STEP assembly, every part (with its
-/// name and color) is an item and isAssembly is set; nested sub-assemblies are
-/// flattened. Other files give a single item.
+/// name and color) is an item, with the sub-assemblies it belongs to, and
+/// isAssembly is set. Other files give a single item.
 bool readItems(const QString& path, std::vector<Item>& items, bool& isAssembly, QString* error);
 
 /// Writes a shape; lengths in millimeters for STEP and IGES.

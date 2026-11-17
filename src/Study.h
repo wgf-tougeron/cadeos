@@ -1,8 +1,8 @@
-// Study files (*.cadeos): reading and writing.
+// Study files (*.cdos): reading and writing.
 //
 // A study file is a SQLite database:
 //   meta        (key, value)        format, version, view (camera), application data
-//   collections (id, position, name, visible)
+//   collections (id, parent_id, position, name, visible, selectable)
 //   objects     (id, collection_id, position, name, type, visible, color, recipe, geometry,
 //                display, placement) — collection_id is NULL for objects at the root
 //                of the tree; placement is the 3x4 matrix of the object's translation /
@@ -26,24 +26,28 @@
 namespace study {
 
 constexpr int kFormatVersion = 1;
-constexpr const char* kFileFilter = "Cadeos studies (*.cadeos);;All files (*)";
-constexpr const char* kSuffix = "cadeos";
+constexpr const char* kFileFilter = "Cadeos studies (*.cdos *.cadeos);;All files (*)";
+constexpr const char* kSuffix = "cdos";
 
-/// A top-level entry of the scene tree to save: an object at the root (part set),
-/// or a collection with its objects. Parts are owned by the caller.
+/// An entry of the scene tree to save: an object (part set), or a collection
+/// with its content (objects and collections, any depth). Parts are owned by
+/// the caller.
 struct EntryToSave {
     const Part* part = nullptr;
     QString collection;
     bool collectionVisible = true;
-    std::vector<const Part*> parts;
+    bool collectionSelectable = true;
+    std::vector<EntryToSave> children;
 };
 
-/// A top-level entry read from a file; parts have their shape set, no presentation yet.
+/// An entry read from a file (same tree); parts have their shape set, no
+/// presentation yet.
 struct LoadedEntry {
-    std::unique_ptr<Part> part;  // object at the root, or null for a collection
+    std::unique_ptr<Part> part;  // an object, or null for a collection
     QString collection;
     bool collectionVisible = true;
-    std::vector<std::unique_ptr<Part>> parts;
+    bool collectionSelectable = true;
+    std::vector<LoadedEntry> children;
 };
 
 struct Content {

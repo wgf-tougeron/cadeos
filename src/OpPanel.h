@@ -1,0 +1,151 @@
+// The side panel of every operation (new point / edge / face..., extrusion,
+// revolution, translation, rotation, duplicate...).
+//
+// An operation has input fields, optional tabs (the different ways of defining
+// it) and values (numbers, choices, check boxes). There are three kinds of
+// input fields:
+//   - Single: one shape (an axis, a point...);
+//   - Set:    several shapes (the shapes to extrude, to move...);
+//   - List:   several shapes in a meaningful order (the points of a spline),
+//             reordered by drag and drop.
+// Fields above the tabs ("common") are shared by all the tabs.
+//
+// The *active* field (its "◀" button pressed, its frame outlined) receives the
+// next click in the 3D view or the tree, and the selection mode follows it.
+// After a click, a Single field hands over to the next empty field (if any);
+// a Set / List field stays active. "◀" makes a field active. A shape already
+// in the active Set / List field is removed by a click; in a Set / List, items
+// selected in the panel are shown in magenta in the 3D view and Del removes
+// them from the field. What is selected before the operation goes, in
+// selection order, into the first field (and the next ones), like clicks.
+// The main window empties the selection after each click (consumesSelection()),
+// the inputs being drawn in white instead.
+#pragma once
+
+#include "OperationPanel.h"
+
+#include <QStringList>
+#include <memory>
+#include <utility>
+#include <vector>
+
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QFormLayout;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QTabWidget;
+class QToolButton;
+class QVBoxLayout;
+
+class OpPanel : public OperationPanel {
+    Q_OBJECT
+public:
+    enum class FieldKind { Single, Set, List };
+    struct FieldSpec {
+        QString name;         // object name, and key for shapes() / shape()
+        QString label;
+        QString placeholder;  // shown while empty
+        FieldKind kind = FieldKind::Single;
+        std::vector<TopAbs_ShapeEnum> accepted;           // empty: anything
+        TopAbs_ShapeEnum selectionMode = TopAbs_SHAPE;    // or kUserSelectionMode
+        bool keepOnReset = false;  // Ctrl+Z in the operation keeps it (the shapes to process)
+        bool explode = true;  // a bigger shape gives its sub-shapes of the accepted type
+    };
+    /// The selected shapes (sub-shapes and objects), in selection order.
+    using InputsPicker = std::function<std::vector<std::pair<TopoDS_Shape, QString>>()>;
+
+    OpPanel(const QString& title, InputsPicker pick, QWidget* parent = nullptr);
+
+    // --- Building the panel (then call finish()) ---
+    /// A tab; returns its index. Without tabs, everything is "common" (tab -1).
+    int addTab(const QString& label);
+    /// tab -1: common, above the tabs.
+    void addField(int tab, const FieldSpec& spec);
+    void addNumber(int tab, const QString& name, const QString& label, double value, double min,
+                   double max, int decimals, double step);
+    void addChoice(int tab, const QString& name, const QString& label, const QStringList& items);
+    void addOption(int tab, const QString& name, const QString& text, bool checked = false);
+    void finish();
+
+    // --- Values ---
+    int currentTab() const;  // -1 without tabs
+    void setCurrentTab(int tab);
+    std::vector<TopoDS_Shape> shapes(const QString& field) const;
+    TopoDS_Shape shape(const QString& field) const;  // first one, or null
+    double number(const QString& name) const;
+    void setNumber(const QString& name, double value);  // no changed() signal
+    int choice(const QString& name) const;
+    bool option(const QString& name) const;
+    /// Fills a Single field (e.g. the center of an interactive rotation); no
+    /// changed() signal.
+    void setFieldShape(const QString& field, const TopoDS_Shape& shape, const QString& name);
+    /// Del: removes the items selected in the lists from them; false if none.
+    bool removeHighlighted();
+    /// Names of all the inputs of the visible fields, for "Built from".
+    QStringList inputNames() const;
+    /// What is missing (error = false) or why the operation fails.
+    void setStatus(const QString& text, bool error);
+
+    // --- OperationPanel ---
+    TopAbs_ShapeEnum expectedInput() const override;
+    Pick takeSelection() override;
+    TopoDS_Shape inputsShape() const override;
+    TopoDS_Shape highlightedShape() const override;
+    void resetParameters() override;
+    void selectTabFor(TopAbs_ShapeEnum type) override;
+    bool consumesSelection() const override { return true; }
+    /// The shapes selected before went to the first field (the shapes to
+    /// process): the next empty field becomes active (axis, points...).
+    void initialSelectionTaken() override;
+
+signals:
+    /// An input or a value changed: the result must be recomputed.
+    void changed();
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    struct Field {
+        FieldSpec spec;
+        int tab = -1;
+        std::vector<TopoDS_Shape> shapes;
+        QStringList names;
+        std::vector<int> ids;  // List / Set: id of each entry (item data), for reordering
+        QLineEdit* line = nullptr;   // Single
+        QListWidget* list = nullptr; // Set / List
+        QToolButton* button = nullptr;
+    };
+    struct Value {
+        QString name;
+        int tab = -1;
+        QWidget* widget = nullptr;
+        double defaultValue = 0;
+    };
+
+    QFormLayout* form(int tab);
+    std::vector<Field*> visibleFields() const;
+    Field* field(const QString& name) const;
+    bool accepts(const Field* f, TopAbs_ShapeEnum type) const;
+    void activate(Field* f);
+    void activateFirstEmpty();
+    void refresh();
+    void removeSelectedItems(Field* f);
+    void syncOrder(Field* f);  // after a drag and drop in a List
+    void emitAllChanged();
+
+    InputsPicker myPick;
+    QVBoxLayout* myLayout = nullptr;
+    QWidget* myCommon = nullptr;
+    QTabWidget* myTabs = nullptr;
+    std::vector<QWidget*> myPages;
+    QLabel* myStatus = nullptr;
+    std::vector<std::unique_ptr<Field>> myFields;
+    std::vector<Value> myValues;
+    Field* myActive = nullptr;
+    int myNextId = 0;
+    bool myRefreshing = false;
+};

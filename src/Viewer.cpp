@@ -12,7 +12,12 @@
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_IsoAspect.hxx>
 #include <Xw_Window.hxx>
+#include <Prs3d_LineAspect.hxx>
+#include <SelectMgr_ViewerSelector.hxx>
+#include <StdSelect_ViewerSelector3d.hxx>
+#include <TColgp_Array1OfPnt2d.hxx>
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWheelEvent>
 
@@ -65,7 +70,7 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
     for (const auto& [type, color] : highlights) {
         const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(type);
         style->SetColor(color);
-        style->SetDisplayMode(AIS_WireFrame);
+        style->SetDisplayMode(PartPresentation::kHighlightMode);  // wireframe, solid edges
         style->SetZLayer(Graphic3d_ZLayerId_Top);
     }
     // Sub-shapes (vertices, edges, faces, solids): same colors, faces filled.
@@ -96,6 +101,19 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
 
 
     setStandardView(V3d_XnegYnegZpos);
+}
+
+void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager,
+                               const Handle(Prs3d_Presentation)& prs, const Standard_Integer mode) {
+    if (mode != kHighlightMode) {
+        AIS_Shape::Compute(manager, prs, mode);
+        return;
+    }
+    // The wireframe, with shared edges drawn solid like the others.
+    const Handle(Prs3d_LineAspect) shared = myDrawer->UnFreeBoundaryAspect();
+    myDrawer->SetUnFreeBoundaryAspect(myDrawer->FreeBoundaryAspect());
+    AIS_Shape::Compute(manager, prs, AIS_WireFrame);
+    myDrawer->SetUnFreeBoundaryAspect(shared);
 }
 
 QPoint Viewer::toPixels(const QPointF& p) const {
@@ -305,6 +323,29 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
     myShiftAtPress = e->modifiers() & Qt::ShiftModifier;
     const bool ctrl = e->modifiers() & Qt::ControlModifier;
 
+    if (myMode == Mode::PolygonSelect) {
+        if (e->button() == Qt::LeftButton) {  // fixes the next vertex, if valid
+            const QPoint& last = myPolygon.back();
+            if ((p - last).manhattanLength() < 3) return;
+            if (crossesChain(last, p, myPolygon)) {
+                emit message("The selection polygon cannot cross itself.");
+                return;
+            }
+            myPolygon.push_back(p);
+            updateSelectionOverlay();
+        }
+        return;
+    }
+    if (myMode == Mode::BoxSelect) return;
+    // Right button (no Ctrl): box, or polygon with Shift. Also during keyboard
+    // navigation (it does not move the camera).
+    if (e->button() == Qt::RightButton && !ctrl) {
+        myMode = myShiftAtPress ? Mode::PolygonSelect : Mode::BoxSelect;
+        myPolygon = {p};
+        myContext->ClearDetected(Standard_False);
+        updateSelectionOverlay();
+        return;
+    }
     if (myCameraLocked) {  // keyboard navigation: clicks still select
         myMode = e->button() == Qt::LeftButton && !ctrl ? Mode::PendingClick : Mode::None;
         return;
@@ -348,6 +389,15 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
     }
 
     switch (myMode) {
+        case Mode::BoxSelect:
+        case Mode::PolygonSelect:
+            myLastPos = p;
+            // Releasing Shift ends the polygon (the key may go to another widget).
+            if (myMode == Mode::PolygonSelect && !(e->modifiers() & Qt::ShiftModifier))
+                finishPolygonSelection();
+            else
+                updateSelectionOverlay();
+            return;
         case Mode::Rotate:
             myView->Rotation(p.x(), p.y());
             break;
@@ -368,6 +418,17 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void Viewer::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::RightButton && myMode == Mode::BoxSelect) {
+        myLastPos = toPixels(e->position());
+        finishBoxSelection();
+        return;
+    }
+    if (e->button() == Qt::RightButton && myMode == Mode::PolygonSelect) {
+        myLastPos = toPixels(e->position());
+        finishPolygonSelection();
+        return;
+    }
+    if (myMode == Mode::BoxSelect || myMode == Mode::PolygonSelect) return;  // left click in a polygon
     if (myMode == Mode::PendingClick && e->button() == Qt::LeftButton) {
         myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
         myContext->SelectDetected(myShiftAtPress ? AIS_SelectionScheme_XOR
@@ -391,4 +452,163 @@ void Viewer::wheelEvent(QWheelEvent* e) {
     if (d == 0) return;
     myView->StartZoomAtPoint(p.x(), p.y());
     myView->ZoomAtPoint(0, 0, d, d);
+}
+
+void Viewer::keyReleaseEvent(QKeyEvent* e) {
+    if (e->key() == Qt::Key_Shift && myMode == Mode::PolygonSelect) {
+        finishPolygonSelection();
+        return;
+    }
+    QWidget::keyReleaseEvent(e);
+}
+
+// ---------------------------------------------------------------------------
+// Box and polygon selection
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Orientation of the triangle a, b, c (> 0: counterclockwise in pixel space).
+long long cross(const QPoint& a, const QPoint& b, const QPoint& c) {
+    return (long long)(b.x() - a.x()) * (c.y() - a.y()) - (long long)(b.y() - a.y()) * (c.x() - a.x());
+}
+
+bool onSegment(const QPoint& a, const QPoint& b, const QPoint& p) {
+    return std::min(a.x(), b.x()) <= p.x() && p.x() <= std::max(a.x(), b.x()) &&
+           std::min(a.y(), b.y()) <= p.y() && p.y() <= std::max(a.y(), b.y());
+}
+
+/// Segments a-b and c-d intersect (touching included).
+bool segmentsIntersect(const QPoint& a, const QPoint& b, const QPoint& c, const QPoint& d) {
+    const long long d1 = cross(c, d, a), d2 = cross(c, d, b), d3 = cross(a, b, c), d4 = cross(a, b, d);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0)))
+        return true;
+    return (d1 == 0 && onSegment(c, d, a)) || (d2 == 0 && onSegment(c, d, b)) ||
+           (d3 == 0 && onSegment(a, b, c)) || (d4 == 0 && onSegment(a, b, d));
+}
+
+}  // namespace
+
+bool Viewer::crossesChain(const QPoint& a, const QPoint& b, const std::vector<QPoint>& chain) {
+    for (size_t i = 0; i + 1 < chain.size(); ++i) {
+        const QPoint& c = chain[i];
+        const QPoint& d = chain[i + 1];
+        // Edges sharing an end point only meet there (unless they fold back).
+        const bool shared = c == a || c == b || d == a || d == b;
+        if (shared) {
+            const QPoint common = (c == a || c == b) ? c : d;
+            const QPoint other1 = common == a ? b : a, other2 = common == c ? d : c;
+            // Folding back onto the same line: overlapping edges.
+            if (cross(common, other1, other2) == 0 &&
+                (long long)(other1.x() - common.x()) * (other2.x() - common.x()) +
+                        (long long)(other1.y() - common.y()) * (other2.y() - common.y()) > 0)
+                return true;
+            continue;
+        }
+        if (segmentsIntersect(a, b, c, d)) return true;
+    }
+    return false;
+}
+
+bool Viewer::isSimplePolygon(const std::vector<QPoint>& polygon) {
+    const size_t n = polygon.size();
+    if (n < 3) return false;
+    for (size_t i = 0; i < n; ++i) {
+        const QPoint& a = polygon[i];
+        const QPoint& b = polygon[(i + 1) % n];
+        if (a == b) return false;
+        for (size_t j = i + 1; j < n; ++j) {
+            const QPoint& c = polygon[j];
+            const QPoint& d = polygon[(j + 1) % n];
+            if (crossesChain(a, b, {c, d})) return false;
+        }
+    }
+    return true;
+}
+
+void Viewer::clearOverlay() {
+    for (const auto& ais : myOverlay) myContext->Remove(ais, Standard_False);
+    myOverlay.clear();
+}
+
+/// A polyline in physical pixels (from the top left corner), drawn on top of
+/// the view.
+void Viewer::addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor color, bool dashed) {
+    Standard_Integer w = 0, h = 0;
+    myView->Window()->Size(w, h);
+    BRepBuilderAPI_MakePolygon poly;
+    for (const QPoint& p : points) poly.Add(gp_Pnt(p.x(), h - p.y(), 0));  // overlay: y goes up
+    if (!poly.IsDone()) return;  // fewer than two distinct points
+    Handle(AIS_Shape) ais = new AIS_Shape(poly.Shape());
+    ais->SetTransformPersistence(new Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_LOWER));
+    ais->SetColor(color);
+    ais->SetWidth(1.5);
+    if (dashed) {
+        ais->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DASH, 1.5));
+    }
+    myContext->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
+    myContext->SetZLayer(ais, Graphic3d_ZLayerId_TopOSD);
+    myOverlay.push_back(ais);
+}
+
+void Viewer::updateSelectionOverlay() {
+    clearOverlay();
+    const QPoint c = myLastPos;
+    if (myMode == Mode::BoxSelect) {
+        const QPoint a = myPolygon.front();
+        addOverlay({a, QPoint(c.x(), a.y()), c, QPoint(a.x(), c.y()), a}, Quantity_NOC_WHITE, false);
+    } else if (myMode == Mode::PolygonSelect) {
+        const QPoint& last = myPolygon.back();
+        addOverlay(myPolygon, Quantity_NOC_WHITE, false);
+        // The current segment, red when it crosses the polygon (no vertex there).
+        addOverlay({last, c}, crossesChain(last, c, myPolygon) ? Quantity_NOC_RED : Quantity_NOC_WHITE,
+                   false);
+        if (myPolygon.size() >= 2) addOverlay({c, myPolygon.front()}, Quantity_NOC_GRAY60, true);
+    }
+    myView->Redraw();
+}
+
+void Viewer::finishBoxSelection() {
+    myMode = Mode::None;
+    clearOverlay();
+    const QPoint a = myPolygon.front(), c = myLastPos;
+    myPolygon.clear();
+    if (std::abs(a.x() - c.x()) < 3 || std::abs(a.y() - c.y()) < 3) {  // no box drawn
+        myView->Redraw();
+        return;
+    }
+    myContext->MainSelector()->AllowOverlapDetection(Standard_False);  // entirely inside
+    myContext->SelectRectangle(Graphic3d_Vec2i(std::min(a.x(), c.x()), std::min(a.y(), c.y())),
+                               Graphic3d_Vec2i(std::max(a.x(), c.x()), std::max(a.y(), c.y())),
+                               myView, AIS_SelectionScheme_Replace);
+    myContext->UpdateCurrentViewer();
+    emit selectionChanged();
+}
+
+/// Closes the polygon (with the cursor position as the last vertex if the
+/// result does not cross itself, otherwise without it) and selects what is
+/// inside or touches it.
+void Viewer::finishPolygonSelection() {
+    myMode = Mode::None;
+    clearOverlay();
+    std::vector<QPoint> polygon = myPolygon;
+    myPolygon.clear();
+    if ((myLastPos - polygon.back()).manhattanLength() >= 3) {
+        std::vector<QPoint> withCursor = polygon;
+        withCursor.push_back(myLastPos);
+        if (isSimplePolygon(withCursor)) polygon = withCursor;
+    }
+    if (!isSimplePolygon(polygon)) {
+        if (polygon.size() >= 3) emit message("The selection polygon crosses itself: nothing selected.");
+        myView->Redraw();
+        return;
+    }
+    TColgp_Array1OfPnt2d points(1, int(polygon.size()));
+    for (size_t i = 0; i < polygon.size(); ++i)
+        points.SetValue(int(i) + 1, gp_Pnt2d(polygon[i].x(), polygon[i].y()));
+    myContext->MainSelector()->AllowOverlapDetection(Standard_True);  // touching counts
+    myContext->SelectPolygon(points, myView, AIS_SelectionScheme_Replace);
+    myContext->MainSelector()->AllowOverlapDetection(Standard_False);
+    myContext->UpdateCurrentViewer();
+    emit selectionChanged();
 }

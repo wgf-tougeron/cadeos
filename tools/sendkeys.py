@@ -4,6 +4,7 @@
 Usage: sendkeys.py DISPLAY ACTION [ACTION...]
   ACTION is an X keysym name (f, KP_1, KP_End, Num_Lock...), prefixed with "C-" for Ctrl,
   or move:X,Y (pointer to absolute screen coordinates), click:N (mouse button N),
+  bdown:N / bup:N (hold / release mouse button N, e.g. a right drag: bdown:3 move:... bup:3),
   down:KEY / up:KEY (hold / release a key, e.g. down:Control_L), sleep:SECONDS.
   A KEY can also be a physical key code: #25 (the key labelled W on QWERTY).
 
@@ -37,6 +38,13 @@ def main():
             xtest.fake_input(d, X.ButtonRelease, button)
             d.sync()
             time.sleep(0.4)
+            continue
+        if name.startswith("bdown:") or name.startswith("bup:"):
+            button = int(name.split(":", 1)[1])
+            event = X.ButtonPress if name.startswith("bdown:") else X.ButtonRelease
+            xtest.fake_input(d, event, button)
+            d.sync()
+            time.sleep(0.2)
             continue
         if name.startswith("down:") or name.startswith("up:"):
             press = name.startswith("down:")

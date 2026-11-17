@@ -1,0 +1,558 @@
+#include "OpPanel.h"
+
+#include <BRep_Builder.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS_Compound.hxx>
+#include <map>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QTabWidget>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+namespace {
+const char* kOutline = "border: 2px solid palette(highlight)";
+}  // namespace
+
+OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
+    : OperationPanel(parent), myPick(std::move(pick)) {
+    myLayout = new QVBoxLayout(this);
+    myLayout->setContentsMargins(0, 0, 0, 0);
+    myLayout->addWidget(new QLabel("<b>" + title.toHtmlEscaped() + "</b>"));
+
+    myCommon = new QWidget;
+    auto* commonForm = new QFormLayout(myCommon);
+    commonForm->setContentsMargins(0, 0, 0, 0);
+    myCommon->hide();
+    myLayout->addWidget(myCommon);
+
+    myTabs = new QTabWidget;
+    myTabs->setObjectName("tabs");
+    myTabs->setTabBarAutoHide(true);
+    myTabs->hide();
+    myLayout->addWidget(myTabs);
+
+    myStatus = new QLabel;
+    myStatus->setObjectName("status");
+    myStatus->setWordWrap(true);
+    myLayout->addWidget(myStatus);
+
+    auto* hint = new QLabel(
+        "◀: the next click fills that field. Click a shape again to remove it from a list; or "
+        "select it in the list and press Del. The result is previewed: OK (or a click "
+        "elsewhere) creates it, Cancel (or Esc) drops it.");
+    hint->setWordWrap(true);
+    hint->setEnabled(false);
+    myLayout->addWidget(hint);
+    myLayout->addStretch();
+}
+
+// ---------------------------------------------------------------------------
+// Building
+// ---------------------------------------------------------------------------
+
+int OpPanel::addTab(const QString& label) {
+    auto* page = new QWidget;
+    auto* f = new QFormLayout(page);
+    f->setContentsMargins(4, 4, 4, 4);
+    myPages.push_back(page);
+    myTabs->show();
+    return myTabs->addTab(page, label);
+}
+
+QFormLayout* OpPanel::form(int tab) {
+    if (tab < 0) {
+        myCommon->show();
+        return static_cast<QFormLayout*>(myCommon->layout());
+    }
+    return static_cast<QFormLayout*>(myPages[size_t(tab)]->layout());
+}
+
+void OpPanel::addField(int tab, const FieldSpec& spec) {
+    auto f = std::make_unique<Field>();
+    Field* raw = f.get();
+    f->spec = spec;
+    f->tab = tab;
+    auto* row = new QHBoxLayout;
+    f->button = new QToolButton;
+    f->button->setText("◀");
+    f->button->setCheckable(true);
+    f->button->setObjectName("pick_" + spec.name);
+    f->button->setToolTip("The next click fills this field");
+    connect(f->button, &QToolButton::clicked, this, [this, raw] { activate(raw); });
+    if (spec.kind == FieldKind::Single) {
+        f->line = new QLineEdit;
+        f->line->setReadOnly(true);
+        f->line->setPlaceholderText(spec.placeholder);
+        f->line->setObjectName(spec.name);
+        row->addWidget(f->line);
+        row->addWidget(f->button);
+    } else {
+        f->list = new QListWidget;
+        f->list->setObjectName(spec.name);
+        f->list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        f->list->setMaximumHeight(110);
+        f->list->setToolTip(spec.kind == FieldKind::List
+                                ? "In order; drag to reorder. Del removes the selected items."
+                                : "Del removes the selected items.");
+        if (spec.kind == FieldKind::List) {
+            f->list->setDragDropMode(QAbstractItemView::InternalMove);
+            f->list->setDefaultDropAction(Qt::MoveAction);
+            // The new order is read once the move is over.
+            auto later = [this, raw] { QTimer::singleShot(0, this, [this, raw] { syncOrder(raw); }); };
+            connect(f->list->model(), &QAbstractItemModel::rowsMoved, this, later);
+            connect(f->list->model(), &QAbstractItemModel::rowsInserted, this, later);
+        }
+        connect(f->list, &QListWidget::itemSelectionChanged, this, [this] {
+            if (!myRefreshing) emit inputsChanged();  // magenta highlight
+        });
+        f->list->installEventFilter(this);
+        row->addWidget(f->list);
+        row->addWidget(f->button, 0, Qt::AlignTop);
+    }
+    form(tab)->addRow(spec.label, row);
+    myFields.push_back(std::move(f));
+}
+
+void OpPanel::addNumber(int tab, const QString& name, const QString& label, double value,
+                        double min, double max, int decimals, double step) {
+    auto* spin = new QDoubleSpinBox;
+    spin->setObjectName(name);
+    spin->setRange(min, max);
+    spin->setDecimals(decimals);
+    spin->setSingleStep(step);  // wheel: one step; Ctrl + wheel: ten steps
+    spin->setValue(value);
+    connect(spin, &QDoubleSpinBox::valueChanged, this, &OpPanel::changed);
+    form(tab)->addRow(label, spin);
+    myValues.push_back({name, tab, spin, value});
+}
+
+void OpPanel::addChoice(int tab, const QString& name, const QString& label,
+                        const QStringList& items) {
+    auto* combo = new QComboBox;
+    combo->setObjectName(name);
+    combo->addItems(items);
+    connect(combo, &QComboBox::currentIndexChanged, this, &OpPanel::changed);
+    form(tab)->addRow(label, combo);
+    myValues.push_back({name, tab, combo, 0});
+}
+
+void OpPanel::addOption(int tab, const QString& name, const QString& text, bool checked) {
+    auto* box = new QCheckBox(text);
+    box->setObjectName(name);
+    box->setChecked(checked);
+    connect(box, &QCheckBox::toggled, this, &OpPanel::changed);
+    form(tab)->addRow(box);
+    myValues.push_back({name, tab, box, 0});
+}
+
+void OpPanel::finish() {
+    // Another tab: its fields start empty (the common ones are kept).
+    connect(myTabs, &QTabWidget::currentChanged, this, [this] {
+        for (auto& f : myFields)
+            if (f->tab >= 0) {
+                f->shapes.clear();
+                f->names.clear();
+                f->ids.clear();
+            }
+        myActive = nullptr;
+        activateFirstEmpty();
+        refresh();
+        emit expectedInputChanged();
+        emitAllChanged();
+    });
+    activateFirstEmpty();
+    refresh();
+}
+
+// ---------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------
+
+int OpPanel::currentTab() const {
+    return myTabs->count() > 0 ? myTabs->currentIndex() : -1;
+}
+
+void OpPanel::setCurrentTab(int tab) {
+    if (tab != currentTab()) myTabs->setCurrentIndex(tab);
+}
+
+OpPanel::Field* OpPanel::field(const QString& name) const {
+    for (const auto& f : myFields)
+        if (f->spec.name == name) return f.get();
+    return nullptr;
+}
+
+std::vector<TopoDS_Shape> OpPanel::shapes(const QString& name) const {
+    const Field* f = field(name);
+    return f ? f->shapes : std::vector<TopoDS_Shape>();
+}
+
+TopoDS_Shape OpPanel::shape(const QString& name) const {
+    const Field* f = field(name);
+    return f && !f->shapes.empty() ? f->shapes.front() : TopoDS_Shape();
+}
+
+double OpPanel::number(const QString& name) const {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* s = qobject_cast<QDoubleSpinBox*>(v.widget)) return s->value();
+    return 0;
+}
+
+void OpPanel::setNumber(const QString& name, double value) {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* s = qobject_cast<QDoubleSpinBox*>(v.widget)) {
+                QSignalBlocker block(s);
+                s->setValue(value);
+            }
+}
+
+int OpPanel::choice(const QString& name) const {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* c = qobject_cast<QComboBox*>(v.widget)) return c->currentIndex();
+    return 0;
+}
+
+bool OpPanel::option(const QString& name) const {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* c = qobject_cast<QCheckBox*>(v.widget)) return c->isChecked();
+    return false;
+}
+
+void OpPanel::setFieldShape(const QString& name, const TopoDS_Shape& shape, const QString& label) {
+    Field* f = field(name);
+    if (!f) return;
+    f->shapes = {shape};
+    f->names = QStringList{label};
+    f->ids = {myNextId++};
+    if (myActive == f) activateFirstEmpty();
+    refresh();
+    emit inputsChanged();
+}
+
+QStringList OpPanel::inputNames() const {
+    QStringList names;
+    for (const Field* f : visibleFields()) names << f->names;
+    return names;
+}
+
+void OpPanel::setStatus(const QString& text, bool error) {
+    myStatus->setStyleSheet(error ? "color: #a03000" : "color: palette(mid)");
+    myStatus->setText(text);
+}
+
+// ---------------------------------------------------------------------------
+// Fields
+// ---------------------------------------------------------------------------
+
+std::vector<OpPanel::Field*> OpPanel::visibleFields() const {
+    std::vector<Field*> fields;
+    const int tab = currentTab();
+    for (const auto& f : myFields)
+        if (f->tab < 0) fields.push_back(f.get());
+    for (const auto& f : myFields)
+        if (f->tab >= 0 && f->tab == tab) fields.push_back(f.get());
+    return fields;
+}
+
+bool OpPanel::accepts(const Field* f, TopAbs_ShapeEnum type) const {
+    const auto& acc = f->spec.accepted;
+    return acc.empty() || std::find(acc.begin(), acc.end(), type) != acc.end();
+}
+
+void OpPanel::activate(Field* f) {
+    myActive = f;
+    refresh();
+    emit expectedInputChanged();
+}
+
+/// The first empty field; if none, the active one stays (or the first one).
+void OpPanel::activateFirstEmpty() {
+    const auto fields = visibleFields();
+    for (Field* f : fields)
+        if (f->shapes.empty()) {
+            myActive = f;
+            return;
+        }
+    if (std::find(fields.begin(), fields.end(), myActive) != fields.end()) return;
+    myActive = fields.empty() ? nullptr : fields.front();
+}
+
+void OpPanel::refresh() {
+    myRefreshing = true;
+    for (const auto& f : myFields) {
+        const bool active = f.get() == myActive;
+        f->button->setChecked(active);
+        if (f->line) {
+            f->line->setText(f->names.join(", "));
+            f->line->setStyleSheet(active ? kOutline : "");
+        } else {
+            f->list->clear();
+            for (int i = 0; i < f->names.size(); ++i) {
+                auto* item = new QListWidgetItem(f->names[i]);
+                item->setData(Qt::UserRole, f->ids[size_t(i)]);
+                item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled |
+                               (f->spec.kind == FieldKind::List ? Qt::ItemIsDragEnabled
+                                                                : Qt::NoItemFlags));
+                f->list->addItem(item);
+            }
+            if (f->names.isEmpty()) {  // placeholder
+                auto* item = new QListWidgetItem(f->spec.placeholder);
+                item->setFlags(Qt::NoItemFlags);
+                item->setForeground(f->list->palette().color(QPalette::PlaceholderText));
+                f->list->addItem(item);
+            }
+            f->list->setStyleSheet(active ? QString("QListWidget { %1 }").arg(kOutline) : "");
+        }
+    }
+    myRefreshing = false;
+}
+
+void OpPanel::removeSelectedItems(Field* f) {
+    std::vector<int> ids;
+    for (QListWidgetItem* item : f->list->selectedItems())
+        if (item->data(Qt::UserRole).isValid()) ids.push_back(item->data(Qt::UserRole).toInt());
+    if (ids.empty()) return;
+    for (int id : ids) {
+        auto it = std::find(f->ids.begin(), f->ids.end(), id);
+        if (it == f->ids.end()) continue;
+        const auto i = it - f->ids.begin();
+        f->ids.erase(it);
+        f->shapes.erase(f->shapes.begin() + i);
+        f->names.removeAt(int(i));
+    }
+    refresh();
+    emitAllChanged();
+}
+
+bool OpPanel::removeHighlighted() {
+    bool any = false;
+    for (Field* f : visibleFields())
+        if (f->list && !f->list->selectedItems().isEmpty()) {
+            removeSelectedItems(f);
+            any = true;
+        }
+    return any;
+}
+
+void OpPanel::syncOrder(Field* f) {
+    if (myRefreshing || !f->list) return;
+    std::vector<int> order;
+    for (int row = 0; row < f->list->count(); ++row) {
+        const QVariant id = f->list->item(row)->data(Qt::UserRole);
+        if (id.isValid()) order.push_back(id.toInt());
+    }
+    if (order == f->ids || order.size() != f->ids.size()) return;
+    std::vector<TopoDS_Shape> shapes;
+    QStringList names;
+    for (int id : order) {
+        const auto i = std::find(f->ids.begin(), f->ids.end(), id) - f->ids.begin();
+        shapes.push_back(f->shapes[size_t(i)]);
+        names << f->names[int(i)];
+    }
+    f->shapes = shapes;
+    f->names = names;
+    f->ids = order;
+    emitAllChanged();
+}
+
+void OpPanel::emitAllChanged() {
+    emit inputsChanged();
+    emit changed();
+}
+
+bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent*>(event)->key();
+        if (key == Qt::Key_Delete || key == Qt::Key_Backspace)
+            for (const auto& f : myFields)
+                if (f->list == watched) {
+                    removeSelectedItems(f.get());
+                    return true;
+                }
+    }
+    return OperationPanel::eventFilter(watched, event);
+}
+
+// ---------------------------------------------------------------------------
+// OperationPanel
+// ---------------------------------------------------------------------------
+
+void OpPanel::initialSelectionTaken() {
+    if (!myActive || myActive->spec.kind == FieldKind::Single) return;
+    for (Field* f : visibleFields())
+        if (f->shapes.empty()) {
+            activate(f);
+            return;
+        }
+}
+
+TopAbs_ShapeEnum OpPanel::expectedInput() const {
+    return myActive ? myActive->spec.selectionMode : TopAbs_SHAPE;
+}
+
+OperationPanel::Pick OpPanel::takeSelection() {
+    const auto picks = myPick();
+    if (picks.empty()) return Pick::None;
+    bool any = false;
+    std::vector<TopoDS_Shape> seen;  // an object may come both as a whole and as its vertex
+    for (const auto& [shape, name] : picks) {
+        if (std::any_of(seen.begin(), seen.end(), [&](const TopoDS_Shape& s) { return s.IsSame(shape); }))
+            continue;
+        seen.push_back(shape);
+        Field* f = myActive;
+        if (!f) break;
+        if (f->spec.kind != FieldKind::Single) {
+            auto it = std::find_if(f->shapes.begin(), f->shapes.end(),
+                                   [&](const TopoDS_Shape& s) { return s.IsSame(shape); });
+            if (it != f->shapes.end()) {  // clicked again: removed
+                const auto i = it - f->shapes.begin();
+                f->shapes.erase(it);
+                f->names.removeAt(int(i));
+                f->ids.erase(f->ids.begin() + i);
+                any = true;
+                continue;
+            }
+            if (!accepts(f, shape.ShapeType())) {
+                // A bigger shape (a compound, a solid...) gives its sub-shapes of
+                // the expected kind (its faces for a shell...); all of them again:
+                // removed.
+                const auto& acc = f->spec.accepted;
+                if (!f->spec.explode || acc.empty() || acc.front() <= shape.ShapeType()) continue;
+                TopTools_IndexedMapOfShape subs;
+                TopExp::MapShapes(shape, acc.front(), subs);
+                if (subs.IsEmpty()) continue;
+                static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
+                    {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"}, {TopAbs_WIRE, "wire"},
+                    {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"}};
+                auto indexOf = [&](const TopoDS_Shape& sub) {
+                    return std::find_if(f->shapes.begin(), f->shapes.end(),
+                                        [&](const TopoDS_Shape& s) { return s.IsSame(sub); }) -
+                           f->shapes.begin();
+                };
+                bool allIn = true;
+                for (int i = 1; i <= subs.Extent(); ++i)
+                    allIn = allIn && indexOf(subs(i)) < long(f->shapes.size());
+                for (int i = 1; i <= subs.Extent(); ++i) {
+                    const auto at = indexOf(subs(i));
+                    if (allIn) {
+                        f->shapes.erase(f->shapes.begin() + at);
+                        f->names.removeAt(int(at));
+                        f->ids.erase(f->ids.begin() + at);
+                    } else if (at == long(f->shapes.size())) {
+                        f->shapes.push_back(subs(i));
+                        f->names << QString("%1:%2_%3").arg(name, typeNames.at(acc.front())).arg(i);
+                        f->ids.push_back(myNextId++);
+                    }
+                }
+                any = true;
+                continue;
+            }
+            f->shapes.push_back(shape);
+            f->names << name;
+            f->ids.push_back(myNextId++);
+            any = true;
+            continue;  // a Set / List stays active
+        }
+        if (!accepts(f, shape.ShapeType())) continue;
+        any = true;
+        if (!f->shapes.empty() && f->shapes.front().IsSame(shape)) continue;
+        f->shapes = {shape};
+        f->names = QStringList{name};
+        f->ids = {myNextId++};
+        // A single shape: on to the next empty field, if any.
+        for (Field* g : visibleFields())
+            if (g->shapes.empty()) {
+                myActive = g;
+                break;
+            }
+    }
+    if (!any) return Pick::None;
+    refresh();
+    emit expectedInputChanged();
+    emitAllChanged();
+    return Pick::Taken;
+}
+
+TopoDS_Shape OpPanel::inputsShape() const {
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    bool any = false;
+    for (const Field* f : visibleFields())
+        for (const TopoDS_Shape& s : f->shapes) {
+            builder.Add(compound, s);
+            any = true;
+        }
+    return any ? TopoDS_Shape(compound) : TopoDS_Shape();
+}
+
+TopoDS_Shape OpPanel::highlightedShape() const {
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    bool any = false;
+    for (const Field* f : visibleFields()) {
+        if (!f->list) continue;
+        for (QListWidgetItem* item : f->list->selectedItems()) {
+            const QVariant id = item->data(Qt::UserRole);
+            if (!id.isValid()) continue;
+            const auto it = std::find(f->ids.begin(), f->ids.end(), id.toInt());
+            if (it == f->ids.end()) continue;
+            builder.Add(compound, f->shapes[size_t(it - f->ids.begin())]);
+            any = true;
+        }
+    }
+    return any ? TopoDS_Shape(compound) : TopoDS_Shape();
+}
+
+/// Ctrl+Z in the operation: back to its start (values and inputs), except the
+/// shapes it processes.
+void OpPanel::resetParameters() {
+    for (const auto& f : myFields)
+        if (!f->spec.keepOnReset) {
+            f->shapes.clear();
+            f->names.clear();
+            f->ids.clear();
+        }
+    for (const Value& v : myValues) {
+        if (auto* s = qobject_cast<QDoubleSpinBox*>(v.widget)) {
+            QSignalBlocker block(s);
+            s->setValue(v.defaultValue);
+        }
+    }
+    myActive = nullptr;
+    activateFirstEmpty();
+    refresh();
+    emit expectedInputChanged();
+    emitAllChanged();
+}
+
+/// The global rule: the tab using what is selected before the operation. With
+/// common fields (the shapes to process), what is selected goes there instead.
+void OpPanel::selectTabFor(TopAbs_ShapeEnum type) {
+    for (const auto& f : myFields)
+        if (f->tab < 0) return;
+    for (int tab = 0; tab < myTabs->count(); ++tab)
+        for (const auto& f : myFields)
+            if (f->tab == tab) {
+                if (!f->spec.accepted.empty() && accepts(f.get(), type)) {
+                    setCurrentTab(tab);
+                    return;
+                }
+                break;  // the first field of the tab decides
+            }
+}

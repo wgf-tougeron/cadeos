@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QElapsedTimer>
 #include <QMainWindow>
+#include <QPointer>
 #include <QSet>
 #include <functional>
 #include <map>
@@ -16,7 +17,8 @@
 
 class QAction;
 class QScrollArea;
-class TransformPanel;
+class OperationPanel;
+class OpPanel;
 class QKeyEvent;
 class QDockWidget;
 class QSplitter;
@@ -46,7 +48,20 @@ private:
     void createActions();
 
     // Collections and objects
-    QTreeWidgetItem* addCollection(const QString& name, bool visible = true);
+    QTreeWidgetItem* addCollection(const QString& name, bool visible = true,
+                                   bool selectable = true, QTreeWidgetItem* parent = nullptr);
+    std::vector<QTreeWidgetItem*> collectionItems() const;  // all, any depth, tree order
+    /// All the collections above an item are visible / selectable.
+    static bool ancestorsVisible(QTreeWidgetItem* item);
+    static bool ancestorsSelectable(QTreeWidgetItem* item);
+    static bool ancestorSelected(QTreeWidgetItem* item);  // one of its collections is selected
+    void removeCollectionItem(QTreeWidgetItem* collection);  // with all its content
+    /// Objects below an item (itself if it is an object), any depth.
+    std::vector<Part*> partsBelow(QTreeWidgetItem* item) const;
+    static bool isCollectionSelectable(QTreeWidgetItem* collection);
+    /// Interactive in the 3D view: selectable itself and in its collection, and
+    /// not the object being built by the current operation.
+    bool isSelectableInView(const Part* p) const;
     static bool isCollectionVisible(QTreeWidgetItem* collection);
     QTreeWidgetItem* newCollection();
     QTreeWidgetItem* targetCollection() const { return myActiveCollection; }
@@ -58,6 +73,17 @@ private:
     void addPrimitive(PrimKind kind);
     void createBaseObjects();
     void toggleSelectionVisibility();
+    void showOnlySelection();  // Shift+H: the selection is shown, everything else hidden
+    void toggleSelectionSelectable();  // C: like H, for the "selectable" check marks
+    /// N (physical key): the left mouse button at the cursor, anywhere in the
+    /// application (held = button held, Shift+N = Shift+click); typed as a letter
+    /// in text fields where letters are typed.
+    bool handleClickKey(QEvent* event);
+    QPointer<QWidget> myClickTarget;  // widget that got the press, gets the release
+    QPointer<QWidget> myLastClickTarget;
+    QPoint myLastClickPos;
+    QElapsedTimer myLastClickTime;
+    void selectableOnlySelection();    // Shift+C: only the selection stays selectable
     void deleteSelection();
     void removePartItem(QTreeWidgetItem* item);  // deletes an object and its tree item
     void groupIntoCollection();                  // New collection (from the selection)
@@ -74,7 +100,8 @@ private:
     // Window layout (toolbars, panels, size), saved as soon as it changes
     void restoreLayout();
     void showPreferences();
-    void setIconSize(int pixels);  // all toolbars (preference)
+    void setIconSize(int pixels);
+    void setIsoLines(int count);  // preference: isolines per direction in wireframe  // all toolbars (preference)
     int myIconSize = 20;
     void saveLayout();
     void scheduleLayoutSave();
@@ -91,14 +118,60 @@ private:
     void applySelectionModes(Part* part);
     void resyncSelection();
     std::vector<SubShape> selectedSubShapes() const;
+    /// Selected sub-shapes and objects in the order they were selected in the
+    /// 3D view, then the other selected objects (tree, collections).
+    std::vector<SubShape> selectionInOrder() const;
 
-    // Building shapes from the selection (edge, wire, face, shell, solid, compound)
-    void buildFromSelection(PrimKind kind);
+    // Every operation, in an OpPanel (fields, tabs, values): startOp() describes
+    // its panel, updateOp() computes its result (a preview, or a transformation
+    // of the objects) whenever an input or a value changes.
+    enum class Op { Point, Edge, Wire, Face, Shell, Solid, Compound, Block, Filling, Revolution,
+                    Extrusion, Translation, Rotation, Duplicate, Scale, Split, Fuse, Common,
+                    Cut, RemoveSubShapes, AddSubShapes };
+    /// Modify operations (scale, split) change the objects themselves: the new
+    /// shape of each, written on OK (the preview shows them meanwhile).
+    std::vector<std::pair<Part*, TopoDS_Shape>> myInPlace;
+    std::vector<Part*> myInPlaceDeleted;  // objects removed on OK (moved into another one)
+    void applyInPlace();
+    Part* wholePartOf(const TopoDS_Shape& shape) const;  // the object whose shape it is, if any
+    void startOp(Op op);
+    void updateOp();
+    void updateTransformOp();  // translation / rotation
+    OpPanel* myOpPanel = nullptr;
+    Op myOp = Op::Point;
+    /// Kind of object for a built shape of that type (vertex: point...).
+    static PrimKind kindFor(const TopoDS_Shape& shape);
+    /// Empties the selection without reacting to it (inputs consumed by a panel).
+    void clearSelectionQuietly();
+    void clearSelectionNow();
 
-    // Translation / rotation, edited in real time in a side panel
-    void startTransform(bool rotation);
-    void finishTransform();
-    bool transformInProgress() const;  // the open operation has moved its objects
+    /// Closes the open operation panel. accept (OK, a click elsewhere, another
+    /// operation...): its result is kept / created; otherwise (Cancel, Esc) it
+    /// is dropped (a transformation goes back to the start).
+    void finishOperation(bool accept = true);
+    QWidget* myPanelBox = nullptr;  // the panel with its OK / Cancel buttons
+    bool transformInProgress() const;  // the open transformation has moved its objects
+    bool operationInProgress() const;  // the open operation has changed something
+    void openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum selectedType);
+    TopAbs_ShapeEnum selectedInputType() const;  // type of what is selected (tab choice)
+
+    /// Result of the current operation, previewed in the 3D view (not selectable)
+    /// but not in the tree until the operation is accepted.
+    std::unique_ptr<Part> myOpResult;
+    Handle(AIS_Shape) myHighlightMarker;  // inputs selected in the panel's lists (magenta)
+    QString myOpBaseName;  // name prefix of the result (empty: the kind's name)
+
+    /// Removes the preview of the current operation's result, if any.
+    void clearOpResult();
+    /// Shows (or replaces) the preview of the current operation's result.
+    void setOpResult(PrimKind kind, const QString& baseName, const TopoDS_Shape& shape,
+                     const QStringList& inputs);
+    void setOpResult(std::unique_ptr<Part> part, const QString& baseName);
+    /// The previewed result becomes an object of the scene (tree, undo step).
+    void commitOpResult();
+
+    std::map<QString, int> myNameCounters;  // names that are not kind names (Block_1...)
+    QString nextName(const QString& base) { return QString("%1_%2").arg(base).arg(++myNameCounters[base]); }
     void previewTransform(const gp_Trsf& delta);  // moves the display only (smooth, in block)
     void bakeTransform();                         // writes the result into the objects
     gp_Trsf myTransformDelta;                     // transformation shown by the preview
@@ -122,6 +195,12 @@ private:
     bool grabPosition(const QPoint& pixel, gp_Vec& position) const;
     bool myGrabbing = false;
     int myGrabAxis = -1;      // -1: free (camera plane), 0 / 1 / 2: X / Y / Z
+    bool myGrabRotation = false;  // R (rotation) rather than T (translation)
+    double myGrabAngle = 0;       // R: accumulated screen angle (radians, counterclockwise)
+    double myGrabLastAngle = 0;   // R: screen angle of the cursor at the last update
+    void startRotateGrab();
+    void updateRotateGrab(const QPoint& pixel, bool snap);
+    double screenAngle(const QPoint& pixel) const;  // around the center, counterclockwise
     gp_Pnt myGrabCenter;      // center of the selection when the grab started
     QPoint myGrabStartPixel;  // cursor position when the grab started
 
@@ -133,7 +212,9 @@ private:
             QString name;  // collection name
             bool active = false;
             bool visible = true;  // collection visibility
-            std::vector<Part> parts;  // collection content, or the single root object
+            bool selectable = true;
+            std::vector<Part> parts;      // an object: itself (one part)
+            std::vector<Entry> children;  // a collection: its content, any depth
         };
         std::vector<Entry> entries;
     };
@@ -199,9 +280,12 @@ private:
     QDockWidget* myDock = nullptr;
     QWidget* myProps = nullptr;
     QVBoxLayout* myPropsLayout = nullptr;
-    QSplitter* mySplitter = nullptr;
+    QDockWidget* myParamsDock = nullptr;  // properties, or the open operation's panel
+    QVBoxLayout* myParamsLayout = nullptr;
     QScrollArea* myPropsScroll = nullptr;
-    TransformPanel* myTransform = nullptr;                 // open transformation panel
+    OperationPanel* myPanel = nullptr;                     // open operation panel (any)
+    std::set<Part*> myTinted;  // moved objects shown in the preview color
+    void setTinted(Part* part, bool tinted);
     std::vector<std::pair<Part*, gp_Trsf>> myTransformed;  // objects and their placement
                                                            // when the panel was opened
     QAction* myHoverAct = nullptr;

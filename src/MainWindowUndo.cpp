@@ -12,7 +12,8 @@
 // same field (myMergeKey) also make one step.
 
 #include "MainWindow.h"
-#include "TransformPanel.h"
+#include <functional>
+#include "OpPanel.h"
 #include "Viewer.h"
 
 #include <QAction>
@@ -38,7 +39,7 @@ bool samePart(const Part& a, const Part& b) {
     return a.id == b.id && a.name == b.name && a.kind == b.kind && a.base == b.base &&
            a.params == b.params && a.geomKey == b.geomKey &&
            samePlacement(a.placement, b.placement) && a.color.IsEqual(b.color) &&
-           a.visible == b.visible && a.display == b.display && a.inputs == b.inputs &&
+           a.visible == b.visible && a.selectable == b.selectable && a.display == b.display && a.inputs == b.inputs &&
            a.sourceFile == b.sourceFile;
 }
 
@@ -46,31 +47,30 @@ bool samePart(const Part& a, const Part& b) {
 /// a snapshot and would keep deleted objects' presentations in memory).
 Part dataOf(const Part& p) {
     Part copy = p;
-    copy.ais.Nullify();
-    copy.edges.Nullify();
-    copy.vertices.Nullify();
+    copy.nullifyPresentations();
     return copy;
 }
 
 }  // namespace
 
 MainWindow::SceneState MainWindow::captureScene() const {
-    SceneState state;
-    for (int i = 0; i < myTree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* top = myTree->topLevelItem(i);
+    std::function<SceneState::Entry(QTreeWidgetItem*)> entryOf = [&](QTreeWidgetItem* it) {
         SceneState::Entry entry;
-        if (const Part* p = partOf(top)) {
+        if (const Part* p = partOf(it)) {
             entry.parts.push_back(dataOf(*p));
-        } else {
-            entry.isCollection = true;
-            entry.name = top->text(kColName);
-            entry.active = top == myActiveCollection;
-            entry.visible = isCollectionVisible(top);
-            for (int j = 0; j < top->childCount(); ++j)
-                if (const Part* p = partOf(top->child(j))) entry.parts.push_back(dataOf(*p));
+            return entry;
         }
-        state.entries.push_back(std::move(entry));
-    }
+        entry.isCollection = true;
+        entry.name = it->text(kColName);
+        entry.active = it == myActiveCollection;
+        entry.visible = isCollectionVisible(it);
+        entry.selectable = isCollectionSelectable(it);
+        for (int j = 0; j < it->childCount(); ++j) entry.children.push_back(entryOf(it->child(j)));
+        return entry;
+    };
+    SceneState state;
+    for (int i = 0; i < myTree->topLevelItemCount(); ++i)
+        state.entries.push_back(entryOf(myTree->topLevelItem(i)));
     return state;
 }
 
@@ -89,16 +89,18 @@ void MainWindow::restoreScene(const SceneState& state) {
     const int collectionCounter = myCollectionCounter;
 
     std::set<int> kept;
-    for (const auto& entry : state.entries) {
-        QTreeWidgetItem* coll = nullptr;
+    std::function<void(const SceneState::Entry&, QTreeWidgetItem*)> restore =
+        [&](const SceneState::Entry& entry, QTreeWidgetItem* parent) {
+        QTreeWidgetItem* coll = parent;
         if (entry.isCollection) {
-            coll = addCollection(entry.name, entry.visible);
+            coll = addCollection(entry.name, entry.visible, entry.selectable, parent);
             if (entry.active) {
                 myActiveCollection = coll;
                 QFont f = coll->font(kColName);
                 f.setBold(true);
                 coll->setFont(kColName, f);
             }
+            for (const auto& child : entry.children) restore(child, coll);
         }
         for (const Part& saved : entry.parts) {
             kept.insert(saved.id);
@@ -114,11 +116,14 @@ void MainWindow::restoreScene(const SceneState& state) {
                 p->geomKey != saved.geomKey || !samePlacement(p->placement, saved.placement);
             const bool colorChanged = !p->color.IsEqual(saved.color);
             auto apply = [p, &saved] {
-                const Handle(AIS_Shape) ais = p->ais, edges = p->edges, vertices = p->vertices;
+                const Handle(AIS_Shape) ais = p->ais, edges = p->edges, vertices = p->vertices,
+                                        junctions = p->junctions, wireEnds = p->wireEnds;
                 *p = saved;
                 p->ais = ais;
                 p->edges = edges;
                 p->vertices = vertices;
+                p->junctions = junctions;
+                p->wireEnds = wireEnds;
                 p->updatePlacedShape();
             };
             if (geometryChanged) {
@@ -129,7 +134,8 @@ void MainWindow::restoreScene(const SceneState& state) {
             }
             createPartItem(p, coll);
         }
-    }
+    };
+    for (const auto& entry : state.entries) restore(entry, nullptr);
     myCollectionCounter = collectionCounter;
 
     // Objects created since the snapshot.
@@ -141,6 +147,8 @@ void MainWindow::restoreScene(const SceneState& state) {
         ctx->Remove((*it)->ais, Standard_False);
         ctx->Remove((*it)->edges, Standard_False);
         ctx->Remove((*it)->vertices, Standard_False);
+        ctx->Remove((*it)->junctions, Standard_False);
+        ctx->Remove((*it)->wireEnds, Standard_False);
         it = myParts.erase(it);
     }
 
@@ -161,19 +169,24 @@ void MainWindow::noteChange() {
 
 void MainWindow::commitUndoStep() {
     SceneState now = captureScene();
-    const auto sameScene = [](const SceneState& a, const SceneState& b) {
-        if (a.entries.size() != b.entries.size()) return false;
-        for (size_t i = 0; i < a.entries.size(); ++i) {
-            const auto& ea = a.entries[i];
-            const auto& eb = b.entries[i];
-            if (ea.isCollection != eb.isCollection || ea.name != eb.name ||
-                ea.active != eb.active || ea.visible != eb.visible ||
-                ea.parts.size() != eb.parts.size())
-                return false;
-            for (size_t j = 0; j < ea.parts.size(); ++j)
-                if (!samePart(ea.parts[j], eb.parts[j])) return false;
-        }
-        return true;
+    std::function<bool(const std::vector<SceneState::Entry>&, const std::vector<SceneState::Entry>&)>
+        sameEntries = [&](const auto& a, const auto& b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i) {
+                const auto& ea = a[i];
+                const auto& eb = b[i];
+                if (ea.isCollection != eb.isCollection || ea.name != eb.name ||
+                    ea.active != eb.active || ea.visible != eb.visible ||
+                    ea.selectable != eb.selectable || ea.parts.size() != eb.parts.size())
+                    return false;
+                for (size_t j = 0; j < ea.parts.size(); ++j)
+                    if (!samePart(ea.parts[j], eb.parts[j])) return false;
+                if (!sameEntries(ea.children, eb.children)) return false;
+            }
+            return true;
+        };
+    const auto sameScene = [&](const SceneState& a, const SceneState& b) {
+        return sameEntries(a.entries, b.entries);
     };
     if (sameScene(now, myUndoBase)) {
         myMergeKey.clear();
@@ -221,14 +234,16 @@ void MainWindow::undo() {
     // Inside an operation (transformation panel, T): undo what it did so far,
     // but stay in it (same objects, same inputs). Once nothing is left to undo
     // in it, Ctrl+Z closes it and undoes the previous step.
-    if (myTransform) {
+    if (myPanel) {
         endGrab();
-        if (transformInProgress()) {
-            myTransform->resetParameters();
+        if (operationInProgress()) {
+            clearOpResult();  // the previewed result goes away
+            // back to the start of the operation (the shapes it processes are kept)
+            if (myOpPanel) myOpPanel->resetParameters();
             statusBar()->showMessage("Operation undone (still in progress).", 3000);
             return;
         }
-        finishTransform();
+        finishOperation();
     }
     if (myCommitPending) commitUndoStep();
     if (myUndoSteps.empty()) {
@@ -245,7 +260,7 @@ void MainWindow::undo() {
 }
 
 void MainWindow::redo() {
-    finishTransform();
+    finishOperation();
     if (myCommitPending) commitUndoStep();
     if (myRedoSteps.empty()) {
         statusBar()->showMessage("Nothing to redo.", 3000);

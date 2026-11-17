@@ -6,7 +6,7 @@
 #   ./run.sh --build-only    build without launching
 #   ./run.sh --clean         rebuild from scratch, then launch
 #
-# Development mode: the session is saved to ../dev.cadeos (outside the git
+# Development mode: the session is saved to ../dev.cdos (outside the git
 # repository) on close and restored on startup.
 set -euo pipefail
 
@@ -38,5 +38,5 @@ fi
 cmake --build "$BUILD_DIR" -j"$(nproc)"
 
 if [ "$launch" = 1 ]; then
-    exec "$BUILD_DIR/cadeos" --dev-study "$(dirname "$SOURCE_DIR")/dev.cadeos"
+    exec "$BUILD_DIR/cadeos" --dev-study "$(dirname "$SOURCE_DIR")/dev.cdos"
 fi

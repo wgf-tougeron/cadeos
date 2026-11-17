@@ -52,9 +52,14 @@ struct Part {
     TopoDS_Shape shape;                   // placed geometry: what is displayed, exported...
     Quantity_Color color;
     bool visible = true;
+    bool selectable = true;  // interactive in the 3D view (clicks, sub-shapes)
     DisplayMode display = DisplayMode::ShadedWithEdges;
     Handle(AIS_Shape) ais;    // shaded faces in the 3D view (selectable)
     Handle(AIS_Shape) edges;     // B-Rep edges drawn on top, always black (not selectable)
+    // Wireframe, edges outside faces (wires): hollow circles where 2 edges or more
+    // meet, diamonds on the free ends (where a wire is open).
+    Handle(AIS_Shape) junctions;
+    Handle(AIS_Shape) wireEnds;
     Handle(AIS_Shape) vertices;  // all vertices as black points, shown when vertices are
                                  // selectable (not selectable themselves)
 
@@ -70,6 +75,16 @@ struct Part {
     TopoDS_Shape displayShape() const;
 
     /// Replaces the geometry (and marks it as new for the next save).
+    /// All the presentations of the object (display, overlays).
+    std::vector<Handle(AIS_Shape)> presentations() const { return {ais, edges, vertices, junctions, wireEnds}; }
+    void nullifyPresentations() {
+        ais.Nullify();
+        edges.Nullify();
+        vertices.Nullify();
+        junctions.Nullify();
+        wireEnds.Nullify();
+    }
+
     void setShape(const TopoDS_Shape& newGeometry) {
         geometry = newGeometry;
         geomKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
