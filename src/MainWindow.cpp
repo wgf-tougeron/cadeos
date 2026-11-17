@@ -38,6 +38,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -248,7 +250,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
 
     statusBar()->showMessage(
         "Left drag: rotate (in screen plane when started far from center)  |  "
-        "Middle drag: pan  |  Wheel: zoom  |  Ctrl+Left/Middle/Right: zoom/pan/rotate (Salome)");
+        "Middle drag: pan  |  Wheel: zoom  |  Ctrl+Left/Middle/Right: zoom/pan/rotate");
 
     // Development mode: restore the session saved on the last close.
     bool restored = false;
@@ -1744,6 +1746,9 @@ void MainWindow::restoreLayout() {
     mySplitter->restoreState(s->value("window/sidePanelSplitter").toByteArray());
     myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
     setIconSize(s->value("view/iconSize", myIconSize).toInt());
+    myViewer->setRotationZoneRatio(s->value("view/rotationZone", 0.45).toDouble());
+    myViewer->setRotationZoneShown(s->value("view/showRotationZone", true).toBool());
+    myViewer->setRotationZoneSquare(s->value("view/rotationZoneSquare", false).toBool());
 }
 
 void MainWindow::setIconSize(int pixels) {
@@ -1764,6 +1769,33 @@ void MainWindow::showPreferences() {
     iconSize->setValue(myIconSize);
     connect(iconSize, &QSpinBox::valueChanged, this, &MainWindow::setIconSize);
     form->addRow("Toolbar icon size", iconSize);
+    auto* zone = new QDoubleSpinBox;
+    zone->setRange(0.05, 2.0);
+    zone->setSingleStep(0.05);
+    zone->setDecimals(2);
+    zone->setValue(myViewer->rotationZoneRatio());
+    zone->setToolTip("Radius of the circle beyond which rotations turn in the screen plane, as a "
+                     "fraction of the half view size (default 0.45)");
+    connect(zone, &QDoubleSpinBox::valueChanged, this, [this](double ratio) {
+        myViewer->setRotationZoneRatio(ratio);
+        scheduleLayoutSave();
+    });
+    form->addRow("Screen-plane rotation zone", zone);
+    auto* shape = new QComboBox;
+    shape->addItems({"Circle", "Square"});
+    shape->setCurrentIndex(myViewer->rotationZoneSquare() ? 1 : 0);
+    connect(shape, &QComboBox::currentIndexChanged, this, [this](int index) {
+        myViewer->setRotationZoneSquare(index == 1);
+        scheduleLayoutSave();
+    });
+    form->addRow("Rotation zone shape", shape);
+    auto* showZone = new QCheckBox("Show the rotation zone circle during rotations");
+    showZone->setChecked(myViewer->rotationZoneShown());
+    connect(showZone, &QCheckBox::toggled, this, [this](bool on) {
+        myViewer->setRotationZoneShown(on);
+        scheduleLayoutSave();
+    });
+    form->addRow(QString(), showZone);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
     form->addRow(buttons);
@@ -1777,6 +1809,9 @@ void MainWindow::saveLayout() {
     s->setValue("window/sidePanelSplitter", mySplitter->saveState());
     s->setValue("view/hoverHighlight", myHoverAct->isChecked());
     s->setValue("view/iconSize", myIconSize);
+    s->setValue("view/rotationZone", myViewer->rotationZoneRatio());
+    s->setValue("view/showRotationZone", myViewer->rotationZoneShown());
+    s->setValue("view/rotationZoneSquare", myViewer->rotationZoneSquare());
     s->sync();
 }
 
@@ -1824,6 +1859,10 @@ bool MainWindow::handleNavigationKey(QEvent* event) {
             myNavTimer->stop();
             myViewer->setCameraLocked(false);
         }
+        if (myNavShowingZone && (!myNavHeld.contains(kKeySpace) || myNavHeld.isEmpty())) {
+            myViewer->setRotationZoneVisible(false);
+            myNavShowingZone = false;
+        }
         return true;
     }
     if (myGrabbing || QApplication::activeWindow() != this) return false;
@@ -1861,6 +1900,12 @@ void MainWindow::navigationTick() {
     const int side = (myNavHeld.contains(kKeyRight) ? 1 : 0) - (myNavHeld.contains(kKeyLeft) ? 1 : 0);
     const int zoom = (myNavHeld.contains(kKeyForward) ? 1 : 0) - (myNavHeld.contains(kKeyBackward) ? 1 : 0);
     const bool orbit = myNavHeld.contains(kKeySpace);
+    // The rotation zone circle is shown while turning around the focus.
+    const bool turning = orbit && (side != 0 || zoom != 0);
+    if (turning != myNavShowingZone) {
+        myViewer->setRotationZoneVisible(turning);
+        myNavShowingZone = turning;
+    }
     if (side == 0 && zoom == 0) return;
 
     // Without Space: A / D move the camera sideways, W / S zoom. With Space:
@@ -1876,7 +1921,10 @@ void MainWindow::navigationTick() {
         const QPoint cursor = myViewer->mapFromGlobal(QCursor::pos());
         const bool inPlane =
             myViewer->rect().contains(cursor) && myViewer->inScreenPlaneRotationZone(cursor);
-        (inPlane ? roll : yaw) = side * kNavOrbitSpeed * speed * dt;
+        if (inPlane)
+            roll = -side * kNavOrbitSpeed * speed * dt;  // D: the view turns clockwise
+        else
+            yaw = side * kNavOrbitSpeed * speed * dt;
         pitch = zoom * kNavOrbitSpeed * speed * dt;
     } else {
         myNavOrbiting = false;
@@ -2162,7 +2210,7 @@ void MainWindow::showMouseControls() {
         "started far from the center: rotation in the screen plane.</td></tr>"
         "<tr><td><b>Middle drag</b></td><td>Pan</td></tr>"
         "<tr><td><b>Wheel</b></td><td>Zoom towards the cursor</td></tr>"
-        "<tr><td colspan=2><br><i>Salome-style shortcuts</i></td></tr>"
+        "<tr><td colspan=2><br><i>Alternative mouse controls</i></td></tr>"
         "<tr><td><b>Ctrl + Left drag</b></td><td>Zoom</td></tr>"
         "<tr><td><b>Ctrl + Middle drag</b></td><td>Pan</td></tr>"
         "<tr><td><b>Ctrl + Right drag</b></td><td>Rotate</td></tr>"

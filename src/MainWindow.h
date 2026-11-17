@@ -221,6 +221,7 @@ private:
     gp_Pnt myNavOrbitCenter;           // computed when an orbit starts
     bool myNavOrbiting = false;
     bool myNavZooming = false;
+    bool myNavShowingZone = false;  // rotation zone circle shown by the keyboard orbit
     bool myNavZoomFollowsCursor = false;  // the zoom started with the cursor in the 3D view
     std::map<QAction*, QKeySequence> myOriginalShortcuts;
 

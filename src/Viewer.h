@@ -2,6 +2,7 @@
 #pragma once
 
 #include <AIS_InteractiveContext.hxx>
+#include <AIS_Shape.hxx>
 #include <Bnd_Box.hxx>
 #include <V3d_View.hxx>
 #include <V3d_Viewer.hxx>
@@ -34,9 +35,19 @@ public:
     void moveCamera(double rightPixels, double zoomFactor, double orbitAngle, double pitchAngle,
                     double rollAngle, const gp_Pnt& orbitCenter,
                     const std::optional<QPoint>& zoomAnchor = std::nullopt);
-    /// True when a mouse rotation started at this position (widget coordinates)
-    /// would turn in the screen plane (far from the view center, as in Salome).
+    /// True when a rotation started at this position (widget coordinates) turns
+    /// in the screen plane: outside the circle (or square, Salome's rule) of
+    /// radius (half side) ratio * (w + h) / 2 around the view center.
     bool inScreenPlaneRotationZone(const QPoint& position) const;
+    void setRotationZoneRatio(double ratio);
+    double rotationZoneRatio() const { return myRotationZoneRatio; }
+    /// Gray circle showing that zone, displayed during rotations (unless the
+    /// preference turns it off).
+    void setRotationZoneVisible(bool visible);
+    void setRotationZoneShown(bool shown) { myShowRotationZone = shown; }
+    void setRotationZoneSquare(bool square) { myRotationZoneSquare = square; }
+    bool rotationZoneSquare() const { return myRotationZoneSquare; }
+    bool rotationZoneShown() const { return myShowRotationZone; }
     /// Center the mouse rotation turns around (gravity point of the scene).
     gp_Pnt rotationCenter() const;
     /// While locked (keyboard navigation), the mouse does not move the camera;
@@ -80,4 +91,9 @@ private:
     bool myShiftAtPress = false;
     bool myHoverEnabled = true;
     bool myCameraLocked = false;
+    double myRotationZoneRatio = 0.45;
+    bool myShowRotationZone = true;
+    bool myRotationZoneSquare = false;  // circle by default
+    Handle(AIS_Shape) myZoneCircle;
+    double rotationZoneRadius() const;  // in physical pixels
 };

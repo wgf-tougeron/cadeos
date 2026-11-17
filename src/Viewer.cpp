@@ -3,6 +3,11 @@
 #include <Aspect_DisplayConnection.hxx>
 #include <Aspect_Window.hxx>
 #include <Graphic3d_Camera.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <Graphic3d_TransformPers.hxx>
+#include <TopoDS_Edge.hxx>
+#include <gp_Circ.hxx>
 #include <OpenGl_GraphicDriver.hxx>
 #include <Prs3d_Drawer.hxx>
 #include <Prs3d_IsoAspect.hxx>
@@ -12,10 +17,12 @@
 #include <QWheelEvent>
 
 namespace {
-// Salome-style rotation: if the drag starts farther than 45% of the half view
-// size from the view center, the view rotates around the viewing axis (in the
-// screen plane). This is the value used by Salome.
-constexpr double kZRotationThreshold = 0.45;
+// Salome-style rotation: a drag started far from the view center rotates
+// around the viewing axis (in the screen plane). The zone is a circle (radius:
+// myRotationZoneRatio, a preference, 0.45 like Salome); OpenCascade's own rule
+// is a square, so the decision is made here and forced through
+// StartRotation(): threshold 0 = never, tiny = always.
+constexpr double kAlwaysInPlane = 1e-9;
 // Distance (pixels) beyond which a press turns into a drag.
 constexpr int kDragThreshold = 4;
 }  // namespace
@@ -169,14 +176,50 @@ void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle
     myView->Redraw();
 }
 
+double Viewer::rotationZoneRadius() const {
+    Standard_Integer w = 0, h = 0;
+    myView->Window()->Size(w, h);
+    return myRotationZoneRatio * (w + h) / 2.0;
+}
+
 bool Viewer::inScreenPlaneRotationZone(const QPoint& position) const {
-    // Same rule as V3d_View::StartRotation() with the Salome threshold.
     const QPoint p = toPixels(position);
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
     const double dx = std::abs(p.x() - w / 2.0), dy = std::abs(p.y() - h / 2.0);
-    const double limit = kZRotationThreshold * (w + h) / 2.0;
-    return dx > limit || dy > limit;
+    const double r = rotationZoneRadius();
+    return myRotationZoneSquare ? (dx > r || dy > r) : std::hypot(dx, dy) > r;
+}
+
+void Viewer::setRotationZoneRatio(double ratio) {
+    myRotationZoneRatio = std::clamp(ratio, 0.05, 2.0);
+}
+
+void Viewer::setRotationZoneVisible(bool visible) {
+    if (!myZoneCircle.IsNull()) {
+        myContext->Remove(myZoneCircle, Standard_False);
+        myZoneCircle.Nullify();
+    }
+    if (visible && myShowRotationZone) {
+        // A circle or a square in screen pixels, centered on the view (2D overlay).
+        const double r = rotationZoneRadius();
+        TopoDS_Shape outline;
+        if (myRotationZoneSquare) {
+            BRepBuilderAPI_MakePolygon square(gp_Pnt(-r, -r, 0), gp_Pnt(r, -r, 0), gp_Pnt(r, r, 0),
+                                              gp_Pnt(-r, r, 0), Standard_True);
+            outline = square.Shape();
+        } else {
+            outline = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp::Origin(), gp::DZ()), r)).Shape();
+        }
+        myZoneCircle = new AIS_Shape(outline);
+        myZoneCircle->SetTransformPersistence(
+            new Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_CENTER));
+        myZoneCircle->SetColor(Quantity_NOC_GRAY50);
+        myZoneCircle->SetWidth(1.5);
+        myContext->Display(myZoneCircle, AIS_WireFrame, -1, Standard_False);  // not selectable
+        myContext->SetZLayer(myZoneCircle, Graphic3d_ZLayerId_TopOSD);
+    }
+    myView->Redraw();
 }
 
 gp_Pnt Viewer::rotationCenter() const {
@@ -185,7 +228,10 @@ gp_Pnt Viewer::rotationCenter() const {
 
 void Viewer::setCameraLocked(bool locked) {
     myCameraLocked = locked;
-    if (locked && myMode != Mode::None && myMode != Mode::PendingClick) myMode = Mode::None;
+    if (locked && myMode != Mode::None && myMode != Mode::PendingClick) {
+        if (myMode == Mode::Rotate) setRotationZoneVisible(false);
+        myMode = Mode::None;
+    }
 }
 
 void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
@@ -273,7 +319,9 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
         case Qt::RightButton:
             if (ctrl) {
                 myMode = Mode::Rotate;
-                myView->StartRotation(p.x(), p.y(), kZRotationThreshold);
+                myView->StartRotation(p.x(), p.y(),
+                                      inScreenPlaneRotationZone(e->position().toPoint()) ? kAlwaysInPlane : 0.0);
+                setRotationZoneVisible(true);
             }
             break;
         default:
@@ -292,7 +340,11 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         (p - myPressPos).manhattanLength() > kDragThreshold) {
         // The press becomes a rotation, started at the press position.
         myMode = Mode::Rotate;
-        myView->StartRotation(myPressPos.x(), myPressPos.y(), kZRotationThreshold);
+        const double r = devicePixelRatioF();
+        const QPoint pressWidget(int(myPressPos.x() / r), int(myPressPos.y() / r));
+        myView->StartRotation(myPressPos.x(), myPressPos.y(),
+                              inScreenPlaneRotationZone(pressWidget) ? kAlwaysInPlane : 0.0);
+        setRotationZoneVisible(true);
     }
 
     switch (myMode) {
@@ -325,7 +377,10 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
         myContext->UpdateCurrentViewer();
         emit selectionChanged();
     }
-    if (e->buttons() == Qt::NoButton) myMode = Mode::None;
+    if (e->buttons() == Qt::NoButton) {
+        if (myMode == Mode::Rotate) setRotationZoneVisible(false);
+        myMode = Mode::None;
+    }
 }
 
 void Viewer::wheelEvent(QWheelEvent* e) {
