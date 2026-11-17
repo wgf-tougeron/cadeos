@@ -18,7 +18,8 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
 set(OpenCASCADE_INCLUDE_DIR /usr/include/opencascade)
 set(OCCT_LIBS TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKTopAlgo TKPrim
               TKShHealing TKService TKV3d TKOpenGl
-              TKXSBase TKSTEPBase TKSTEPAttr TKSTEP209 TKSTEP TKIGES)
+              TKXSBase TKSTEPBase TKSTEPAttr TKSTEP209 TKSTEP TKIGES
+              TKCDF TKLCAF TKCAF TKVCAF TKXCAF TKXDESTEP)
 set(OCCT_LIB_FILES)
 foreach(lib ${OCCT_LIBS})
   find_library(${lib}_FILE NAMES ${lib} REQUIRED)

@@ -4,7 +4,17 @@
 #include <BRep_Builder.hxx>
 #include <IGESControl_Reader.hxx>
 #include <IGESControl_Writer.hxx>
+#include <STEPCAFControl_Reader.hxx>
 #include <STEPControl_Reader.hxx>
+#include <TDF_LabelSequence.hxx>
+#include <TDataStd_Name.hxx>
+#include <TDocStd_Document.hxx>
+#include <XCAFApp_Application.hxx>
+#include <XCAFDoc_ColorTool.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <functional>
+#include <STEPCAFControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
 #include <Standard_Failure.hxx>
 #include <QFile>
@@ -16,7 +26,91 @@ namespace {
 QByteArray localPath(const QString& path) {
     return QFile::encodeName(path);
 }
+
+QString nameOf(const TDF_Label& label) {
+    Handle(TDataStd_Name) name;
+    if (!label.FindAttribute(TDataStd_Name::GetID(), name)) return QString();
+    const TCollection_ExtendedString& s = name->Get();
+    return QString::fromUtf16(reinterpret_cast<const char16_t*>(s.ToExtString()), s.Length());
+}
+
+bool colorOf(const Handle(XCAFDoc_ColorTool)& colors, const TDF_Label& label,
+             Quantity_Color& color) {
+    for (XCAFDoc_ColorType type : {XCAFDoc_ColorSurf, XCAFDoc_ColorGen, XCAFDoc_ColorCurv})
+        if (colors->GetColor(label, type, color)) return true;
+    return false;
+}
+
+/// STEP through XDE: assembly structure, names and colors.
+bool readStepAssembly(const QByteArray& file, std::vector<Item>& items, bool& isAssembly) {
+    Handle(TDocStd_Document) doc;
+    XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", doc);
+    STEPCAFControl_Reader reader;
+    reader.SetColorMode(true);
+    reader.SetNameMode(true);
+    if (reader.ReadFile(file.constData()) != IFSelect_RetDone) return false;
+    if (!reader.Transfer(doc)) return false;
+
+    const Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+    const Handle(XCAFDoc_ColorTool) colors = XCAFDoc_DocumentTool::ColorTool(doc->Main());
+    TDF_LabelSequence roots;
+    shapes->GetFreeShapes(roots);
+
+    // label: a shape or a component (instance); location: accumulated placement.
+    std::function<void(const TDF_Label&, const TopLoc_Location&, bool, const Quantity_Color&)> visit =
+        [&](const TDF_Label& label, const TopLoc_Location& location, bool inheritedColor,
+            const Quantity_Color& inherited) {
+            TDF_Label shapeLabel = label;
+            if (XCAFDoc_ShapeTool::IsReference(label))
+                XCAFDoc_ShapeTool::GetReferredShape(label, shapeLabel);
+            Quantity_Color color = inherited;
+            bool hasColor = inheritedColor;
+            if (colorOf(colors, label, color) || colorOf(colors, shapeLabel, color)) hasColor = true;
+
+            if (XCAFDoc_ShapeTool::IsAssembly(shapeLabel)) {
+                isAssembly = true;
+                TDF_LabelSequence components;
+                XCAFDoc_ShapeTool::GetComponents(shapeLabel, components);
+                for (int i = 1; i <= components.Length(); ++i) {
+                    const TDF_Label& c = components.Value(i);
+                    visit(c, location * XCAFDoc_ShapeTool::GetLocation(c), hasColor, color);
+                }
+                return;
+            }
+            Item item;
+            item.shape = XCAFDoc_ShapeTool::GetShape(shapeLabel);
+            if (item.shape.IsNull()) return;
+            if (!location.IsIdentity()) item.shape = item.shape.Moved(location);
+            item.name = nameOf(shapeLabel);  // the part (product) name
+            if (item.name.isEmpty()) item.name = nameOf(label);
+            item.hasColor = hasColor;
+            item.color = color;
+            items.push_back(item);
+        };
+    for (int i = 1; i <= roots.Length(); ++i)
+        visit(roots.Value(i), XCAFDoc_ShapeTool::GetLocation(roots.Value(i)), false, Quantity_Color());
+    if (roots.Length() > 1) isAssembly = true;
+    return !items.empty();
+}
 }  // namespace
+
+bool readItems(const QString& path, std::vector<Item>& items, bool& isAssembly, QString* error) {
+    items.clear();
+    isAssembly = false;
+    if (formatOf(path) == Format::Step) {
+        try {
+            if (readStepAssembly(localPath(path), items, isAssembly)) return true;
+        } catch (const Standard_Failure&) {
+            // fall back to the plain reader below
+        }
+        items.clear();
+        isAssembly = false;
+    }
+    Item item;
+    if (!read(path, item.shape, error)) return false;
+    items.push_back(item);
+    return true;
+}
 
 Format formatOf(const QString& path) {
     const QString ext = QFileInfo(path).suffix().toLower();
@@ -88,6 +182,58 @@ bool read(const QString& path, TopoDS_Shape& shape, QString* error) {
     }
     if (shape.IsNull()) return fail("The file contains no shape.");
     return true;
+}
+
+bool writeStepAssembly(const QString& path, const AssemblyNode& root, QString* error) {
+    auto fail = [error](const QString& message) {
+        if (error) *error = message;
+        return false;
+    };
+    try {
+        Handle(TDocStd_Document) doc;
+        XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", doc);
+        const Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+        const Handle(XCAFDoc_ColorTool) colors = XCAFDoc_DocumentTool::ColorTool(doc->Main());
+        auto setName = [](const TDF_Label& label, const QString& name) {
+            TDataStd_Name::Set(label, TCollection_ExtendedString(name.toUtf8().constData(), true));
+        };
+
+        // Adds the children of an assembly node under an assembly label.
+        std::function<void(const TDF_Label&, const AssemblyNode&)> fill =
+            [&](const TDF_Label& assembly, const AssemblyNode& node) {
+                for (const AssemblyNode& child : node.children) {
+                    if (child.children.empty()) {  // a part, placed by its own location
+                        if (child.shape.IsNull()) continue;
+                        const TDF_Label component = shapes->AddComponent(assembly, child.shape);
+                        TDF_Label part;
+                        XCAFDoc_ShapeTool::GetReferredShape(component, part);
+                        setName(component, child.name);
+                        setName(part, child.name);
+                        colors->SetColor(part, child.color, XCAFDoc_ColorSurf);
+                    } else {  // a sub-assembly
+                        const TDF_Label sub = shapes->NewShape();
+                        setName(sub, child.name);
+                        fill(sub, child);
+                        const TDF_Label component = shapes->AddComponent(assembly, sub, TopLoc_Location());
+                        setName(component, child.name);
+                    }
+                }
+            };
+        const TDF_Label top = shapes->NewShape();
+        setName(top, root.name);
+        fill(top, root);
+        shapes->UpdateAssemblies();
+
+        STEPCAFControl_Writer writer;
+        writer.SetColorMode(true);
+        writer.SetNameMode(true);
+        if (!writer.Transfer(doc, STEPControl_AsIs)) return fail("The assembly cannot be converted to STEP.");
+        if (writer.Write(localPath(path).constData()) != IFSelect_RetDone)
+            return fail("Cannot write the file.");
+        return true;
+    } catch (const Standard_Failure& e) {
+        return fail(QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
 }
 
 bool write(const QString& path, const TopoDS_Shape& shape, QString* error) {

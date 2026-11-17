@@ -154,6 +154,18 @@ bool kindFromId(const QString& id, PrimKind& kind) {
     return false;
 }
 
+PrimKind kindOfShape(TopAbs_ShapeEnum type) {
+    switch (type) {
+        case TopAbs_VERTEX: return PrimKind::Point;
+        case TopAbs_EDGE: return PrimKind::Edge;
+        case TopAbs_WIRE: return PrimKind::Wire;
+        case TopAbs_FACE: return PrimKind::Face;
+        case TopAbs_SHELL: return PrimKind::Shell;
+        case TopAbs_SOLID: return PrimKind::Solid;
+        default: return PrimKind::Compound;
+    }
+}
+
 QString baseLabel(PrimKind k) {
     switch (k) {
         case PrimKind::Point: return "Coordinates";

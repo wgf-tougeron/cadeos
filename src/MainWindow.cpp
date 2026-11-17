@@ -19,6 +19,7 @@
 #include <Prs3d_PointAspect.hxx>
 #include <TColStd_HArray1OfByte.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <Standard_Version.hxx>
 #include <StdSelect_BRepOwner.hxx>
 #include <TColStd_ListOfInteger.hxx>
@@ -366,6 +367,16 @@ void MainWindow::createActions() {
                           .arg(prim::kindName(k).toLower(), build::inputHint(k)));
         buildActs.push_back(a);
     }
+    QAction* newCollAct = buildMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder),
+                                               "New collection", this,
+                                               &MainWindow::groupIntoCollection);
+    newCollAct->setToolTip("New collection holding the selected objects");
+    buildActs.push_back(newCollAct);
+    buildMenu->addSeparator();
+    buildMenu->addAction("Compound → collection", this, &MainWindow::compoundToCollection)
+        ->setToolTip("Turn the selected compounds into collections of their elements");
+    buildMenu->addAction("Collection → compound", this, &MainWindow::collectionToCompound)
+        ->setToolTip("Turn the selected collections into compounds");
 
     // --- Transform: translation / rotation of the selected objects ---
     QMenu* transformMenu = menuBar()->addMenu("&Transform");
@@ -510,6 +521,10 @@ void MainWindow::createSidePanel() {
         QMenu menu;
         menu.addAction("New collection", this, &MainWindow::newCollection);
         QTreeWidgetItem* it = myTree->itemAt(pos);
+        if (Part* p = partOf(it); p && p->shape.ShapeType() == TopAbs_COMPOUND)
+            menu.addAction("Compound → collection", this, &MainWindow::compoundToCollection);
+        if (isCollection(it) && it->childCount() > 0)
+            menu.addAction("Collection → compound", this, &MainWindow::collectionToCompound);
         if (isCollection(it)) {
             menu.addSeparator();
             if (it == myActiveCollection)
@@ -713,17 +728,7 @@ void MainWindow::deleteSelection() {
                                  }),
                   objects.end());
 
-    auto removePart = [&](QTreeWidgetItem* it) {
-        Part* p = partOf(it);
-        if (!p) return;
-        ctx->Remove(p->ais, Standard_False);
-        ctx->Remove(p->edges, Standard_False);
-        ctx->Remove(p->vertices, Standard_False);
-        delete it;
-        myParts.erase(std::remove_if(myParts.begin(), myParts.end(),
-                                     [p](const auto& up) { return up.get() == p; }),
-                      myParts.end());
-    };
+    auto removePart = [this](QTreeWidgetItem* it) { removePartItem(it); };
 
     QSignalBlocker block(myTree);
     for (QTreeWidgetItem* it : objects) removePart(it);
@@ -736,6 +741,123 @@ void MainWindow::deleteSelection() {
     ctx->UpdateCurrentViewer();
     refreshProperties();
     if (!objects.empty() || !collections.empty()) setModified(true);
+}
+
+void MainWindow::removePartItem(QTreeWidgetItem* it) {
+    Part* p = partOf(it);
+    if (!p) return;
+    const auto& ctx = myViewer->context();
+    ctx->Remove(p->ais, Standard_False);
+    ctx->Remove(p->edges, Standard_False);
+    ctx->Remove(p->vertices, Standard_False);
+    {
+        QSignalBlocker block(myTree);
+        delete it;
+    }
+    myParts.erase(std::remove_if(myParts.begin(), myParts.end(),
+                                 [p](const auto& up) { return up.get() == p; }),
+                  myParts.end());
+}
+
+/// New collection holding the selected objects (moved into it); an empty one
+/// when nothing is selected.
+void MainWindow::groupIntoCollection() {
+    finishTransform();
+    std::vector<QTreeWidgetItem*> objects;
+    for (QTreeWidgetItem* it : myTree->selectedItems())
+        if (partOf(it)) objects.push_back(it);
+    QTreeWidgetItem* coll = addCollection(QString("Collection %1").arg(myCollectionCounter + 1));
+    for (QTreeWidgetItem* it : objects) {
+        if (QTreeWidgetItem* parent = it->parent())
+            parent->removeChild(it);
+        else
+            myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
+        coll->addChild(it);
+    }
+    coll->setExpanded(true);
+    myTree->setCurrentItem(coll, 0, QItemSelectionModel::ClearAndSelect);
+    updateVisibility();
+    setModified(true);
+}
+
+/// Each selected compound becomes a collection holding its elements (one
+/// object each, same color and display mode); the compound itself is removed.
+void MainWindow::compoundToCollection() {
+    finishTransform();
+    std::vector<QTreeWidgetItem*> compounds;
+    for (QTreeWidgetItem* it : myTree->selectedItems())
+        if (Part* p = partOf(it); p && p->shape.ShapeType() == TopAbs_COMPOUND) compounds.push_back(it);
+    if (compounds.empty()) {
+        statusBar()->showMessage("Select one or more compounds.", 4000);
+        return;
+    }
+    for (QTreeWidgetItem* it : compounds) {
+        const Part* compound = partOf(it);
+        QTreeWidgetItem* top = it->parent() ? it->parent() : it;
+        QTreeWidgetItem* coll = addCollection(compound->name);
+        myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(coll));  // next to the compound
+        myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(top) + 1, coll);
+        int index = 0;
+        for (TopoDS_Iterator child(compound->shape); child.More(); child.Next()) {
+            const TopoDS_Shape& s = child.Value();
+            auto part = std::make_unique<Part>();
+            part->kind = prim::kindOfShape(s.ShapeType());
+            if (part->kind == PrimKind::Point) {  // a point object, from its coordinates
+                const gp_Pnt pnt = BRep_Tool::Pnt(TopoDS::Vertex(s));
+                part->base = {pnt.X(), pnt.Y(), pnt.Z()};
+                part->setShape(part->buildShape());
+            } else {
+                part->setShape(s);
+            }
+            part->name = QString("%1_%2").arg(compound->name).arg(++index);
+            part->color = compound->color;
+            part->display = compound->display;
+            insertPart(std::move(part), coll);
+        }
+        coll->setExpanded(true);
+        removePartItem(it);
+    }
+    updateVisibility();
+    refreshProperties();
+    setModified(true);
+}
+
+/// Each selected collection becomes one compound object of the same name,
+/// replacing the collection and its objects.
+void MainWindow::collectionToCompound() {
+    finishTransform();
+    std::vector<QTreeWidgetItem*> collections;
+    for (QTreeWidgetItem* it : myTree->selectedItems())
+        if (isCollection(it) && it->childCount() > 0) collections.push_back(it);
+    if (collections.empty()) {
+        statusBar()->showMessage("Select one or more non-empty collections.", 4000);
+        return;
+    }
+    for (QTreeWidgetItem* coll : collections) {
+        TopoDS_Compound compound;
+        BRep_Builder builder;
+        builder.MakeCompound(compound);
+        auto part = std::make_unique<Part>();
+        for (int j = 0; j < coll->childCount(); ++j)
+            if (const Part* p = partOf(coll->child(j))) {
+                builder.Add(compound, p->shape);
+                part->inputs << p->name;
+            }
+        part->kind = PrimKind::Compound;
+        part->name = coll->text(kColName);
+        part->color = defaultColor(PrimKind::Compound);
+        part->setShape(compound);
+        QTreeWidgetItem* item = insertPart(std::move(part), nullptr);
+        myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(item));  // where the collection was
+        myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(coll), item);
+        while (coll->childCount() > 0) removePartItem(coll->child(0));
+        if (coll == myActiveCollection) myActiveCollection = nullptr;
+        QSignalBlocker block(myTree);
+        delete coll;
+    }
+    updateVisibility();
+    refreshProperties();
+    setModified(true);
 }
 
 /// Removes everything from the scene (before loading or creating a study).
@@ -1720,27 +1842,63 @@ void MainWindow::importShapes() {
     const QStringList files =
         QFileDialog::getOpenFileNames(this, "Import", QString(), shapeio::importFilter());
     if (files.isEmpty()) return;
+    finishTransform();
 
     QStringList failed;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     for (const QString& file : files) {
-        TopoDS_Shape shape;
+        std::vector<shapeio::Item> items;
+        bool assembly = false;
         QString error;
-        if (!shapeio::read(file, shape, &error)) {
+        if (!shapeio::readItems(file, items, assembly, &error)) {
             failed << QFileInfo(file).fileName() + ": " + error;
             continue;
         }
-        auto part = std::make_unique<Part>();
-        part->kind = PrimKind::Imported;
-        part->name = QFileInfo(file).completeBaseName();
-        part->setShape(shape);
-        part->sourceFile = file;
-        addPart(std::move(part));
+        const QString base = QFileInfo(file).completeBaseName();
+        auto makePart = [&](const shapeio::Item& item, const QString& fallbackName) {
+            auto part = std::make_unique<Part>();
+            part->kind = PrimKind::Imported;
+            part->name = item.name.isEmpty() ? fallbackName : item.name;
+            part->color = item.hasColor ? item.color : defaultColor(PrimKind::Imported);
+            part->setShape(item.shape);
+            part->sourceFile = file;
+            return part;
+        };
+        if (!assembly) {  // one object, in the active collection
+            auto part = makePart(items.front(), base);
+            const Quantity_Color color = part->color;
+            addPart(std::move(part));
+            myParts.back()->color = color;  // keep the file's color (addPart sets the default)
+            recolor(myParts.back().get());
+            continue;
+        }
+        // An assembly: a collection named after the file, one object per part.
+        QTreeWidgetItem* coll = addCollection(base);
+        int index = 0;
+        for (const shapeio::Item& item : items)
+            insertPart(makePart(item, QString("%1_%2").arg(base).arg(++index)), coll);
+        coll->setExpanded(true);
     }
+    updateVisibility();
+    setModified(true);
     QApplication::restoreOverrideCursor();
     myViewer->fitAll();
     if (!failed.isEmpty())
         QMessageBox::warning(this, "Import", "Could not import:\n" + failed.join("\n"));
+}
+
+/// Assembly tree of a tree item: a collection is an assembly of its content
+/// (recursively), an object is a part.
+shapeio::AssemblyNode MainWindow::assemblyNode(QTreeWidgetItem* item) const {
+    shapeio::AssemblyNode node;
+    node.name = item->text(kColName);
+    if (const Part* p = partOf(item)) {
+        node.shape = p->shape;
+        node.color = p->color;
+        return node;
+    }
+    for (int i = 0; i < item->childCount(); ++i) node.children.push_back(assemblyNode(item->child(i)));
+    return node;
 }
 
 void MainWindow::exportShapes() {
@@ -1773,9 +1931,28 @@ void MainWindow::exportShapes() {
     if (shapeio::formatOf(file) == shapeio::Format::Unknown)
         file += "." + shapeio::defaultSuffix(shapeio::formatOfFilter(filter));
 
+    // STEP with collections in the selection: an assembly (a collection is an
+    // assembly, its objects are parts, with names and colors).
+    const auto selected = myTree->selectedItems();
+    const bool withCollections =
+        std::any_of(selected.begin(), selected.end(), [](QTreeWidgetItem* it) { return isCollection(it); });
     QString error;
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    const bool ok = shapeio::write(file, shape, &error);
+    bool ok = false;
+    if (withCollections && shapeio::formatOf(file) == shapeio::Format::Step) {
+        shapeio::AssemblyNode root;
+        if (selected.size() == 1) {
+            root = assemblyNode(selected.first());
+        } else {
+            root.name = QFileInfo(file).completeBaseName();
+            for (QTreeWidgetItem* it : selected)
+                if (!it->parent() || !it->parent()->isSelected())  // not twice
+                    root.children.push_back(assemblyNode(it));
+        }
+        ok = shapeio::writeStepAssembly(file, root, &error);
+    } else {
+        ok = shapeio::write(file, shape, &error);
+    }
     QApplication::restoreOverrideCursor();
     if (ok)
         statusBar()->showMessage(

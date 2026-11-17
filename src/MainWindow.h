@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Model.h"
+#include "ShapeIO.h"
 
 #include <TopAbs_ShapeEnum.hxx>
 #include <QJsonObject>
@@ -56,6 +57,10 @@ private:
     void createBaseObjects();
     void toggleSelectionVisibility();
     void deleteSelection();
+    void removePartItem(QTreeWidgetItem* item);  // deletes an object and its tree item
+    void groupIntoCollection();                  // New collection (from the selection)
+    void compoundToCollection();
+    void collectionToCompound();
     void rebuild(Part* part);
     void refreshGeometry(Part* part, const std::function<void()>& change, bool updateView = true);
     void recolor(Part* part);
@@ -166,6 +171,7 @@ private:
     // Import / export
     void importShapes();  // BREP, STEP, IGES (format from the file extension)
     void exportShapes();
+    shapeio::AssemblyNode assemblyNode(QTreeWidgetItem* item) const;
 
     // Help
     void showMouseControls();

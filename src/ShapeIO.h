@@ -2,8 +2,10 @@
 // The format is chosen from the file extension.
 #pragma once
 
+#include <Quantity_Color.hxx>
 #include <TopoDS_Shape.hxx>
 #include <QString>
+#include <vector>
 
 namespace shapeio {
 
@@ -25,7 +27,32 @@ QString defaultSuffix(Format format);
 /// Reads a whole file as one shape (a compound when it holds several).
 bool read(const QString& path, TopoDS_Shape& shape, QString* error);
 
+/// One part of an imported file, at its position in the assembly.
+struct Item {
+    QString name;
+    TopoDS_Shape shape;
+    bool hasColor = false;
+    Quantity_Color color;
+};
+
+/// Reads a file as separate parts. For a STEP assembly, every part (with its
+/// name and color) is an item and isAssembly is set; nested sub-assemblies are
+/// flattened. Other files give a single item.
+bool readItems(const QString& path, std::vector<Item>& items, bool& isAssembly, QString* error);
+
 /// Writes a shape; lengths in millimeters for STEP and IGES.
 bool write(const QString& path, const TopoDS_Shape& shape, QString* error);
+
+/// A node of an assembly to export: a part (shape set, no children) or a
+/// sub-assembly (children, shape null).
+struct AssemblyNode {
+    QString name;
+    TopoDS_Shape shape;
+    Quantity_Color color;
+    std::vector<AssemblyNode> children;
+};
+
+/// Writes a STEP assembly (recursively), with the names and colors of the parts.
+bool writeStepAssembly(const QString& path, const AssemblyNode& root, QString* error);
 
 }  // namespace shapeio

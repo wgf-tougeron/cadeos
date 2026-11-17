@@ -95,6 +95,8 @@ QString kindName(PrimKind k);
 QString kindId(PrimKind k);
 /// Inverse of kindId(); returns false if the identifier is unknown.
 bool kindFromId(const QString& id, PrimKind& kind);
+/// Object type matching a shape type (a vertex is a point).
+PrimKind kindOfShape(TopAbs_ShapeEnum type);
 QString baseLabel(PrimKind k);
 /// Parameters of each primitive type (1 to 3, in Part::params order).
 std::vector<ParamDef> params(PrimKind k);
