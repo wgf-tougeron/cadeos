@@ -807,14 +807,12 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
 /// panel closes with Esc or when another operation starts.
 void MainWindow::startTransform(bool rotation) {
     if (myTransform) finishTransform();
-    const auto parts = selectedParts();
+    const auto parts = selectedObjects();  // a collection moves with all its content
     if (parts.empty()) return;  // the actions are disabled without a selection
     myTransformed.clear();
-    QStringList names;
-    for (Part* p : parts) {
-        myTransformed.emplace_back(p, p->placement);
-        names << p->name;
-    }
+    QStringList names;  // as selected: a collection by its name
+    for (QTreeWidgetItem* it : myTree->selectedItems()) names << it->text(kColName);
+    for (Part* p : parts) myTransformed.emplace_back(p, p->placement);
 
     // Inputs taken from the current selection (sub-shapes first, then objects).
     // The moved objects themselves are not inputs (their sub-shapes may be).
@@ -952,7 +950,7 @@ void MainWindow::onUserSelectionChanged() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::startGrab() {
-    if (selectedParts().empty()) return;  // T is disabled without a selection
+    if (selectedObjects().empty()) return;  // T is disabled without a selection
     startTransform(false);
     if (!myTransform) return;
 
@@ -1260,10 +1258,9 @@ void MainWindow::resyncSelection() {
     }
     ctx->ClearSelected(Standard_False);
     for (const auto& owner : kept) ctx->AddOrRemoveSelected(owner, Standard_False);
-    for (QTreeWidgetItem* it : myTree->selectedItems()) {
-        Part* p = partOf(it);
-        if (p && ctx->IsDisplayed(p->ais)) ctx->AddOrRemoveSelected(p->ais, Standard_False);
-    }
+    // A selected collection highlights all its objects.
+    for (Part* p : selectedObjects())
+        if (ctx->IsDisplayed(p->ais)) ctx->AddOrRemoveSelected(p->ais, Standard_False);
     ctx->UpdateCurrentViewer();
 }
 
@@ -1306,7 +1303,7 @@ void MainWindow::buildFromSelection(PrimKind kind) {
         inputs.push_back(s.shape);
         names << s.name;
     }
-    for (Part* p : selectedParts()) {
+    for (Part* p : selectedObjects()) {
         inputs.push_back(p->shape);
         names << p->name;
     }
@@ -1326,6 +1323,17 @@ void MainWindow::buildFromSelection(PrimKind kind) {
     addPart(std::move(part));
 }
 
+/// Selected objects, a selected collection standing for all its objects (each
+/// object once, in tree order).
+std::vector<Part*> MainWindow::selectedObjects() const {
+    std::vector<Part*> parts;
+    for (QTreeWidgetItem* it : partItems()) {
+        const bool selected = it->isSelected() || (it->parent() && it->parent()->isSelected());
+        if (selected) parts.push_back(partOf(it));
+    }
+    return parts;
+}
+
 std::vector<Part*> MainWindow::selectedParts() const {
     std::vector<Part*> parts;
     for (QTreeWidgetItem* it : myTree->selectedItems())
@@ -1334,7 +1342,7 @@ std::vector<Part*> MainWindow::selectedParts() const {
 }
 
 void MainWindow::setDisplayMode(DisplayMode mode) {
-    const auto parts = selectedParts();
+    const auto parts = selectedObjects();
     for (Part* p : parts) p->display = mode;
     if (!parts.empty()) {
         updateVisibility();
@@ -1346,7 +1354,7 @@ void MainWindow::setDisplayMode(DisplayMode mode) {
 /// Pressed buttons = display modes of the selected objects. Actions working on
 /// the selected objects are disabled when nothing is selected.
 void MainWindow::updateDisplayActions() {
-    const auto parts = selectedParts();
+    const auto parts = selectedObjects();
     for (QAction* a : mySelectionActions) a->setEnabled(!parts.empty());
     for (auto& [mode, action] : myDisplayActions) {
         const DisplayMode m = mode;

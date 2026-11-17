@@ -61,7 +61,8 @@ private:
     void recolor(Part* part);
     void updateVisibility();
     void clearScene();
-    std::vector<Part*> selectedParts() const;
+    std::vector<Part*> selectedParts() const;    // objects selected directly in the tree
+    std::vector<Part*> selectedObjects() const;  // ...plus the content of selected collections
 
     // Window layout (toolbars, panels, size), saved as soon as it changes
     void restoreLayout();
