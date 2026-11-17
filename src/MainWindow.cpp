@@ -40,6 +40,7 @@
 #include <QAbstractSpinBox>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QKeySequence>
 #include <QPlainTextEdit>
 #include <QTextEdit>
 #include <QMenu>
@@ -394,6 +395,7 @@ void MainWindow::createActions() {
                           .arg(QString(label).toLower()));
         connect(a, &QAction::toggled, this, [this, t](bool on) { setSubShapeSelectable(t, on); });
         selectActs.push_back(a);
+        mySubShapeActions[t] = a;
     }
 
     // --- Help ---
@@ -800,30 +802,35 @@ void MainWindow::startTransform(bool rotation) {
     }
 
     // Inputs taken from the current selection (sub-shapes first, then objects).
-    auto pickEdge = [this](TopoDS_Edge& edge, QString& name) {
+    // The moved objects themselves are not inputs (their sub-shapes may be).
+    auto isTransformed = [this](const Part* p) {
+        return std::any_of(myTransformed.begin(), myTransformed.end(),
+                           [p](const auto& t) { return t.first == p; });
+    };
+    auto pickEdge = [this, isTransformed](TopoDS_Edge& edge, QString& name) {
         for (const SubShape& s : selectedSubShapes())
             if (s.shape.ShapeType() == TopAbs_EDGE) {
                 edge = TopoDS::Edge(s.shape);
-                name = s.part->name + ":edge";
+                name = s.name;
                 return true;
             }
         for (Part* p : selectedParts())
-            if (p->shape.ShapeType() == TopAbs_EDGE) {
+            if (p->shape.ShapeType() == TopAbs_EDGE && !isTransformed(p)) {
                 edge = TopoDS::Edge(p->shape);
                 name = p->name;
                 return true;
             }
         return false;
     };
-    auto pickPoint = [this](gp_Pnt& point, QString& name) {
+    auto pickPoint = [this, isTransformed](gp_Pnt& point, QString& name) {
         for (const SubShape& s : selectedSubShapes())
             if (s.shape.ShapeType() == TopAbs_VERTEX) {
                 point = BRep_Tool::Pnt(TopoDS::Vertex(s.shape));
-                name = s.part->name + ":vertex";
+                name = s.name;
                 return true;
             }
         for (Part* p : selectedParts())
-            if (p->shape.ShapeType() == TopAbs_VERTEX) {
+            if (p->shape.ShapeType() == TopAbs_VERTEX && !isTransformed(p)) {
                 point = BRep_Tool::Pnt(TopoDS::Vertex(p->shape));
                 name = p->name;
                 return true;
@@ -842,9 +849,31 @@ void MainWindow::startTransform(bool rotation) {
         }
         setModified(true);
     });
+    // A new input (another axis...) ends the current operation: it becomes an
+    // undo step, and a new one starts from the current position.
+    connect(myTransform, &TransformPanel::newOperation, this, [this] {
+        endUndoGroup();
+        beginUndoGroup();
+        for (auto& [part, start] : myTransformed) start = part->placement;
+    });
+    connect(myTransform, &TransformPanel::expectedInputChanged, this,
+            &MainWindow::applyPanelSelectionMode);
     myPropsScroll->hide();
     mySplitter->insertWidget(1, myTransform);
     beginUndoGroup();
+    mySubShapeTypesBefore = mySubShapeTypes;
+    applyPanelSelectionMode();
+    myTransform->takeSelection();  // an axis may already be selected
+}
+
+bool MainWindow::transformInProgress() const {
+    for (const auto& [part, start] : myTransformed) {
+        const gp_Trsf& now = part->placement;
+        for (int row = 1; row <= 3; ++row)
+            for (int col = 1; col <= 4; ++col)
+                if (std::abs(now.Value(row, col) - start.Value(row, col)) > 1e-12) return true;
+    }
+    return false;
 }
 
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
@@ -857,9 +886,27 @@ void MainWindow::finishTransform() {
     myTransformed.clear();
     myTransform->deleteLater();
     myTransform = nullptr;
+    setSubShapeTypes(mySubShapeTypesBefore);  // back to the selection mode used before
     myPropsScroll->show();
     refreshProperties();
     endUndoGroup();
+}
+
+/// The panel's current tab expects edges (axis, vector), vertices (points) or
+/// nothing (typed values): the selection mode follows.
+void MainWindow::applyPanelSelectionMode() {
+    if (!myTransform) return;
+    const TopAbs_ShapeEnum expected = myTransform->expectedInput();
+    setSubShapeTypes(expected == TopAbs_SHAPE ? std::set<TopAbs_ShapeEnum>{}
+                                              : std::set<TopAbs_ShapeEnum>{expected});
+}
+
+/// A selection made by the user while an operation is open: an input of the
+/// expected kind feeds the panel; anything else ends the operation (it is then
+/// one undo step).
+void MainWindow::onUserSelectionChanged() {
+    if (!myTransform || myGrabbing) return;
+    if (myTransform->takeSelection() == TransformPanel::Pick::None) finishTransform();
 }
 
 // ---------------------------------------------------------------------------
@@ -1132,6 +1179,11 @@ void MainWindow::applySelectionModes(Part* p) {
     for (int mode : wanted) ctx->Activate(p->ais, mode);
 }
 
+/// Sets the selectable sub-shape types by pressing / releasing the buttons.
+void MainWindow::setSubShapeTypes(const std::set<TopAbs_ShapeEnum>& types) {
+    for (auto& [type, action] : mySubShapeActions) action->setChecked(types.count(type) > 0);
+}
+
 void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
     if (selectable)
         mySubShapeTypes.insert(type);
@@ -1174,10 +1226,20 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
         if (!owner->ComesFromDecomposition() || brep.IsNull() || !brep->HasShape()) continue;
         Part* p = partOf(itemOf(ctx->SelectedInteractive()));
         if (!p) continue;
+        const TopoDS_Shape& sub = brep->Shape();
         TopTools_IndexedMapOfShape own;
-        TopExp::MapShapes(p->shape, own);
-        if (!own.Contains(brep->Shape())) continue;
-        result.push_back({p, brep->Shape()});
+        TopExp::MapShapes(p->shape, sub.ShapeType(), own);
+        const int index = own.FindIndex(sub);
+        if (index == 0) continue;  // not part of the geometry (arrow head of a vector...)
+        static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
+            {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},
+            {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"},
+        };
+        const auto type = typeNames.find(sub.ShapeType());
+        result.push_back({p, sub,
+                          QString("%1:%2_%3")
+                              .arg(p->name, type != typeNames.end() ? type->second : "shape")
+                              .arg(index)});
     }
     return result;
 }
@@ -1186,16 +1248,11 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
 /// sub-shapes and the objects selected in the tree.
 void MainWindow::buildFromSelection(PrimKind kind) {
     finishTransform();  // another operation starts
-    static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
-        {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},
-        {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"},
-    };
     std::vector<TopoDS_Shape> inputs;
     QStringList names;
     for (const SubShape& s : selectedSubShapes()) {
         inputs.push_back(s.shape);
-        const auto it = typeNames.find(s.shape.ShapeType());
-        names << s.part->name + ":" + (it != typeNames.end() ? it->second : "shape");
+        names << s.name;
     }
     for (Part* p : selectedParts()) {
         inputs.push_back(p->shape);
@@ -1481,6 +1538,23 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    // Undo / redo also work while a numeric field has the focus: the field must
+    // not take Ctrl+Z for its own text (it is then handled by the Edit actions).
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        auto* widget = qobject_cast<QWidget*>(watched);
+        const bool inSpinBox = widget && (qobject_cast<QAbstractSpinBox*>(widget) ||
+                                          qobject_cast<QAbstractSpinBox*>(widget->parentWidget()));
+        const QKeyCombination combo = key->keyCombination();
+        const bool undoRedo = combo == QKeyCombination(Qt::ControlModifier, Qt::Key_Z) ||
+                              combo == QKeyCombination(Qt::ControlModifier, Qt::Key_Y) ||
+                              combo == QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier,
+                                                       Qt::Key_Z);
+        if (inSpinBox && undoRedo) {
+            event->ignore();
+            return true;
+        }
+    }
     if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
     if (myTransform && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
@@ -1669,6 +1743,7 @@ void MainWindow::onTreeSelectionChanged() {
         mySyncing = false;
     }
     refreshProperties();
+    onUserSelectionChanged();
 }
 
 void MainWindow::onViewerSelectionChanged() {
@@ -1694,6 +1769,7 @@ void MainWindow::onViewerSelectionChanged() {
     }
     mySyncing = false;
     refreshProperties();
+    onUserSelectionChanged();
 }
 
 // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@
 // same field (myMergeKey) also make one step.
 
 #include "MainWindow.h"
+#include "TransformPanel.h"
 #include "Viewer.h"
 
 #include <QAction>
@@ -215,7 +216,18 @@ void MainWindow::resetUndo() {
 }
 
 void MainWindow::undo() {
-    finishTransform();  // ends a running operation (it becomes a step)
+    // Inside an operation (transformation panel, T): undo what it did so far,
+    // but stay in it (same objects, same inputs). Once nothing is left to undo
+    // in it, Ctrl+Z closes it and undoes the previous step.
+    if (myTransform) {
+        endGrab();
+        if (transformInProgress()) {
+            myTransform->resetParameters();
+            statusBar()->showMessage("Operation undone (still in progress).", 3000);
+            return;
+        }
+        finishTransform();
+    }
     if (myCommitPending) commitUndoStep();
     if (myUndoSteps.empty()) {
         statusBar()->showMessage("Nothing to undo.", 3000);

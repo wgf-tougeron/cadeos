@@ -72,8 +72,10 @@ private:
     struct SubShape {
         Part* part;
         TopoDS_Shape shape;
+        QString name;  // e.g. "Box_1:edge_5" (index among the object's edges, from 1)
     };
     void setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable);
+    void setSubShapeTypes(const std::set<TopAbs_ShapeEnum>& types);  // presses the buttons
     void applySelectionModes(Part* part);
     void resyncSelection();
     std::vector<SubShape> selectedSubShapes() const;
@@ -84,6 +86,10 @@ private:
     // Translation / rotation, edited in real time in a side panel
     void startTransform(bool rotation);
     void finishTransform();
+    bool transformInProgress() const;  // the open operation has moved its objects
+    void applyPanelSelectionMode();    // selection mode expected by the panel's inputs
+    void onUserSelectionChanged();     // feeds the panel, or ends the operation
+    std::set<TopAbs_ShapeEnum> mySubShapeTypesBefore;  // restored when the panel closes
 
     // Interactive translation (Blender-like "grab"): T, then the mouse moves the
     // selection; X / Y / Z constrain the axis; Return validates, Esc cancels.
@@ -195,6 +201,7 @@ private:
     std::map<DisplayMode, QAction*> myDisplayActions;
     std::vector<QAction*> mySelectionActions;  // enabled only when objects are selected
     std::set<TopAbs_ShapeEnum> mySubShapeTypes;  // empty: whole objects are selected
+    std::map<TopAbs_ShapeEnum, QAction*> mySubShapeActions;
 
     std::vector<std::unique_ptr<Part>> myParts;
     std::map<PrimKind, int> myCounters;  // to name Box_1, Box_2...
