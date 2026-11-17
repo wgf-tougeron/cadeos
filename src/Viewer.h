@@ -7,6 +7,7 @@
 #include <V3d_Viewer.hxx>
 #include <QJsonObject>
 #include <QWidget>
+#include <optional>
 
 class Viewer : public QWidget {
     Q_OBJECT
@@ -28,8 +29,11 @@ public:
     /// (positive: the camera goes up) around the screen's horizontal axis.
     /// `rollAngle` (positive: the camera rolls clockwise) turns around the
     /// viewing axis through `orbitCenter` (rotation in the screen plane).
+    /// The zoom keeps the point under `zoomAnchor` (widget coordinates) in
+    /// place, like the wheel; a null anchor zooms on the view center.
     void moveCamera(double rightPixels, double zoomFactor, double orbitAngle, double pitchAngle,
-                    double rollAngle, const gp_Pnt& orbitCenter);
+                    double rollAngle, const gp_Pnt& orbitCenter,
+                    const std::optional<QPoint>& zoomAnchor = std::nullopt);
     /// True when a mouse rotation started at this position (widget coordinates)
     /// would turn in the screen plane (far from the view center, as in Salome).
     bool inScreenPlaneRotationZone(const QPoint& position) const;

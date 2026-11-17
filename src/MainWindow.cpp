@@ -38,7 +38,10 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QSpinBox>
 #include <QJsonArray>
 #include <QHeaderView>
 #include <QLabel>
@@ -319,6 +322,7 @@ void MainWindow::createActions() {
     // createSidePanel), so that it keeps working normally in text fields.
     editMenu->addAction("&Delete selection\tDel", this, &MainWindow::deleteSelection);
 
+
     // --- View ---
     QMenu* viewMenu = menuBar()->addMenu("&View");
     QAction* fitAct = viewMenu->addAction(icons::fitAll(), "&Fit all", myViewer, &Viewer::fitAll);
@@ -435,6 +439,9 @@ void MainWindow::createActions() {
         mySubShapeActions[t] = a;
     }
 
+    editMenu->addSeparator();
+    editMenu->addAction("&Preferences...", this, &MainWindow::showPreferences);
+
     // --- Help ---
     QMenu* helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("&Mouse controls", this, &MainWindow::showMouseControls);
@@ -443,7 +450,7 @@ void MainWindow::createActions() {
     helpMenu->addAction("About &Qt", qApp, &QApplication::aboutQt);
 
     // --- Toolbars: one per group of icons ---
-    const QSize iconSize(28, 28);
+    const QSize iconSize(myIconSize, myIconSize);  // see setIconSize() (preference)
     QToolBar* fileBar = addToolBar("File");
     fileBar->setObjectName("FileToolbar");
     fileBar->setIconSize(iconSize);
@@ -1736,6 +1743,31 @@ void MainWindow::restoreLayout() {
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
     mySplitter->restoreState(s->value("window/sidePanelSplitter").toByteArray());
     myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
+    setIconSize(s->value("view/iconSize", myIconSize).toInt());
+}
+
+void MainWindow::setIconSize(int pixels) {
+    myIconSize = std::clamp(pixels, 12, 64);
+    for (QToolBar* bar : findChildren<QToolBar*>()) bar->setIconSize(QSize(myIconSize, myIconSize));
+    scheduleLayoutSave();
+}
+
+/// Edit > Preferences: applied immediately, saved with the window layout.
+void MainWindow::showPreferences() {
+    QDialog dialog(this);
+    dialog.setWindowTitle("Preferences");
+    auto* form = new QFormLayout(&dialog);
+    auto* iconSize = new QSpinBox;
+    iconSize->setRange(12, 64);
+    iconSize->setSingleStep(2);
+    iconSize->setSuffix(" px");
+    iconSize->setValue(myIconSize);
+    connect(iconSize, &QSpinBox::valueChanged, this, &MainWindow::setIconSize);
+    form->addRow("Toolbar icon size", iconSize);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
+    form->addRow(buttons);
+    dialog.exec();
 }
 
 void MainWindow::saveLayout() {
@@ -1744,6 +1776,7 @@ void MainWindow::saveLayout() {
     s->setValue("window/state", saveState(kLayoutVersion));  // toolbars and panels
     s->setValue("window/sidePanelSplitter", mySplitter->saveState());
     s->setValue("view/hoverHighlight", myHoverAct->isChecked());
+    s->setValue("view/iconSize", myIconSize);
     s->sync();
 }
 
@@ -1811,6 +1844,7 @@ bool MainWindow::handleNavigationKey(QEvent* event) {
         if (!myNavTimer->isActive()) {
             myNavClock.start();
             myNavOrbiting = false;
+            myNavZooming = false;  // a new zoom takes the cursor position again
             myNavTimer->start();
         }
     }
@@ -1849,7 +1883,17 @@ void MainWindow::navigationTick() {
         right = side * kNavPanSpeed * speed * dt;
         if (zoom != 0) factor = std::pow(kNavZoomSpeed, zoom * speed * dt);
     }
-    myViewer->moveCamera(right, factor, yaw, pitch, roll, myNavOrbitCenter);
+    // Zoom towards the cursor (like the wheel), as it was when the zoom started;
+    // straight on when it was outside the 3D view.
+    const bool zooming = factor != 1.0;
+    if (zooming && !myNavZooming) {
+        const QPoint cursor = myViewer->mapFromGlobal(QCursor::pos());
+        myNavZoomAnchor = myViewer->rect().contains(cursor) ? std::optional<QPoint>(cursor)
+                                                           : std::nullopt;
+    }
+    myNavZooming = zooming;
+    myViewer->moveCamera(right, factor, yaw, pitch, roll, myNavOrbitCenter,
+                         zooming ? myNavZoomAnchor : std::nullopt);
 }
 
 /// The navigation keys win over shortcuts on the letters they type in the

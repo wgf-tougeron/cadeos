@@ -118,7 +118,8 @@ void Viewer::fitBox(const Bnd_Box& box) {
 }
 
 void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle,
-                        double pitchAngle, double rollAngle, const gp_Pnt& orbitCenter) {
+                        double pitchAngle, double rollAngle, const gp_Pnt& orbitCenter,
+                        const std::optional<QPoint>& zoomAnchor) {
     const Handle(Graphic3d_Camera)& cam = myView->Camera();
     if (rightPixels != 0) {
         Standard_Integer w = 0, h = 0;
@@ -128,7 +129,21 @@ void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle
         const gp_Vec move = right.Normalized() * (rightPixels * unitsPerPixel);
         cam->SetEyeAndCenter(cam->Eye().Translated(move), cam->Center().Translated(move));
     }
-    if (zoomFactor != 1.0) cam->SetScale(cam->Scale() / zoomFactor);
+    if (zoomFactor != 1.0) {
+        if (zoomAnchor) {
+            // The point under the anchor stays under it: compare its position
+            // before and after the zoom, and shift the camera by the difference.
+            const QPoint p = toPixels(*zoomAnchor);
+            Standard_Real x0, y0, z0, x1, y1, z1;
+            myView->Convert(p.x(), p.y(), x0, y0, z0);
+            cam->SetScale(cam->Scale() / zoomFactor);
+            myView->Convert(p.x(), p.y(), x1, y1, z1);
+            const gp_Vec shift(x0 - x1, y0 - y1, z0 - z1);
+            cam->SetEyeAndCenter(cam->Eye().Translated(shift), cam->Center().Translated(shift));
+        } else {
+            cam->SetScale(cam->Scale() / zoomFactor);
+        }
+    }
     if (orbitAngle != 0) {
         gp_Trsf rotation;
         // The scene turns the opposite way to the camera.

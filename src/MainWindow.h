@@ -73,6 +73,9 @@ private:
 
     // Window layout (toolbars, panels, size), saved as soon as it changes
     void restoreLayout();
+    void showPreferences();
+    void setIconSize(int pixels);  // all toolbars (preference)
+    int myIconSize = 20;
     void saveLayout();
     void scheduleLayoutSave();
     void watchLayoutChanges();
@@ -217,6 +220,8 @@ private:
     QElapsedTimer myNavClock;
     gp_Pnt myNavOrbitCenter;           // computed when an orbit starts
     bool myNavOrbiting = false;
+    bool myNavZooming = false;
+    std::optional<QPoint> myNavZoomAnchor;  // cursor at the start of a zoom (if in the view)
     std::map<QAction*, QKeySequence> myOriginalShortcuts;
 
     struct KeypadView {
