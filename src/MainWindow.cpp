@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "Build.h"
 #include "Icons.h"
+#include "ShapeIO.h"
 #include "Study.h"
 #include "TransformPanel.h"
 #include "Viewer.h"
@@ -64,7 +65,6 @@ constexpr int kRoleCollVisible = Qt::UserRole + 2;  // collection: its own visib
 constexpr int kColName = 0;  // tree column (indented)
 constexpr int kColEye = 1;   // visibility eye, displayed to the left of the names
 
-const char* kBrepFilter = "BREP files (*.brep *.brp);;All files (*)";
 
 /// Default colors: pure blue for points and lines (vectors, edges, wires, like OZ),
 /// light gray otherwise.
@@ -272,14 +272,14 @@ void MainWindow::createActions() {
     QAction* saveAsAct = fileMenu->addAction("Save &as...", this, &MainWindow::saveStudyAs);
     saveAsAct->setShortcut(QKeySequence("Ctrl+Shift+S"));
     fileMenu->addSeparator();
-    QAction* importAct = fileMenu->addAction(icons::importShape(), "&Import BREP...", this,
-                                             &MainWindow::importBrep);
+    QAction* importAct = fileMenu->addAction(icons::importShape(), "&Import...", this,
+                                             &MainWindow::importShapes);
     importAct->setShortcut(QKeySequence("Ctrl+I"));
-    importAct->setToolTip("Import BREP file(s) (Ctrl+I)");
-    QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export BREP...", this,
-                                             &MainWindow::exportBrep);
+    importAct->setToolTip("Import STEP, IGES or BREP file(s) (Ctrl+I)");
+    QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export...", this,
+                                             &MainWindow::exportShapes);
     exportAct->setShortcut(QKeySequence("Ctrl+E"));
-    exportAct->setToolTip("Export the selected objects to a BREP file (Ctrl+E)");
+    exportAct->setToolTip("Export the selected objects to STEP, IGES or BREP (Ctrl+E)");
     fileMenu->addSeparator();
     QAction* quitAct = fileMenu->addAction("&Quit", qApp, &QApplication::closeAllWindows);
     quitAct->setShortcut(QKeySequence::Quit);
@@ -379,7 +379,7 @@ void MainWindow::createActions() {
     QAction* grabAct = transformMenu->addAction("Move with the mouse", this, &MainWindow::startGrab);
     grabAct->setShortcut(Qt::Key_T);
     grabAct->setToolTip("T, then move the mouse; X / Y / Z: axis; Return, Esc or a click: stop");
-    mySelectionActions = {translateAct, rotateAct, grabAct};
+    mySelectionActions = {translateAct, rotateAct, grabAct, exportAct};
 
     // --- Selectable sub-shapes (Edit menu) ---
     QMenu* selectMenu = editMenu->addMenu("Select &sub-shapes");
@@ -1716,17 +1716,18 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // File: BREP import / export
 // ---------------------------------------------------------------------------
 
-void MainWindow::importBrep() {
+void MainWindow::importShapes() {
     const QStringList files =
-        QFileDialog::getOpenFileNames(this, "Import BREP", QString(), kBrepFilter);
+        QFileDialog::getOpenFileNames(this, "Import", QString(), shapeio::importFilter());
     if (files.isEmpty()) return;
 
     QStringList failed;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
     for (const QString& file : files) {
         TopoDS_Shape shape;
-        BRep_Builder builder;
-        if (!BRepTools::Read(shape, QFile::encodeName(file).constData(), builder) || shape.IsNull()) {
-            failed << file;
+        QString error;
+        if (!shapeio::read(file, shape, &error)) {
+            failed << QFileInfo(file).fileName() + ": " + error;
             continue;
         }
         auto part = std::make_unique<Part>();
@@ -1736,29 +1737,16 @@ void MainWindow::importBrep() {
         part->sourceFile = file;
         addPart(std::move(part));
     }
+    QApplication::restoreOverrideCursor();
     myViewer->fitAll();
     if (!failed.isEmpty())
-        QMessageBox::warning(this, "Import BREP", "Could not read:\n" + failed.join("\n"));
+        QMessageBox::warning(this, "Import", "Could not import:\n" + failed.join("\n"));
 }
 
-void MainWindow::exportBrep() {
+void MainWindow::exportShapes() {
     finishTransform();  // export the final positions
-    // Selected objects, plus the content of selected collections.
-    std::vector<Part*> parts;
-    auto addUnique = [&](Part* p) {
-        if (p && std::find(parts.begin(), parts.end(), p) == parts.end()) parts.push_back(p);
-    };
-    for (QTreeWidgetItem* it : myTree->selectedItems()) {
-        if (isCollection(it))
-            for (int j = 0; j < it->childCount(); ++j) addUnique(partOf(it->child(j)));
-        else
-            addUnique(partOf(it));
-    }
-    if (parts.empty()) {
-        QMessageBox::information(this, "Export BREP",
-                                 "Select one or more objects (or a collection) to export.");
-        return;
-    }
+    const auto parts = selectedObjects();  // a collection exports its objects
+    if (parts.empty()) return;  // the action is disabled without a selection
 
     // A single object is written as is; several are grouped in a compound.
     TopoDS_Shape shape;
@@ -1772,19 +1760,28 @@ void MainWindow::exportBrep() {
         builder.MakeCompound(compound);
         for (Part* p : parts) builder.Add(compound, p->shape);
         shape = compound;
-        defaultName = "export";
+        const auto selected = myTree->selectedItems();
+        defaultName = selected.size() == 1 ? selected.first()->text(kColName) : "export";
     }
 
-    QString file = QFileDialog::getSaveFileName(this, "Export BREP", defaultName + ".brep",
-                                                kBrepFilter);
+    // The format comes from the extension, or from the chosen filter when the
+    // name has none.
+    QString filter;
+    QString file = QFileDialog::getSaveFileName(this, "Export", defaultName + ".step",
+                                                shapeio::exportFilter(), &filter);
     if (file.isEmpty()) return;
-    if (QFileInfo(file).suffix().isEmpty()) file += ".brep";
+    if (shapeio::formatOf(file) == shapeio::Format::Unknown)
+        file += "." + shapeio::defaultSuffix(shapeio::formatOfFilter(filter));
 
-    if (BRepTools::Write(shape, QFile::encodeName(file).constData()))
+    QString error;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const bool ok = shapeio::write(file, shape, &error);
+    QApplication::restoreOverrideCursor();
+    if (ok)
         statusBar()->showMessage(
             QString("Exported %1 object(s) to %2").arg(parts.size()).arg(file), 5000);
     else
-        QMessageBox::warning(this, "Export BREP", "Could not write:\n" + file);
+        QMessageBox::warning(this, "Export", "Could not export " + file + "\n\n" + error);
 }
 
 // ---------------------------------------------------------------------------

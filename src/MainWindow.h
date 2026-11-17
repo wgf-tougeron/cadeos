@@ -164,8 +164,8 @@ private:
     void updateTitle();
 
     // Import / export
-    void importBrep();
-    void exportBrep();
+    void importShapes();  // BREP, STEP, IGES (format from the file extension)
+    void exportShapes();
 
     // Help
     void showMouseControls();
