@@ -34,6 +34,7 @@ constexpr const char* kSuffix = "cadeos";
 struct EntryToSave {
     const Part* part = nullptr;
     QString collection;
+    bool collectionVisible = true;
     std::vector<const Part*> parts;
 };
 
@@ -41,6 +42,7 @@ struct EntryToSave {
 struct LoadedEntry {
     std::unique_ptr<Part> part;  // object at the root, or null for a collection
     QString collection;
+    bool collectionVisible = true;
     std::vector<std::unique_ptr<Part>> parts;
 };
 

@@ -43,7 +43,8 @@ private:
     void createActions();
 
     // Collections and objects
-    QTreeWidgetItem* addCollection(const QString& name);
+    QTreeWidgetItem* addCollection(const QString& name, bool visible = true);
+    static bool isCollectionVisible(QTreeWidgetItem* collection);
     QTreeWidgetItem* newCollection();
     QTreeWidgetItem* targetCollection() const { return myActiveCollection; }
     void setActiveCollection(QTreeWidgetItem* collection);
@@ -117,6 +118,7 @@ private:
             bool isCollection = false;
             QString name;  // collection name
             bool active = false;
+            bool visible = true;  // collection visibility
             std::vector<Part> parts;  // collection content, or the single root object
         };
         std::vector<Entry> entries;

@@ -65,6 +65,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
             entry.isCollection = true;
             entry.name = top->text(kColName);
             entry.active = top == myActiveCollection;
+            entry.visible = isCollectionVisible(top);
             for (int j = 0; j < top->childCount(); ++j)
                 if (const Part* p = partOf(top->child(j))) entry.parts.push_back(dataOf(*p));
         }
@@ -91,7 +92,7 @@ void MainWindow::restoreScene(const SceneState& state) {
     for (const auto& entry : state.entries) {
         QTreeWidgetItem* coll = nullptr;
         if (entry.isCollection) {
-            coll = addCollection(entry.name);
+            coll = addCollection(entry.name, entry.visible);
             if (entry.active) {
                 myActiveCollection = coll;
                 QFont f = coll->font(kColName);
@@ -166,7 +167,8 @@ void MainWindow::commitUndoStep() {
             const auto& ea = a.entries[i];
             const auto& eb = b.entries[i];
             if (ea.isCollection != eb.isCollection || ea.name != eb.name ||
-                ea.active != eb.active || ea.parts.size() != eb.parts.size())
+                ea.active != eb.active || ea.visible != eb.visible ||
+                ea.parts.size() != eb.parts.size())
                 return false;
             for (size_t j = 0; j < ea.parts.size(); ++j)
                 if (!samePart(ea.parts[j], eb.parts[j])) return false;

@@ -394,8 +394,7 @@ void paintDisplayMode(QPainter& p, DisplayMode mode) {
     }
 }
 
-void paintEye(QPainter& p, bool visible) {
-    const QColor c = visible ? QColor(40, 40, 40) : QColor(185, 185, 185);
+void paintEye(QPainter& p, const QColor& c) {
     QPainterPath almond;
     almond.moveTo(4, 32);
     almond.quadTo(32, 4, 60, 32);
@@ -460,11 +459,17 @@ QIcon displayMode(DisplayMode mode) {
     return render([mode](QPainter& p) { paintDisplayMode(p, mode); });
 }
 
-QIcon eye(bool visible) {
+QIcon eye(EyeState state) {
     // Built once: used for every row of the scene tree.
-    static const QIcon shown = render([](QPainter& p) { paintEye(p, true); });
-    static const QIcon hidden = render([](QPainter& p) { paintEye(p, false); });
-    return visible ? shown : hidden;
+    static const QIcon visible = render([](QPainter& p) { paintEye(p, QColor(40, 40, 40)); });
+    static const QIcon byParent = render([](QPainter& p) { paintEye(p, QColor(115, 115, 115)); });
+    static const QIcon hidden = render([](QPainter& p) { paintEye(p, QColor(190, 190, 190)); });
+    switch (state) {
+        case EyeState::Visible: return visible;
+        case EyeState::HiddenByParent: return byParent;
+        case EyeState::Hidden: return hidden;
+    }
+    return visible;
 }
 
 QIcon importShape() {

@@ -21,8 +21,13 @@ QIcon subShapeType(TopAbs_ShapeEnum type);
 QIcon hover();
 /// Display mode buttons: a cube drawn in that mode.
 QIcon displayMode(DisplayMode mode);
-/// Visibility eye shown in the scene tree: normal (visible) or grayed (hidden).
-QIcon eye(bool visible);
+/// Visibility eye of the scene tree.
+enum class EyeState {
+    Visible,          // black
+    HiddenByParent,   // dark gray: visible itself, but its collection is hidden
+    Hidden,           // light gray: hidden itself
+};
+QIcon eye(EyeState state);
 /// Shape import / export (cube with an incoming / outgoing arrow).
 QIcon importShape();
 QIcon exportShape();

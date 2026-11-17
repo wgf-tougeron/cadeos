@@ -60,6 +60,7 @@
 namespace {
 constexpr int kRolePart = Qt::UserRole;        // pointer to the Part (objects)
 constexpr int kRoleIsColl = Qt::UserRole + 1;  // true for a collection
+constexpr int kRoleCollVisible = Qt::UserRole + 2;  // collection: its own visibility
 constexpr int kColName = 0;  // tree column (indented)
 constexpr int kColEye = 1;   // visibility eye, displayed to the left of the names
 
@@ -486,8 +487,15 @@ void MainWindow::createSidePanel() {
     connect(myTree, &QTreeWidget::itemChanged, this, &MainWindow::onItemChanged);
     // Click on the eye: show / hide the object.
     connect(myTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
+        if (column != kColEye) return;
+        if (isCollection(item)) {
+            item->setData(kColName, kRoleCollVisible, !isCollectionVisible(item));
+            updateVisibility();
+            setModified(true);
+            return;
+        }
         Part* p = partOf(item);
-        if (!p || column != kColEye) return;
+        if (!p) return;
         p->visible = !p->visible;
         updateVisibility();
         onTreeSelectionChanged();  // a shown object may need its selection highlight
@@ -592,18 +600,25 @@ QTreeWidgetItem* MainWindow::itemOf(const Handle(AIS_InteractiveObject)& obj) co
     return nullptr;
 }
 
-QTreeWidgetItem* MainWindow::addCollection(const QString& name) {
+bool MainWindow::isCollectionVisible(QTreeWidgetItem* collection) {
+    return !collection || collection->data(kColName, kRoleCollVisible).toBool();
+}
+
+QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible) {
     ++myCollectionCounter;
     QSignalBlocker block(myTree);
     auto* item = new QTreeWidgetItem(myTree);
     item->setText(kColName, name);
     item->setIcon(kColName, style()->standardIcon(QStyle::SP_DirIcon));
     item->setData(kColName, kRoleIsColl, true);
+    item->setData(kColName, kRoleCollVisible, visible);
+    item->setIcon(kColEye, icons::eye(visible ? icons::EyeState::Visible : icons::EyeState::Hidden));
+    item->setToolTip(kColEye, "Show / hide the collection");
     item->setToolTip(kColName, "Double-click to activate: new objects are added to the "
                                "active collection");
     // A collection is a plain folder: it accepts objects but cannot be dropped
-    // into another one (for now), and has no visibility of its own. It is
-    // inactive when created.
+    // into another one (for now). Hiding it hides its objects. It is inactive
+    // when created.
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDropEnabled);
     item->setExpanded(true);
@@ -1134,10 +1149,15 @@ void MainWindow::createBaseObjects() {
 /// H: hides the selected objects, or shows them if they are all hidden.
 void MainWindow::toggleSelectionVisibility() {
     const auto parts = selectedParts();
-    if (parts.empty()) return;
+    std::vector<QTreeWidgetItem*> collections;
+    for (QTreeWidgetItem* it : myTree->selectedItems())
+        if (isCollection(it)) collections.push_back(it);
+    if (parts.empty() && collections.empty()) return;
     const bool anyVisible =
-        std::any_of(parts.begin(), parts.end(), [](const Part* p) { return p->visible; });
+        std::any_of(parts.begin(), parts.end(), [](const Part* p) { return p->visible; }) ||
+        std::any_of(collections.begin(), collections.end(), isCollectionVisible);
     for (Part* p : parts) p->visible = !anyVisible;
+    for (QTreeWidgetItem* c : collections) c->setData(kColName, kRoleCollVisible, !anyVisible);
     updateVisibility();
     onTreeSelectionChanged();  // shown objects get their selection highlight back
     setModified(true);
@@ -1147,21 +1167,30 @@ void MainWindow::toggleSelectionVisibility() {
 /// updates the eyes in the tree.
 void MainWindow::updateVisibility() {
     const auto& ctx = myViewer->context();
+    QSignalBlocker block(myTree);
+    for (int i = 0; i < myTree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* top = myTree->topLevelItem(i);
+        if (isCollection(top))
+            top->setIcon(kColEye, icons::eye(isCollectionVisible(top) ? icons::EyeState::Visible
+                                                                      : icons::EyeState::Hidden));
+    }
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
-        {
-            QSignalBlocker block(myTree);
-            it->setIcon(kColEye, icons::eye(p->visible));
-        }
+        // Shown if the object itself and its collection are visible.
+        const bool parentVisible = isCollectionVisible(it->parent());
+        const bool shown = p->visible && parentVisible;
+        it->setIcon(kColEye, icons::eye(!p->visible     ? icons::EyeState::Hidden
+                                        : parentVisible ? icons::EyeState::Visible
+                                                        : icons::EyeState::HiddenByParent));
         const int mode = p->display == DisplayMode::Wireframe ? AIS_WireFrame : AIS_Shaded;
         // Black edges: in "shading with edges", and in "shading" while edges are
         // selectable (so that they can be seen and clicked).
         const bool edgesSelectable = mySubShapeTypes.count(TopAbs_EDGE) > 0;
-        const bool showEdges = p->visible && (p->display == DisplayMode::ShadedWithEdges ||
+        const bool showEdges = shown && (p->display == DisplayMode::ShadedWithEdges ||
                                               (p->display == DisplayMode::Shaded && edgesSelectable));
-        const bool showVertices = p->visible && mySubShapeTypes.count(TopAbs_VERTEX) > 0;
+        const bool showVertices = shown && mySubShapeTypes.count(TopAbs_VERTEX) > 0;
 
-        if (!p->visible) {
+        if (!shown) {
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
         } else if (!ctx->IsDisplayed(p->ais)) {
             ctx->Display(p->ais, mode, 0, Standard_False);
@@ -1429,6 +1458,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
             e.part = p;
         } else {
             e.collection = top->text(kColName);
+            e.collectionVisible = isCollectionVisible(top);
             for (int j = 0; j < top->childCount(); ++j)
                 if (const Part* p = partOf(top->child(j))) e.parts.push_back(p);
             if (top == myActiveCollection) activeIndex = i;
@@ -1463,7 +1493,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
             insertPart(std::move(entry.part), nullptr);
             continue;
         }
-        QTreeWidgetItem* item = addCollection(entry.collection);
+        QTreeWidgetItem* item = addCollection(entry.collection, entry.collectionVisible);
         for (auto& part : entry.parts) insertPart(std::move(part), item);
     }
     const int activeIndex = content.app["activeCollection"].toInt(-1);

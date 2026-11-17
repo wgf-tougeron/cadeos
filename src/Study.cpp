@@ -281,9 +281,10 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
             continue;
         }
         QSqlQuery qc(db);
-        qc.prepare("INSERT INTO collections (position, name, visible) VALUES (?, ?, 1)");
+        qc.prepare("INSERT INTO collections (position, name, visible) VALUES (?, ?, ?)");
         qc.addBindValue(entryPos);
         qc.addBindValue(entry.collection);
+        qc.addBindValue(entry.collectionVisible ? 1 : 0);
         if (!exec(qc, error)) return fail();
         const qlonglong collId = qc.lastInsertId().toLongLong();
         int objPos = 0;
@@ -372,11 +373,12 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
     }
 
     QSqlQuery qc(db);
-    qc.prepare("SELECT id, name, position FROM collections");
+    qc.prepare("SELECT id, name, position, visible FROM collections");
     if (!exec(qc, error)) return false;
     while (qc.next()) {
         LoadedEntry entry;
         entry.collection = qc.value(1).toString();
+        entry.collectionVisible = qc.value(3).isNull() || qc.value(3).toInt() != 0;
         QSqlQuery qo(db);
         qo.prepare(select + "WHERE o.collection_id = ? ORDER BY o.position");
         qo.addBindValue(qc.value(0));
