@@ -1,6 +1,7 @@
 #include "Viewer.h"
 
 #include <Aspect_DisplayConnection.hxx>
+#include <Aspect_Window.hxx>
 #include <Graphic3d_Camera.hxx>
 #include <OpenGl_GraphicDriver.hxx>
 #include <Prs3d_Drawer.hxx>
@@ -116,6 +117,37 @@ void Viewer::fitBox(const Bnd_Box& box) {
     myView->Redraw();
 }
 
+void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle,
+                        const gp_Pnt& orbitCenter) {
+    const Handle(Graphic3d_Camera)& cam = myView->Camera();
+    if (rightPixels != 0) {
+        Standard_Integer w = 0, h = 0;
+        myView->Window()->Size(w, h);
+        const double unitsPerPixel = cam->Scale() / std::max(1, h);  // orthographic view height
+        const gp_Vec right = gp_Vec(cam->Direction()).Crossed(gp_Vec(cam->Up()));
+        const gp_Vec move = right.Normalized() * (rightPixels * unitsPerPixel);
+        cam->SetEyeAndCenter(cam->Eye().Translated(move), cam->Center().Translated(move));
+    }
+    if (zoomFactor != 1.0) cam->SetScale(cam->Scale() / zoomFactor);
+    if (orbitAngle != 0) {
+        gp_Trsf rotation;
+        // The scene turns the opposite way to the camera.
+        rotation.SetRotation(gp_Ax1(orbitCenter, cam->Up()), orbitAngle);
+        cam->Transform(rotation);
+    }
+    myView->ZFitAll();
+    myView->Redraw();
+}
+
+gp_Pnt Viewer::rotationCenter() const {
+    return myView->GravityPoint();
+}
+
+void Viewer::setCameraLocked(bool locked) {
+    myCameraLocked = locked;
+    if (locked && myMode != Mode::None && myMode != Mode::PendingClick) myMode = Mode::None;
+}
+
 void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
     myView->SetProj(orientation);
     fitAll();
@@ -187,6 +219,10 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
     myShiftAtPress = e->modifiers() & Qt::ShiftModifier;
     const bool ctrl = e->modifiers() & Qt::ControlModifier;
 
+    if (myCameraLocked) {  // keyboard navigation: clicks still select
+        myMode = e->button() == Qt::LeftButton && !ctrl ? Mode::PendingClick : Mode::None;
+        return;
+    }
     switch (e->button()) {
         case Qt::LeftButton:
             myMode = ctrl ? Mode::Zoom : Mode::PendingClick;
@@ -207,6 +243,10 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
 
 void Viewer::mouseMoveEvent(QMouseEvent* e) {
     const QPoint p = toPixels(e->position());
+    if (myCameraLocked && myMode == Mode::PendingClick) {  // no drag-rotation while locked
+        myLastPos = p;
+        return;
+    }
 
     if (myMode == Mode::PendingClick &&
         (p - myPressPos).manhattanLength() > kDragThreshold) {
@@ -249,6 +289,7 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void Viewer::wheelEvent(QWheelEvent* e) {
+    if (myCameraLocked) return;
     const QPoint p = toPixels(e->position());
     // One wheel notch = 120 -> about 20% zoom, centered on the cursor.
     const int d = int(e->angleDelta().y() / 12);

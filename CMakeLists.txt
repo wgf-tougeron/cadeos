@@ -36,6 +36,7 @@ add_executable(cadeos
   src/Study.cpp      src/Study.h
   src/Build.cpp      src/Build.h
   src/ShapeIO.cpp    src/ShapeIO.h
+  src/KeyboardLayout.cpp src/KeyboardLayout.h
   src/TransformPanel.cpp src/TransformPanel.h
 )
 
@@ -70,5 +71,6 @@ target_precompile_headers(cadeos PRIVATE
 target_link_libraries(cadeos PRIVATE
   Qt6::Widgets
   Qt6::Sql
+  X11
   ${OCCT_LIB_FILES}
 )

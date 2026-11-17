@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "Build.h"
 #include "Icons.h"
+#include "KeyboardLayout.h"
 #include "ShapeIO.h"
 #include "Study.h"
 #include "TransformPanel.h"
@@ -11,6 +12,8 @@
 #include <Bnd_Box.hxx>
 #include <Graphic3d_Camera.hxx>
 #include <QCursor>
+#include <QDateTime>
+#include <QGuiApplication>
 #include <QMouseEvent>
 #include <BRep_Builder.hxx>
 #include <Prs3d_Drawer.hxx>
@@ -63,6 +66,19 @@ namespace {
 constexpr int kRolePart = Qt::UserRole;        // pointer to the Part (objects)
 constexpr int kRoleIsColl = Qt::UserRole + 1;  // true for a collection
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // collection: its own visibility
+
+// Physical keys used for keyboard navigation (X11 / evdev key codes): the keys
+// labelled W, A, S, D on a QWERTY keyboard (Z, Q, S, D on AZERTY).
+constexpr int kKeyForward = 25;   // W: zoom in
+constexpr int kKeyLeft = 38;      // A: pan left
+constexpr int kKeyBackward = 39;  // S: zoom out
+constexpr int kKeyRight = 40;     // D: pan right
+constexpr int kKeySpace = 65;     // held: A / D orbit instead of panning
+constexpr int kNavigationKeys[] = {kKeyForward, kKeyLeft, kKeyBackward, kKeyRight, kKeySpace};
+constexpr double kNavPanSpeed = 700.0;        // pixels per second
+constexpr double kNavZoomSpeed = 2.5;         // zoom factor per second
+constexpr double kNavOrbitSpeed = M_PI / 2;   // radians per second
+constexpr double kNavFastFactor = 3.0;        // with Shift
 constexpr int kColName = 0;  // tree column (indented)
 constexpr int kColEye = 1;   // visibility eye, displayed to the left of the names
 
@@ -220,7 +236,12 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     createActions();
     restoreLayout();
     watchLayoutChanges();
-    qApp->installEventFilter(this);  // numeric keypad view keys, see handleKeypadView()
+    qApp->installEventFilter(this);  // keypad views, keyboard navigation...
+    myNavTimer = new QTimer(this);
+    myNavTimer->setTimerType(Qt::PreciseTimer);
+    myNavTimer->setInterval(10);
+    connect(myNavTimer, &QTimer::timeout, this, &MainWindow::navigationTick);
+    updateNavigationShortcuts();
 
     statusBar()->showMessage(
         "Left drag: rotate (in screen plane when started far from center)  |  "
@@ -1750,6 +1771,97 @@ void MainWindow::watchLayoutChanges() {
     connect(myHoverAct, &QAction::toggled, this, &MainWindow::scheduleLayoutSave);
 }
 
+/// FPS-like navigation with the physical W A S D keys (by key code, so the same
+/// keys on any layout). They take precedence over shortcuts on the same letters
+/// (accepting ShortcutOverride keeps the shortcut from firing). Ignored while
+/// typing in a text field, during a T movement (X / Y / Z), and with Ctrl / Alt.
+bool MainWindow::handleNavigationKey(QEvent* event) {
+    const QEvent::Type type = event->type();
+    if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress && type != QEvent::KeyRelease)
+        return false;
+    auto* key = static_cast<QKeyEvent*>(event);
+    const int code = int(key->nativeScanCode());
+    if (std::find(std::begin(kNavigationKeys), std::end(kNavigationKeys), code) ==
+        std::end(kNavigationKeys))
+        return false;
+    if (type == QEvent::KeyRelease) {  // always, so that no key stays "held"
+        if (key->isAutoRepeat()) return true;
+        if (!myNavHeld.remove(code)) return false;
+        if (myNavHeld.isEmpty()) {
+            myNavTimer->stop();
+            myViewer->setCameraLocked(false);
+        }
+        return true;
+    }
+    if (myGrabbing || QApplication::activeWindow() != this) return false;
+    if (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) return false;
+    QWidget* focus = QApplication::focusWidget();
+    if (qobject_cast<QLineEdit*>(focus) || qobject_cast<QAbstractSpinBox*>(focus) ||
+        qobject_cast<QTextEdit*>(focus) || qobject_cast<QPlainTextEdit*>(focus))
+        return false;
+    if (type == QEvent::ShortcutOverride) {
+        event->accept();  // the key is ours: no shortcut
+        return true;
+    }
+    if (!key->isAutoRepeat() && !myNavHeld.contains(code)) {
+        myNavHeld.insert(code);
+        // The mouse must not move the camera at the same time (both would
+        // fight over it).
+        myViewer->setCameraLocked(true);
+        if (!myNavTimer->isActive()) {
+            myNavClock.start();
+            myNavOrbiting = false;
+            myNavTimer->start();
+        }
+    }
+    return true;
+}
+
+/// Continuous movement while keys are held, proportional to the elapsed time.
+void MainWindow::navigationTick() {
+    const double dt = std::min(0.1, myNavClock.nsecsElapsed() * 1e-9);
+    myNavClock.restart();
+    const bool fast = QGuiApplication::queryKeyboardModifiers() & Qt::ShiftModifier;
+    const double speed = fast ? kNavFastFactor : 1.0;
+    // +1: the camera goes right (D), -1: left (A).
+    const int side = (myNavHeld.contains(kKeyRight) ? 1 : 0) - (myNavHeld.contains(kKeyLeft) ? 1 : 0);
+    const int zoom = (myNavHeld.contains(kKeyForward) ? 1 : 0) - (myNavHeld.contains(kKeyBackward) ? 1 : 0);
+    const bool orbit = myNavHeld.contains(kKeySpace);
+    if (side == 0 && zoom == 0) return;
+
+    double right = 0, angle = 0;
+    if (side != 0 && orbit) {
+        if (!myNavOrbiting) {  // same center as the mouse rotation, fixed during the orbit
+            myNavOrbitCenter = myViewer->rotationCenter();
+            myNavOrbiting = true;
+        }
+        angle = side * kNavOrbitSpeed * speed * dt;
+    } else if (side != 0) {
+        right = side * kNavPanSpeed * speed * dt;
+    }
+    if (!orbit) myNavOrbiting = false;
+    const double factor = zoom != 0 ? std::pow(kNavZoomSpeed, zoom * speed * dt) : 1.0;
+    myViewer->moveCamera(right, factor, angle, myNavOrbitCenter);
+}
+
+/// The navigation keys win over shortcuts on the letters they type in the
+/// current layout: those shortcuts are removed from the actions (so that the
+/// menus do not show unusable keys), and restored if the layout changes.
+void MainWindow::updateNavigationShortcuts() {
+    const QSet<int> navLetters =  // letters typed by the navigation keys
+        keyboard::lettersOf({std::begin(kNavigationKeys), std::end(kNavigationKeys)});
+    for (QAction* action : findChildren<QAction*>()) {
+        auto saved = myOriginalShortcuts.find(action);
+        const QKeySequence original =
+            saved != myOriginalShortcuts.end() ? saved->second : action->shortcut();
+        if (original.count() != 1) continue;
+        const QKeyCombination combo = original[0];
+        if (combo.keyboardModifiers() != Qt::NoModifier) continue;
+        if (saved == myOriginalShortcuts.end()) myOriginalShortcuts[action] = original;
+        action->setShortcut(navLetters.contains(combo.key()) ? QKeySequence() : original);
+    }
+}
+
 /// Numeric keypad: 1 / 3 / 7 / 0 = front / right / top / iso view, Ctrl = opposite
 /// view. Ignored while typing in a text field (numbers can be typed on the keypad).
 bool MainWindow::handleKeypadView(QKeyEvent* event) {
@@ -1791,6 +1903,14 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
+    if (handleNavigationKey(event)) return true;
+    if (event->type() == QEvent::WindowActivate && watched == this)
+        updateNavigationShortcuts();  // the keyboard layout may have changed meanwhile
+    if (event->type() == QEvent::WindowDeactivate && watched == this) {
+        myNavHeld.clear();  // keys released elsewhere would stay "held"
+        myNavTimer->stop();
+        myViewer->setCameraLocked(false);
+    }
     if (myTransform && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
         finishTransform();  // closes the panel, keeps the result
@@ -1997,6 +2117,10 @@ void MainWindow::showMouseControls() {
         "<tr><td colspan=2><br></td></tr>"
         "<tr><td><b>F</b></td><td>Fit all</td></tr>"
         "<tr><td><b>Shift+F</b></td><td>Fit the selection</td></tr>"
+        "<tr><td><b>W A S D</b> (keys)</td><td>Keyboard navigation (keys placed like W A S D on a "
+        "QWERTY keyboard, Z Q S D on AZERTY): W / S zoom in / out, A / D move the camera left / "
+        "right; with Space held, A / D turn around the scene; Shift: faster. The mouse does not "
+        "move the camera meanwhile. Shortcuts on these keys are disabled.</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
         "<tr><td><b>T</b></td><td>Move the selection with the mouse; then X / Y / Z: along an "
         "axis; Return or a click: validate; Esc: cancel the movement</td></tr>"

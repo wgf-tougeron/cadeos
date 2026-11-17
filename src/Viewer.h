@@ -19,6 +19,19 @@ public:
     void fitAll();
     /// Frames the given box (with a margin).
     void fitBox(const Bnd_Box& box);
+
+    /// Keyboard navigation, applied together then redrawn once by
+    /// moveCamera(): the camera moves right by `rightPixels` (screen pixels,
+    /// fractional), zooms by `zoomFactor` (> 1 zooms in) on the view center,
+    /// and orbits by `orbitAngle` (radians, positive: the camera goes right)
+    /// around the screen's vertical axis through `orbitCenter`.
+    void moveCamera(double rightPixels, double zoomFactor, double orbitAngle,
+                    const gp_Pnt& orbitCenter);
+    /// Center the mouse rotation turns around (gravity point of the scene).
+    gp_Pnt rotationCenter() const;
+    /// While locked (keyboard navigation), the mouse does not move the camera;
+    /// a mouse rotation / pan / zoom in progress is stopped.
+    void setCameraLocked(bool locked);
     void setStandardView(V3d_TypeOfOrientation orientation);
     /// Enables/disables highlighting of the object under the cursor.
     void setHoverEnabled(bool enabled);
@@ -56,4 +69,5 @@ private:
     QPoint myLastPos;   // last known cursor position
     bool myShiftAtPress = false;
     bool myHoverEnabled = true;
+    bool myCameraLocked = false;
 };

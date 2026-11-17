@@ -5,7 +5,9 @@
 
 #include <TopAbs_ShapeEnum.hxx>
 #include <QJsonObject>
+#include <QElapsedTimer>
 #include <QMainWindow>
+#include <QSet>
 #include <functional>
 #include <map>
 #include <set>
@@ -205,6 +207,18 @@ private:
 
     // Numeric keypad view shortcuts, handled in eventFilter(): Qt on Linux does
     // not match shortcuts that use Qt::KeypadModifier.
+    // Keyboard navigation (FPS-like) on the physical W A S D keys, whatever the
+    // layout: A / D pan left / right, W / S zoom in / out, Shift: faster.
+    bool handleNavigationKey(QEvent* event);
+    void navigationTick();
+    void updateNavigationShortcuts();  // removes shortcuts on the letters of those keys
+    QSet<int> myNavHeld;               // physical keys held down (X11 key codes)
+    QTimer* myNavTimer = nullptr;
+    QElapsedTimer myNavClock;
+    gp_Pnt myNavOrbitCenter;           // computed when an orbit starts
+    bool myNavOrbiting = false;
+    std::map<QAction*, QKeySequence> myOriginalShortcuts;
+
     struct KeypadView {
         Qt::Key key, keyNoLock;
         bool ctrl;
