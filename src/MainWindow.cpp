@@ -1831,20 +1831,25 @@ void MainWindow::navigationTick() {
 
     // Without Space: A / D move the camera sideways, W / S zoom. With Space:
     // A / D turn around the focus (yaw), W / S tilt around it (pitch; W: up).
-    double right = 0, yaw = 0, pitch = 0, factor = 1.0;
+    // With the cursor in the zone where a mouse rotation turns in the screen
+    // plane (far from the center), A / D turn in the screen plane (roll).
+    double right = 0, yaw = 0, pitch = 0, roll = 0, factor = 1.0;
     if (orbit) {
         if (!myNavOrbiting) {  // same center as the mouse rotation, fixed during the orbit
             myNavOrbitCenter = myViewer->rotationCenter();
             myNavOrbiting = true;
         }
-        yaw = side * kNavOrbitSpeed * speed * dt;
+        const QPoint cursor = myViewer->mapFromGlobal(QCursor::pos());
+        const bool inPlane =
+            myViewer->rect().contains(cursor) && myViewer->inScreenPlaneRotationZone(cursor);
+        (inPlane ? roll : yaw) = side * kNavOrbitSpeed * speed * dt;
         pitch = zoom * kNavOrbitSpeed * speed * dt;
     } else {
         myNavOrbiting = false;
         right = side * kNavPanSpeed * speed * dt;
         if (zoom != 0) factor = std::pow(kNavZoomSpeed, zoom * speed * dt);
     }
-    myViewer->moveCamera(right, factor, yaw, pitch, myNavOrbitCenter);
+    myViewer->moveCamera(right, factor, yaw, pitch, roll, myNavOrbitCenter);
 }
 
 /// The navigation keys win over shortcuts on the letters they type in the
@@ -2122,7 +2127,8 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>Shift+F</b></td><td>Fit the selection</td></tr>"
         "<tr><td><b>W A S D</b> (keys)</td><td>Keyboard navigation (keys placed like W A S D on a "
         "QWERTY keyboard, Z Q S D on AZERTY): W / S zoom in / out, A / D move the camera left / "
-        "right; with Space held, A / D turn around the scene and W / S tilt up / down; Shift: "
+        "right; with Space held, A / D turn around the scene (in the screen plane when the "
+        "cursor is far from the center) and W / S tilt up / down; Shift: "
         "faster. The mouse does not "
         "move the camera meanwhile. Shortcuts on these keys are disabled.</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"

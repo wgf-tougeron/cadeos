@@ -26,8 +26,13 @@ public:
     /// and orbits around `orbitCenter`: by `orbitAngle` (radians, positive: the
     /// camera goes right) around the screen's vertical axis, and by `pitchAngle`
     /// (positive: the camera goes up) around the screen's horizontal axis.
+    /// `rollAngle` (positive: the camera rolls clockwise) turns around the
+    /// viewing axis through `orbitCenter` (rotation in the screen plane).
     void moveCamera(double rightPixels, double zoomFactor, double orbitAngle, double pitchAngle,
-                    const gp_Pnt& orbitCenter);
+                    double rollAngle, const gp_Pnt& orbitCenter);
+    /// True when a mouse rotation started at this position (widget coordinates)
+    /// would turn in the screen plane (far from the view center, as in Salome).
+    bool inScreenPlaneRotationZone(const QPoint& position) const;
     /// Center the mouse rotation turns around (gravity point of the scene).
     gp_Pnt rotationCenter() const;
     /// While locked (keyboard navigation), the mouse does not move the camera;

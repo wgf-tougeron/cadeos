@@ -118,7 +118,7 @@ void Viewer::fitBox(const Bnd_Box& box) {
 }
 
 void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle,
-                        double pitchAngle, const gp_Pnt& orbitCenter) {
+                        double pitchAngle, double rollAngle, const gp_Pnt& orbitCenter) {
     const Handle(Graphic3d_Camera)& cam = myView->Camera();
     if (rightPixels != 0) {
         Standard_Integer w = 0, h = 0;
@@ -143,8 +143,25 @@ void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle
         rotation.SetRotation(gp_Ax1(orbitCenter, right), -pitchAngle);
         cam->Transform(rotation);
     }
+    if (rollAngle != 0) {
+        // Around the viewing axis: seen from the camera, a positive angle turns
+        // its up vector clockwise.
+        gp_Trsf rotation;
+        rotation.SetRotation(gp_Ax1(orbitCenter, cam->Direction()), rollAngle);
+        cam->Transform(rotation);
+    }
     myView->ZFitAll();
     myView->Redraw();
+}
+
+bool Viewer::inScreenPlaneRotationZone(const QPoint& position) const {
+    // Same rule as V3d_View::StartRotation() with the Salome threshold.
+    const QPoint p = toPixels(position);
+    Standard_Integer w = 0, h = 0;
+    myView->Window()->Size(w, h);
+    const double dx = std::abs(p.x() - w / 2.0), dy = std::abs(p.y() - h / 2.0);
+    const double limit = kZRotationThreshold * (w + h) / 2.0;
+    return dx > limit || dy > limit;
 }
 
 gp_Pnt Viewer::rotationCenter() const {
