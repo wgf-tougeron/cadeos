@@ -118,7 +118,7 @@ void Viewer::fitBox(const Bnd_Box& box) {
 }
 
 void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle,
-                        const gp_Pnt& orbitCenter) {
+                        double pitchAngle, const gp_Pnt& orbitCenter) {
     const Handle(Graphic3d_Camera)& cam = myView->Camera();
     if (rightPixels != 0) {
         Standard_Integer w = 0, h = 0;
@@ -133,6 +133,14 @@ void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle
         gp_Trsf rotation;
         // The scene turns the opposite way to the camera.
         rotation.SetRotation(gp_Ax1(orbitCenter, cam->Up()), orbitAngle);
+        cam->Transform(rotation);
+    }
+    if (pitchAngle != 0) {
+        // Around the screen's horizontal axis (direction x up): a negative
+        // angle tilts the view direction down, i.e. the camera goes up.
+        const gp_Dir right = cam->Direction().Crossed(cam->Up());
+        gp_Trsf rotation;
+        rotation.SetRotation(gp_Ax1(orbitCenter, right), -pitchAngle);
         cam->Transform(rotation);
     }
     myView->ZFitAll();

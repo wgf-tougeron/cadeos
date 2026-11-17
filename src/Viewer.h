@@ -23,9 +23,10 @@ public:
     /// Keyboard navigation, applied together then redrawn once by
     /// moveCamera(): the camera moves right by `rightPixels` (screen pixels,
     /// fractional), zooms by `zoomFactor` (> 1 zooms in) on the view center,
-    /// and orbits by `orbitAngle` (radians, positive: the camera goes right)
-    /// around the screen's vertical axis through `orbitCenter`.
-    void moveCamera(double rightPixels, double zoomFactor, double orbitAngle,
+    /// and orbits around `orbitCenter`: by `orbitAngle` (radians, positive: the
+    /// camera goes right) around the screen's vertical axis, and by `pitchAngle`
+    /// (positive: the camera goes up) around the screen's horizontal axis.
+    void moveCamera(double rightPixels, double zoomFactor, double orbitAngle, double pitchAngle,
                     const gp_Pnt& orbitCenter);
     /// Center the mouse rotation turns around (gravity point of the scene).
     gp_Pnt rotationCenter() const;

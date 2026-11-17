@@ -1829,19 +1829,22 @@ void MainWindow::navigationTick() {
     const bool orbit = myNavHeld.contains(kKeySpace);
     if (side == 0 && zoom == 0) return;
 
-    double right = 0, angle = 0;
-    if (side != 0 && orbit) {
+    // Without Space: A / D move the camera sideways, W / S zoom. With Space:
+    // A / D turn around the focus (yaw), W / S tilt around it (pitch; W: up).
+    double right = 0, yaw = 0, pitch = 0, factor = 1.0;
+    if (orbit) {
         if (!myNavOrbiting) {  // same center as the mouse rotation, fixed during the orbit
             myNavOrbitCenter = myViewer->rotationCenter();
             myNavOrbiting = true;
         }
-        angle = side * kNavOrbitSpeed * speed * dt;
-    } else if (side != 0) {
+        yaw = side * kNavOrbitSpeed * speed * dt;
+        pitch = zoom * kNavOrbitSpeed * speed * dt;
+    } else {
+        myNavOrbiting = false;
         right = side * kNavPanSpeed * speed * dt;
+        if (zoom != 0) factor = std::pow(kNavZoomSpeed, zoom * speed * dt);
     }
-    if (!orbit) myNavOrbiting = false;
-    const double factor = zoom != 0 ? std::pow(kNavZoomSpeed, zoom * speed * dt) : 1.0;
-    myViewer->moveCamera(right, factor, angle, myNavOrbitCenter);
+    myViewer->moveCamera(right, factor, yaw, pitch, myNavOrbitCenter);
 }
 
 /// The navigation keys win over shortcuts on the letters they type in the
@@ -2119,7 +2122,8 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>Shift+F</b></td><td>Fit the selection</td></tr>"
         "<tr><td><b>W A S D</b> (keys)</td><td>Keyboard navigation (keys placed like W A S D on a "
         "QWERTY keyboard, Z Q S D on AZERTY): W / S zoom in / out, A / D move the camera left / "
-        "right; with Space held, A / D turn around the scene; Shift: faster. The mouse does not "
+        "right; with Space held, A / D turn around the scene and W / S tilt up / down; Shift: "
+        "faster. The mouse does not "
         "move the camera meanwhile. Shortcuts on these keys are disabled.</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
         "<tr><td><b>T</b></td><td>Move the selection with the mouse; then X / Y / Z: along an "
