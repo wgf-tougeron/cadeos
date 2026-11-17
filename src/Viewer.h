@@ -2,6 +2,7 @@
 #pragma once
 
 #include <AIS_InteractiveContext.hxx>
+#include <Bnd_Box.hxx>
 #include <V3d_View.hxx>
 #include <V3d_Viewer.hxx>
 #include <QJsonObject>
@@ -16,6 +17,8 @@ public:
     const Handle(V3d_View)& view() const { return myView; }
 
     void fitAll();
+    /// Frames the given box (with a margin).
+    void fitBox(const Bnd_Box& box);
     void setStandardView(V3d_TypeOfOrientation orientation);
     /// Enables/disables highlighting of the object under the cursor.
     void setHoverEnabled(bool enabled);

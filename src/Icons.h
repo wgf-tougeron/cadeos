@@ -12,6 +12,7 @@ QIcon primitive(PrimKind kind);
 /// Isometric cube with the face seen from the given standard view highlighted.
 QIcon view(V3d_TypeOfOrientation orientation);
 QIcon fitAll();
+QIcon fitSelected();
 QIcon translation();
 QIcon rotation();
 /// Sub-shape selection buttons: a cube with its vertices / an edge / a face / the

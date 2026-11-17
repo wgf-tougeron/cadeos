@@ -103,6 +103,19 @@ void Viewer::fitAll() {
     myView->Redraw();
 }
 
+void Viewer::fitBox(const Bnd_Box& box) {
+    if (box.IsVoid()) return;
+    Bnd_Box framed = box;
+    // A point or a flat box cannot be framed as is: give it some extent.
+    double x0, y0, z0, x1, y1, z1;
+    framed.Get(x0, y0, z0, x1, y1, z1);
+    const double size = std::max({x1 - x0, y1 - y0, z1 - z0});
+    if (size < 1e-6) framed.Enlarge(10.0);
+    myView->FitAll(framed, 0.1, false);
+    myView->ZFitAll();
+    myView->Redraw();
+}
+
 void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
     myView->SetProj(orientation);
     fitAll();

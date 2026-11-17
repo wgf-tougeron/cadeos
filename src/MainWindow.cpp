@@ -303,6 +303,10 @@ void MainWindow::createActions() {
     QAction* fitAct = viewMenu->addAction(icons::fitAll(), "&Fit all", myViewer, &Viewer::fitAll);
     fitAct->setShortcut(Qt::Key_F);
     fitAct->setToolTip("Fit all (F)");
+    myFitSelectionAct = viewMenu->addAction(icons::fitSelected(), "Fit &selected", this,
+                                            &MainWindow::fitSelection);
+    myFitSelectionAct->setShortcut(QKeySequence("Shift+F"));
+    myFitSelectionAct->setToolTip("Fit the selected objects (Shift+F)");
     viewMenu->addSeparator();
     std::vector<QAction*> viewActs;
     for (const auto& v : kStandardViews) {
@@ -433,6 +437,7 @@ void MainWindow::createActions() {
     viewBar->setObjectName("ViewToolbar");
     viewBar->setIconSize(iconSize);
     viewBar->addAction(fitAct);
+    viewBar->addAction(myFitSelectionAct);
     viewBar->addSeparator();
     for (QAction* a : viewActs) viewBar->addAction(a);
     viewBar->addSeparator();
@@ -1508,11 +1513,22 @@ void MainWindow::setDisplayMode(DisplayMode mode) {
     updateDisplayActions();
 }
 
+/// Frames the selected objects (a collection: its objects) and sub-shapes.
+void MainWindow::fitSelection() {
+    Bnd_Box box;
+    for (const Part* p : selectedObjects())
+        if (p->visible) BRepBndLib::Add(p->shape, box);
+    for (const SubShape& s : selectedSubShapes()) BRepBndLib::Add(s.shape, box);
+    myViewer->fitBox(box);
+}
+
 /// Pressed buttons = display modes of the selected objects. Actions working on
 /// the selected objects are disabled when nothing is selected.
 void MainWindow::updateDisplayActions() {
     const auto parts = selectedObjects();
     for (QAction* a : mySelectionActions) a->setEnabled(!parts.empty());
+    if (myFitSelectionAct)  // objects or sub-shapes (edges, faces...)
+        myFitSelectionAct->setEnabled(!parts.empty() || !selectedSubShapes().empty());
     for (auto& [mode, action] : myDisplayActions) {
         const DisplayMode m = mode;
         action->setEnabled(!parts.empty());
@@ -1980,6 +1996,7 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>Ctrl + Right drag</b></td><td>Rotate</td></tr>"
         "<tr><td colspan=2><br></td></tr>"
         "<tr><td><b>F</b></td><td>Fit all</td></tr>"
+        "<tr><td><b>Shift+F</b></td><td>Fit the selection</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
         "<tr><td><b>T</b></td><td>Move the selection with the mouse; then X / Y / Z: along an "
         "axis; Return or a click: validate; Esc: cancel the movement</td></tr>"

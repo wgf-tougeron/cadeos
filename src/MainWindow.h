@@ -214,6 +214,8 @@ private:
     bool handleKeypadView(QKeyEvent* event);
     std::map<DisplayMode, QAction*> myDisplayActions;
     std::vector<QAction*> mySelectionActions;  // enabled only when objects are selected
+    QAction* myFitSelectionAct = nullptr;
+    void fitSelection();
     std::set<TopAbs_ShapeEnum> mySubShapeTypes;  // empty: whole objects are selected
     std::map<TopAbs_ShapeEnum, QAction*> mySubShapeActions;
 

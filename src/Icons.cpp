@@ -447,6 +447,26 @@ QIcon rotation() {
     return render(paintRotation);
 }
 
+QIcon fitSelected() {
+    // Like "fit all", with the cube highlighted (the selection).
+    return render([](QPainter& p) {
+        p.save();
+        p.translate(32, 32);
+        p.scale(0.55, 0.55);
+        p.translate(-32, -32);
+        drawIsoCube(p, kHighlight.lighter(140), kHighlight, kHighlight.darker(130));
+        p.restore();
+        p.setPen(QPen(kHighlight.darker(120), 4.5, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.setBrush(Qt::NoBrush);
+        const double a = 6, b = 58, l = 15;
+        for (auto [x, dx] : {std::pair{a, 1.0}, {b, -1.0}})
+            for (auto [y, dy] : {std::pair{a, 1.0}, {b, -1.0}}) {
+                QPointF pts[] = {{x, y + dy * l}, {x, y}, {x + dx * l, y}};
+                p.drawPolyline(pts, 3);
+            }
+    });
+}
+
 QIcon fitAll() {
     return render(paintFitAll);
 }
