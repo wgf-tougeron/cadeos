@@ -57,7 +57,7 @@ private:
     void toggleSelectionVisibility();
     void deleteSelection();
     void rebuild(Part* part);
-    void refreshGeometry(Part* part, const std::function<void()>& change);
+    void refreshGeometry(Part* part, const std::function<void()>& change, bool updateView = true);
     void recolor(Part* part);
     void updateVisibility();
     void clearScene();
@@ -89,6 +89,9 @@ private:
     void startTransform(bool rotation);
     void finishTransform();
     bool transformInProgress() const;  // the open operation has moved its objects
+    void previewTransform(const gp_Trsf& delta);  // moves the display only (smooth, in block)
+    void bakeTransform();                         // writes the result into the objects
+    gp_Trsf myTransformDelta;                     // transformation shown by the preview
     void applyPanelSelectionMode();    // selection mode expected by the panel's inputs
     void updateInputMarker();          // the panel's inputs drawn in white
     Handle(AIS_Shape) myInputMarker;

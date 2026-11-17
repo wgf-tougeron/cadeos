@@ -768,7 +768,7 @@ void MainWindow::rebuild(Part* part) {
 }
 
 /// Applies a change of geometry or placement (`change`) and updates the 3D view.
-void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change) {
+void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change, bool updateView) {
     const auto& ctx = myViewer->context();
 
     // The selection entries of the old geometry become invalid when it is
@@ -795,7 +795,7 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
 
     for (const auto& owner : others) ctx->AddOrRemoveSelected(owner, Standard_False);
     if (wasSelected) ctx->AddOrRemoveSelected(part->ais, Standard_False);
-    ctx->UpdateCurrentViewer();
+    if (updateView) ctx->UpdateCurrentViewer();
 }
 
 // ---------------------------------------------------------------------------
@@ -854,20 +854,14 @@ void MainWindow::startTransform(bool rotation) {
     myTransform = new TransformPanel(
         rotation ? TransformPanel::Kind::Rotation : TransformPanel::Kind::Translation,
         names.join(", "), pickEdge, pickPoint);
-    connect(myTransform, &TransformPanel::changed, this, [this](const gp_Trsf& t) {
-        for (auto& [part, start] : myTransformed) {
-            Part* p = part;
-            const gp_Trsf placement = t * start;
-            refreshGeometry(p, [p, placement] { p->setPlacement(placement); });
-        }
-        setModified(true);
-    });
+    myTransformDelta = gp_Trsf();
+    connect(myTransform, &TransformPanel::changed, this, &MainWindow::previewTransform);
     // A new input (another axis...) ends the current operation: it becomes an
     // undo step, and a new one starts from the current position.
     connect(myTransform, &TransformPanel::newOperation, this, [this] {
+        bakeTransform();
         endUndoGroup();
         beginUndoGroup();
-        for (auto& [part, start] : myTransformed) start = part->placement;
     });
     connect(myTransform, &TransformPanel::expectedInputChanged, this,
             &MainWindow::applyPanelSelectionMode);
@@ -881,18 +875,52 @@ void MainWindow::startTransform(bool rotation) {
 }
 
 bool MainWindow::transformInProgress() const {
-    for (const auto& [part, start] : myTransformed) {
-        const gp_Trsf& now = part->placement;
-        for (int row = 1; row <= 3; ++row)
-            for (int col = 1; col <= 4; ++col)
-                if (std::abs(now.Value(row, col) - start.Value(row, col)) > 1e-12) return true;
-    }
+    const gp_Trsf identity;
+    for (int row = 1; row <= 3; ++row)
+        for (int col = 1; col <= 4; ++col)
+            if (std::abs(myTransformDelta.Value(row, col) - identity.Value(row, col)) > 1e-12)
+                return true;
     return false;
+}
+
+/// Live preview of the operation: the objects' presentations are moved as a
+/// whole (display transformation, nothing recomputed) and the view is redrawn
+/// once, so that several objects move smoothly together, even large ones.
+void MainWindow::previewTransform(const gp_Trsf& delta) {
+    myTransformDelta = delta;
+    const auto& ctx = myViewer->context();
+    const bool identity = !transformInProgress();
+    for (auto& [part, start] : myTransformed)
+        for (const Handle(AIS_Shape)& obj : {part->ais, part->edges, part->vertices}) {
+            if (identity)
+                ctx->ResetLocation(obj);
+            else
+                ctx->SetLocation(obj, TopLoc_Location(delta));
+        }
+    ctx->UpdateCurrentViewer();
+    setModified(true);
+}
+
+/// End of an operation: the previewed transformation becomes the objects'
+/// placement (their geometry is placed once), and the preview is cleared.
+void MainWindow::bakeTransform() {
+    if (!transformInProgress()) return;
+    const auto& ctx = myViewer->context();
+    for (auto& [part, start] : myTransformed) {
+        Part* p = part;
+        for (const Handle(AIS_Shape)& obj : {p->ais, p->edges, p->vertices}) ctx->ResetLocation(obj);
+        const gp_Trsf placement = myTransformDelta * start;
+        refreshGeometry(p, [p, placement] { p->setPlacement(placement); }, false);
+        start = p->placement;
+    }
+    myTransformDelta = gp_Trsf();
+    ctx->UpdateCurrentViewer();
 }
 
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 void MainWindow::finishTransform() {
     if (!myTransform) return;
+    bakeTransform();
     if (myGrabbing) {
         myGrabbing = false;
         statusBar()->clearMessage();
@@ -970,7 +998,7 @@ void MainWindow::startGrab() {
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
     statusBar()->showMessage(
         "Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: snap  |  "
-        "Return, Esc or a click: stop (Ctrl+Z undoes)");
+        "Return or a click: validate  |  Esc: cancel");
 }
 
 /// Ends the mouse movement; the result is kept and the panel stays open with
@@ -1039,7 +1067,7 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
     gp_Vec delta = current - start;
     QString message =
         "Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: snap  |  "
-        "Return, Esc or a click: stop (Ctrl+Z undoes)";
+        "Return or a click: validate  |  Esc: cancel";
     if (snap) {
         const double step = snapStep();
         auto round = [step](double v) { return std::round(v / step) * step; };
@@ -1084,8 +1112,12 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 return true;
             case Qt::Key_Return:
             case Qt::Key_Enter:
-            case Qt::Key_Escape:
                 endGrab();
+                return true;
+            case Qt::Key_Escape:  // cancels the movement: back to the start, no undo step
+                endGrab();
+                myTransform->resetParameters();
+                finishTransform();
                 return true;
             default:
                 return false;
@@ -1275,7 +1307,7 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
         if (!owner->ComesFromDecomposition() || brep.IsNull() || !brep->HasShape()) continue;
         Part* p = partOf(itemOf(ctx->SelectedInteractive()));
         if (!p) continue;
-        const TopoDS_Shape& sub = brep->Shape();
+        const TopoDS_Shape sub = brep->Shape();
         TopTools_IndexedMapOfShape own;
         TopExp::MapShapes(p->shape, sub.ShapeType(), own);
         const int index = own.FindIndex(sub);
@@ -1285,7 +1317,10 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
             {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"},
         };
         const auto type = typeNames.find(sub.ShapeType());
-        result.push_back({p, sub,
+        // An object being moved (preview) is displayed with a transformation:
+        // the sub-shape is taken at its displayed position.
+        const TopoDS_Shape shown = owner->HasLocation() ? sub.Moved(owner->Location()) : sub;
+        result.push_back({p, shown,
                           QString("%1:%2_%3")
                               .arg(p->name, type != typeNames.end() ? type->second : "shape")
                               .arg(index)});
@@ -1442,6 +1477,7 @@ bool MainWindow::saveStudyAs() {
 }
 
 bool MainWindow::saveStudyTo(const QString& path) {
+    finishTransform();  // save the final positions
     QString error;
     if (!writeStudy(path, QJsonObject(), &error)) {
         QMessageBox::warning(this, "Save study", "Could not save\n" + path + "\n\n" + error);
@@ -1654,6 +1690,7 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    finishTransform();
     saveLayout();
     if (!myDevStudyPath.isEmpty()) {
         // Development mode: save the whole session, including the current
@@ -1705,6 +1742,7 @@ void MainWindow::importBrep() {
 }
 
 void MainWindow::exportBrep() {
+    finishTransform();  // export the final positions
     // Selected objects, plus the content of selected collections.
     std::vector<Part*> parts;
     auto addUnique = [&](Part* p) {
@@ -1770,7 +1808,7 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>F</b></td><td>Fit all</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
         "<tr><td><b>T</b></td><td>Move the selection with the mouse; then X / Y / Z: along an "
-        "axis; Return, Esc or a click: stop</td></tr>"
+        "axis; Return or a click: validate; Esc: cancel the movement</td></tr>"
         "<tr><td><b>Ctrl+Z</b></td><td>Undo (a whole operation at once)</td></tr>"
         "<tr><td><b>Ctrl+Y / Ctrl+Shift+Z</b></td><td>Redo</td></tr>"
         "<tr><td><b>Esc</b></td><td>Close the operation panel (nothing is undone)</td></tr>"
