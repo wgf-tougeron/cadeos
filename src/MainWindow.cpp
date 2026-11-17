@@ -858,6 +858,7 @@ void MainWindow::startTransform(bool rotation) {
     });
     connect(myTransform, &TransformPanel::expectedInputChanged, this,
             &MainWindow::applyPanelSelectionMode);
+    connect(myTransform, &TransformPanel::inputsChanged, this, &MainWindow::updateInputMarker);
     myPropsScroll->hide();
     mySplitter->insertWidget(1, myTransform);
     beginUndoGroup();
@@ -886,10 +887,32 @@ void MainWindow::finishTransform() {
     myTransformed.clear();
     myTransform->deleteLater();
     myTransform = nullptr;
+    updateInputMarker();  // removes it
     setSubShapeTypes(mySubShapeTypesBefore);  // back to the selection mode used before
     myPropsScroll->show();
     refreshProperties();
     endUndoGroup();
+}
+
+/// While the panel is open, its inputs (axis, vector, points) are drawn in
+/// white like a selection, at the position they had when picked: the axis
+/// stays visible even when the object it belongs to moves.
+void MainWindow::updateInputMarker() {
+    const auto& ctx = myViewer->context();
+    if (!myInputMarker.IsNull()) {
+        ctx->Remove(myInputMarker, Standard_False);
+        myInputMarker.Nullify();
+    }
+    const TopoDS_Shape inputs = myTransform ? myTransform->inputsShape() : TopoDS_Shape();
+    if (!inputs.IsNull()) {
+        myInputMarker = new AIS_Shape(inputs);
+        myInputMarker->SetColor(Quantity_NOC_WHITE);
+        myInputMarker->SetWidth(3.0);
+        myInputMarker->Attributes()->SetPointAspect(pointAspect(Quantity_NOC_WHITE));
+        ctx->Display(myInputMarker, AIS_WireFrame, -1, Standard_False);  // not selectable
+        ctx->SetZLayer(myInputMarker, Graphic3d_ZLayerId_Top);
+    }
+    ctx->UpdateCurrentViewer();
 }
 
 /// The panel's current tab expects edges (axis, vector), vertices (points) or

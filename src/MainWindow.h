@@ -88,6 +88,8 @@ private:
     void finishTransform();
     bool transformInProgress() const;  // the open operation has moved its objects
     void applyPanelSelectionMode();    // selection mode expected by the panel's inputs
+    void updateInputMarker();          // the panel's inputs drawn in white
+    Handle(AIS_Shape) myInputMarker;
     void onUserSelectionChanged();     // feeds the panel, or ends the operation
     std::set<TopAbs_ShapeEnum> mySubShapeTypesBefore;  // restored when the panel closes
 

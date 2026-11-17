@@ -54,6 +54,10 @@ public:
     /// input replacing a previous one starts a new operation (newOperation()).
     Pick takeSelection();
 
+    /// The inputs of the current tab (axis edge, points as vertices), to show
+    /// them highlighted in the 3D view while the panel is open. Null if none.
+    TopoDS_Shape inputsShape() const;
+
     /// Back to "no transformation" (angle, components and distance 0); the
     /// inputs are kept. Emits changed().
     void resetParameters();
@@ -70,6 +74,8 @@ signals:
     void newOperation();
     /// The current tab changed: it may expect another kind of input.
     void expectedInputChanged();
+    /// The inputs shown by inputsShape() changed.
+    void inputsChanged();
 
 private:
     struct EdgeInput {

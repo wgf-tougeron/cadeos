@@ -1,6 +1,9 @@
 #include "TransformPanel.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
 #include <BRep_Tool.hxx>
 #include <TopExp.hxx>
 #include <TopoDS_Vertex.hxx>
@@ -80,6 +83,7 @@ TransformPanel::TransformPanel(Kind kind, const QString& targets, EdgePicker pic
     connect(myTabs, &QTabWidget::currentChanged, this, [this] {
         emit expectedInputChanged();
         takeSelection();  // the new tab may expect what is already selected
+        emit inputsChanged();
         update();
     });
 
@@ -240,8 +244,41 @@ TransformPanel::Pick TransformPanel::takeSelection() {
     } else {
         pick = tab == 0 ? takeEdge(myAxis) : takePoint(myAxisPoint);
     }
-    if (pick == Pick::Taken) update();
+    if (pick == Pick::Taken) {
+        emit inputsChanged();
+        update();
+    }
     return pick;
+}
+
+TopoDS_Shape TransformPanel::inputsShape() const {
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    bool any = false;
+    auto addEdge = [&](const EdgeInput& in) {
+        if (!in.valid) return;
+        builder.Add(compound, in.edge);
+        any = true;
+    };
+    auto addPoint = [&](const PointInput& in) {
+        if (!in.valid) return;
+        builder.Add(compound, BRepBuilderAPI_MakeVertex(in.point).Shape());
+        any = true;
+    };
+    const int tab = myTabs->currentIndex();
+    if (myKind == Kind::Translation) {
+        if (tab == 1) addEdge(myVector);
+        if (tab == 2) {
+            addPoint(myFrom);
+            addPoint(myTo);
+        }
+    } else if (tab == 0) {
+        addEdge(myAxis);
+    } else {
+        addPoint(myAxisPoint);
+    }
+    return any ? TopoDS_Shape(compound) : TopoDS_Shape();
 }
 
 void TransformPanel::resetParameters() {
@@ -255,6 +292,7 @@ void TransformPanel::resetParameters() {
         myTo.valid = false;
         myTo.field->clear();
         setActivePoint(&myTo);
+        emit inputsChanged();
     }
     update();
 }
