@@ -8,6 +8,7 @@
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS_Compound.hxx>
+#include <cmath>
 #include <map>
 #include <QCheckBox>
 #include <QComboBox>
@@ -151,6 +152,43 @@ void OpPanel::addNumber(int tab, const QString& name, const QString& label, doub
     myValues.push_back({name, tab, edit, value});
 }
 
+void OpPanel::addInteger(int tab, const QString& name, const QString& label, int value) {
+    auto* row = new QWidget;
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 0, 0, 0);
+    auto* edit = new NumberEdit(value);
+    edit->setObjectName(name);
+    edit->setIntegerOnly(true);
+    edit->setStep(1);
+    connect(edit, &NumberEdit::edited, this, &OpPanel::changed);
+    h->addWidget(edit, 1);
+    for (int delta : {-1, 1}) {
+        auto* b = new QToolButton;
+        b->setText(delta < 0 ? QString::fromUtf8("\u2212") : QString("+"));
+        b->setAutoRepeat(true);
+        connect(b, &QToolButton::clicked, edit, [edit, delta] {
+            bool ok = false;
+            const double v = edit->value(&ok);
+            edit->setValue(ok ? std::round(v) + delta : 0);  // edited() follows
+        });
+        h->addWidget(b);
+    }
+    form(tab)->addRow(label, row);
+    myValues.push_back({name, tab, edit, double(value)});
+}
+
+void OpPanel::addNote(int tab, const QString& name) {
+    auto* note = new QLabel;
+    note->setObjectName(name);
+    note->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    form(tab)->addRow(note);
+    myNotes[name] = note;
+}
+
+void OpPanel::setNote(const QString& name, const QString& text) {
+    if (auto it = myNotes.find(name); it != myNotes.end()) it->second->setText(text);
+}
+
 /// The first visible number that is not one (its label in `which`); false if all are.
 bool OpPanel::invalidNumber(QString* which) const {
     const int tab = currentTab();
@@ -160,8 +198,13 @@ bool OpPanel::invalidNumber(QString* which) const {
         if (!edit || edit->isValid()) continue;
         if (which) {
             *which = v.name;
-            if (auto* f = qobject_cast<QFormLayout*>(edit->parentWidget() ? edit->parentWidget()->layout() : nullptr))
-                if (auto* label = qobject_cast<QLabel*>(f->labelForField(edit))) *which = label->text();
+            // The field is the edit itself, or its row (with +/- buttons).
+            for (QWidget* field = edit; field && field->parentWidget(); field = field->parentWidget())
+                if (auto* f = qobject_cast<QFormLayout*>(field->parentWidget()->layout()))
+                    if (auto* label = qobject_cast<QLabel*>(f->labelForField(field))) {
+                        *which = label->text();
+                        break;
+                    }
         }
         return true;
     }

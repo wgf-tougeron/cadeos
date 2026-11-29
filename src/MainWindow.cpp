@@ -2905,16 +2905,22 @@ void MainWindow::updateLookOp() {
     OpPanel* p = myOpPanel;
     restoreLooks();
     const bool precision = myOp == Op::Deflection;
+    QString invalid;
+    if (p->invalidNumber(&invalid)) {
+        p->setNote("coefficient", QString());
+        p->setStatus(invalid + ": not a number.", true);
+        return;
+    }
     const double value = p->number("value");
     if (!precision && (value < 0 || value > 100)) {
         p->setStatus("Transparency: from 0 to 100 %.", true);
         return;
     }
-    if (precision && value <= 0) {
-        p->setStatus("The deflection coefficient must be positive.", true);
-        return;
-    }
-    const double v = precision ? value : value / 100.0;
+    // Precision level n: deviation coefficient 10^-n.
+    const double v = precision ? std::pow(10.0, -value) : value / 100.0;
+    if (precision)  // 0.00001 rather than 1e-05
+        p->setNote("coefficient", QString("Deflection coefficient: %1")
+                                      .arg(QString::number(v, 'f', std::clamp(int(std::lround(value)), 0, 300))));
     std::set<Part*> changed;
     auto remember = [this](Part* part) {
         if (!myLookOriginals.count(part))
@@ -4437,9 +4443,10 @@ void MainWindow::startOp(Op op) {
             const bool any = !lookTargets().empty();
             if (op == Op::Transparency) {  // in percent
                 p->addNumber(-1, "value", "Transparency (%)", any ? selectedLook(false) * 100 : 50, 0, 100, 1, 10);
-            } else {  // the deviation coefficient: smaller is finer
+            } else {  // precision level n = deviation coefficient 10^-n (3: the default 0.001)
                 const double coef = selectedLook(true);
-                p->addNumber(-1, "value", "Deflection coefficient", coef > 0 ? coef : 0.001, 0, 1, 6, 0.0005);
+                p->addInteger(-1, "value", "Precision level", int(std::lround(-std::log10(coef > 0 ? coef : 0.001))));
+                p->addNote(-1, "coefficient");
             }
             myLookOriginals.clear();
             break;

@@ -22,6 +22,8 @@
 // the inputs being drawn in white instead.
 #pragma once
 
+#include <map>
+
 #include "OperationPanel.h"
 
 #include <QColor>
@@ -71,6 +73,11 @@ public:
     void addField(int tab, const FieldSpec& spec);
     void addNumber(int tab, const QString& name, const QString& label, double value, double min,
                    double max, int decimals, double step);
+    /// A whole number with "-" / "+" buttons (and the wheel), any value accepted.
+    void addInteger(int tab, const QString& name, const QString& label, int value);
+    /// A line of text for information (setNote changes it).
+    void addNote(int tab, const QString& name);
+    void setNote(const QString& name, const QString& text);
     void addChoice(int tab, const QString& name, const QString& label, const QStringList& items);
     void addOption(int tab, const QString& name, const QString& text, bool checked = false);
     void addButton(int tab, const QString& name, const QString& text, std::function<void()> onClick);
@@ -172,6 +179,7 @@ private:
     QLineEdit* myName = nullptr;
     std::vector<std::unique_ptr<Field>> myFields;
     std::vector<Value> myValues;
+    std::map<QString, QLabel*> myNotes;
     Field* myActive = nullptr;
     int myNextId = 0;
     bool myRefreshing = false;
