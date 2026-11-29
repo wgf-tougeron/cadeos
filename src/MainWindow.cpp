@@ -4318,6 +4318,10 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     }
     myOpResult = std::move(part);
     myOpBaseName = baseName;
+    // The preview shows what the panel's Preview buttons ask (its own display
+    // comes back on OK, commitOpResult).
+    myOpResultDisplay = myOpResult->display;
+    myOpResult->display = myPreviewDisplay;
     updatePresentation(*myOpResult);
     tint(*myOpResult, true);  // in the preview color until the operation is validated
     if (myOpResult->kind == PrimKind::Measure) {
@@ -4331,11 +4335,26 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
         ctx->UpdateCurrentViewer();
         return;
     }
-    if (ctx->IsDisplayed(myOpResult->ais))
-        ctx->Redisplay(myOpResult->ais, Standard_False);
-    else
-        ctx->Display(myOpResult->ais, AIS_Shaded, -1, Standard_False);
     const bool withEdges = subShapesOf(myOpResult->shape, TopAbs_FACE).NbChildren() > 0;
+    const bool onlyPoints = !TopExp_Explorer(myOpResult->shape, TopAbs_EDGE).More();
+    const int flags = myPreviewDisplay;
+    const int mode = onlyPoints              ? (flags ? AIS_WireFrame : PartPresentation::kEmptyMode)
+                     : withEdges && (flags & kShowFaces) ? AIS_Shaded
+                     : (flags & kShowEdges)  ? AIS_WireFrame
+                                             : PartPresentation::kEmptyMode;
+    if (!ctx->IsDisplayed(myOpResult->ais))
+        ctx->Display(myOpResult->ais, mode, -1, Standard_False);
+    else if (myOpResult->ais->DisplayMode() != mode)
+        ctx->SetDisplayMode(myOpResult->ais, mode, Standard_False);
+    else
+        ctx->Redisplay(myOpResult->ais, Standard_False);
+    const bool showVertices = (flags & kShowPoints) && !onlyPoints;
+    if (showVertices && ctx->IsDisplayed(myOpResult->vertices))
+        ctx->Redisplay(myOpResult->vertices, Standard_False);
+    else if (showVertices)
+        ctx->Display(myOpResult->vertices, AIS_WireFrame, -1, Standard_False);
+    else if (ctx->IsDisplayed(myOpResult->vertices))
+        ctx->Erase(myOpResult->vertices, Standard_False);
     // Preview on top: by default for points and lines (no faces), unless the
     // user chose (the box clicked).
     bool onTop = false;
@@ -4344,13 +4363,14 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
         onTop = myOpPanel->option("onTop");
     }
     const Graphic3d_ZLayerId layer = onTop ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Default;
-    if (withEdges && ctx->IsDisplayed(myOpResult->edges))
+    const bool overEdges = withEdges && (flags & kShowFaces) && (flags & kShowEdges);
+    if (overEdges && ctx->IsDisplayed(myOpResult->edges))
         ctx->Redisplay(myOpResult->edges, Standard_False);
-    else if (withEdges)
+    else if (overEdges)
         ctx->Display(myOpResult->edges, AIS_WireFrame, -1, Standard_False);
     else if (ctx->IsDisplayed(myOpResult->edges))
         ctx->Erase(myOpResult->edges, Standard_False);
-    for (const Handle(AIS_Shape)& o : {myOpResult->ais, myOpResult->edges})
+    for (const Handle(AIS_Shape)& o : {myOpResult->ais, myOpResult->edges, myOpResult->vertices})
         if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->SetZLayer(o, layer);
     ctx->UpdateCurrentViewer();
 }
@@ -4430,6 +4450,7 @@ void MainWindow::commitOpResult() {
     if (!myOpResult->dimension.IsNull()) ctx->Remove(myOpResult->dimension, Standard_False);
     std::unique_ptr<Part> part = std::move(myOpResult);
     part->nullifyPresentations();  // new, selectable presentations
+    part->display = myOpResultDisplay;  // its own display, not the preview's
     const QString given = myOpPanel ? myOpPanel->resultName() : QString();
     part->name = !given.isEmpty()           ? given
                  : myOpBaseName.isEmpty() ? QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind])
@@ -4862,7 +4883,32 @@ void MainWindow::startOp(Op op) {
     // The preview drawn over everything (not hidden by other objects): by
     // default for points and lines, not for surfaces and volumes (setOpResult).
     const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection;
-    if (!lookOnly) p->addOption(-1, "onTop", "Preview on top", false);
+    if (!lookOnly) {
+        p->addOption(-1, "onTop", "Preview on top", false);
+        // What the preview shows: points, edges, faces (the preview only; the
+        // object made gets its usual display).
+        myPreviewDisplay = kDefaultDisplay;
+        auto* row = new QWidget;
+        auto* h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        const std::pair<int, const char*> flags[] = {{kShowPoints, "Points"}, {kShowEdges, "Edges"}, {kShowFaces, "Faces"}};
+        for (const auto& [flag, name] : flags) {
+            auto* b = new QToolButton;
+            b->setIcon(icons::displayFlag(flag));
+            b->setToolTip(name);
+            b->setObjectName(QString("preview%1").arg(name));
+            b->setCheckable(true);
+            b->setChecked(myPreviewDisplay & flag);
+            const int f = flag;
+            connect(b, &QToolButton::toggled, this, [this, f](bool on) {
+                myPreviewDisplay = on ? myPreviewDisplay | f : myPreviewDisplay & ~f;
+                updateOp();
+            });
+            h->addWidget(b);
+        }
+        h->addStretch();
+        p->addRow(-1, "Preview", row);
+    }
     myOpPanel = p;
     myTransformDelta = gp_Trsf();
     myTransformed.clear();

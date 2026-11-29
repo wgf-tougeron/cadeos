@@ -231,6 +231,11 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
     myValues.push_back({name, tab, box, 0});
 }
 
+void OpPanel::addRow(int tab, const QString& label, QWidget* widget) {
+    if (label.isEmpty()) form(tab)->addRow(widget);
+    else form(tab)->addRow(label, widget);
+}
+
 void OpPanel::setOption(const QString& name, bool checked) {
     for (const Value& v : myValues)
         if (v.name == name)

@@ -1335,17 +1335,26 @@ void Viewer::addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor 
     BRepBuilderAPI_MakePolygon poly;
     for (const QPoint& p : points) poly.Add(gp_Pnt(p.x(), h - p.y(), 0));  // overlay: y goes up
     if (!poly.IsDone()) return;  // fewer than two distinct points
-    Handle(AIS_Shape) ais = new AIS_Shape(poly.Shape());
-    ais->SetTransformPersistence(new Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_LOWER));
-    ais->SetColor(color);
-    ais->SetWidth(1.5);
-    if (dashed) {
-        ais->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DASH, 1.5));
+    auto line = [&](Quantity_NameOfColor c, Aspect_TypeOfLine type, uint16_t pattern) {
+        Handle(AIS_Shape) ais = new AIS_Shape(poly.Shape());
+        ais->SetTransformPersistence(new Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_LOWER));
+        ais->SetColor(c);
+        Handle(Prs3d_LineAspect) aspect = new Prs3d_LineAspect(c, type, 2.0);
+        if (pattern) aspect->Aspect()->SetLinePattern(pattern);
+        ais->Attributes()->SetWireAspect(aspect);
+        myContext->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
+        onlyHere(ais);
+        myContext->SetZLayer(ais, Graphic3d_ZLayerId_TopOSD);
+        myOverlay.push_back(ais);
+    };
+    if (color == Quantity_NOC_WHITE) {
+        // Selection outlines (Salome-like): a 2-pixel black and white checker,
+        // seen on any background: white, then black dashes of 2 pixels.
+        line(Quantity_NOC_WHITE, Aspect_TOL_SOLID, 0);
+        line(Quantity_NOC_BLACK, Aspect_TOL_DASH, 0xCCCC);
+    } else {
+        line(color, dashed ? Aspect_TOL_DASH : Aspect_TOL_SOLID, 0);
     }
-    myContext->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
-    onlyHere(ais);
-    myContext->SetZLayer(ais, Graphic3d_ZLayerId_TopOSD);
-    myOverlay.push_back(ais);
 }
 
 void Viewer::updateSelectionOverlay() {

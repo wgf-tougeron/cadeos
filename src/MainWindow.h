@@ -227,6 +227,8 @@ private:
     QAction* myRandomColorsAct = nullptr;
     void setShowConnections(bool on);  // View > Connections
     void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences
+    int myPreviewDisplay = kDefaultDisplay;   // panel's Preview buttons: what the preview shows
+    int myOpResultDisplay = kDefaultDisplay;  // the preview object's own display (back on OK)
     bool myProbeFound = false;  // New point, live: the point under the cursor
     bool myPointLive = false;   // New point: X, Y, Z follow the cursor (until a click / typing)
     bool myProbeFilling = false;  // X, Y, Z being filled by the probe (not typed)

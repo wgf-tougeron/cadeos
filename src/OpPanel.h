@@ -81,6 +81,8 @@ public:
     void addChoice(int tab, const QString& name, const QString& label, const QStringList& items);
     void addOption(int tab, const QString& name, const QString& text, bool checked = false);
     void addButton(int tab, const QString& name, const QString& text, std::function<void()> onClick);
+    /// Any widget as a row (label may be empty).
+    void addRow(int tab, const QString& label, QWidget* widget);
     /// A color (a button showing it; a click opens the color dialog).
     void addColor(int tab, const QString& name, const QString& label, const QColor& value);
     QColor color(const QString& name) const;
