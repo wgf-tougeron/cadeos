@@ -1,4 +1,17 @@
 #include "Viewer.h"
+#include <unordered_map>
+#include <TopExp_Explorer.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <QGuiApplication>
+#include <BRepBndLib.hxx>
+#include <Geom_Line.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <GeomAPI_ExtremaCurveCurve.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
+#include <Poly_Polygon3D.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
+#include <Poly_Triangulation.hxx>
 #include "Log.h"
 #include <limits>
 #include <gp_Lin.hxx>
@@ -569,7 +582,8 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
     switch (e->button()) {
         case Qt::LeftButton:
             // Ctrl: a zoom when dragged, a path selection when clicked.
-            myMode = ctrl ? Mode::PendingCtrlClick : Mode::PendingClick;
+            // (Point probe: Ctrl / Shift choose what the point goes on, a click is a click.)
+            myMode = ctrl && !myProbe ? Mode::PendingCtrlClick : Mode::PendingClick;
             // On a dimension: a drag moves its label (a click still selects it).
             myDraggedDimension.Nullify();
             if (!ctrl) {
@@ -805,118 +819,285 @@ void Viewer::setPointProbe(bool on, double snapPixels) {
     mySnapPixels = snapPixels;
     if (on == myProbe) return;
     myProbe = on;
-    dlog::write("probe", on ? "on" : QString("off (modes added for it, removed: %1)").arg(myProbeModes.size()));
-    if (!on) {
-        for (const auto& [obj, mode] : myProbeModes)
-            myContext->SetSelectionModeActive(obj, mode, Standard_False, AIS_SelectionModesConcurrency_Multiple);
-        myProbeModes.clear();
+    myProbeCurves.clear();
+    dlog::write("probe", on ? "on" : "off");
+    if (on) {
+        setCursor(Qt::CrossCursor);
+        myContext->ClearDetected(Standard_True);
+    } else {
         unsetCursor();
-        return;
     }
-    setCursor(Qt::CrossCursor);
-    myContext->ClearDetected(Standard_True);
-    ensureProbeModes();
 }
 
-/// Vertices, edges and faces of selectable displayed objects pickable (the
-/// application may reset selection modes meanwhile: checked at every probe).
-void Viewer::ensureProbeModes() {
+void Viewer::refreshProbe() {
+    if (!myProbe || myMode != Mode::None) return;
+    const QPoint cursor = mapFromGlobal(QCursor::pos());
+    if (!rect().contains(cursor)) return;
+    gp_Pnt point;
+    const bool found = probeAt(toPixels(cursor), point);
+    emit pointProbed(found, point);
+}
+
+namespace {
+/// A probe candidate: a point of the model and its distance to the cursor on
+/// screen (pixels) and along the cursor's ray (depth).
+struct Hit {
+    bool found = false;
+    gp_Pnt point;
+    double pixels = std::numeric_limits<double>::infinity();
+    double depth = std::numeric_limits<double>::infinity();
+    bool better(double px, double d) const {
+        return px < pixels - 0.25 || (px <= pixels + 0.25 && d < depth);
+    }
+};
+
+/// Closest point of segment a-b (screen) to c; t in [0, 1].
+double closestOnSegment(const gp_XY& a, const gp_XY& b, const gp_XY& c, double& t) {
+    const gp_XY ab = b - a;
+    const double len2 = ab.SquareModulus();
+    t = len2 > 0 ? std::clamp((c - a).Dot(ab) / len2, 0.0, 1.0) : 0.0;
+    return (a + ab * t - c).Modulus();
+}
+}  // namespace
+
+/// The point New point "On click" would make under the cursor (see the header):
+/// computed on the display meshes of the objects near the cursor, without
+/// touching the selection (modes, tolerance). Keys: none = faces (the face
+/// under the cursor, or the face point nearest to it within the snap distance),
+/// Ctrl = edges, Ctrl + Shift = vertices (the visible one nearest on screen).
+bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
+    const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
+    const bool ctrl = keys & Qt::ControlModifier, shift = keys & Qt::ShiftModifier;
+    const TopAbs_ShapeEnum target = !ctrl ? TopAbs_FACE : shift ? TopAbs_VERTEX : TopAbs_EDGE;
+    const Handle(Graphic3d_Camera)& camera = myView->Camera();
+    Standard_Integer width = 0, height = 0;
+    myView->Window()->Size(width, height);
+    const gp_XY cursor(pixel.x(), pixel.y());
+    auto toScreen = [&](const gp_Pnt& p, double& depth) {
+        const gp_Pnt ndc = camera->Project(p);
+        depth = ndc.Z();
+        return gp_XY((ndc.X() + 1) / 2 * width, (1 - ndc.Y()) / 2 * height);
+    };
+    Standard_Real ox, oy, oz, dx, dy, dz;
+    myView->ConvertWithProj(pixel.x(), pixel.y(), ox, oy, oz, dx, dy, dz);
+    const gp_Pnt origin(ox, oy, oz);
+    const gp_Vec ray(dx, dy, dz);
+    const double snap = mySnapPixels;
+
+    // The objects near the cursor: shown, selectable, their box on screen
+    // within the snap distance (previews and decorations are not).
+    std::vector<std::pair<TopoDS_Shape, gp_Trsf>> near;
     AIS_ListOfInteractive shown;
     myContext->DisplayedObjects(shown);
     for (const Handle(AIS_InteractiveObject)& obj : shown) {
-        if (Handle(PartPresentation)::DownCast(obj).IsNull()) continue;
+        const auto part = Handle(PartPresentation)::DownCast(obj);
+        if (part.IsNull()) continue;
         TColStd_ListOfInteger modes;
         myContext->ActivatedModes(obj, modes);
         if (modes.IsEmpty()) continue;  // not selectable (or a preview)
-        for (TopAbs_ShapeEnum type : {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE}) {
-            const int mode = AIS_Shape::SelectionMode(type);
-            if (std::find(modes.begin(), modes.end(), mode) != modes.end()) continue;
-            myContext->SetSelectionModeActive(obj, mode, Standard_True, AIS_SelectionModesConcurrency_Multiple);
-            if (std::find(myProbeModes.begin(), myProbeModes.end(), std::make_pair(obj, mode)) == myProbeModes.end())
-                myProbeModes.emplace_back(obj, mode);
+        const gp_Trsf trsf = obj->Transformation();
+        Bnd_Box box;
+        BRepBndLib::Add(part->Shape(), box);
+        if (box.IsVoid()) continue;
+        box = box.Transformed(trsf);
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        double minX = 1e300, minY = 1e300, maxX = -1e300, maxY = -1e300, d;
+        for (int k = 0; k < 8; ++k) {
+            const gp_XY s = toScreen(gp_Pnt(k & 1 ? x1 : x0, k & 2 ? y1 : y0, k & 4 ? z1 : z0), d);
+            minX = std::min(minX, s.X());
+            maxX = std::max(maxX, s.X());
+            minY = std::min(minY, s.Y());
+            maxY = std::max(maxY, s.Y());
+        }
+        if (cursor.X() < minX - snap || cursor.X() > maxX + snap || cursor.Y() < minY - snap ||
+            cursor.Y() > maxY + snap)
+            continue;
+        near.emplace_back(part->Shape(), trsf);
+    }
+
+    // The faces: the nearest one hit by the ray (also the depth hiding what is
+    // behind it), and the face point nearest to the cursor on screen.
+    double rayHit = std::numeric_limits<double>::infinity();  // along the ray
+    gp_Pnt rayPoint;
+    Hit faceHit;
+    for (const auto& [shape, trsf] : near) {
+        for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+            TopLoc_Location loc;
+            const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(ex.Current()), loc);
+            if (tri.IsNull()) continue;
+            const gp_Trsf t = trsf * loc.Transformation();
+            const int n = tri->NbNodes();
+            std::vector<gp_Pnt> nodes(n + 1);
+            std::vector<gp_XY> screen(n + 1);
+            std::vector<double> depth(n + 1);
+            for (int k = 1; k <= n; ++k) {
+                nodes[k] = tri->Node(k).Transformed(t);
+                screen[k] = toScreen(nodes[k], depth[k]);
+            }
+            for (int k = 1; k <= tri->NbTriangles(); ++k) {
+                int a, b, c;
+                tri->Triangle(k).Get(a, b, c);
+                // Ray / triangle (Moller-Trumbore).
+                const gp_Vec e1(nodes[a], nodes[b]), e2(nodes[a], nodes[c]);
+                const gp_Vec pv = ray.Crossed(e2);
+                const double det = e1.Dot(pv);
+                if (std::abs(det) > 1e-30) {
+                    const gp_Vec tv(nodes[a], origin);
+                    const double u = tv.Dot(pv) / det;
+                    const gp_Vec qv = tv.Crossed(e1);
+                    const double v = ray.Dot(qv) / det;
+                    if (u >= 0 && v >= 0 && u + v <= 1) {
+                        const double along = e2.Dot(qv) / det;
+                        if (along < rayHit) {
+                            rayHit = along;
+                            rayPoint = origin.Translated(ray * along);
+                        }
+                    }
+                }
+                if (target != TopAbs_FACE || std::isfinite(rayHit)) continue;
+                // In the void: the nearest point of the triangle's outline on screen.
+                const int idx[3] = {a, b, c};
+                for (int e = 0; e < 3; ++e) {
+                    const int i0 = idx[e], i1 = idx[(e + 1) % 3];
+                    double tt;
+                    const double px = closestOnSegment(screen[i0], screen[i1], cursor, tt);
+                    if (px > snap) continue;
+                    const double d = depth[i0] + (depth[i1] - depth[i0]) * tt;
+                    if (faceHit.better(px, d)) {
+                        faceHit.found = true;
+                        faceHit.pixels = px;
+                        faceHit.depth = d;
+                        faceHit.point = nodes[i0].Translated(gp_Vec(nodes[i0], nodes[i1]) * tt);
+                    }
+                }
+            }
         }
     }
-}
-
-bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
-    ensureProbeModes();
-    const Handle(StdSelect_ViewerSelector3d)& selector = myContext->MainSelector();
-    auto shapeOf = [](const Handle(SelectMgr_EntityOwner)& owner, TopAbs_ShapeEnum& type) {
-        const auto brep = Handle(StdSelect_BRepOwner)::DownCast(owner);
-        if (brep.IsNull() || !brep->HasShape()) return TopoDS_Shape();
-        type = brep->Shape().ShapeType();
-        return owner->HasLocation() ? brep->Shape().Moved(owner->Location()) : brep->Shape();
+    auto hidden = [&](const gp_Pnt& p) {  // behind the face hit by the ray
+        if (!std::isfinite(rayHit)) return false;
+        const double tolerance = myView->Convert(3);
+        return gp_Vec(origin, p).Dot(ray) > rayHit + tolerance;
     };
-    // The first face under the cursor (exact ray).
-    bool onFace = false;
-    double faceDepth = std::numeric_limits<double>::infinity();
-    selector->Pick(pixel.x(), pixel.y(), myView);
-    for (int i = 1; i <= selector->NbPicked(); ++i) {
-        TopAbs_ShapeEnum type = TopAbs_SHAPE;
-        shapeOf(selector->Picked(i), type);
-        if (type != TopAbs_FACE) continue;
-        point = selector->PickedPoint(i);
-        faceDepth = selector->PickedData(i).Depth;
-        onFace = true;
-        break;
+
+    Hit best;
+    if (target == TopAbs_FACE) {
+        if (std::isfinite(rayHit)) {
+            best.found = true;
+            best.point = rayPoint;
+            best.pixels = 0;
+        } else {
+            best = faceHit;
+        }
+    } else if (target == TopAbs_VERTEX) {
+        for (const auto& [shape, trsf] : near) {
+            TopTools_IndexedMapOfShape vertices;
+            TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+            for (int k = 1; k <= vertices.Extent(); ++k) {
+                const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(vertices(k))).Transformed(trsf);
+                double d;
+                const double px = (toScreen(p, d) - cursor).Modulus();
+                if (px > snap || hidden(p) || !best.better(px, d)) continue;
+                best.found = true;
+                best.point = p;
+                best.pixels = px;
+                best.depth = d;
+            }
+        }
+    } else {  // edges: their polylines on screen, then the exact curve
+        TopoDS_Edge bestEdge;
+        gp_Trsf bestTrsf;
+        for (const auto& [shape, trsf] : near) {
+            TopTools_IndexedMapOfShape edges;
+            TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+            for (int k = 1; k <= edges.Extent(); ++k) {
+                const TopoDS_Edge& edge = TopoDS::Edge(edges(k));
+                if (BRep_Tool::Degenerated(edge)) continue;
+                const std::vector<gp_Pnt>& poly = probeCurve(edge);
+                for (size_t s = 0; s + 1 < poly.size(); ++s) {
+                    const gp_Pnt p0 = poly[s].Transformed(trsf), p1 = poly[s + 1].Transformed(trsf);
+                    double d0, d1, tt;
+                    const double px = closestOnSegment(toScreen(p0, d0), toScreen(p1, d1), cursor, tt);
+                    if (px > snap) continue;
+                    const gp_Pnt p = p0.Translated(gp_Vec(p0, p1) * tt);
+                    const double d = d0 + (d1 - d0) * tt;
+                    if (hidden(p) || !best.better(px, d)) continue;
+                    best.found = true;
+                    best.point = p;
+                    best.pixels = px;
+                    best.depth = d;
+                    bestEdge = edge;
+                    bestTrsf = trsf;
+                }
+            }
+        }
+        if (best.found && !bestEdge.IsNull()) {  // exactly on the curve, nearest to the ray
+            try {
+                double first, last;
+                const Handle(Geom_Curve) curve = BRep_Tool::Curve(bestEdge, first, last);
+                if (!curve.IsNull()) {
+                    const Handle(Geom_Curve) placed = Handle(Geom_Curve)::DownCast(
+                        curve->Transformed(bestTrsf * bestEdge.Location().Transformation()));
+                    GeomAPI_ExtremaCurveCurve extrema(new Geom_TrimmedCurve(placed, first, last),
+                                                      new Geom_Line(origin, gp_Dir(ray)));
+                    if (extrema.NbExtrema() > 0) {
+                        gp_Pnt onCurve, onRay;
+                        extrema.NearestPoints(onCurve, onRay);
+                        double d;
+                        if ((toScreen(onCurve, d) - cursor).Modulus() <= snap + 1) best.point = onCurve;
+                    }
+                }
+            } catch (const Standard_Failure&) {
+            }
+        }
     }
     if (verbose)
-        dlog::write("probe", onFace ? QString("at %1,%2: face %3 (of %4 picked) point %5, %6, %7 depth %8")
-                                          .arg(pixel.x()).arg(pixel.y()).arg(describe(selector->Picked(1)))
-                                          .arg(selector->NbPicked()).arg(point.X()).arg(point.Y()).arg(point.Z()).arg(faceDepth)
-                                    : QString("at %1,%2: no face (%3 picked)").arg(pixel.x()).arg(pixel.y()).arg(selector->NbPicked()));
-    // Vertices / edges within the snap distance, not behind that face: the
-    // nearest on screen (vertices first when as near).
-    Standard_Real ox, oy, oz, dx, dy, dz;
-    myView->ConvertWithProj(pixel.x(), pixel.y(), ox, oy, oz, dx, dy, dz);
-    const gp_Lin ray(gp_Pnt(ox, oy, oz), gp_Dir(dx, dy, dz));
-    const double depthTolerance = myView->Convert(int(std::ceil(mySnapPixels)) + 2);
-    const int tolerance = selector->PixelTolerance();
-    selector->SetPixelTolerance(int(std::ceil(mySnapPixels)));
-    selector->Pick(pixel.x(), pixel.y(), myView);
-    selector->SetPixelTolerance(tolerance);
-    double best = std::numeric_limits<double>::infinity();
-    bool bestIsVertex = false;
-    gp_Pnt snapped;
-    for (int i = 1; i <= selector->NbPicked(); ++i) {
-        TopAbs_ShapeEnum type = TopAbs_SHAPE;
-        const TopoDS_Shape s = shapeOf(selector->Picked(i), type);
-        if (type != TopAbs_VERTEX && type != TopAbs_EDGE) continue;
-        if (selector->PickedData(i).Depth > faceDepth + depthTolerance) {  // hidden by the face
-            if (verbose) dlog::write("probe", QString("  %1: hidden (depth %2)").arg(describe(selector->Picked(i))).arg(selector->PickedData(i).Depth));
-            continue;
-        }
-        gp_Pnt candidate;
-        if (type == TopAbs_VERTEX) {
-            candidate = BRep_Tool::Pnt(TopoDS::Vertex(s));
-        } else {  // the point of the edge nearest to the cursor's ray
-            const double far = 100 * myView->Convert(4000);  // well beyond what is in view
-            BRepExtrema_DistShapeShape closest(
-                s, BRepBuilderAPI_MakeEdge(ray.Location().Translated(gp_Vec(ray.Direction()) * -far),
-                                           ray.Location().Translated(gp_Vec(ray.Direction()) * far)).Edge());
-            if (!closest.IsDone() || closest.NbSolution() == 0) continue;
-            candidate = closest.PointOnShape1(1);
-        }
-        Standard_Integer x, y;
-        myView->Convert(candidate.X(), candidate.Y(), candidate.Z(), x, y);
-        const double d = std::hypot(x - pixel.x(), y - pixel.y());
-        if (verbose)
-            dlog::write("probe", QString("  %1: %2 px away at %3, %4, %5%6").arg(describe(selector->Picked(i))).arg(d)
-                                     .arg(candidate.X()).arg(candidate.Y()).arg(candidate.Z())
-                                     .arg(d > mySnapPixels ? " (too far)" : ""));
-        if (d > mySnapPixels) continue;
-        const bool vertex = type == TopAbs_VERTEX;
-        if (d < best - 0.5 || (vertex && !bestIsVertex && d <= best + 0.5)) {
-            best = d;
-            bestIsVertex = vertex;
-            snapped = candidate;
+        dlog::write("probe", QString("at %1,%2 (%3): %4 objects near; ray %5; %6")
+                                 .arg(pixel.x()).arg(pixel.y())
+                                 .arg(target == TopAbs_FACE ? "faces" : target == TopAbs_EDGE ? "edges (Ctrl)" : "vertices (Ctrl+Shift)")
+                                 .arg(near.size())
+                                 .arg(std::isfinite(rayHit) ? "hits a face" : "in the void")
+                                 .arg(best.found ? QString("point %1, %2, %3 (%4 px)").arg(best.point.X()).arg(best.point.Y())
+                                                       .arg(best.point.Z()).arg(best.pixels)
+                                                 : QString("nothing")));
+    if (best.found) point = best.point;
+    return best.found;
+}
+
+/// The polyline of an edge for the probe: its display polygon when there is one
+/// (on a face's triangulation, or 3D), otherwise a discretization (cached).
+const std::vector<gp_Pnt>& Viewer::probeCurve(const TopoDS_Edge& edge) {
+    auto it = myProbeCurves.find(edge.TShape().get());
+    if (it != myProbeCurves.end()) return it->second.second;
+    std::vector<gp_Pnt> points;
+    TopLoc_Location loc;
+    Handle(Poly_PolygonOnTriangulation) onTri;
+    Handle(Poly_Triangulation) tri;
+    BRep_Tool::PolygonOnTriangulation(edge, onTri, tri, loc);
+    if (!onTri.IsNull() && !tri.IsNull()) {
+        const gp_Trsf t = loc.Transformation();
+        for (int k = onTri->Nodes().Lower(); k <= onTri->Nodes().Upper(); ++k)
+            points.push_back(tri->Node(onTri->Nodes()(k)).Transformed(t));
+    } else if (const Handle(Poly_Polygon3D) poly = BRep_Tool::Polygon3D(edge, loc); !poly.IsNull()) {
+        const gp_Trsf t = loc.Transformation();
+        for (int k = poly->Nodes().Lower(); k <= poly->Nodes().Upper(); ++k)
+            points.push_back(poly->Nodes()(k).Transformed(t));
+    } else {
+        try {
+            BRepAdaptor_Curve c(edge);  // located
+            Bnd_Box box;
+            BRepBndLib::Add(edge, box);
+            const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+            GCPnts_TangentialDeflection sampler(c, 0.1, std::max(1e-3 * size, 1e-7));
+            for (int k = 1; k <= sampler.NbPoints(); ++k) points.push_back(sampler.Value(k));
+        } catch (const Standard_Failure&) {
         }
     }
-    if (std::isfinite(best)) {
-        point = snapped;
-        return true;
-    }
-    return onFace;
+    // The edge's own location is in the polygons; the caller adds the object's.
+    auto& slot = myProbeCurves[edge.TShape().get()];
+    slot.first = edge.TShape();
+    slot.second = std::move(points);
+    return slot.second;
 }
 
 void Viewer::setOccluders(bool on) {

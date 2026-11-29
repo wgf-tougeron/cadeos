@@ -11,6 +11,8 @@
 #include <QJsonObject>
 #include <QWidget>
 #include <optional>
+#include <unordered_map>
+#include <TopoDS_Edge.hxx>
 
 /// The selectable presentation of an object: colors per sub-shape
 /// (AIS_ColoredShape), plus two display modes: the highlight (the wireframe,
@@ -117,12 +119,14 @@ public:
     /// button held: what it touches is added to the selection, Shift + left:
     /// removed; wheel: radius (Ctrl + wheel: zoom); right click / Esc: leave.
     void setCircleSelection(bool on);
-    /// Point probe (New point "On click"): the cursor gives a point on the
-    /// first visible face under it, or on the visible vertex / edge nearest to
-    /// it within `snapPixels` (vertices win ties); clicks give a point instead
-    /// of selecting. Vertices, edges and faces of selectable objects are
-    /// pickable meanwhile.
+    /// Point probe (New point "On click"): the cursor gives a point (no key:
+    /// on the face under it, or in the void the face point nearest to it within
+    /// `snapPixels`; Ctrl: the nearest visible edge point; Ctrl + Shift: the
+    /// nearest visible vertex); clicks give a point instead of selecting. The
+    /// selection (modes, tolerance) is never touched.
     void setPointProbe(bool on, double snapPixels = 10);
+    /// Probe again at the cursor (Ctrl / Shift pressed or released).
+    void refreshProbe();
     bool pointProbe() const { return myProbe; }
     /// Adds these owners to the selection (as a click adding them would) and
     /// emits selectionChanged().
@@ -172,9 +176,10 @@ private:
     enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick };
     bool myProbe = false;
     double mySnapPixels = 10;
-    std::vector<std::pair<Handle(AIS_InteractiveObject), int>> myProbeModes;  // modes added for it
     bool probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose = false);
-    void ensureProbeModes();
+    /// Edge polylines for the probe, by TShape (kept alive by the handle).
+    std::unordered_map<const void*, std::pair<Handle(Standard_Transient), std::vector<gp_Pnt>>> myProbeCurves;
+    const std::vector<gp_Pnt>& probeCurve(const TopoDS_Edge& edge);
     bool myCircleMode = false;
     double myCircleRadius = 40;  // physical pixels
     AIS_SelectionScheme myCircleScheme = AIS_SelectionScheme_Add;  // of the stroke in progress

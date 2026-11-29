@@ -6339,6 +6339,14 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    // Point probe: Ctrl / Shift change what the point goes on (no mouse move needed).
+    if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) &&
+        (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Control ||
+         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Shift) &&
+        !static_cast<QKeyEvent*>(event)->isAutoRepeat() && myViewer && myViewer->pointProbe())
+        QTimer::singleShot(0, this, [this] {
+            for (Viewer* v : myViews) v->refreshProbe();
+        });
     // The active 3D view: the last one clicked, scrolled or focused.
     if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::Wheel ||
         event->type() == QEvent::FocusIn)
