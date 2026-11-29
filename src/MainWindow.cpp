@@ -3732,6 +3732,8 @@ void MainWindow::updateVisibility() {
             (p->display & kShowPoints) || verticesSelectable ? p->allVertices : p->someVertices;
         if (!vertexShape.IsNull() && !p->vertices->Shape().IsSame(vertexShape)) {
             p->vertices->SetShape(vertexShape);
+            // Erased, it keeps its old presentation: computed again when shown.
+            p->vertices->SetToUpdate();
             if (ctx->IsDisplayed(p->vertices)) ctx->Redisplay(p->vertices, Standard_False);
         }
         // Wire junctions and free ends: with Connections on, where all vertices
