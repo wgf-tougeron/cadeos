@@ -17,6 +17,7 @@ QIcon shapeType(PrimKind kind);
 /// Measure icons: 0 distance, 1 angle, 2 radius.
 QIcon measure(int type);
 QIcon newFolder();
+QIcon synchronize();  // 3D views moved together
 /// A folder of the scene tree (16 x 16).
 QIcon folder();
 QIcon newStudy();

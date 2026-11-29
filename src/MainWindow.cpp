@@ -955,7 +955,6 @@ void MainWindow::createActions() {
                                             &MainWindow::fitSelection);
     myFitSelectionAct->setShortcut(QKeySequence("Shift+F"));
     viewMenu->addSeparator();
-    std::vector<QAction*> viewActs;
     for (const auto& v : kStandardViews) {
         const V3d_TypeOfOrientation o = v.orientation;
         QAction* a = viewMenu->addAction(icons::view(o), QString(v.label) + " view", this,
@@ -965,7 +964,6 @@ void MainWindow::createActions() {
             QString("%1Num %2").arg(v.ctrl ? "Ctrl+" : "", QKeySequence(v.key).toString());
         a->setText(a->text() + "\t" + keyText);
         myKeypadViews.push_back({v.key, v.keyNoLock, v.ctrl, a});
-        if (v.inToolbar) viewActs.push_back(a);
     }
     viewMenu->addSeparator();
     // Toggle button: stays pressed while hover highlighting is active.
@@ -1306,15 +1304,9 @@ void MainWindow::createActions() {
     QToolBar* viewBar = addToolBar("View");
     viewBar->setObjectName("ViewToolbar");
     viewBar->setIconSize(iconSize);
-    viewBar->addAction(fitAct);
-    viewBar->addAction(myFitSelectionAct);
-    viewBar->addSeparator();
-    for (QAction* a : viewActs) viewBar->addAction(a);
-    viewBar->addSeparator();
+    // Fit, standard views and rotation center are on each 3D view's own bar
+    // (createViewBar); here, what applies to every view.
     viewBar->addAction(hoverAct);
-    viewBar->addSeparator();
-    viewBar->addAction(pickCenterAct);
-    viewBar->addAction(resetCenterAct);
 
     QToolBar* displayBar = addToolBar("Display");
     displayBar->setObjectName("DisplayToolbar");
@@ -7117,6 +7109,7 @@ Viewer* MainWindow::addView(int wantedId) {
     frameLayout->setContentsMargins(2, 2, 2, 2);
     auto* view = new Viewer(frame, first);
     view->setId(number);
+    frameLayout->addWidget(createViewBar(view, frame));
     frameLayout->addWidget(view);
     dock->setWidget(frame);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
@@ -7145,6 +7138,10 @@ Viewer* MainWindow::addView(int wantedId) {
         connect(dock, &QObject::destroyed, this, [this, dock, view, number] {
             myViewDocks.erase(std::remove(myViewDocks.begin(), myViewDocks.end(), dock), myViewDocks.end());
             myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
+            myViewBars.erase(view);
+            for (auto it = mySyncPairs.begin(); it != mySyncPairs.end();)
+                it = it->first == number || it->second == number ? mySyncPairs.erase(it) : std::next(it);
+            mySyncKeys.erase(number);
             if (myViewer == view) myViewer = myViews.front();
             updateActiveFrame();
             // Its drawings and its looks go with it.
@@ -7356,9 +7353,131 @@ void MainWindow::updateActiveFrame() {
 }
 
 void MainWindow::updateCenterActions() {
+    for (auto& [view, bar] : myViewBars) {
+        bar.pickCenter->setChecked(view->hasUserRotationCenter());
+        bar.resetCenter->setEnabled(view->hasUserRotationCenter());
+    }
     if (!myPickCenterAct) return;
     myPickCenterAct->setChecked(myViewer->hasUserRotationCenter());
     myResetCenterAct->setEnabled(myViewer->hasUserRotationCenter());
+}
+
+/// The bar of buttons of a 3D view: what acts on that view's camera (fit,
+/// standard views, rotation center, synchronization). Each button first makes
+/// the view active.
+QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
+    auto* bar = new QToolBar(parent);
+    bar->setObjectName("viewBar");
+    bar->setIconSize(QSize(myIconSize, myIconSize));
+    bar->setPalette(QApplication::palette());  // not the frame's (blue around the active view)
+    bar->setAutoFillBackground(true);
+    bar->setMovable(false);
+    auto add = [this, bar, view](const QIcon& icon, const QString& text, std::function<void()> f) {
+        QAction* a = bar->addAction(icon, text);
+        connect(a, &QAction::triggered, this, [this, view, f] {
+            setActiveView(view);
+            f();
+        });
+        return a;
+    };
+    add(icons::fitAll(), "Fit all", [view] { view->fitAll(); });
+    add(icons::fitSelected(), "Fit selected", [this] { fitSelection(); });
+    bar->addSeparator();
+    for (const auto& v : kStandardViews)
+        if (v.inToolbar) {
+            const V3d_TypeOfOrientation o = v.orientation;
+            add(icons::view(o), QString(v.label) + " view", [view, o] { view->setStandardView(o); });
+        }
+    bar->addSeparator();
+    ViewBar vb;
+    vb.pickCenter = add(icons::rotationCenter(false), "Set rotation center", [view] { view->startPickingRotationCenter(); });
+    vb.pickCenter->setCheckable(true);
+    connect(vb.pickCenter, &QAction::triggered, vb.pickCenter, [a = vb.pickCenter] { a->setChecked(true); });  // pressed while picking
+    vb.resetCenter = add(icons::rotationCenter(true), "Reset rotation center", [view] { view->resetRotationCenter(); });
+    vb.resetCenter->setEnabled(false);
+    bar->addSeparator();
+    // Synchronize: the other views, checked = moved together with this one.
+    auto* sync = new QToolButton(bar);
+    sync->setIcon(icons::synchronize());
+    sync->setToolTip("Synchronize");
+    sync->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(sync);
+    sync->setMenu(menu);
+    connect(menu, &QMenu::aboutToShow, this, [this, menu, view] {
+        menu->clear();
+        for (Viewer* other : myViews) {
+            if (other == view) continue;
+            QAction* a = menu->addAction(QString("3D view %1").arg(other->id()));
+            a->setCheckable(true);
+            const int one = view->id(), two = other->id();
+            a->setChecked(mySyncPairs.count({std::min(one, two), std::max(one, two)}) > 0);
+            connect(a, &QAction::toggled, this, [this, one, two](bool on) { setViewsSynchronized(one, two, on); });
+        }
+        if (menu->isEmpty()) menu->addAction("No other 3D view")->setEnabled(false);
+    });
+    bar->addWidget(sync);
+    myViewBars[view] = vb;
+    return bar;
+}
+
+/// Views `one` and `two` move together (on: `two` takes `one`'s camera now).
+void MainWindow::setViewsSynchronized(int one, int two, bool on) {
+    const std::pair<int, int> pair{std::min(one, two), std::max(one, two)};
+    if (on) {
+        mySyncPairs.insert(pair);
+        Viewer *from = nullptr, *to = nullptr;
+        for (Viewer* v : myViews) {
+            if (v->id() == one) from = v;
+            if (v->id() == two) to = v;
+        }
+        if (from && to) to->copyCameraFrom(*from);
+    } else {
+        mySyncPairs.erase(pair);
+    }
+    mySyncKeys.clear();
+    if (!mySyncTimer) {
+        mySyncTimer = new QTimer(this);
+        mySyncTimer->setInterval(15);
+        connect(mySyncTimer, &QTimer::timeout, this, &MainWindow::syncViews);
+    }
+    if (mySyncPairs.empty()) mySyncTimer->stop();
+    else mySyncTimer->start();
+}
+
+/// Synchronized views: the one whose camera moved (the active one first) gives
+/// its camera to the others of its group (views linked directly or through others).
+void MainWindow::syncViews() {
+    std::map<int, Viewer*> byId;
+    for (Viewer* v : myViews) byId[v->id()] = v;
+    std::map<int, int> group;  // view number -> group (union of the pairs)
+    std::function<int(int)> root = [&](int id) {
+        auto it = group.find(id);
+        if (it == group.end() || it->second == id) return id;
+        return it->second = root(it->second);
+    };
+    for (const auto& [a, b] : mySyncPairs) {
+        if (!byId.count(a) || !byId.count(b)) continue;
+        group.emplace(a, a);
+        group.emplace(b, b);
+        group[root(a)] = root(b);
+    }
+    std::map<int, std::vector<Viewer*>> groups;
+    for (const auto& [id, unused] : group) groups[root(id)].push_back(byId[id]);
+    for (auto& [unused, views] : groups) {
+        std::stable_sort(views.begin(), views.end(), [this](Viewer* a, Viewer* b) { return a == myViewer && b != myViewer; });
+        Viewer* leader = nullptr;
+        for (Viewer* v : views) {
+            auto it = mySyncKeys.find(v->id());
+            if (it == mySyncKeys.end() || it->second != v->cameraKey()) {
+                leader = v;
+                break;
+            }
+        }
+        if (leader)
+            for (Viewer* v : views)
+                if (v != leader) v->copyCameraFrom(*leader);
+        for (Viewer* v : views) mySyncKeys[v->id()] = v->cameraKey();
+    }
 }
 
 void MainWindow::setActiveView(Viewer* view) {

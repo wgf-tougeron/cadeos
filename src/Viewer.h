@@ -1,6 +1,8 @@
 // Qt widget hosting the OpenCascade 3D view, with Salome-like navigation.
 #pragma once
 
+#include <array>
+
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_ColoredShape.hxx>
 #include <AIS_Shape.hxx>
@@ -147,6 +149,10 @@ public:
     bool circleSelection() const { return myCircleMode; }
 
     /// Camera position/orientation/zoom, for saving in a study.
+    /// Eye, center, up and scale of the camera (synchronized views compare them).
+    std::array<double, 10> cameraKey() const;
+    /// Takes the other view's camera (eye, center, up, scale, projection) and redraws.
+    void copyCameraFrom(const Viewer& other);
     QJsonObject cameraState() const;
     void setCameraState(const QJsonObject& state);
 

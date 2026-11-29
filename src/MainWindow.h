@@ -268,6 +268,19 @@ private:
     QAction* myWholeObjectsAct = nullptr;  // selection toolbar: no sub-shape mode
     void resetViewLayout();  // the 3D views side by side again
     std::vector<int> viewIds() const;  // the numbers of the open 3D views
+    // Each 3D view's bar (fit, standard views, rotation center, synchronize).
+    struct ViewBar {
+        QAction* pickCenter = nullptr;
+        QAction* resetCenter = nullptr;
+    };
+    std::map<Viewer*, ViewBar> myViewBars;
+    QToolBar* createViewBar(Viewer* view, QWidget* parent);
+    // Synchronized views (view numbers, smaller first): moved together.
+    std::set<std::pair<int, int>> mySyncPairs;
+    std::map<int, std::array<double, 10>> mySyncKeys;  // cameras last seen
+    QTimer* mySyncTimer = nullptr;
+    void setViewsSynchronized(int one, int two, bool on);
+    void syncViews();
 
     /// Closes the open operation panel. accept (OK, a click elsewhere, another
     /// operation...): its result is kept / created; otherwise (Cancel, Esc) it

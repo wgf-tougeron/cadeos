@@ -500,6 +500,25 @@ void Viewer::setCameraState(const QJsonObject& s) {
     myView->Redraw();
 }
 
+std::array<double, 10> Viewer::cameraKey() const {
+    const Handle(Graphic3d_Camera)& c = myView->Camera();
+    const gp_Pnt e = c->Eye(), m = c->Center();
+    const gp_Dir u = c->Up();
+    return {e.X(), e.Y(), e.Z(), m.X(), m.Y(), m.Z(), u.X(), u.Y(), u.Z(), c->Scale()};
+}
+
+void Viewer::copyCameraFrom(const Viewer& other) {
+    const Handle(Graphic3d_Camera)& from = other.myView->Camera();
+    const Handle(Graphic3d_Camera)& to = myView->Camera();
+    to->SetProjectionType(from->ProjectionType());
+    to->SetEyeAndCenter(from->Eye(), from->Center());
+    to->SetUp(from->Up());
+    to->SetScale(from->Scale());
+    if (from->IsOrthographic() == Standard_False) to->SetFOVy(from->FOVy());
+    myView->AutoZFit();
+    myView->Redraw();
+}
+
 void Viewer::paintEvent(QPaintEvent*) {
     myView->Redraw();
 }

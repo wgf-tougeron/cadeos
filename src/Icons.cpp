@@ -357,6 +357,9 @@ QIcon measure(int type) {
 QIcon folder() {
     return renderSmallPixels(pixelicons::small(pixelicons::Small::Folder));
 }
+QIcon synchronize() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Synchronize));
+}
 QIcon newFolder() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::NewFolder));
 }
