@@ -239,8 +239,8 @@ Pix flatSquare() {
 
 // --- Arrow cursor: vertical left side, 45-degree right side, tail at 2:1.
 const char* const kArrow[] = {
-    "B",          "BB",         "BWB",        "BWWB",       "BWWWB",      "BWWWWB",     "BWWWWWB",    "BWWWWWWB",
-    "BWWWWWWWB",  "BWWWWBBBBB", "BWWWBWWB",   "BWWB.BWWB",  "BWB..BWWB",  "BB....BWWB", "B.....BWWB", ".......BB",
+    "B",         "BB",         "BWB",      "BWWB",     "BWWWB",     "BWWWWB",    "BWWWWWB",   "BWWWWWWB",
+    "BWWWWWWWB", "BWWWWWBBBB", "BWWBWWB",  "BWB.BWWB", "BB..BWWB",  "B....BWWB", ".....BWWB", "......BB",
 };
 void arrow(QImage& im, int x0, int y0) {
     for (int r = 0; r < int(std::size(kArrow)); ++r)
@@ -304,8 +304,8 @@ QImage fit(bool selection) {
 
 QImage hover() {
     QImage im = blank();
-    Cavalier{6, 6, 11, 5}.drawSolid(im, kCyan);
-    arrow(im, 11, 8);
+    Cavalier{6, 6, 10, 5}.drawSolid(im, kCyan);
+    arrow(im, 12, 8);
     return im;
 }
 
