@@ -28,4 +28,7 @@ while len(pal) < 64:
     c = cands[i]; pal.append(c); lc = lab(c)
     mind = [min(m, d(lab(x), lc)) for m, x in zip(mind, cands)]
 
+# Near-white and near-black of cfdmsh: light and dark gray instead (after the
+# sampling, so that the other colors stay the same).
+pal = [(200, 200, 200) if c == (235, 235, 235) else (64, 64, 64) if c == (20, 20, 20) else c for c in pal]
 print(", ".join("0x%02x%02x%02x" % c for c in pal))

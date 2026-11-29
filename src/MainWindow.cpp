@@ -1724,9 +1724,9 @@ void MainWindow::createSidePanel() {
     // Info: counts of the selection's sub-shapes, a tab next to Parameters.
     auto* info = new QWidget;
     auto* infoForm = new QFormLayout(info);
-    // Basic elements, then aggregates, then objects (order of kInfoTypes).
-    const char* infoRows[] = {"Vertices", "Edges", "Faces", "Solids", nullptr, "Wires", "Shells",
-                              "Compsolids", "Compounds", nullptr, "Objects"};
+    // Objects, then aggregates, then basic elements.
+    const char* infoRows[] = {"Objects", nullptr, "Compounds", "Compsolids", "Shells", "Wires", nullptr,
+                              "Solids", "Faces", "Edges", "Vertices"};
     for (const char* row : infoRows) {
         if (!row) {
             auto* line = new QFrame;
@@ -5576,6 +5576,16 @@ void MainWindow::saveTheme() {
 void MainWindow::applyTheme() {
     const QColor channel = gTheme.channels[myActiveChannel];
     myViewer->setHighlightColors(occColor(gTheme.hover), occColor(channel), occColor(channel));
+    // The tree too: selected items on the channel's color (text black or white,
+    // whichever reads better); objects of selected sub-shapes: a light shade.
+    QPalette treePalette = myTree->palette();
+    const QColor text = qGray(channel.rgb()) > 140 ? Qt::black : Qt::white;
+    for (QPalette::ColorGroup g : {QPalette::Active, QPalette::Inactive}) {
+        treePalette.setColor(g, QPalette::Highlight, channel);
+        treePalette.setColor(g, QPalette::HighlightedText, text);
+    }
+    myTree->setPalette(treePalette);
+    updateOwnerHighlight();
     for (int i = 0; i < kChannels; ++i)
         if (myChannelActs[i]) myChannelActs[i]->setIcon(icons::channel(i + 1, gTheme.channels[i]));
     const auto& ctx = myViewer->context();
@@ -6309,11 +6319,16 @@ void MainWindow::updateOwnerHighlight() {
     std::set<const Part*> owners;
     for (const SubShape& s : selectedSubShapes())
         if (s.part) owners.insert(s.part);
+    // A light shade of the active channel's color (the selection color).
+    const QColor channel = gTheme.channels[myActiveChannel], base = myTree->palette().color(QPalette::Base);
+    const QColor ownerColor((channel.red() * 35 + base.red() * 65) / 100,
+                            (channel.green() * 35 + base.green() * 65) / 100,
+                            (channel.blue() * 35 + base.blue() * 65) / 100);
     QSignalBlocker block(myTree);
     for (QTreeWidgetItem* it : partItems()) {
         const bool owner = owners.count(partOf(it)) > 0;
         for (int column = 0; column < myTree->columnCount(); ++column)
-            it->setBackground(column, owner ? QBrush(QColor(255, 222, 150)) : QBrush());
+            it->setBackground(column, owner ? QBrush(ownerColor) : QBrush());
         if (owner && !it->isSelected()) myTree->scrollToItem(it);
     }
 }
@@ -6388,16 +6403,16 @@ void MainWindow::updateInfo() {
         if (!p->shape.IsNull()) builder.Add(all, p->shape);
     for (const SubShape& s : selectedSubShapes()) builder.Add(all, s.shape);
     const bool any = !parts.empty() || TopoDS_Iterator(all).More();
-    const TopAbs_ShapeEnum types[] = {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID,
-                                      TopAbs_WIRE, TopAbs_SHELL, TopAbs_COMPSOLID, TopAbs_COMPOUND};
+    const TopAbs_ShapeEnum types[] = {TopAbs_COMPOUND, TopAbs_COMPSOLID, TopAbs_SHELL, TopAbs_WIRE,
+                                      TopAbs_SOLID, TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
+    myInfoValues[0]->setText(any ? QString::number(parts.size()) : QString());
     for (int i = 0; i < 8; ++i) {
         TopTools_IndexedMapOfShape map;
         if (any) TopExp::MapShapes(all, types[i], map);
         int n = map.Extent();
         if (types[i] == TopAbs_COMPOUND && n > 0) --n;  // not the one made here
-        myInfoValues[i]->setText(any ? QString::number(n) : QString());
+        myInfoValues[i + 1]->setText(any ? QString::number(n) : QString());
     }
-    myInfoValues[8]->setText(any ? QString::number(parts.size()) : QString());
 }
 
 void MainWindow::refreshProperties() {
