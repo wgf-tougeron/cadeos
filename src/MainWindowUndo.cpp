@@ -43,6 +43,7 @@ bool samePart(const Part& a, const Part& b) {
            a.hiddenFaces == b.hiddenFaces && a.hiddenSolids == b.hiddenSolids &&
            a.subColors == b.subColors && a.subDisplay == b.subDisplay &&
            a.subTransparency == b.subTransparency && a.subDeflection == b.subDeflection &&
+           a.viewLooks == b.viewLooks &&
            a.transparency == b.transparency && a.deflection == b.deflection && a.hasTextPosition == b.hasTextPosition &&
            (!a.hasTextPosition || a.textPosition.IsEqual(b.textPosition, 1e-12)) && a.display == b.display && a.inputs == b.inputs &&
            a.sourceFile == b.sourceFile;
@@ -128,6 +129,7 @@ void MainWindow::restoreScene(const SceneState& state) {
                                          p->hiddenFaces != saved.hiddenFaces || p->hiddenSolids != saved.hiddenSolids ||  // display shape
                                          p->subColors != saved.subColors || p->subDisplay != saved.subDisplay ||
                                          p->subTransparency != saved.subTransparency || p->subDeflection != saved.subDeflection ||
+                                         p->viewLooks != saved.viewLooks || p->display != saved.display ||
                                          p->transparency != saved.transparency || p->deflection != saved.deflection ||
                                          p->hasTextPosition != saved.hasTextPosition ||
                                          !p->textPosition.IsEqual(saved.textPosition, 1e-12);
@@ -172,7 +174,10 @@ void MainWindow::restoreScene(const SceneState& state) {
         ctx->Remove((*it)->vertices, Standard_False);
         ctx->Remove((*it)->junctions, Standard_False);
         ctx->Remove((*it)->wireEnds, Standard_False);
+        ctx->Remove((*it)->subEdges, Standard_False);
+        ctx->Remove((*it)->subShaded, Standard_False);
         if (!(*it)->dimension.IsNull()) ctx->Remove((*it)->dimension, Standard_False);
+        removeShadows((*it)->id);
         it = myParts.erase(it);
     }
 

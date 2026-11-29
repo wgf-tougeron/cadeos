@@ -103,6 +103,32 @@ struct Part {
     /// selectable), or those of faces showing points (see updatePresentation).
     TopoDS_Shape allVertices, someVertices;
     double transparency = 0;  // 0: opaque, 1: invisible faces
+    /// Look in the 3D views: `visible`, `display` and `transparency` are the
+    /// look in view 1; other views may have their own (view number -> look).
+    struct ViewLook {
+        bool visible = true;
+        int display = kDefaultDisplay;
+        double transparency = 0;
+        bool operator==(const ViewLook& o) const {
+            return visible == o.visible && display == o.display && transparency == o.transparency;
+        }
+        bool operator!=(const ViewLook& o) const { return !(*this == o); }
+    };
+    std::map<int, ViewLook> viewLooks;
+    ViewLook lookIn(int view) const {
+        if (view != 1)
+            if (auto it = viewLooks.find(view); it != viewLooks.end()) return it->second;
+        return {visible, display, transparency};
+    }
+    void setLookIn(int view, const ViewLook& look) {
+        if (view == 1) {
+            visible = look.visible;
+            display = look.display;
+            transparency = look.transparency;
+        } else {
+            viewLooks[view] = look;
+        }
+    }
     double deflection = 0;    // display precision (deviation coefficient); 0: the default
     Handle(AIS_Shape) ais;    // shaded faces in the 3D view (selectable)
     Handle(AIS_Shape) edges;     // B-Rep edges drawn on top, always black (not selectable)

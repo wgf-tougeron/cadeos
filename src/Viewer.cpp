@@ -148,6 +148,11 @@ Viewer::~Viewer() {
     if (!myOwnsScene && !myView.IsNull()) myView->Remove();
 }
 
+bool Viewer::visibleHere(const Handle(AIS_InteractiveObject)& object) const {
+    const Handle(Graphic3d_NMapOfTransient)& hidden = myView->View()->HiddenObjects();
+    return hidden.IsNull() || !hidden->Contains(object.get());
+}
+
 void Viewer::onlyHere(const Handle(AIS_InteractiveObject)& object) {
     for (V3d_ListOfViewIterator it = myViewer->DefinedViewIterator(); it.More(); it.Next())
         if (it.Value() != myView) myContext->SetViewAffinity(object, it.Value(), Standard_False);
@@ -170,6 +175,11 @@ void Viewer::createView(const Handle(Aspect_DisplayConnection)& display) {
 
 
     setStandardView(V3d_XnegYnegZpos);
+}
+
+void PartPresentation::BoundingBox(Bnd_Box& box) {
+    box.SetVoid();
+    if (!myshape.IsNull()) BRepBndLib::Add(myshape, box, Standard_False);
 }
 
 void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager,
@@ -919,7 +929,7 @@ bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     myContext->DisplayedObjects(shown);
     for (const Handle(AIS_InteractiveObject)& obj : shown) {
         const auto part = Handle(PartPresentation)::DownCast(obj);
-        if (part.IsNull()) continue;
+        if (part.IsNull() || !visibleHere(obj)) continue;
         TColStd_ListOfInteger modes;
         myContext->ActivatedModes(obj, modes);
         if (modes.IsEmpty()) continue;  // not selectable (or a preview)
@@ -1139,7 +1149,11 @@ void Viewer::setOccluders(bool on) {
     AIS_ListOfInteractive shown;
     myContext->DisplayedObjects(shown);
     for (const Handle(AIS_InteractiveObject)& obj : shown) {
-        if (Handle(PartPresentation)::DownCast(obj).IsNull() || obj->DisplayMode() != AIS_Shaded) continue;
+        // Selectable objects (carriers drawing nothing: their drawings are per
+        // view) shown in this view hide what is behind them.
+        if (Handle(PartPresentation)::DownCast(obj).IsNull()) continue;
+        if (obj->DisplayMode() != AIS_Shaded && obj->DisplayMode() != PartPresentation::kEmptyMode) continue;
+        if (!visibleHere(obj)) continue;
         TColStd_ListOfInteger modes;
         myContext->ActivatedModes(obj, modes);
         if (std::find(modes.begin(), modes.end(), faceMode) != modes.end()) continue;  // faces already pickable

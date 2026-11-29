@@ -27,6 +27,10 @@ public:
     Standard_Boolean AcceptDisplayMode(const Standard_Integer mode) const override {
         return mode == kHighlightMode || mode == kEmptyMode || AIS_ColoredShape::AcceptDisplayMode(mode);
     }
+    /// The shape's box whatever the display mode: shown in the empty mode (the
+    /// selection carrier of an object), it must still be picked (OpenCascade
+    /// leaves objects with a void box out of the selection).
+    void BoundingBox(Bnd_Box& box) override;
 
 protected:
     void Compute(const Handle(PrsMgr_PresentationManager)& manager,
@@ -41,6 +45,11 @@ public:
     explicit Viewer(QWidget* parent = nullptr, Viewer* shared = nullptr);
     ~Viewer() override;
     bool hoverEnabled() const { return myHoverEnabled; }
+    /// Number of the view (1, 2...): the key of the objects' looks per view.
+    int id() const { return myId; }
+    void setId(int id) { myId = id; }
+    /// Shows an object of the shared scene in this view only (not in the others).
+    void showOnlyHere(const Handle(AIS_InteractiveObject)& object) { onlyHere(object); }
 
     const Handle(AIS_InteractiveContext)& context() const { return myContext; }
     const Handle(V3d_View)& view() const { return myView; }
@@ -214,7 +223,9 @@ private:
     void addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor color, bool dashed);
     /// Shown in this view only (overlays, markers: not in the other views).
     void onlyHere(const Handle(AIS_InteractiveObject)& object);
+    bool visibleHere(const Handle(AIS_InteractiveObject)& object) const;
     bool myOwnsScene = true;  // false: a view of another viewer's scene
+    int myId = 1;
     /// True if the segment a-b crosses an edge of the open chain `chain`
     /// (edges sharing an end point with a-b are not counted).
     static bool crossesChain(const QPoint& a, const QPoint& b, const std::vector<QPoint>& chain);

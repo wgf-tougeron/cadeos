@@ -53,6 +53,7 @@ public:
     /// devStudyPath: development mode. When not empty, the session is saved to
     /// this file on close (without asking) and restored from it on startup.
     explicit MainWindow(const QString& devStudyPath = QString());
+    ~MainWindow() override;
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -215,6 +216,7 @@ private:
         std::map<Part::SubKey, double> subTransparency, subDeflection;
     };
     std::map<Part*, Look> myLookOriginals;
+    int myLookView = 1;  // the view whose transparency the Transparency panel changes
     void updateLookOp();
     void restoreLooks();
     std::vector<Part*> lookTargets() const;  // objects of the selection (owners of sub-shapes too)
@@ -419,7 +421,15 @@ private:
     std::vector<Viewer*> myViews;
     std::vector<QDockWidget*> myViewDocks;
     int myViewCounter = 0;
-    Viewer* addView();
+    Viewer* addView(int wantedId = 0);
+    // Looks per view (see MainWindow.cpp): drawings of each object per view.
+    std::map<int, std::map<int, std::unique_ptr<Part>>> myShadows;  // part id -> view number -> drawing
+    int activeViewId() const;
+    Part* shadowOf(Part* part, Viewer* view);
+    void syncShadows(Part* part);
+    void removeShadows(int partId);
+    std::vector<Handle(AIS_Shape)> allPresentations(Part* part);
+    void displayDrawing(Part* drawing, bool shown, bool interactive, Viewer* view);
     void connectViewer(Viewer* view);
     void setActiveView(Viewer* view);
     void updateCenterActions();

@@ -128,6 +128,15 @@ QJsonObject recipeOf(const Part& p) {
             modes.append(QJsonArray{key.first, key.second, display::id(mode)});
         r["subDisplay"] = modes;
     }
+    // Looks in the other 3D views: {"2": {"visible": ..., "display": ..., "transparency": ...}}.
+    if (!p.viewLooks.empty()) {
+        QJsonObject views;
+        for (const auto& [view, look] : p.viewLooks)
+            views[QString::number(view)] = QJsonObject{{"visible", look.visible},
+                                                       {"display", display::id(look.display)},
+                                                       {"transparency", look.transparency}};
+        r["views"] = views;
+    }
     // [type, index, value]
     for (const auto& [field, values] : {std::make_pair("subTransparency", &p.subTransparency),
                                         std::make_pair("subDeflection", &p.subDeflection)}) {
@@ -170,6 +179,16 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.sourceFile = r["sourceFile"].toString();
     p.transparency = r["transparency"].toDouble(0);
     p.deflection = r["deflection"].toDouble(0);
+    const QJsonObject views = r["views"].toObject();
+    for (auto it = views.begin(); it != views.end(); ++it) {
+        const QJsonObject v = it.value().toObject();
+        Part::ViewLook look;
+        look.visible = v["visible"].toBool(true);
+        int flags = kDefaultDisplay;
+        if (display::fromId(v["display"].toString(), flags)) look.display = flags;
+        look.transparency = v["transparency"].toDouble(0);
+        p.viewLooks[it.key().toInt()] = look;
+    }
     if (r.contains("measureType")) p.measureType = Part::MeasureType(r["measureType"].toInt());
     const QJsonArray text = r["textPosition"].toArray();
     if (text.size() == 3) {

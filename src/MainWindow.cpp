@@ -1669,7 +1669,7 @@ void MainWindow::createSidePanel() {
         }
         Part* p = partOf(item);
         if (!p) return;
-        setPartVisible(p, !p->visible);
+        setPartVisible(p, !p->lookIn(activeViewId()).visible);
         updateVisibility();
         onTreeSelectionChanged();  // a shown object may need its selection highlight
         setModified(true);
@@ -2263,7 +2263,10 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     ctx->Remove(p->vertices, Standard_False);
     ctx->Remove(p->junctions, Standard_False);
     ctx->Remove(p->wireEnds, Standard_False);
+    ctx->Remove(p->subEdges, Standard_False);
+    ctx->Remove(p->subShaded, Standard_False);
     if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
+    removeShadows(p->id);
     {
         QSignalBlocker block(myTree);
         delete it;
@@ -2414,7 +2417,10 @@ void MainWindow::clearScene() {
         ctx->Remove(p->vertices, Standard_False);
         ctx->Remove(p->junctions, Standard_False);
         ctx->Remove(p->wireEnds, Standard_False);
+        ctx->Remove(p->subEdges, Standard_False);
+        ctx->Remove(p->subShaded, Standard_False);
         if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
+        removeShadows(p->id);
     }
     {
         QSignalBlocker block(myTree);
@@ -2471,6 +2477,7 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
     if (!part->dimension.IsNull() && ctx->IsDisplayed(part->dimension))
         ctx->Redisplay(part->dimension, Standard_False);
     ctx->RecomputeSelectionOnly(part->ais);
+    syncShadows(part);  // its drawings in the views
 
     for (const auto& owner : others) ctx->AddOrRemoveSelected(owner, Standard_False);
     if (wasSelected) ctx->AddOrRemoveSelected(part->ais, Standard_False);
@@ -2576,6 +2583,11 @@ void MainWindow::setTinted(Part* part, bool tinted) {
     if (tinted == (myTinted.count(part) > 0)) return;
     tint(*part, tinted);
     myViewer->context()->Redisplay(part->ais, Standard_False);
+    if (const auto found = myShadows.find(part->id); found != myShadows.end())
+        for (auto& [viewId, shadow] : found->second) {
+            tint(*shadow, tinted);
+            if (myViewer->context()->IsDisplayed(shadow->ais)) myViewer->context()->Redisplay(shadow->ais, Standard_False);
+        }
     if (tinted)
         myTinted.insert(part);
     else
@@ -2588,7 +2600,8 @@ void MainWindow::previewTransform(const gp_Trsf& delta) {
     const bool identity = !transformInProgress();
     for (auto& [part, start] : myTransformed) setTinted(part, !identity);  // moving: preview color
     for (auto& [part, start] : myTransformed)
-        for (const Handle(AIS_Shape)& obj : part->presentations()) {
+        for (const Handle(AIS_Shape)& obj : allPresentations(part)) {
+            if (obj.IsNull()) continue;
             if (identity)
                 ctx->ResetLocation(obj);
             else
@@ -2605,7 +2618,8 @@ void MainWindow::bakeTransform() {
     const auto& ctx = myViewer->context();
     for (auto& [part, start] : myTransformed) {
         Part* p = part;
-        for (const Handle(AIS_Shape)& obj : p->presentations()) ctx->ResetLocation(obj);
+        for (const Handle(AIS_Shape)& obj : allPresentations(p))
+            if (!obj.IsNull()) ctx->ResetLocation(obj);
         const gp_Trsf placement = myTransformDelta * start;
         refreshGeometry(p, [p, placement] { p->setPlacement(placement); }, false);
         start = p->placement;
@@ -2799,7 +2813,7 @@ void MainWindow::reviveKeptSelection() {
         }
         bool found = false;
         const int mode = AIS_Shape::SelectionMode(it->shape.ShapeType());
-        if (part->visible && ctx->IsDisplayed(part->ais) && part->ais->HasSelection(mode)) {
+        if (ctx->IsDisplayed(part->ais) && part->ais->HasSelection(mode)) {
             for (const Handle(SelectMgr_SensitiveEntity)& entity : part->ais->Selection(mode)->Entities()) {
                 const auto owner = Handle(StdSelect_BRepOwner)::DownCast(entity->BaseSensitive()->OwnerId());
                 if (owner.IsNull() || !owner->Shape().IsSame(it->shape)) continue;
@@ -3103,9 +3117,9 @@ void MainWindow::setRandomColors() {
 }
 
 /// Value of a face / solid (key) or of the whole object (key type 0).
-static double lookOf(const Part& part, Part::SubKey key, bool precision) {
+static double lookOf(const Part& part, Part::SubKey key, bool precision, int view) {
     const auto& values = precision ? part.subDeflection : part.subTransparency;
-    const double whole = precision ? part.deflection : part.transparency;
+    const double whole = precision ? part.deflection : part.lookIn(view).transparency;
     if (key.first == TopAbs_SOLID) {
         const auto it = values.find(key);
         return it != values.end() ? it->second : whole;
@@ -3123,10 +3137,11 @@ double MainWindow::selectedLook(bool precision) {
         const TopAbs_ShapeEnum t = s.shape.ShapeType();
         if (t != TopAbs_FACE && t != TopAbs_SOLID) continue;
         int index = 0;
-        if (Part* owner = subShapeOwner(s.shape, index)) return lookOf(*owner, {t, index}, precision);
+        if (Part* owner = subShapeOwner(s.shape, index)) return lookOf(*owner, {t, index}, precision, activeViewId());
     }
     const auto parts = lookTargets();
-    return parts.empty() ? 0 : (precision ? parts.front()->deflection : parts.front()->transparency);
+    return parts.empty() ? 0
+                         : (precision ? parts.front()->deflection : parts.front()->lookIn(activeViewId()).transparency);
 }
 
 /// Transparency / display precision: live on the objects, faces and solids of
@@ -3155,8 +3170,9 @@ void MainWindow::updateLookOp() {
     // The wanted look of every object touched since the operation started,
     // from its look before it; only objects whose look really changes are
     // drawn again (a new precision means a new tessellation: slow).
-    auto current = [](const Part* q) {
-        return Look{q->transparency, q->deflection, q->subTransparency, q->subDeflection};
+    const int view = myLookView;  // transparency: the active view's (when the panel opened)
+    auto current = [view](const Part* q) {
+        return Look{q->lookIn(view).transparency, q->deflection, q->subTransparency, q->subDeflection};
     };
     auto same = [](const Look& a, const Look& b) {
         return a.transparency == b.transparency && a.deflection == b.deflection &&
@@ -3211,8 +3227,10 @@ void MainWindow::updateLookOp() {
         if (same(current(q), look)) continue;
         const bool mesh = q->deflection != look.deflection || q->subDeflection != look.subDeflection;
         const Look l = look;
-        refreshGeometry(q, [q, l, mesh] {
-            q->transparency = l.transparency;
+        refreshGeometry(q, [q, l, mesh, view] {
+            Part::ViewLook vl = q->lookIn(view);
+            vl.transparency = l.transparency;
+            q->setLookIn(view, vl);
             q->deflection = l.deflection;
             q->subTransparency = l.subTransparency;
             q->subDeflection = l.subDeflection;
@@ -3233,8 +3251,11 @@ void MainWindow::restoreLooks() {
         Part* p = part;
         const Look look = saved;
         const bool precision = p->deflection != look.deflection || p->subDeflection != look.subDeflection;
-        refreshGeometry(p, [p, look, precision] {
-            p->transparency = look.transparency;
+        const int view = myLookView;
+        refreshGeometry(p, [p, look, precision, view] {
+            Part::ViewLook vl = p->lookIn(view);
+            vl.transparency = look.transparency;
+            p->setLookIn(view, vl);
             p->deflection = look.deflection;
             p->subTransparency = look.subTransparency;
             p->subDeflection = look.subDeflection;
@@ -3249,8 +3270,11 @@ void MainWindow::restoreLooks() {
 void MainWindow::changeTransparency(double delta) {
     std::set<Part*> changed;
     auto step = [delta](double t) { return std::round(std::clamp(t + delta, 0.0, 1.0) * 10) / 10; };
+    const int view = activeViewId();  // the look of the active view
     for (Part* p : selectedObjects()) {
-        p->transparency = step(p->transparency);
+        Part::ViewLook look = p->lookIn(view);
+        look.transparency = step(look.transparency);
+        p->setLookIn(view, look);
         p->subTransparency.clear();
         changed.insert(p);
     }
@@ -3261,7 +3285,7 @@ void MainWindow::changeTransparency(double delta) {
         int index = 0;
         Part* owner = subShapeOwner(s.shape, index);
         if (!owner || wholes.count(owner)) continue;  // the whole object is done
-        owner->subTransparency[{t, index}] = step(lookOf(*owner, {t, index}, false));
+        owner->subTransparency[{t, index}] = step(lookOf(*owner, {t, index}, false, activeViewId()));
         changed.insert(owner);
     }
     if (changed.empty()) return;
@@ -3353,6 +3377,25 @@ void MainWindow::finishOperation(bool accept) {
     myPropsScroll->show();
     refreshProperties();
     endUndoGroup();
+}
+
+MainWindow::~MainWindow() {
+    // The drawings first, then the extra 3D views, the first one (which owns
+    // the scene and its OpenGL context) last.
+    for (auto& [partId, views] : myShadows)
+        for (auto& [viewId, shadow] : views)
+            for (const Handle(AIS_Shape)& o : shadow->presentations())
+                if (!o.IsNull() && myViewer) myViewer->context()->Remove(o, Standard_False);
+    myShadows.clear();
+    while (myViewDocks.size() > 1) {
+        QDockWidget* dock = myViewDocks.back();
+        myViewDocks.pop_back();
+        myViews.pop_back();
+        dock->setAttribute(Qt::WA_DeleteOnClose, false);
+        disconnect(dock, nullptr, this, nullptr);
+        delete dock;
+    }
+    myViewer = myViews.empty() ? nullptr : myViews.front();
 }
 
 bool MainWindow::operationInProgress() const {
@@ -3769,9 +3812,12 @@ void MainWindow::createBaseObjects() {
 /// H: hides the selected objects, or shows them if they are all hidden.
 /// Shown again after being hidden: with all its faces (hidden faces reset).
 void MainWindow::setPartVisible(Part* p, bool visible) {
-    if (visible && !p->visible && p->hasHiddenSubShapes())
+    // In the active view (each view has its own look).
+    Part::ViewLook look = p->lookIn(activeViewId());
+    if (visible && !look.visible && p->hasHiddenSubShapes())
         refreshGeometry(p, [p] { p->hiddenFaces.clear(); p->hiddenSolids.clear(); });
-    p->visible = visible;
+    look.visible = visible;
+    p->setLookIn(activeViewId(), look);
 }
 
 /// Hides the selected sub-faces (display only); false if none is selected.
@@ -3836,7 +3882,7 @@ void MainWindow::toggleSelectionVisibility() {
         if (isCollection(it)) collections.push_back(it);
     if (parts.empty() && collections.empty()) return;
     const bool anyVisible =
-        std::any_of(parts.begin(), parts.end(), [](const Part* p) { return p->visible; }) ||
+        std::any_of(parts.begin(), parts.end(), [this](const Part* p) { return p->lookIn(activeViewId()).visible; }) ||
         std::any_of(collections.begin(), collections.end(), isCollectionVisible);
     for (Part* p : parts) setPartVisible(p, !anyVisible);
     for (QTreeWidgetItem* c : collections) c->setData(kColName, kRoleCollVisible, !anyVisible);
@@ -3858,7 +3904,7 @@ void MainWindow::showOnlySelection() {
     for (QTreeWidgetItem* c : collectionItems()) {
         const auto below = partsBelow(c);
         c->setData(kColName, kRoleCollVisible,
-                   std::any_of(below.begin(), below.end(), [](const Part* p) { return p->visible; }));
+                   std::any_of(below.begin(), below.end(), [this](const Part* p) { return p->lookIn(activeViewId()).visible; }));
     }
     updateVisibility();
     onTreeSelectionChanged();  // shown objects get their selection highlight
@@ -3958,10 +4004,14 @@ void MainWindow::updateVisibility() {
     }
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
-        // Shown if the object itself and its collection are visible.
+        // Shown if the object itself and its collection are visible (the eye:
+        // in the active view; each view has its own look).
         const bool parentVisible = ancestorsVisible(it);
-        const bool shown = p->visible && parentVisible;
-        it->setIcon(kColEye, icons::eye(!p->visible     ? icons::EyeState::Hidden
+        const bool visibleHere = p->lookIn(activeViewId()).visible;
+        bool shownSomewhere = false;
+        for (Viewer* v : myViews) shownSomewhere = shownSomewhere || (p->lookIn(v->id()).visible && parentVisible);
+        const bool shown = shownSomewhere;
+        it->setIcon(kColEye, icons::eye(!visibleHere     ? icons::EyeState::Hidden
                                         : !parentVisible ? icons::EyeState::HiddenByParent
                                         : !p->hasHiddenSubShapes() ? icons::EyeState::Visible
                                                                  : icons::EyeState::PartlyHidden));
@@ -3982,28 +4032,8 @@ void MainWindow::updateVisibility() {
             }
             continue;
         }
-        // Display flags: faces -> the presentation shaded; edges only -> in
-        // wireframe; neither -> drawing nothing (still selectable). A point
-        // object shows its point unless it shows nothing at all.
-        const bool edgesSelectable = interactive && mySubShapeTypes.count(TopAbs_EDGE) > 0;
-        const bool verticesSelectable = interactive && mySubShapeTypes.count(TopAbs_VERTEX) > 0;
-        const bool hasFaces = TopExp_Explorer(p->shape, TopAbs_FACE).More();
-        const bool onlyPoints = !TopExp_Explorer(p->shape, TopAbs_EDGE).More();
-        const bool faces = hasFaces && (p->display & kShowFaces);
-        const bool edges = p->display & kShowEdges;
-        const int mode = onlyPoints ? (p->display ? AIS_WireFrame : PartPresentation::kEmptyMode)
-                         : faces    ? AIS_Shaded
-                         : edges || edgesSelectable ? AIS_WireFrame
-                                                    : PartPresentation::kEmptyMode;
-        // Edges over the faces: those wanted (`edges`), all of them while edges
-        // are selectable (+ `subEdges`); without faces, the wanted edges of
-        // faces showing theirs.
-        const bool overEdges = mode != AIS_WireFrame && TopoDS_Iterator(p->edges->Shape()).More();
-        const bool showEdges = shown && overEdges;
-        const bool showVertices = shown && !onlyPoints &&
-                                  ((p->display & kShowPoints) || verticesSelectable ||
-                                   TopoDS_Iterator(p->someVertices).More());
-
+        // The carrier (selection, highlight): drawing nothing, in the views where
+        // the object is shown.
         if (!shown) {
             if (ctx->IsDisplayed(p->ais)) {
                 // Its selected sub-shapes stay selected, hidden.
@@ -4013,53 +4043,18 @@ void MainWindow::updateVisibility() {
                 keepSubShapes(own);
                 ctx->Erase(p->ais, Standard_False);
             }
-        } else if (!ctx->IsDisplayed(p->ais)) {
-            ctx->Display(p->ais, mode, 0, Standard_False);
-        } else if (p->ais->DisplayMode() != mode) {
-            ctx->SetDisplayMode(p->ais, mode, Standard_False);
+        } else {
+            if (!ctx->IsDisplayed(p->ais)) ctx->Display(p->ais, PartPresentation::kEmptyMode, 0, Standard_False);
+            else if (p->ais->DisplayMode() != PartPresentation::kEmptyMode)
+                ctx->SetDisplayMode(p->ais, PartPresentation::kEmptyMode, Standard_False);
+            for (Viewer* v : myViews)
+                ctx->SetViewAffinity(p->ais, v->view(), p->lookIn(v->id()).visible && parentVisible);
         }
-        // Black edges: a separate, non-selectable object (selection mode -1).
-        if (showEdges && !ctx->IsDisplayed(p->edges))
-            ctx->Display(p->edges, AIS_WireFrame, -1, Standard_False);
-        else if (!showEdges && ctx->IsDisplayed(p->edges))
-            ctx->Erase(p->edges, Standard_False);
-        // Vertices: all of them (points shown, or selectable), or those of faces
-        // showing points.
-        const TopoDS_Shape vertexShape =
-            (p->display & kShowPoints) || verticesSelectable ? p->allVertices : p->someVertices;
-        if (!vertexShape.IsNull() && !p->vertices->Shape().IsSame(vertexShape)) {
-            p->vertices->SetShape(vertexShape);
-            // Erased, it keeps its old presentation: computed again when shown.
-            p->vertices->SetToUpdate();
-            if (ctx->IsDisplayed(p->vertices)) ctx->Redisplay(p->vertices, Standard_False);
-        }
-        // Wire junctions and free ends: with Connections on, where all vertices
-        // are drawn (the vertices overlay leaves them out then).
-        for (const Handle(AIS_Shape)& marks : {p->junctions, p->wireEnds}) {
-            const bool show = shown && ((p->display & kShowPoints) || verticesSelectable) && gShowConnections &&
-                              TopoDS_Iterator(marks->Shape()).More();
-            if (show && !ctx->IsDisplayed(marks))
-                ctx->Display(marks, AIS_WireFrame, -1, Standard_False);
-            else if (!show && ctx->IsDisplayed(marks))
-                ctx->Erase(marks, Standard_False);
-        }
-        // The other edges while edges are selectable; faces showing their face
-        // while the object does not.
-        const bool showSubEdges = shown && mode != AIS_WireFrame && edgesSelectable &&
-                                  TopoDS_Iterator(p->subEdges->Shape()).More();
-        const bool showSubShaded = shown && !faces && TopoDS_Iterator(p->subShaded->Shape()).More();
-        if (showSubEdges && !ctx->IsDisplayed(p->subEdges))
-            ctx->Display(p->subEdges, AIS_WireFrame, -1, Standard_False);
-        else if (!showSubEdges && ctx->IsDisplayed(p->subEdges))
-            ctx->Erase(p->subEdges, Standard_False);
-        if (showSubShaded && !ctx->IsDisplayed(p->subShaded))
-            ctx->Display(p->subShaded, AIS_Shaded, -1, Standard_False);
-        else if (!showSubShaded && ctx->IsDisplayed(p->subShaded))
-            ctx->Erase(p->subShaded, Standard_False);
-        if (showVertices && !ctx->IsDisplayed(p->vertices))
-            ctx->Display(p->vertices, AIS_WireFrame, -1, Standard_False);
-        else if (!showVertices && ctx->IsDisplayed(p->vertices))
-            ctx->Erase(p->vertices, Standard_False);
+        for (const Handle(AIS_Shape)& o : {p->edges, p->vertices, p->junctions, p->wireEnds, p->subEdges, p->subShaded})
+            if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);  // drawn by the views' drawings
+        // Its drawing in each view, with the view's look.
+        for (Viewer* v : myViews)
+            displayDrawing(shadowOf(p, v), p->lookIn(v->id()).visible && parentVisible, interactive, v);
         applySelectionModes(p);
     }
     reviveKeptSelection();
@@ -4854,6 +4849,7 @@ void MainWindow::startOp(Op op) {
                 p->addNote(-1, "coefficient");
             }
             myLookOriginals.clear();
+            myLookView = activeViewId();
             break;
         }
         case Op::ChangeColor: {
@@ -5613,7 +5609,7 @@ void MainWindow::updateTransformOp() {
     for (auto it = myTransformed.begin(); it != myTransformed.end();) {
         if (std::find(parts.begin(), parts.end(), it->first) == parts.end()) {
             setTinted(it->first, false);
-            for (const Handle(AIS_Shape)& obj : it->first->presentations())
+            for (const Handle(AIS_Shape)& obj : allPresentations(it->first))
                 ctx->ResetLocation(obj);
             it = myTransformed.erase(it);
         } else {
@@ -5693,15 +5689,16 @@ std::vector<Part*> MainWindow::selectedParts() const {
     return parts;
 }
 
-/// Display flags of a face / solid (its own, its solid's, or its object's).
-static int subDisplayOf(const Part& p, const Part::SubKey& key) {
+/// Display flags of a face / solid (its own, its solid's, or its object's in
+/// that view: `whole`).
+static int subDisplayOf(const Part& p, const Part::SubKey& key, int whole) {
     if (key.first == TopAbs_SOLID) {
         const auto it = p.subDisplay.find(key);
-        return it != p.subDisplay.end() ? it->second : p.display;
+        return it != p.subDisplay.end() ? it->second : whole;
     }
     const auto faces = p.faceModes();
     const auto it = faces.find(key.second);
-    return it != faces.end() ? it->second : p.display;
+    return it != faces.end() ? it->second : whole;
 }
 
 std::map<Part*, std::vector<Part::SubKey>> MainWindow::selectedDisplaySubs() const {
@@ -5724,7 +5721,8 @@ void MainWindow::changeDisplay(const std::function<int(int)>& change) {
         for (const auto& [part, keys] : subs) {
             Part* p = part;
             std::map<Part::SubKey, int> flags;
-            for (const Part::SubKey& key : keys) flags[key] = change(subDisplayOf(*p, key));
+            for (const Part::SubKey& key : keys)
+                flags[key] = change(subDisplayOf(*p, key, p->lookIn(activeViewId()).display));
             refreshGeometry(p, [p, flags] {
                 for (const auto& [key, f] : flags) p->subDisplay[key] = f;
             }, false);
@@ -5732,11 +5730,14 @@ void MainWindow::changeDisplay(const std::function<int(int)>& change) {
     } else {
         const auto parts = selectedObjects();
         if (parts.empty()) return;
+        const int view = activeViewId();  // the look of the active view
         for (Part* p : parts) {
-            const int flags = change(p->display);
-            if (flags == p->display && p->subDisplay.empty()) continue;
-            refreshGeometry(p, [p, flags] {
-                p->display = flags;
+            Part::ViewLook look = p->lookIn(view);
+            const int flags = change(look.display);
+            if (flags == look.display && p->subDisplay.empty()) continue;
+            look.display = flags;
+            refreshGeometry(p, [p, look, view] {
+                p->setLookIn(view, look);
                 p->subDisplay.clear();
             }, false);
         }
@@ -5760,9 +5761,11 @@ void MainWindow::toggleDisplayFlag(int flag) {
 /// Flags of the first selected face / solid, or object; -1: nothing selected.
 int MainWindow::currentDisplay() const {
     const auto subs = selectedDisplaySubs();
-    if (!subs.empty()) return subDisplayOf(*subs.begin()->first, subs.begin()->second.front());
+    if (!subs.empty())
+        return subDisplayOf(*subs.begin()->first, subs.begin()->second.front(),
+                            subs.begin()->first->lookIn(activeViewId()).display);
     const auto parts = selectedObjects();
-    return parts.empty() ? -1 : parts.front()->display;
+    return parts.empty() ? -1 : parts.front()->lookIn(activeViewId()).display;
 }
 
 /// Reset display: the selected faces / solids display like their object again
@@ -5807,7 +5810,7 @@ void MainWindow::addDisplayMenu(QMenu& menu) {
 void MainWindow::fitSelection() {
     Bnd_Box box;
     for (const Part* p : selectedObjects())
-        if (p->visible) BRepBndLib::Add(p->shape, box);
+        if (p->lookIn(activeViewId()).visible) BRepBndLib::Add(p->shape, box);
     for (const SubShape& s : selectedSubShapes()) BRepBndLib::Add(s.shape, box);
     myViewer->fitBox(box);
 }
@@ -6029,7 +6032,14 @@ void MainWindow::restoreLayout() {
     const auto s = openSettings();
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
-    for (int n = s->value("window/views", 1).toInt(); int(myViews.size()) < n;) addView();
+    // The views again, with their numbers (looks of objects are kept per number).
+    const QStringList ids = s->value("window/viewIds").toStringList();
+    if (!ids.isEmpty()) {
+        for (const QString& id : ids)
+            if (id.toInt() > 1) addView(id.toInt());
+    } else {
+        for (int n = s->value("window/views", 1).toInt(); int(myViews.size()) < n;) addView();
+    }
     myViewArea->restoreState(s->value("window/viewArea").toByteArray());
     myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
     setIconSize(s->value("view/iconSize", myIconSize).toInt());
@@ -6099,6 +6109,7 @@ void MainWindow::applyTheme() {
         up->vertices->Attributes()->SetPointAspect(pointAspect(occColor(gTheme.edges)));
         if (ctx->IsDisplayed(up->edges)) ctx->Redisplay(up->edges, Standard_False);
         if (ctx->IsDisplayed(up->vertices)) ctx->Redisplay(up->vertices, Standard_False);
+        syncShadows(up.get());  // the views' drawings
     }
     ctx->UpdateCurrentViewer();
 }
@@ -6135,6 +6146,7 @@ void MainWindow::setIsoLines(int count) {
     for (const auto& up : myParts) {
         applyAppearance(*up);
         ctx->Redisplay(up->ais, Standard_False);
+        syncShadows(up.get());
     }
     ctx->UpdateCurrentViewer();
 }
@@ -6316,6 +6328,11 @@ void MainWindow::saveLayout() {
     s->setValue("window/geometry", saveGeometry());
     s->setValue("window/state", saveState(kLayoutVersion));  // toolbars and panels
     s->setValue("window/views", int(myViews.size()));          // 3D views and their layout
+    {
+        QStringList ids;
+        for (Viewer* v : myViews) ids << QString::number(v->id());
+        s->setValue("window/viewIds", ids);
+    }
     s->setValue("window/viewArea", myViewArea->saveState());
     s->setValue("view/hoverHighlight", myHoverAct->isChecked());
     s->setValue("view/iconSize", myIconSize);
@@ -6976,14 +6993,16 @@ void MainWindow::onTreeSelectionChanged() {
 
 /// A new 3D view (a dock next to the last one), with the same settings and
 /// camera as the first view.
-Viewer* MainWindow::addView() {
+Viewer* MainWindow::addView(int wantedId) {
     Viewer* first = myViews.empty() ? nullptr : myViews.front();
-    const int number = ++myViewCounter;
+    const int number = wantedId > 0 ? wantedId : myViewCounter + 1;
+    myViewCounter = std::max(myViewCounter, number);
     auto* dock = new QDockWidget(QString("3D view %1").arg(number), myViewArea);
     dock->setObjectName(QString("View%1").arg(number));
     // Created in its dock: its native window (where OpenCascade draws) must not
     // be created as a top-level window first.
     auto* view = new Viewer(dock, first);
+    view->setId(number);
     dock->setWidget(view);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
                       (first ? QDockWidget::DockWidgetClosable : QDockWidget::NoDockWidgetFeatures));
@@ -7008,18 +7027,159 @@ Viewer* MainWindow::addView() {
         QTimer::singleShot(0, view, [view, camera] { view->setCameraState(camera); });
         // Closing it deletes it.
         dock->setAttribute(Qt::WA_DeleteOnClose);
-        connect(dock, &QObject::destroyed, this, [this, dock, view] {
+        connect(dock, &QObject::destroyed, this, [this, dock, view, number] {
             myViewDocks.erase(std::remove(myViewDocks.begin(), myViewDocks.end(), dock), myViewDocks.end());
             myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
             if (myViewer == view) myViewer = myViews.front();
-            myViewer->context()->UpdateCurrentViewer();
+            // Its drawings and its looks go with it.
+            for (auto& [partId, views] : myShadows) {
+                auto it = views.find(number);
+                if (it == views.end()) continue;
+                for (const Handle(AIS_Shape)& o : it->second->presentations())
+                    if (!o.IsNull()) myViewer->context()->Remove(o, Standard_False);
+                views.erase(it);
+            }
+            bool changed = false;
+            for (const auto& up : myParts) changed = up->viewLooks.erase(number) > 0 || changed;
+            if (changed) setModified(true);
+            updateVisibility();
         });
+        // Its objects look like in the active view.
+        if (myViewer)
+            for (const auto& up : myParts) {
+                const Part::ViewLook look = up->lookIn(myViewer->id());
+                if (look != up->lookIn(1)) up->viewLooks[number] = look;
+            }
     }
     myViews.push_back(view);
     myViewDocks.push_back(dock);
     if (!myViewer) myViewer = view;
     connectViewer(view);
     return view;
+}
+
+// ---------------------------------------------------------------------------
+// Looks per 3D view: each object has a "carrier" (its `ais`: selection and
+// highlight, drawing nothing) and, per view, a drawing (a shadow Part with the
+// view's look: visibility, display flags, transparency), shown in that view only.
+// ---------------------------------------------------------------------------
+
+int MainWindow::activeViewId() const {
+    return myViewer ? myViewer->id() : 1;
+}
+
+/// A shadow takes the object's data, its look in that view, and keeps its own
+/// presentations.
+static void copyForView(Part& shadow, const Part& part, int viewId) {
+    const Handle(AIS_Shape) ais = shadow.ais, edges = shadow.edges, vertices = shadow.vertices,
+                            junctions = shadow.junctions, wireEnds = shadow.wireEnds,
+                            subEdges = shadow.subEdges, subShaded = shadow.subShaded;
+    shadow = part;
+    shadow.ais = ais;
+    shadow.edges = edges;
+    shadow.vertices = vertices;
+    shadow.junctions = junctions;
+    shadow.wireEnds = wireEnds;
+    shadow.subEdges = subEdges;
+    shadow.subShaded = subShaded;
+    shadow.dimension.Nullify();
+    const Part::ViewLook look = part.lookIn(viewId);
+    shadow.visible = look.visible;
+    shadow.display = look.display;
+    shadow.transparency = look.transparency;
+    shadow.viewLooks.clear();
+}
+
+Part* MainWindow::shadowOf(Part* part, Viewer* view) {
+    auto& slot = myShadows[part->id][view->id()];
+    if (!slot) {
+        slot = std::make_unique<Part>();
+        copyForView(*slot, *part, view->id());
+        updatePresentation(*slot);
+        if (myTinted.count(part)) tint(*slot, true);
+    }
+    return slot.get();
+}
+
+/// The object changed (geometry, colors, looks): its drawings follow.
+void MainWindow::syncShadows(Part* part) {
+    const auto found = myShadows.find(part->id);
+    if (found == myShadows.end()) return;
+    const auto& ctx = myViewer->context();
+    for (auto& [viewId, shadow] : found->second) {
+        copyForView(*shadow, *part, viewId);
+        updatePresentation(*shadow);
+        if (myTinted.count(part)) tint(*shadow, true);
+        for (const Handle(AIS_Shape)& o : shadow->presentations())
+            if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Redisplay(o, Standard_False);
+    }
+}
+
+void MainWindow::removeShadows(int partId) {
+    const auto found = myShadows.find(partId);
+    if (found == myShadows.end()) return;
+    const auto& ctx = myViewer->context();
+    for (auto& [viewId, shadow] : found->second)
+        for (const Handle(AIS_Shape)& o : shadow->presentations())
+            if (!o.IsNull()) ctx->Remove(o, Standard_False);
+    myShadows.erase(found);
+}
+
+/// Everything drawn for an object: its carrier and its drawings in every view.
+std::vector<Handle(AIS_Shape)> MainWindow::allPresentations(Part* part) {
+    std::vector<Handle(AIS_Shape)> all = part->presentations();
+    if (const auto found = myShadows.find(part->id); found != myShadows.end())
+        for (auto& [viewId, shadow] : found->second)
+            for (const Handle(AIS_Shape)& o : shadow->presentations()) all.push_back(o);
+    return all;
+}
+
+/// The drawing of an object in one view (the former display logic, on the
+/// shadow): faces shaded, edges / wireframe, overlays, in that view only, never
+/// selectable.
+void MainWindow::displayDrawing(Part* p, bool shown, bool interactive, Viewer* view) {
+    const auto& ctx = myViewer->context();
+    auto show = [&](const Handle(AIS_Shape)& o, int mode, bool on) {
+        if (o.IsNull()) return;
+        if (on) {
+            if (!ctx->IsDisplayed(o)) ctx->Display(o, mode, -1, Standard_False);
+            else if (o->DisplayMode() != mode) ctx->SetDisplayMode(o, mode, Standard_False);
+            view->showOnlyHere(o);
+        } else if (ctx->IsDisplayed(o)) {
+            ctx->Erase(o, Standard_False);
+        }
+    };
+    const bool edgesSelectable = interactive && mySubShapeTypes.count(TopAbs_EDGE) > 0;
+    const bool verticesSelectable = interactive && mySubShapeTypes.count(TopAbs_VERTEX) > 0;
+    const bool hasFaces = TopExp_Explorer(p->shape, TopAbs_FACE).More();
+    const bool onlyPoints = !TopExp_Explorer(p->shape, TopAbs_EDGE).More();
+    const bool faces = hasFaces && (p->display & kShowFaces);
+    const bool edges = p->display & kShowEdges;
+    const int mode = onlyPoints ? (p->display ? AIS_WireFrame : PartPresentation::kEmptyMode)
+                     : faces    ? AIS_Shaded
+                     : edges || edgesSelectable ? AIS_WireFrame
+                                                : PartPresentation::kEmptyMode;
+    show(p->ais, mode, shown);
+    const bool overEdges = mode != AIS_WireFrame && TopoDS_Iterator(p->edges->Shape()).More();
+    show(p->edges, AIS_WireFrame, shown && overEdges);
+    // Vertices: all of them (points shown, or selectable), or those of faces showing points.
+    const TopoDS_Shape vertexShape =
+        (p->display & kShowPoints) || verticesSelectable ? p->allVertices : p->someVertices;
+    if (!vertexShape.IsNull() && !p->vertices->Shape().IsSame(vertexShape)) {
+        p->vertices->SetShape(vertexShape);
+        p->vertices->SetToUpdate();  // erased, it keeps its old presentation: computed again when shown
+        if (ctx->IsDisplayed(p->vertices)) ctx->Redisplay(p->vertices, Standard_False);
+    }
+    for (const Handle(AIS_Shape)& marks : {p->junctions, p->wireEnds})
+        show(marks, AIS_WireFrame,
+             shown && ((p->display & kShowPoints) || verticesSelectable) && gShowConnections &&
+                 TopoDS_Iterator(marks->Shape()).More());
+    show(p->subEdges, AIS_WireFrame,
+         shown && mode != AIS_WireFrame && edgesSelectable && TopoDS_Iterator(p->subEdges->Shape()).More());
+    show(p->subShaded, AIS_Shaded, shown && !faces && TopoDS_Iterator(p->subShaded->Shape()).More());
+    show(p->vertices, AIS_WireFrame,
+         shown && !onlyPoints &&
+             ((p->display & kShowPoints) || verticesSelectable || TopoDS_Iterator(p->someVertices).More()));
 }
 
 void MainWindow::connectViewer(Viewer* view) {
@@ -7069,6 +7229,8 @@ void MainWindow::setActiveView(Viewer* view) {
     if (view == myViewer || std::find(myViews.begin(), myViews.end(), view) == myViews.end()) return;
     myViewer = view;
     updateCenterActions();
+    updateVisibility();      // the eyes show the active view
+    updateDisplayActions();  // so do the display buttons
 }
 
 void MainWindow::onViewerSelectionChanged() {
