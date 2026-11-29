@@ -40,6 +40,10 @@ bool pointOnFace(const TopoDS_Shape& face, double u, double v, gp_Pnt& point);
 /// Iso-line of a face: along U (u constant... see below) at a relative position
 /// t in [0, 1] of the face's parameter range. alongU: the curve where V is
 /// constant (it runs in the U direction); otherwise U is constant.
+/// Geometric center of shapes: center of mass of their volume if they have
+/// solids, else of their area (faces), else of their length (edges), else the
+/// mean of their vertices.
+gp_Pnt centerOf(const std::vector<TopoDS_Shape>& shapes);
 /// Relative position (0..1 in the face's UV bounds) of the projection of a
 /// point on a face (the closest point of the face).
 bool faceParameters(const TopoDS_Shape& face, const gp_Pnt& point, double& u, double& v, QString* error);

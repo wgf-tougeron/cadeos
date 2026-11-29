@@ -34,6 +34,7 @@ QIcon view(V3d_TypeOfOrientation orientation);
 QIcon fitAll();
 QIcon fitSelected();
 QIcon translation();
+QIcon moveTo();
 QIcon rotation();
 /// Sub-shape selection buttons: a cube with its vertices / an edge / a face / the
 /// whole solid highlighted.

@@ -1177,6 +1177,8 @@ void MainWindow::createActions() {
                                                      [this] { startOp(Op::Translation); });
     QAction* rotateAct = transformMenu->addAction(icons::rotation(), "&Rotation", this,
                                                   [this] { startOp(Op::Rotation); });
+    QAction* moveToAct = transformMenu->addAction(icons::moveTo(), "&Move to", this,
+                                                  [this] { startOp(Op::MoveTo); });
     transformMenu->addSeparator();
     QAction* grabAct = transformMenu->addAction("Move with the mouse", this, &MainWindow::startGrab);
     grabAct->setShortcut(Qt::Key_T);
@@ -1338,6 +1340,7 @@ void MainWindow::createActions() {
     transformBar->setIconSize(iconSize);
     transformBar->addAction(translateAct);
     transformBar->addAction(rotateAct);
+    transformBar->addAction(moveToAct);
 
     QToolBar* modifyBar = addToolBar("Modify");
     modifyBar->setObjectName("ModifyToolbar");
@@ -4447,7 +4450,7 @@ void MainWindow::startOp(Op op) {
         {Op::CompSolid, "New compsolid"},
         {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
         {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
-        {Op::Rotation, "Rotation"},     {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"},
+        {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"},
         {Op::Split, "Split"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
         {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"},
@@ -4468,6 +4471,7 @@ void MainWindow::startOp(Op op) {
             p->addNumber(coords, "x", "X", 0, -1e6, 1e6, 3, 1);
             p->addNumber(coords, "y", "Y", 0, -1e6, 1e6, 3, 1);
             p->addNumber(coords, "z", "Z", 0, -1e6, 1e6, 3, 1);
+            p->addTab("On click");  // a point under the cursor (Viewer::setPointProbe)
             const int onEdge = p->addTab("On edge");
             p->addField(onEdge, single("edge", "Edge", "click an edge", TopAbs_EDGE));
             p->addNumber(onEdge, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
@@ -4475,7 +4479,6 @@ void MainWindow::startOp(Op op) {
             p->addField(onFace, single("face", "Face", "click a face", TopAbs_FACE));
             p->addNumber(onFace, "u", "U (0..1)", 0.5, 0, 1, 4, 0.05);
             p->addNumber(onFace, "v", "V (0..1)", 0.5, 0, 1, 4, 0.05);
-            p->addTab("On click");  // a point under the cursor (Viewer::setPointProbe)
             myProbeFound = false;
             break;
         }
@@ -4684,6 +4687,19 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, shapesField("click the shapes to move"));
             vectorTabs(p);
             break;
+        case Op::MoveTo: {
+            // The reference point (default: the geometric center) goes to X, Y, Z
+            // (filled with the reference's position; a target point fills them).
+            const double b = prim::baseSize();
+            p->addField(-1, shapesField("click the shapes to move"));
+            p->addField(-1, single("reference", "Reference", "geometric center", TopAbs_VERTEX));
+            p->addField(-1, single("target", "Target", "optional", TopAbs_VERTEX));
+            p->addNumber(-1, "x", "X", 0, -1e9, 1e9, 4, b / 10);
+            p->addNumber(-1, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
+            p->addNumber(-1, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
+            myMoveToKey.clear();
+            break;
+        }
         case Op::Rotation: {
             p->addField(-1, shapesField("click the shapes to rotate"));
             const int axis = p->addTab("Axis");
@@ -4761,7 +4777,8 @@ void MainWindow::updateOp() {
     if (!p) return;
     // Several shapes processed one by one: one result each (into a collection).
     myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate ||
-                   myOp == Op::Projection || myOp == Op::Translation || myOp == Op::Rotation) &&
+                   myOp == Op::Projection || myOp == Op::Translation || myOp == Op::Rotation ||
+                   myOp == Op::MoveTo) &&
                   p->shapes("shapes").size() > 1;
     myInPlace.clear();
     myInPlaceDeleted.clear();
@@ -4769,10 +4786,10 @@ void MainWindow::updateOp() {
     if (QString which; p->invalidNumber(&which)) {
         p->setStatus(which + ": not a number.", true);
         clearOpResult();
-        if (myOp == Op::Translation || myOp == Op::Rotation) previewTransform(gp_Trsf());
+        if (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) previewTransform(gp_Trsf());
         return;
     }
-    if (myOp == Op::Translation || myOp == Op::Rotation) {
+    if (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) {
         updateTransformOp();
         return;
     }
@@ -4809,23 +4826,24 @@ void MainWindow::updateOp() {
         case Op::Point: {
             gp_Pnt point;
             bool ok = false;
+            // Tabs: Coordinates, On click, On edge, On face.
             if (tab == 0) {
                 point.SetCoord(p->number("x"), p->number("y"), p->number("z"));
                 ok = true;
-            } else if (tab == 1) {
+            } else if (tab == 1) {  // On click: the point under the cursor
+                if (!myProbeFound) need = "Click on a shape (Shift: an edge, Ctrl: a vertex).";
+                ok = myProbeFound;
+                point = myProbePoint;
+            } else if (tab == 2) {
                 if (p->shape("edge").IsNull()) need = "Click an edge.";
                 else ok = build::pointOnEdge(p->shape("edge"), p->number("position"), point);
                 extra << QString("(at %1)").arg(p->number("position"));
-            } else if (tab == 2) {
+            } else {
                 if (p->shape("face").IsNull()) need = "Click a face.";
                 else ok = build::pointOnFace(p->shape("face"), p->number("u"), p->number("v"), point);
                 extra << QString("(at u=%1 v=%2)").arg(p->number("u")).arg(p->number("v"));
-            } else {  // On click: the point under the cursor
-                if (!myProbeFound) need = "Click on a shape (or near a vertex / an edge).";
-                ok = myProbeFound;
-                point = myProbePoint;
             }
-            for (Viewer* v : myViews) v->setPointProbe(tab == 3, gSnapPixels);
+            for (Viewer* v : myViews) v->setPointProbe(tab == 1, gSnapPixels);
             if (ok) {
                 custom = std::make_unique<Part>();
                 custom->kind = PrimKind::Point;
@@ -5306,6 +5324,7 @@ void MainWindow::updateOp() {
         }
         case Op::Translation:
         case Op::Rotation:
+        case Op::MoveTo:
             break;
     }
     // Modify operations: each object gets its own new shape (on OK).
@@ -5362,7 +5381,28 @@ void MainWindow::updateTransformOp() {
     const int tab = p->currentTab();
     QString need, error;
     gp_Trsf trsf;
-    if (myOp == Op::Translation) {
+    if (myOp == Op::MoveTo) {
+        // The reference: the clicked point, or the geometric center of Shapes
+        // (their shapes as at the start: the preview only moves the display).
+        const auto shapes = p->shapes("shapes");
+        gp_Pnt reference;
+        const bool clicked = !p->shape("reference").IsNull();
+        if (clicked) reference = pointOf(p->shape("reference"));
+        else if (!shapes.empty()) reference = build::centerOf(shapes);
+        // X, Y, Z filled when the reference or the target changes (not while typing).
+        QString key = QString("%1|").arg(clicked ? quintptr(p->shape("reference").TShape().get()) : 0);
+        for (const TopoDS_Shape& s : shapes) key += QString::number(quintptr(s.TShape().get())) + ",";
+        key += QString("|%1").arg(p->shape("target").IsNull() ? 0 : quintptr(p->shape("target").TShape().get()));
+        if (key != myMoveToKey && (clicked || !shapes.empty())) {
+            myMoveToKey = key;
+            const gp_Pnt fill = p->shape("target").IsNull() ? reference : pointOf(p->shape("target"));
+            p->setNumber("x", fill.X());
+            p->setNumber("y", fill.Y());
+            p->setNumber("z", fill.Z());
+        }
+        if (!shapes.empty())
+            trsf.SetTranslation(gp_Vec(reference, gp_Pnt(p->number("x"), p->number("y"), p->number("z"))));
+    } else if (myOp == Op::Translation) {
         gp_Vec vector(0, 0, 0);
         if (tab == 0) {
             vector.SetCoord(p->number("dx"), p->number("dy"), p->number("dz"));
@@ -5399,7 +5439,7 @@ void MainWindow::updateTransformOp() {
             trsf.SetRotation(gp_Ax1(origin, gp_Dir(direction)), angle * M_PI / 180.0);
     }
     if (p->shapes("shapes").empty())
-        need = myOp == Op::Translation ? "Click the shapes to move." : "Click the shapes to rotate.";
+        need = myOp == Op::Rotation ? "Click the shapes to rotate." : "Click the shapes to move.";
 
     // Whole objects of "Shapes" are the moved objects; the others go back.
     std::vector<Part*> parts;
@@ -5435,7 +5475,8 @@ void MainWindow::updateTransformOp() {
         for (const TopoDS_Shape& s : subShapes)
             moved.push_back(BRepBuilderAPI_Transform(s, trsf, Standard_True).Shape());
         const TopoDS_Shape result = oneOrCompound(moved);
-        setOpResult(kindFor(result), myOp == Op::Translation ? "Translation" : "Rotation", result,
+        setOpResult(kindFor(result),
+                    myOp == Op::Translation ? "Translation" : myOp == Op::MoveTo ? "Moved" : "Rotation", result,
                     p->inputNames());
     }
     p->setStatus(error.isEmpty() ? need : error, !error.isEmpty());
@@ -6045,6 +6086,7 @@ void MainWindow::showPreferences() {
         form->addRow(label, edit);
     }
     auto* snap = new NumberEdit(gSnapPixels);
+    snap->setIntegerOnly(true);  // whole pixels
     snap->setStep(1);
     connect(snap, &NumberEdit::edited, this, [snap, refuse] {
         bool ok = false;

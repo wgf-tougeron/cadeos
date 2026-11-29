@@ -864,11 +864,12 @@ double closestOnSegment(const gp_XY& a, const gp_XY& b, const gp_XY& c, double& 
 /// computed on the display meshes of the objects near the cursor, without
 /// touching the selection (modes, tolerance). Keys: none = faces (the face
 /// under the cursor, or the face point nearest to it within the snap distance),
-/// Ctrl = edges, Ctrl + Shift = vertices (the visible one nearest on screen).
+/// Shift = edges, Ctrl = vertices (the visible one nearest on screen).
 bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
     const bool ctrl = keys & Qt::ControlModifier, shift = keys & Qt::ShiftModifier;
-    const TopAbs_ShapeEnum target = !ctrl ? TopAbs_FACE : shift ? TopAbs_VERTEX : TopAbs_EDGE;
+    // Shift: edges; Ctrl: vertices (both: vertices); none: faces.
+    const TopAbs_ShapeEnum target = ctrl ? TopAbs_VERTEX : shift ? TopAbs_EDGE : TopAbs_FACE;
     const Handle(Graphic3d_Camera)& camera = myView->Camera();
     Standard_Integer width = 0, height = 0;
     myView->Window()->Size(width, height);
@@ -1054,7 +1055,7 @@ bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     if (verbose)
         dlog::write("probe", QString("at %1,%2 (%3): %4 objects near; ray %5; %6")
                                  .arg(pixel.x()).arg(pixel.y())
-                                 .arg(target == TopAbs_FACE ? "faces" : target == TopAbs_EDGE ? "edges (Ctrl)" : "vertices (Ctrl+Shift)")
+                                 .arg(target == TopAbs_FACE ? "faces" : target == TopAbs_EDGE ? "edges (Shift)" : "vertices (Ctrl)")
                                  .arg(near.size())
                                  .arg(std::isfinite(rayHit) ? "hits a face" : "in the void")
                                  .arg(best.found ? QString("point %1, %2, %3 (%4 px)").arg(best.point.X()).arg(best.point.Y())

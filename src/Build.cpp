@@ -380,6 +380,27 @@ bool pointOnFace(const TopoDS_Shape& face, double u, double v, gp_Pnt& point) {
     }
 }
 
+gp_Pnt centerOf(const std::vector<TopoDS_Shape>& shapes) {
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    for (const TopoDS_Shape& s : shapes)
+        if (!s.IsNull()) builder.Add(all, s);
+    try {
+        GProp_GProps props;
+        if (TopExp_Explorer(all, TopAbs_SOLID).More()) BRepGProp::VolumeProperties(all, props);
+        else if (TopExp_Explorer(all, TopAbs_FACE).More()) BRepGProp::SurfaceProperties(all, props);
+        else if (TopExp_Explorer(all, TopAbs_EDGE).More()) BRepGProp::LinearProperties(all, props);
+        if (props.Mass() > 0) return props.CentreOfMass();
+    } catch (const Standard_Failure&) {
+    }
+    TopTools_IndexedMapOfShape vertices;
+    TopExp::MapShapes(all, TopAbs_VERTEX, vertices);
+    gp_XYZ sum(0, 0, 0);
+    for (int i = 1; i <= vertices.Extent(); ++i) sum += BRep_Tool::Pnt(TopoDS::Vertex(vertices(i))).XYZ();
+    return vertices.IsEmpty() ? gp::Origin() : gp_Pnt(sum / vertices.Extent());
+}
+
 bool faceParameters(const TopoDS_Shape& face, const gp_Pnt& point, double& u, double& v, QString* error) {
     if (face.IsNull() || face.ShapeType() != TopAbs_FACE) {
         fail(error, "Select a face.");

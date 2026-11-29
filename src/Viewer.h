@@ -121,8 +121,8 @@ public:
     void setCircleSelection(bool on);
     /// Point probe (New point "On click"): the cursor gives a point (no key:
     /// on the face under it, or in the void the face point nearest to it within
-    /// `snapPixels`; Ctrl: the nearest visible edge point; Ctrl + Shift: the
-    /// nearest visible vertex); clicks give a point instead of selecting. The
+    /// `snapPixels`; Shift: the nearest visible edge point; Ctrl: the nearest
+    /// visible vertex); clicks give a point instead of selecting. The
     /// selection (modes, tolerance) is never touched.
     void setPointProbe(bool on, double snapPixels = 10);
     /// Probe again at the cursor (Ctrl / Shift pressed or released).

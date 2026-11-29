@@ -731,6 +731,22 @@ QIcon translation() {
     return render(paintTranslation);
 }
 
+QIcon moveTo() {
+    return render([](QPainter& p) {
+        // A point going to a target (crosshair).
+        p.setPen(QPen(QColor(200, 40, 40), 3.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(46, 18), 11, 11);
+        p.drawLine(QPointF(46, 2), QPointF(46, 34));
+        p.drawLine(QPointF(30, 18), QPointF(62, 18));
+        p.setPen(QPen(kOutline, 4, Qt::DashLine, Qt::RoundCap));
+        p.drawLine(QPointF(14, 50), QPointF(38, 26));
+        p.setPen(Qt::NoPen);
+        p.setBrush(kOutline);
+        p.drawEllipse(QPointF(12, 52), 7, 7);
+    });
+}
+
 QIcon rotation() {
     return render(paintRotation);
 }

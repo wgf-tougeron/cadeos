@@ -56,11 +56,24 @@ bool NumberEdit::parse(const QString& text, double& value, QString* error) {
 }
 
 QString NumberEdit::format(double value) {
+    // The fewest digits giving the value back; no exponent for ordinary
+    // magnitudes ("10", not "1e+01": 'g' with 1 digit writes 10 that way).
+    const double magnitude = std::abs(value);
+    const bool plain = magnitude == 0 || (magnitude >= 1e-5 && magnitude < 1e15);
+    QString shortest;
     for (int digits = 1; digits <= 17; ++digits) {
         const QString text = QString::number(value, 'g', digits);
-        if (text.toDouble() == value) return text;
+        if (text.toDouble() != value) continue;
+        if (shortest.isEmpty()) shortest = text;
+        if (!plain || !text.contains('e')) return text;
     }
-    return QString::number(value, 'g', 17);
+    if (plain) {  // still an exponent with 17 digits: fixed notation
+        for (int decimals = 0; decimals <= 20; ++decimals) {
+            const QString text = QString::number(value, 'f', decimals);
+            if (text.toDouble() == value) return text;
+        }
+    }
+    return shortest.isEmpty() ? QString::number(value, 'g', 17) : shortest;
 }
 
 double NumberEdit::value(bool* ok) const {
