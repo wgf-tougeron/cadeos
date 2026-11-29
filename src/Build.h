@@ -40,7 +40,10 @@ bool pointOnFace(const TopoDS_Shape& face, double u, double v, gp_Pnt& point);
 /// Iso-line of a face: along U (u constant... see below) at a relative position
 /// t in [0, 1] of the face's parameter range. alongU: the curve where V is
 /// constant (it runs in the U direction); otherwise U is constant.
-TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, QString* error);
+/// Iso-line of a face at the relative position t (0..1) of its UV bounds.
+/// trim: only the parts inside the face (its boundary, holes included): one
+/// edge, or a compound of several pieces; otherwise the whole iso-curve.
+TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, bool trim, QString* error);
 
 /// Extrusion of a shape along a vector (point -> edge, edge -> face, face -> solid...).
 /// bothSides: as far on the other side (the shape stays in the middle).

@@ -1,4 +1,9 @@
 #include "Build.h"
+#include <Geom2dHatch_Hatcher.hxx>
+#include <Geom2dHatch_Intersector.hxx>
+#include <Geom2dAdaptor_Curve.hxx>
+#include <Geom2d_Line.hxx>
+#include <HatchGen_Domain.hxx>
 #include <BOPAlgo_MakeConnected.hxx>
 #include <TopoDS_CompSolid.hxx>
 
@@ -374,7 +379,7 @@ bool pointOnFace(const TopoDS_Shape& face, double u, double v, gp_Pnt& point) {
     }
 }
 
-TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, QString* error) {
+TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, bool trim, QString* error) {
     if (face.IsNull() || face.ShapeType() != TopAbs_FACE) return fail(error, "Select a face.");
     try {
         const TopoDS_Face& f = TopoDS::Face(face);
@@ -386,9 +391,42 @@ TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, QString* e
         const Handle(Geom_Curve) curve =
             alongU ? surface->VIso(v0 + t * (v1 - v0)) : surface->UIso(u0 + t * (u1 - u0));
         const double first = alongU ? u0 : v0, last = alongU ? u1 : v1;
-        BRepBuilderAPI_MakeEdge maker(curve, first, last);
-        if (!maker.IsDone()) return fail(error, "The iso-line cannot be built.");
-        return maker.Shape();
+        if (!trim) {
+            BRepBuilderAPI_MakeEdge maker(curve, first, last);
+            if (!maker.IsDone()) return fail(error, "The iso-line cannot be built.");
+            return maker.Shape();
+        }
+        // Trimmed by the face's boundary: the iso-line as a 2D line in the UV
+        // plane, cut by the edges' curves on the surface (2D hatching, like
+        // OpenCascade's own isolines of a face).
+        const TopoDS_Face forward = TopoDS::Face(f.Oriented(TopAbs_FORWARD));
+        Geom2dHatch_Hatcher hatcher(Geom2dHatch_Intersector(1e-10, 1e-10), 1e-8, 1e-7, true, false);
+        for (TopExp_Explorer ex(forward, TopAbs_EDGE); ex.More(); ex.Next()) {
+            const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+            double a, b;
+            const Handle(Geom2d_Curve) c2d = BRep_Tool::CurveOnSurface(e, forward, a, b);
+            if (c2d.IsNull() || std::abs(b - a) < 1e-12) continue;
+            hatcher.AddElement(Geom2dAdaptor_Curve(c2d, a, b), e.Orientation());
+        }
+        // Along U: V constant, the line goes in +U and its parameter is U.
+        const double fixed = alongU ? v0 + t * (v1 - v0) : u0 + t * (u1 - u0);
+        const Handle(Geom2d_Line) line = alongU ? new Geom2d_Line(gp_Pnt2d(0, fixed), gp_Dir2d(1, 0))
+                                                : new Geom2d_Line(gp_Pnt2d(fixed, 0), gp_Dir2d(0, 1));
+        const int index = hatcher.AddHatching(Geom2dAdaptor_Curve(line));
+        hatcher.Trim(index);
+        hatcher.ComputeDomains(index);
+        if (!hatcher.IsDone(index)) return fail(error, "The iso-line cannot be trimmed by the face.");
+        std::vector<TopoDS_Shape> pieces;
+        for (int d = 1; d <= hatcher.NbDomains(index); ++d) {
+            const HatchGen_Domain& domain = hatcher.Domain(index, d);
+            const double a = domain.HasFirstPoint() ? domain.FirstPoint().Parameter() : first;
+            const double b = domain.HasSecondPoint() ? domain.SecondPoint().Parameter() : last;
+            if (b - a < 1e-9) continue;
+            BRepBuilderAPI_MakeEdge maker(curve, a, b);
+            if (maker.IsDone()) pieces.push_back(maker.Shape());
+        }
+        if (pieces.empty()) return fail(error, "The iso-line does not cross the face there.");
+        return piecesOf(pieces);
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }

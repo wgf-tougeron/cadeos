@@ -111,6 +111,9 @@ public:
     /// button held: what it touches is added to the selection, Shift + left:
     /// removed; wheel: radius (Ctrl + wheel: zoom); right click / Esc: leave.
     void setCircleSelection(bool on);
+    /// Adds these owners to the selection (as a click adding them would) and
+    /// emits selectionChanged().
+    void addToSelection(const std::vector<Handle(SelectMgr_EntityOwner)>& owners);
     bool circleSelection() const { return myCircleMode; }
 
     /// Camera position/orientation/zoom, for saving in a study.
@@ -130,6 +133,9 @@ signals:
     void selectionChanged();
     /// A short message for the status bar.
     void message(const QString& text);
+    /// Ctrl + left click without drag on something (Ctrl + left drag zooms):
+    /// what was under the cursor (shortest path selection, see MainWindow).
+    void pathClicked(const Handle(SelectMgr_EntityOwner)& owner);
     /// Circle selection was turned on or off (by the viewer itself too).
     void circleSelectionChanged(bool on);
     /// The label of a dimension (measure) was dragged to a new position.
@@ -146,7 +152,7 @@ protected:
     void leaveEvent(QEvent*) override;
 
 private:
-    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint };
+    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick };
     bool myCircleMode = false;
     double myCircleRadius = 40;  // physical pixels
     AIS_SelectionScheme myCircleScheme = AIS_SelectionScheme_Add;  // of the stroke in progress

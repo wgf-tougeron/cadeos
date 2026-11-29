@@ -479,7 +479,8 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
     }
     switch (e->button()) {
         case Qt::LeftButton:
-            myMode = ctrl ? Mode::Zoom : Mode::PendingClick;
+            // Ctrl: a zoom when dragged, a path selection when clicked.
+            myMode = ctrl ? Mode::PendingCtrlClick : Mode::PendingClick;
             // On a dimension: a drag moves its label (a click still selects it).
             myDraggedDimension.Nullify();
             if (!ctrl) {
@@ -523,6 +524,10 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         }
         myLastPos = p;
         return;
+    }
+    if (myMode == Mode::PendingCtrlClick && (p - myPressPos).manhattanLength() > kDragThreshold) {
+        myMode = Mode::Zoom;
+        myLastPos = myPressPos;  // the zoom starts where the button was pressed
     }
     if (myMode == Mode::PendingClick &&
         (p - myPressPos).manhattanLength() > kDragThreshold) {
@@ -568,6 +573,7 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
             break;
         case Mode::CirclePaint:
         case Mode::PendingClick:
+        case Mode::PendingCtrlClick:
             break;
     }
     myLastPos = p;
@@ -598,6 +604,15 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
         return;
     }
     if (myMode == Mode::BoxSelect || myMode == Mode::PolygonSelect) return;  // left click in a polygon
+    if (myMode == Mode::PendingCtrlClick && e->button() == Qt::LeftButton) {
+        myMode = Mode::None;
+        myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
+        const Handle(SelectMgr_EntityOwner) owner = myContext->HasDetected() ? myContext->DetectedOwner()
+                                                                            : Handle(SelectMgr_EntityOwner)();
+        if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
+        if (!owner.IsNull()) emit pathClicked(owner);
+        return;
+    }
     if (myMode == Mode::PendingClick && e->button() == Qt::LeftButton) {
         myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
         myLastScheme = clickScheme();
@@ -684,6 +699,14 @@ void Viewer::paintCircle(const QPoint& center) {
     clearOverlay();
     addOverlay(circlePoints(center, myCircleRadius, 48), Quantity_NOC_WHITE, false);
     myContext->UpdateCurrentViewer();
+}
+
+void Viewer::addToSelection(const std::vector<Handle(SelectMgr_EntityOwner)>& owners) {
+    for (const auto& owner : owners)
+        if (!owner->IsSelected()) myContext->AddOrRemoveSelected(owner, Standard_False);
+    myContext->UpdateCurrentViewer();
+    myLastScheme = AIS_SelectionScheme_Add;
+    emit selectionChanged();
 }
 
 void Viewer::finishCircleStroke() {

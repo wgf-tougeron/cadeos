@@ -1,4 +1,6 @@
 #include "MainWindow.h"
+#include <limits>
+#include <queue>
 #include "Build.h"
 #include "Icons.h"
 #include "KeyboardLayout.h"
@@ -22,6 +24,7 @@
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include "Viewer.h"
@@ -812,6 +815,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     connect(myViewer, &Viewer::selectionChanged, this, &MainWindow::onViewerSelectionChanged);
     connect(myViewer, &Viewer::labelMoved, this, &MainWindow::moveMeasureLabel);
     connect(myViewer, &Viewer::contextMenuRequested, this, &MainWindow::showContextMenu);
+    connect(myViewer, &Viewer::pathClicked, this, &MainWindow::selectShortestPath);
     connect(myViewer, &Viewer::message, this, [this](const QString& text) { statusBar()->showMessage(text, 3000); });
 
     createSidePanel();
@@ -2841,6 +2845,141 @@ std::vector<Part*> MainWindow::lookTargets() const {
     return parts;
 }
 
+/// A representative point of a sub-shape (vertex, edge middle, face middle
+/// of its UV bounds, solid: center of its bounding box), for path lengths.
+static gp_Pnt middleOf(const TopoDS_Shape& s) {
+    try {
+        switch (s.ShapeType()) {
+            case TopAbs_VERTEX: return BRep_Tool::Pnt(TopoDS::Vertex(s));
+            case TopAbs_EDGE: {
+                BRepAdaptor_Curve c(TopoDS::Edge(s));
+                return c.Value((c.FirstParameter() + c.LastParameter()) / 2);
+            }
+            case TopAbs_FACE: {
+                double u0, u1, v0, v1;
+                BRepTools::UVBounds(TopoDS::Face(s), u0, u1, v0, v1);
+                return BRepAdaptor_Surface(TopoDS::Face(s)).Value((u0 + u1) / 2, (v0 + v1) / 2);
+            }
+            default: break;
+        }
+    } catch (const Standard_Failure&) {
+    }
+    Bnd_Box box;
+    BRepBndLib::Add(s, box);
+    if (box.IsVoid()) return gp::Origin();
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    return gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+}
+
+/// Ctrl + click (Blender-like): the shortest path from the last selected
+/// sub-shape of the same type and object to the clicked one is added to the
+/// selection: vertices along edges, edges through shared vertices, faces
+/// through shared edges, solids through shared faces (lengths between their
+/// middle points). Nothing selected before: the clicked one only.
+void MainWindow::selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked) {
+    const auto brep = Handle(StdSelect_BRepOwner)::DownCast(clicked);
+    Part* part = partOf(itemOf(Handle(AIS_InteractiveObject)::DownCast(clicked->Selectable())));
+    if (brep.IsNull() || !brep->HasShape() || !clicked->ComesFromDecomposition() || !part) {
+        myViewer->addToSelection({clicked});  // a whole object: added
+        return;
+    }
+    const TopoDS_Shape target = brep->Shape();
+    const TopAbs_ShapeEnum type = target.ShapeType();
+    // The last selected sub-shape of that type on that object (selection order).
+    TopoDS_Shape from;
+    const auto& ctx = myViewer->context();
+    for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
+        const auto o = Handle(StdSelect_BRepOwner)::DownCast(ctx->SelectedOwner());
+        if (!o.IsNull() && o->HasShape() && o->ComesFromDecomposition() && o->Selectable() == clicked->Selectable() &&
+            o->Shape().ShapeType() == type && !o->Shape().IsSame(target))
+            from = o->Shape();
+    }
+    TopTools_IndexedMapOfShape nodes;
+    TopExp::MapShapes(part->shape, type, nodes);
+    const int start = from.IsNull() ? 0 : nodes.FindIndex(from), goal = nodes.FindIndex(target);
+    std::vector<int> path;
+    if (start == 0 || goal == 0) {
+        path = {goal};
+    } else {
+        // Neighbors: vertices joined by an edge; other types sharing a sub-shape
+        // of the dimension below.
+        const int n = nodes.Extent();
+        std::vector<std::vector<int>> next(n + 1);
+        if (type == TopAbs_VERTEX) {
+            TopTools_IndexedMapOfShape edges;
+            TopExp::MapShapes(part->shape, TopAbs_EDGE, edges);
+            for (int e = 1; e <= edges.Extent(); ++e) {
+                TopoDS_Vertex a, b;
+                TopExp::Vertices(TopoDS::Edge(edges(e)), a, b);
+                const int ia = a.IsNull() ? 0 : nodes.FindIndex(a), ib = b.IsNull() ? 0 : nodes.FindIndex(b);
+                if (ia && ib && ia != ib) {
+                    next[ia].push_back(ib);
+                    next[ib].push_back(ia);
+                }
+            }
+        } else {
+            const TopAbs_ShapeEnum link = type == TopAbs_EDGE ? TopAbs_VERTEX
+                                          : type == TopAbs_FACE ? TopAbs_EDGE
+                                          : type == TopAbs_SOLID ? TopAbs_FACE
+                                          : type == TopAbs_WIRE  ? TopAbs_VERTEX
+                                                                 : TopAbs_EDGE;
+            TopTools_IndexedDataMapOfShapeListOfShape owners;
+            TopExp::MapShapesAndUniqueAncestors(part->shape, link, type, owners);
+            for (int l = 1; l <= owners.Extent(); ++l) {
+                std::vector<int> around;
+                for (const TopoDS_Shape& s : owners(l))
+                    if (const int k = nodes.FindIndex(s)) around.push_back(k);
+                for (int a : around)
+                    for (int b : around)
+                        if (a != b) next[a].push_back(b);
+            }
+        }
+        std::vector<gp_Pnt> at(n + 1);
+        for (int k = 1; k <= n; ++k) at[k] = middleOf(nodes(k));
+        // Dijkstra.
+        std::vector<double> dist(n + 1, std::numeric_limits<double>::infinity());
+        std::vector<int> before(n + 1, 0);
+        using Item = std::pair<double, int>;
+        std::priority_queue<Item, std::vector<Item>, std::greater<Item>> queue;
+        dist[start] = 0;
+        queue.push({0, start});
+        while (!queue.empty()) {
+            const auto [d, k] = queue.top();
+            queue.pop();
+            if (d > dist[k]) continue;
+            if (k == goal) break;
+            for (int m : next[k]) {
+                const double nd = d + at[k].Distance(at[m]) + 1e-12;  // ties: fewer steps
+                if (nd < dist[m]) {
+                    dist[m] = nd;
+                    before[m] = k;
+                    queue.push({nd, m});
+                }
+            }
+        }
+        if (!std::isfinite(dist[goal])) {
+            statusBar()->showMessage("No path: they are not connected.", 3000);
+            path = {goal};
+        } else {
+            for (int k = goal; k != 0; k = k == start ? 0 : before[k]) path.push_back(k);
+        }
+    }
+    // Their owners in the object's selection of that type.
+    std::set<int> wanted(path.begin(), path.end());
+    std::vector<Handle(SelectMgr_EntityOwner)> owners;
+    const int mode = AIS_Shape::SelectionMode(type);
+    if (part->ais->HasSelection(mode))
+        for (const Handle(SelectMgr_SensitiveEntity)& entity : part->ais->Selection(mode)->Entities()) {
+            const auto o = Handle(StdSelect_BRepOwner)::DownCast(entity->BaseSensitive()->OwnerId());
+            if (o.IsNull() || !o->HasShape()) continue;
+            if (wanted.count(nodes.FindIndex(o->Shape())) &&
+                std::none_of(owners.begin(), owners.end(), [&](const auto& x) { return x == o; }))
+                owners.push_back(o);
+        }
+    myViewer->addToSelection(owners);
+}
+
 /// Set random colors: the selected objects, then the selected sub-shapes, in
 /// tree order (sub-shapes: by type, then index), take the palette's colors one
 /// after the other from the first one: the same selection always gets the same
@@ -4037,13 +4176,14 @@ void MainWindow::commitOpResult() {
     // A wire / face / shell / solid asked for, but several came out: a
     // collection holding them side by side (not one compound).
     // Same for an operation on several shapes (one result each).
-    const bool typed = myOp == Op::Wire || myOp == Op::Face || myOp == Op::Shell || myOp == Op::Solid ||
-                       myOp == Op::CompSolid;
+    const bool typed = myOp == Op::Edge || myOp == Op::Wire || myOp == Op::Face || myOp == Op::Shell ||
+                       myOp == Op::Solid || myOp == Op::CompSolid;
     if ((typed || myOpSeveral) && myOpResult->shape.ShapeType() == TopAbs_COMPOUND) {
         const TopoDS_Shape pieces = myOpResult->shape;
         const QStringList inputs = myOpResult->inputs;
         clearOpResult();
         const PrimKind kind = !typed              ? kindFor(TopoDS_Iterator(pieces).Value())
+                              : myOp == Op::Edge    ? PrimKind::Edge
                               : myOp == Op::Wire    ? PrimKind::Wire
                               : myOp == Op::Face  ? PrimKind::Face
                               : myOp == Op::Shell ? PrimKind::Shell
@@ -4247,6 +4387,7 @@ void MainWindow::startOp(Op op) {
             p->addField(fromFace, single("face", "Face", "click a face", TopAbs_FACE));
             p->addChoice(fromFace, "iso", "Iso-line", {"U constant", "V constant"});
             p->addNumber(fromFace, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
+            p->addOption(fromFace, "trim", "Trim to the face", true);
             break;
         }
         case Op::Wire: {
@@ -4324,6 +4465,21 @@ void MainWindow::startOp(Op op) {
         }
         case Op::Primitive: {
             const double b = prim::baseSize();
+            if (myPrimKind == PrimKind::Box) {
+                // Position and size typed; or two opposite corners (like Salome).
+                const int typed = p->addTab("Dimensions");
+                p->addNumber(typed, "x", "X", 0, -1e9, 1e9, 4, b / 10);
+                p->addNumber(typed, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
+                p->addNumber(typed, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
+                const auto defs = prim::params(myPrimKind);
+                for (size_t i = 0; i < defs.size(); ++i)
+                    p->addNumber(typed, QString("p%1").arg(i), defs[i].label, defs[i].defaultValue,
+                                 defs[i].minValue, 1e9, 4, b / 10);
+                const int corners = p->addTab("Two points");
+                p->addField(corners, single("corner1", "Corner", "click a point", TopAbs_VERTEX));
+                p->addField(corners, single("corner2", "Opposite corner", "click a point", TopAbs_VERTEX));
+                break;
+            }
             p->addField(-1, {"at", prim::baseLabel(myPrimKind), "click a point",
                              K::Single, {TopAbs_VERTEX}, TopAbs_VERTEX});
             p->addNumber(-1, "x", "X", 0, -1e9, 1e9, 4, b / 10);
@@ -4582,7 +4738,7 @@ void MainWindow::updateOp() {
                 const double t = p->number("position");
                 extra << QString("(%1 = %2)").arg(uConstant ? "U" : "V").arg(t);
                 if (p->shape("face").IsNull()) need = "Click a face.";
-                else shape = build::isoLine(p->shape("face"), !uConstant, t, &error);
+                else shape = build::isoLine(p->shape("face"), !uConstant, t, p->option("trim"), &error);
             } else if (p->shapes("points").size() < 2) {
                 need = "Click two points (a segment) or more (a spline).";
             } else {
@@ -4775,9 +4931,21 @@ void MainWindow::updateOp() {
             custom->color = defaultColor(myPrimKind);
             gp_Pnt at(p->number("x"), p->number("y"), p->number("z"));
             if (!p->shape("at").IsNull()) at = pointOf(p->shape("at"));
-            custom->base = {at.X(), at.Y(), at.Z()};
             for (size_t i = 0; i < prim::params(myPrimKind).size(); ++i)
                 custom->params[i] = p->number(QString("p%1").arg(i));
+            if (myPrimKind == PrimKind::Box && tab == 1) {  // two opposite corners
+                if (p->shape("corner1").IsNull() || p->shape("corner2").IsNull()) {
+                    custom.reset();
+                    need = "Click two opposite corners.";
+                    break;
+                }
+                const gp_Pnt a = pointOf(p->shape("corner1")), c = pointOf(p->shape("corner2"));
+                at = gp_Pnt(std::min(a.X(), c.X()), std::min(a.Y(), c.Y()), std::min(a.Z(), c.Z()));
+                custom->params[0] = std::abs(c.X() - a.X());
+                custom->params[1] = std::abs(c.Y() - a.Y());
+                custom->params[2] = std::abs(c.Z() - a.Z());
+            }
+            custom->base = {at.X(), at.Y(), at.Z()};
             try {
                 custom->setShape(custom->buildShape());
             } catch (const Standard_Failure&) {

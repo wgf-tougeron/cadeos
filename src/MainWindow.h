@@ -222,6 +222,7 @@ private:
     double selectedLook(bool precision);
     void changeTransparency(double delta);
     void setRandomColors();
+    void selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked);
     QAction* myRandomColorsAct = nullptr;
     void setShowConnections(bool on);  // View > Connections
     QAction* myConnectionsAct = nullptr;   // shortcuts: +/- 10 %
