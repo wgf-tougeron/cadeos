@@ -1,4 +1,5 @@
 #include "Build.h"
+#include <algorithm>
 #include <Geom2dHatch_Hatcher.hxx>
 #include <Geom2dHatch_Intersector.hxx>
 #include <Geom2dAdaptor_Curve.hxx>
@@ -390,7 +391,13 @@ TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, bool trim,
         // Along U: V is constant, the curve runs over [u0, u1].
         const Handle(Geom_Curve) curve =
             alongU ? surface->VIso(v0 + t * (v1 - v0)) : surface->UIso(u0 + t * (u1 - u0));
-        const double first = alongU ? u0 : v0, last = alongU ? u1 : v1;
+        // The face's bounds may go a little beyond the surface's own (imported
+        // faces: a boundary a hair outside, e.g. V = -6.5e-7 for a surface
+        // defined from 0): an edge cannot start outside its curve, so every
+        // parameter is kept inside the curve's range.
+        const double cFirst = curve->FirstParameter(), cLast = curve->LastParameter();
+        auto inRange = [&](double x) { return std::clamp(x, cFirst, cLast); };
+        const double first = inRange(alongU ? u0 : v0), last = inRange(alongU ? u1 : v1);
         if (!trim) {
             BRepBuilderAPI_MakeEdge maker(curve, first, last);
             if (!maker.IsDone()) return fail(error, "The iso-line cannot be built.");
@@ -409,19 +416,39 @@ TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, bool trim,
             hatcher.AddElement(Geom2dAdaptor_Curve(c2d, a, b), e.Orientation());
         }
         // Along U: V constant, the line goes in +U and its parameter is U.
-        const double fixed = alongU ? v0 + t * (v1 - v0) : u0 + t * (u1 - u0);
+        // On the boundary (t = 0 or 1) the line would run along an edge and the
+        // cut would be ambiguous: it is cut a hair inside, the edge itself stays
+        // on the boundary (the curve built from `curve`).
+        const double tCut = std::clamp(t, 1e-3, 1 - 1e-3);
+        const double fixed = alongU ? v0 + tCut * (v1 - v0) : u0 + tCut * (u1 - u0);
         const Handle(Geom2d_Line) line = alongU ? new Geom2d_Line(gp_Pnt2d(0, fixed), gp_Dir2d(1, 0))
                                                 : new Geom2d_Line(gp_Pnt2d(fixed, 0), gp_Dir2d(0, 1));
         const int index = hatcher.AddHatching(Geom2dAdaptor_Curve(line));
         hatcher.Trim(index);
         hatcher.ComputeDomains(index);
         if (!hatcher.IsDone(index)) return fail(error, "The iso-line cannot be trimmed by the face.");
-        std::vector<TopoDS_Shape> pieces;
+        // Domains in order; pieces separated by a tiny gap (a wavy boundary
+        // along the line) are one piece.
+        std::vector<std::pair<double, double>> spans;
+        const double gap = 1e-4 * std::abs(last - first);
         for (int d = 1; d <= hatcher.NbDomains(index); ++d) {
             const HatchGen_Domain& domain = hatcher.Domain(index, d);
-            const double a = domain.HasFirstPoint() ? domain.FirstPoint().Parameter() : first;
-            const double b = domain.HasSecondPoint() ? domain.SecondPoint().Parameter() : last;
+            const double a = inRange(domain.HasFirstPoint() ? domain.FirstPoint().Parameter() : first);
+            const double b = inRange(domain.HasSecondPoint() ? domain.SecondPoint().Parameter() : last);
             if (b - a < 1e-9) continue;
+            spans.emplace_back(a, b);
+        }
+        std::sort(spans.begin(), spans.end());
+        std::vector<std::pair<double, double>> merged;
+        for (const auto& s : spans) {
+            if (!merged.empty() && s.first - merged.back().second <= gap)
+                merged.back().second = std::max(merged.back().second, s.second);
+            else
+                merged.push_back(s);
+        }
+        std::vector<TopoDS_Shape> pieces;
+        for (const auto& [a, b] : merged) {
+            if (b - a <= gap) continue;  // a sliver
             BRepBuilderAPI_MakeEdge maker(curve, a, b);
             if (maker.IsDone()) pieces.push_back(maker.Shape());
         }

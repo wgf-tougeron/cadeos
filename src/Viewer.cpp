@@ -129,7 +129,24 @@ void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager
         AIS_ColoredShape::Compute(manager, prs, mode);
         return;
     }
-    AIS_Shape::Compute(manager, prs, AIS_WireFrame);  // shared edges dashed or not, like the display
+    // The wireframe, edges styled like the display (shared edges dashed or
+    // not), one pixel wider: a selected edge shows even over an identical edge
+    // drawn in front of it.
+    auto wider = [](const Handle(Prs3d_LineAspect)& a) {
+        Handle(Prs3d_LineAspect) w = new Prs3d_LineAspect(a->Aspect()->Color(), a->Aspect()->Type(),
+                                                          a->Aspect()->Width() + 1.0);
+        w->Aspect()->SetLinePattern(a->Aspect()->LinePattern());
+        return w;
+    };
+    const Handle(Prs3d_LineAspect) wire = myDrawer->WireAspect(), free = myDrawer->FreeBoundaryAspect(),
+                                   shared = myDrawer->UnFreeBoundaryAspect();
+    myDrawer->SetWireAspect(wider(wire));
+    myDrawer->SetFreeBoundaryAspect(wider(free));
+    myDrawer->SetUnFreeBoundaryAspect(wider(shared));
+    AIS_Shape::Compute(manager, prs, AIS_WireFrame);
+    myDrawer->SetWireAspect(wire);
+    myDrawer->SetFreeBoundaryAspect(free);
+    myDrawer->SetUnFreeBoundaryAspect(shared);
 }
 
 QPoint Viewer::toPixels(const QPointF& p) const {
