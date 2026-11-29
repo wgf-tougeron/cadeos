@@ -4421,6 +4421,8 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     // comes back on OK, commitOpResult).
     myOpResultDisplay = myOpResult->display;
     myOpResult->display = myPreviewDisplay;
+    // Its level of detail (the panel's Detail; the object made gets the default).
+    myOpResult->deflection = myPreviewLevel == 3 ? 0.0 : std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
     tint(*myOpResult, true);  // in the preview color until the operation is validated
     if (myOpResult->kind == PrimKind::Measure) {
@@ -4550,6 +4552,7 @@ void MainWindow::commitOpResult() {
     std::unique_ptr<Part> part = std::move(myOpResult);
     part->nullifyPresentations();  // new, selectable presentations
     part->display = myOpResultDisplay;  // its own display, not the preview's
+    part->deflection = 0;               // the default precision, not the preview's
     const QString given = myOpPanel ? myOpPanel->resultName() : QString();
     part->name = !given.isEmpty()           ? given
                  : myOpBaseName.isEmpty() ? QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind])
@@ -5012,6 +5015,35 @@ void MainWindow::startOp(Op op) {
             connect(b, &QToolButton::toggled, this, [this, f](bool on) {
                 myPreviewDisplay = on ? myPreviewDisplay | f : myPreviewDisplay & ~f;
                 updateOp();
+            });
+            h->addWidget(b);
+        }
+        // Its level of detail (like Display precision: level n = coefficient
+        // 10^-n, 3 = the default), for the preview only.
+        myPreviewLevel = 3;
+        h->addSpacing(6);
+        h->addWidget(new QLabel("Detail"));
+        auto* level = new NumberEdit(myPreviewLevel);
+        level->setObjectName("previewLevel");
+        level->setIntegerOnly(true);
+        level->setStep(1);
+        level->setMaximumWidth(34);
+        connect(level, &NumberEdit::edited, this, [this, level] {
+            bool ok = false;
+            const double v = level->value(&ok);
+            if (!ok) return;  // red field: nothing changes
+            myPreviewLevel = int(v);
+            updateOp();
+        });
+        h->addWidget(level);
+        for (int delta : {-1, 1}) {
+            auto* b = new QToolButton;
+            b->setText(delta < 0 ? QString::fromUtf8("\u2212") : QString("+"));
+            b->setAutoRepeat(true);
+            connect(b, &QToolButton::clicked, level, [level, delta] {
+                bool ok = false;
+                const double v = level->value(&ok);
+                level->setValue(ok ? std::round(v) + delta : 3);  // edited() follows
             });
             h->addWidget(b);
         }
