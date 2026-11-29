@@ -138,7 +138,7 @@ private:
     void setPartVisible(Part* p, bool visible);  // shown again: all its faces
     void showAllFaces();       // of the selected objects
     void ungroupCollection(QTreeWidgetItem* collection);  // all toolbars (preference)
-    int myIconSize = 20;
+    int myIconSize = 24;  // the pixel-art icons are drawn on 24 x 24
     void saveLayout();
     void scheduleLayoutSave();
     void watchLayoutChanges();

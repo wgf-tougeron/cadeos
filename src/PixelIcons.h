@@ -1,0 +1,31 @@
+// Toolbar icons drawn pixel by pixel on a 24 x 24 grid (pixel art): crisp at
+// 24 pixels and at its multiples (scaled without smoothing).
+#pragma once
+
+#include <V3d_TypeOfOrientation.hxx>
+#include <QImage>
+
+namespace pixelicons {
+
+constexpr int kSize = 24;
+
+/// Standard view: a cavalier cube receding to the left, the face looked at in
+/// blue (opaque when visible, light when hidden); the iso views: their three faces.
+QImage view(V3d_TypeOfOrientation orientation);
+/// A magnifier; with a blue cube in the glass for the selection.
+QImage fit(bool selection);
+/// A cyan cavalier cube under the arrow cursor (highlight under cursor).
+QImage hover();
+/// A black dot in a clockwise circular arrow; reset: the dot under a "no" sign.
+QImage rotationCenter(bool reset);
+/// Display toggles: flag = 1 points, 2 edges, 4 faces (an iso square).
+QImage displayFlag(int flag);
+/// Display presets: 0 wireframe, 1 shading, 2 shading with edges (an iso cube).
+QImage displayMode(int mode);
+QImage connections();
+QImage changeColor();
+QImage randomColors();
+QImage transparency();
+QImage deflection();
+
+}  // namespace pixelicons

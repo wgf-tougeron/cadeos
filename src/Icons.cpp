@@ -1,5 +1,7 @@
 #include "Icons.h"
 
+#include "PixelIcons.h"
+
 #include <QPainter>
 #include <QLinearGradient>
 #include <QPainterPath>
@@ -27,6 +29,24 @@ QIcon render(const Painter& paint) {
         p.setRenderHint(QPainter::Antialiasing, !gPixelated);
         p.scale(size / 64.0, size / 64.0);
         paint(p);
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+/// A pixel-art icon (24 x 24): scaled by whole factors without smoothing (crisp at
+/// 24, 48...), centered; smaller sizes are smooth reductions.
+QIcon renderPixels(const QImage& image) {
+    QIcon icon;
+    for (int size : kIconSizes) {
+        QPixmap pm(size, size);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        const int factor = size / pixelicons::kSize;
+        const QImage scaled = factor >= 1 ? image.scaled(image.size() * factor, Qt::IgnoreAspectRatio, Qt::FastTransformation)
+                                          : image.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        p.drawImage((size - scaled.width()) / 2, (size - scaled.height()) / 2, scaled);
+        p.end();
         icon.addPixmap(pm);
     }
     return icon;
@@ -70,10 +90,6 @@ Face cubeFace(V3d_TypeOfOrientation o) {
         case V3d_Xneg: return {iso(0, 0, 0), iso(0, 1, 0), iso(0, 1, 1), iso(0, 0, 1)};
         default: return {};
     }
-}
-
-bool isVisibleFace(V3d_TypeOfOrientation o) {
-    return o == V3d_Zpos || o == V3d_Yneg || o == V3d_Xneg;
 }
 
 void drawFace(QPainter& p, const Face& f, const QBrush& brush, const QPen& pen) {
@@ -306,70 +322,6 @@ void paintTorus(QPainter& p) {
     p.drawPath(ring);
 }
 
-// --- View icons ---------------------------------------------------------------
-
-void paintView(QPainter& p, V3d_TypeOfOrientation o) {
-    const QColor face(225, 225, 225);
-    if (o == V3d_XnegYnegZpos) {
-        // Iso: whole cube highlighted.
-        drawIsoCube(p, kHighlight.lighter(140), kHighlight, kHighlight.darker(130));
-        return;
-    }
-    if (!isVisibleFace(o)) {
-        // Hidden face: draw it first, the translucent cube on top, then its dashed outline.
-        drawFace(p, cubeFace(o), kHighlight, Qt::NoPen);
-        QColor glass = face;
-        glass.setAlpha(150);
-        drawIsoCube(p, glass, glass, glass);
-        QPen dashed(kHighlight.darker(150), 2.0, Qt::DashLine);
-        drawFace(p, cubeFace(o), Qt::NoBrush, dashed);
-    } else {
-        drawIsoCube(p, face, face.darker(110), face.darker(125));
-        drawFace(p, cubeFace(o), kHighlight, outlinePen());
-    }
-}
-
-void paintFitAll(QPainter& p) {
-    // Corner brackets around a small cube.
-    p.save();
-    p.translate(32, 32);
-    p.scale(0.55, 0.55);
-    p.translate(-32, -32);
-    const QColor c(200, 200, 200);
-    drawIsoCube(p, c.lighter(115), c, c.darker(120));
-    p.restore();
-    p.setPen(QPen(kHighlight, 4.5, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-    p.setBrush(Qt::NoBrush);
-    const double a = 6, b = 58, l = 15;
-    for (auto [x, dx] : {std::pair{a, 1.0}, {b, -1.0}})
-        for (auto [y, dy] : {std::pair{a, 1.0}, {b, -1.0}}) {
-            QPointF pts[] = {{x, y + dy * l}, {x, y}, {x + dx * l, y}};
-            p.drawPolyline(pts, 3);
-        }
-}
-
-void paintHover(QPainter& p) {
-    // A cube highlighted in cyan (like the hover highlight) with a mouse cursor on it.
-    p.save();
-    p.translate(-4, -4);
-    p.scale(0.85, 0.85);
-    const QColor cyan(0, 200, 230);
-    drawIsoCube(p, cyan.lighter(140), cyan, cyan.darker(130));
-    p.restore();
-    QPainterPath arrow;
-    arrow.moveTo(30, 26);
-    arrow.lineTo(30, 58);
-    arrow.lineTo(38, 50);
-    arrow.lineTo(44, 62);
-    arrow.lineTo(50, 59);
-    arrow.lineTo(44, 47);
-    arrow.lineTo(55, 47);
-    arrow.closeSubpath();
-    p.setPen(outlinePen(2.5));
-    p.setBrush(Qt::white);
-    p.drawPath(arrow);
-}
-
 /// Small cube in the lower-left corner with a green arrow: towards the cube
 /// (import) or away from it (export).
 void paintTransfer(QPainter& p, bool incoming) {
@@ -393,29 +345,6 @@ void paintTransfer(QPainter& p, bool incoming) {
     p.setPen(Qt::NoPen);
     p.setBrush(green);
     p.drawPolygon(head, 3);
-}
-
-void paintDisplayMode(QPainter& p, DisplayMode mode) {
-    const QColor c(120, 160, 220);
-    switch (mode) {
-        case DisplayMode::ShadedWithEdges:
-            drawIsoCube(p, c.lighter(130), c, c.darker(130));
-            break;
-        case DisplayMode::Shaded: {
-            const QPen none(Qt::NoPen);
-            drawFace(p, cubeFace(V3d_Xneg), c, none);
-            drawFace(p, cubeFace(V3d_Yneg), c.darker(130), none);
-            drawFace(p, cubeFace(V3d_Zpos), c.lighter(130), none);
-            break;
-        }
-        case DisplayMode::Wireframe:
-            // Hidden edges thin and dashed, visible edges solid.
-            for (V3d_TypeOfOrientation f : {V3d_Zneg, V3d_Ypos, V3d_Xpos})
-                drawFace(p, cubeFace(f), Qt::NoBrush, QPen(kOutline, 1.2, Qt::DashLine));
-            for (V3d_TypeOfOrientation f : {V3d_Yneg, V3d_Xneg, V3d_Zpos})
-                drawFace(p, cubeFace(f), Qt::NoBrush, outlinePen(3.0));
-            break;
-    }
 }
 
 void paintEye(QPainter& p, const QColor& c) {
@@ -477,31 +406,11 @@ QIcon rectangle() {
 }
 
 QIcon changeColor() {
-    return render([](QPainter& p) {
-        // Three overlapping color drops.
-        const std::pair<QPointF, QColor> drops[] = {{{24, 24}, QColor(220, 60, 50)},
-                                                    {{40, 24}, QColor(60, 160, 70)},
-                                                    {{32, 40}, QColor(50, 100, 210)}};
-        p.setPen(outlinePen(2.5));
-        for (const auto& [c, color] : drops) {
-            p.setBrush(color);
-            p.drawEllipse(c, 15, 15);
-        }
-    });
+    return renderPixels(pixelicons::changeColor());
 }
 
 QIcon randomColors() {
-    return render([](QPainter& p) {
-        // A 3 x 3 grid of the palette's first colors.
-        const QColor colors[] = {QColor(255, 0, 0),   QColor(0, 0, 255),   QColor(0, 255, 0),
-                                 QColor(0, 255, 255), QColor(255, 0, 128), QColor(255, 128, 0),
-                                 QColor(255, 255, 0), QColor(235, 235, 235), QColor(20, 20, 20)};
-        p.setPen(outlinePen(2));
-        for (int i = 0; i < 9; ++i) {
-            p.setBrush(colors[i]);
-            p.drawRect(QRectF(5 + (i % 3) * 18, 5 + (i / 3) * 18, 17, 17));
-        }
-    });
+    return renderPixels(pixelicons::randomColors());
 }
 
 namespace {
@@ -568,25 +477,7 @@ QIcon circleSelection() {
 }
 
 QIcon rotationCenter(bool reset) {
-    return render([reset](QPainter& p) {
-        // A curved arrow around a target.
-        p.setPen(QPen(kOutline, 4, Qt::SolidLine, Qt::RoundCap));
-        p.setBrush(Qt::NoBrush);
-        p.drawArc(QRectF(8, 8, 48, 48), 30 * 16, 280 * 16);
-        const QPointF tip(32 + 24 * std::cos(30 * M_PI / 180), 32 - 24 * std::sin(30 * M_PI / 180));
-        p.drawLine(tip, tip + QPointF(-10, -2));
-        p.drawLine(tip, tip + QPointF(1, 10));
-        const QColor red(210, 40, 40);
-        p.setPen(QPen(red, 4));
-        p.drawEllipse(QPointF(32, 32), 7, 7);
-        p.drawLine(QPointF(32, 20), QPointF(32, 44));
-        p.drawLine(QPointF(20, 32), QPointF(44, 32));
-        if (reset) {
-            p.setPen(QPen(kOutline, 5, Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(QPointF(40, 40), QPointF(58, 58));
-            p.drawLine(QPointF(58, 40), QPointF(40, 58));
-        }
-    });
+    return renderPixels(pixelicons::rotationCenter(reset));
 }
 
 QIcon channel(int number, const QColor& color) {
@@ -619,35 +510,11 @@ QIcon detach() {
 }
 
 QIcon transparency() {
-    return render([](QPainter& p) {
-        // Two overlapping squares, the front one see-through.
-        p.setPen(outlinePen(3));
-        p.setBrush(QColor(120, 120, 120));
-        p.drawRect(QRectF(6, 6, 34, 34));
-        QColor glass(170, 200, 240, 140);
-        p.setBrush(glass);
-        p.drawRect(QRectF(24, 24, 34, 34));
-    });
+    return renderPixels(pixelicons::transparency());
 }
 
 QIcon deflection() {
-    return render([](QPainter& p) {
-        // A curve and its facets.
-        p.setPen(QPen(QColor(150, 150, 150), 3));
-        p.setBrush(Qt::NoBrush);
-        p.drawArc(QRectF(6, 14, 52, 76), 30 * 16, 120 * 16);
-        p.setPen(outlinePen(3.5));
-        const double r = 26, cx = 32, cy = 52;
-        QPointF prev;
-        for (int i = 0; i <= 4; ++i) {
-            const double a = (30 + i * 30) * M_PI / 180;
-            const QPointF pt(cx + r * std::cos(a), cy - 38 * std::sin(a));
-            if (i) p.drawLine(prev, pt);
-            p.setBrush(kOutline);
-            p.drawEllipse(pt, 3, 3);
-            prev = pt;
-        }
-    });
+    return renderPixels(pixelicons::deflection());
 }
 
 void paintApplicationCube(QPainter& p, const QPointF& center, double size) {
@@ -692,22 +559,7 @@ QIcon application() {
 }
 
 QIcon connections() {
-    return render([](QPainter& p) {
-        // Two faces meeting along a dashed edge, a hollow circle and a diamond.
-        p.setPen(outlinePen(3));
-        p.drawLine(QPointF(6, 46), QPointF(32, 58));
-        p.drawLine(QPointF(32, 58), QPointF(58, 46));
-        QPen dashed = outlinePen(3.5);
-        dashed.setDashPattern({4, 1, 1, 1});
-        p.setPen(dashed);
-        p.drawLine(QPointF(32, 58), QPointF(32, 14));
-        p.setPen(outlinePen(3));
-        p.setBrush(Qt::white);
-        p.drawEllipse(QPointF(32, 12), 6, 6);
-        QPolygonF diamond({QPointF(6, 40), QPointF(12, 46), QPointF(6, 52), QPointF(0.5, 46)});
-        p.setBrush(kOutline);
-        p.drawPolygon(diamond);
-    });
+    return renderPixels(pixelicons::connections());
 }
 
 QIcon pick() {
@@ -762,7 +614,7 @@ QIcon primitive(PrimKind kind) {
 }
 
 QIcon view(V3d_TypeOfOrientation orientation) {
-    return render([orientation](QPainter& p) { paintView(p, orientation); });
+    return renderPixels(pixelicons::view(orientation));
 }
 
 QIcon subShapeType(TopAbs_ShapeEnum type) {
@@ -794,61 +646,23 @@ QIcon rotation() {
 }
 
 QIcon fitSelected() {
-    // Like "fit all", with the cube highlighted (the selection).
-    return render([](QPainter& p) {
-        p.save();
-        p.translate(32, 32);
-        p.scale(0.55, 0.55);
-        p.translate(-32, -32);
-        drawIsoCube(p, kHighlight.lighter(140), kHighlight, kHighlight.darker(130));
-        p.restore();
-        p.setPen(QPen(kHighlight.darker(120), 4.5, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.setBrush(Qt::NoBrush);
-        const double a = 6, b = 58, l = 15;
-        for (auto [x, dx] : {std::pair{a, 1.0}, {b, -1.0}})
-            for (auto [y, dy] : {std::pair{a, 1.0}, {b, -1.0}}) {
-                QPointF pts[] = {{x, y + dy * l}, {x, y}, {x + dx * l, y}};
-                p.drawPolyline(pts, 3);
-            }
-    });
+    return renderPixels(pixelicons::fit(true));
 }
 
 QIcon fitAll() {
-    return render(paintFitAll);
+    return renderPixels(pixelicons::fit(false));
 }
 
 QIcon hover() {
-    return render(paintHover);
+    return renderPixels(pixelicons::hover());
 }
 
 QIcon displayFlag(int flag) {
-    return render([flag](QPainter& p) {
-        // A square lying flat (iso view), a little bigger than the cube's top.
-        const QPointF c(32, 34);
-        const Face top = cubeFace(V3d_Zpos);
-        QPointF center(0, 0);
-        for (const QPointF& q : top) center += q / 4;
-        std::array<QPointF, 4> sq;
-        for (int i = 0; i < 4; ++i) sq[i] = c + (top[i] - center) * 1.25;
-        const QColor fill(120, 160, 220);
-        if (flag == kShowFaces) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(fill);
-            p.drawPolygon(sq.data(), 4);
-        } else if (flag == kShowEdges) {
-            p.setPen(outlinePen(3.5));
-            p.setBrush(Qt::NoBrush);
-            p.drawPolygon(sq.data(), 4);
-        } else {
-            p.setPen(Qt::NoPen);
-            p.setBrush(kOutline);
-            for (const QPointF& q : sq) p.drawEllipse(q, 5.5, 5.5);
-        }
-    });
+    return renderPixels(pixelicons::displayFlag(flag));
 }
 
 QIcon displayMode(DisplayMode mode) {
-    return render([mode](QPainter& p) { paintDisplayMode(p, mode); });
+    return renderPixels(pixelicons::displayMode(mode == DisplayMode::Wireframe ? 0 : mode == DisplayMode::Shaded ? 1 : 2));
 }
 
 QIcon eye(EyeState state) {
