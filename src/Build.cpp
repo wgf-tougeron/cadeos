@@ -581,7 +581,38 @@ TopoDS_Shape assemble(const Cells& cells, TopAbs_ShapeEnum original, QString* er
         }
     }
     for (const TopoDS_Shape& v : cells.vertices) pieces.push_back(v);
-    if (pieces.empty()) return fail(error, "Nothing would be left.");
+    if (pieces.empty()) {
+        // Nothing left: an empty shape (of the original type when it holds
+        // others: shell, wire, solid, compound...), never a refusal.
+        BRep_Builder builder;
+        switch (original) {
+            case TopAbs_SHELL: {
+                TopoDS_Shell shell;
+                builder.MakeShell(shell);
+                return shell;
+            }
+            case TopAbs_WIRE: {
+                TopoDS_Wire wire;
+                builder.MakeWire(wire);
+                return wire;
+            }
+            case TopAbs_SOLID: {
+                TopoDS_Solid solid;
+                builder.MakeSolid(solid);
+                return solid;
+            }
+            case TopAbs_COMPSOLID: {
+                TopoDS_CompSolid compSolid;
+                builder.MakeCompSolid(compSolid);
+                return compSolid;
+            }
+            default: {
+                TopoDS_Compound compound;
+                builder.MakeCompound(compound);
+                return compound;
+            }
+        }
+    }
     if (pieces.size() == 1) return pieces.front();
     TopoDS_Compound compound;
     BRep_Builder builder;
