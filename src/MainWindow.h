@@ -17,6 +17,7 @@
 #include <vector>
 
 class QAction;
+class QLabel;
 class QScrollArea;
 class OperationPanel;
 class OpPanel;
@@ -80,7 +81,7 @@ private:
     /// not the object being built by the current operation.
     bool isSelectableInView(const Part* p) const;
     static bool isCollectionVisible(QTreeWidgetItem* collection);
-    QTreeWidgetItem* newCollection();
+    QTreeWidgetItem* newCollection(QTreeWidgetItem* parent = nullptr);  // null: at the root
     QTreeWidgetItem* targetCollection() const { return myActiveCollection; }
     void setActiveCollection(QTreeWidgetItem* collection);
     std::vector<QTreeWidgetItem*> partItems() const;
@@ -401,6 +402,9 @@ private:
     QWidget* myProps = nullptr;
     QVBoxLayout* myPropsLayout = nullptr;
     QDockWidget* myParamsDock = nullptr;  // properties, or the open operation's panel
+    QDockWidget* myInfoDock = nullptr;    // counts of the selection's sub-shapes
+    std::vector<QLabel*> myInfoValues;
+    void updateInfo();
     QVBoxLayout* myParamsLayout = nullptr;
     QScrollArea* myPropsScroll = nullptr;
     OperationPanel* myPanel = nullptr;                     // open operation panel (any)

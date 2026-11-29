@@ -874,7 +874,7 @@ void MainWindow::createActions() {
     myRedoAct->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
     editMenu->addSeparator();
     editMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder), "New &folder",
-                        this, &MainWindow::newCollection);
+                        this, [this] { newCollection(); });
     editMenu->addAction(style()->standardIcon(QStyle::SP_DialogSaveButton), "&Copy", this,
                         &MainWindow::copySelection)->setShortcut(QKeySequence::Copy);
     editMenu->addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Cu&t", this,
@@ -999,6 +999,7 @@ void MainWindow::createActions() {
     viewMenu->addSeparator();
     viewMenu->addAction(myDock->toggleViewAction());
     viewMenu->addAction(myParamsDock->toggleViewAction());
+    viewMenu->addAction(myInfoDock->toggleViewAction());
 
     // --- Primitives: parametric shapes, by dimension (1D, 2D, 3D) ---
     QMenu* createMenu = menuBar()->addMenu("&Primitives");
@@ -1574,8 +1575,9 @@ void MainWindow::createSidePanel() {
     connect(myTree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu menu;
         const QIcon folder = style()->standardIcon(QStyle::SP_FileDialogNewFolder);
-        menu.addAction(folder, "New folder", this, &MainWindow::newCollection);
         QTreeWidgetItem* it = myTree->itemAt(pos);
+        // On a folder: the new folder goes inside it.
+        menu.addAction(folder, "New folder", this, [this, it] { newCollection(isCollection(it) ? it : nullptr); });
         if (it && !it->isSelected()) {  // a right click outside the selection: that item
             myTree->clearSelection();
             it->setSelected(true);
@@ -1654,7 +1656,7 @@ void MainWindow::createSidePanel() {
 
     auto* newColl = new QPushButton(style()->standardIcon(QStyle::SP_FileDialogNewFolder),
                                     "New folder");
-    connect(newColl, &QPushButton::clicked, this, &MainWindow::newCollection);
+    connect(newColl, &QPushButton::clicked, this, [this] { newCollection(); });
 
     auto* treeBox = new QWidget;
     auto* treeLayout = new QVBoxLayout(treeBox);
@@ -1694,6 +1696,29 @@ void MainWindow::createSidePanel() {
     addDockWidget(Qt::LeftDockWidgetArea, myParamsDock);
     splitDockWidget(myDock, myParamsDock, Qt::Vertical);
     resizeDocks({myDock, myParamsDock}, {450, 350}, Qt::Vertical);
+
+    // Info: counts of the selection's sub-shapes, a tab next to Parameters.
+    auto* info = new QWidget;
+    auto* infoForm = new QFormLayout(info);
+    const char* infoRows[] = {"Objects", "Compounds", "Compsolids", "Solids", "Shells",
+                              "Faces", "Wires", "Edges", "Vertices"};
+    for (const char* row : infoRows) {
+        auto* value = new QLabel;
+        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        infoForm->addRow(row, value);
+        myInfoValues.push_back(value);
+    }
+    myInfoDock = new QDockWidget("Info", this);
+    myInfoDock->setObjectName("InfoDock");
+    myInfoDock->setFeatures(features);
+    myInfoDock->setWidget(info);
+    myInfoDock->setMinimumWidth(280);
+    addDockWidget(Qt::LeftDockWidgetArea, myInfoDock);
+    tabifyDockWidget(myParamsDock, myInfoDock);
+    myParamsDock->raise();
+    connect(myInfoDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        if (visible) updateInfo();
+    });
 
     refreshProperties();
 }
@@ -1824,8 +1849,9 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bo
     return item;
 }
 
-QTreeWidgetItem* MainWindow::newCollection() {
-    QTreeWidgetItem* c = addCollection(QString("Folder %1").arg(myCollectionCounter + 1));
+QTreeWidgetItem* MainWindow::newCollection(QTreeWidgetItem* parent) {
+    QTreeWidgetItem* c = addCollection(QString("Folder %1").arg(myCollectionCounter + 1), true, true, parent);
+    if (parent) parent->setExpanded(true);
     myTree->setCurrentItem(c);
     return c;
 }
@@ -2349,6 +2375,7 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     connect(panel, &OperationPanel::expectedInputChanged, this,
             &MainWindow::applyPanelSelectionMode);
     connect(panel, &OperationPanel::inputsChanged, this, &MainWindow::updateInputMarker);
+    myParamsDock->raise();  // in front of Info
     myPropsScroll->hide();
     myPanelBox = new QWidget;
     auto* boxLayout = new QVBoxLayout(myPanelBox);
@@ -6263,7 +6290,32 @@ void MainWindow::onViewerSelectionChanged() {
 /// The side panel shows only operations: nothing for a mere selection (names
 /// are in the tree; colors and display modes: context menus and operations;
 /// a primitive, once created, is a plain shape for the user).
+/// Info panel: what the selection holds (objects, and sub-shapes of each type,
+/// each counted once). Only while the panel can be seen.
+void MainWindow::updateInfo() {
+    if (!myInfoDock || !myInfoDock->isVisible() || myInfoDock->visibleRegion().isEmpty()) return;
+    const auto parts = selectedObjects();
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    for (const Part* p : parts)
+        if (!p->shape.IsNull()) builder.Add(all, p->shape);
+    for (const SubShape& s : selectedSubShapes()) builder.Add(all, s.shape);
+    const bool any = !parts.empty() || TopoDS_Iterator(all).More();
+    myInfoValues[0]->setText(any ? QString::number(parts.size()) : QString());
+    const TopAbs_ShapeEnum types[] = {TopAbs_COMPOUND, TopAbs_COMPSOLID, TopAbs_SOLID, TopAbs_SHELL,
+                                      TopAbs_FACE, TopAbs_WIRE, TopAbs_EDGE, TopAbs_VERTEX};
+    for (int i = 0; i < 8; ++i) {
+        TopTools_IndexedMapOfShape map;
+        if (any) TopExp::MapShapes(all, types[i], map);
+        int n = map.Extent();
+        if (types[i] == TopAbs_COMPOUND && n > 0) --n;  // not the one made here
+        myInfoValues[i + 1]->setText(any ? QString::number(n) : QString());
+    }
+}
+
 void MainWindow::refreshProperties() {
+    updateInfo();
     updateDisplayActions();
     while (QLayoutItem* li = myPropsLayout->takeAt(0)) {
         if (li->widget()) li->widget()->deleteLater();
