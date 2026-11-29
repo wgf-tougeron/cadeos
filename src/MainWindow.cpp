@@ -7007,10 +7007,17 @@ Viewer* MainWindow::addView(int wantedId) {
     auto* dock = new QDockWidget(QString("3D view %1").arg(number), myViewArea);
     dock->setObjectName(QString("View%1").arg(number));
     // Created in its dock: its native window (where OpenCascade draws) must not
-    // be created as a top-level window first.
-    auto* view = new Viewer(dock, first);
+    // be created as a top-level window first. A frame around it: colored for the
+    // active view when there are several (updateActiveFrame).
+    auto* frame = new QWidget(dock);
+    frame->setObjectName("viewFrame");
+    frame->setAutoFillBackground(true);
+    auto* frameLayout = new QVBoxLayout(frame);
+    frameLayout->setContentsMargins(2, 2, 2, 2);
+    auto* view = new Viewer(frame, first);
     view->setId(number);
-    dock->setWidget(view);
+    frameLayout->addWidget(view);
+    dock->setWidget(frame);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
                       (first ? QDockWidget::DockWidgetClosable : QDockWidget::NoDockWidgetFeatures));
     if (!myViewDocks.empty()) {
@@ -7038,6 +7045,7 @@ Viewer* MainWindow::addView(int wantedId) {
             myViewDocks.erase(std::remove(myViewDocks.begin(), myViewDocks.end(), dock), myViewDocks.end());
             myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
             if (myViewer == view) myViewer = myViews.front();
+            updateActiveFrame();
             // Its drawings and its looks go with it.
             for (auto& [partId, views] : myShadows) {
                 auto it = views.find(number);
@@ -7062,6 +7070,7 @@ Viewer* MainWindow::addView(int wantedId) {
     myViewDocks.push_back(dock);
     if (!myViewer) myViewer = view;
     connectViewer(view);
+    updateActiveFrame();
     return view;
 }
 
@@ -7226,6 +7235,19 @@ void MainWindow::connectViewer(Viewer* view) {
     });
 }
 
+/// With several 3D views, the active one is framed in blue (the frame of the
+/// others: the window's background).
+void MainWindow::updateActiveFrame() {
+    for (Viewer* v : myViews) {
+        QWidget* frame = v->parentWidget();
+        if (!frame) continue;
+        QPalette pal = frame->palette();
+        pal.setColor(QPalette::Window, myViews.size() > 1 && v == myViewer ? QColor("#2F6FE0")
+                                                                          : palette().color(QPalette::Window));
+        frame->setPalette(pal);
+    }
+}
+
 void MainWindow::updateCenterActions() {
     if (!myPickCenterAct) return;
     myPickCenterAct->setChecked(myViewer->hasUserRotationCenter());
@@ -7236,6 +7258,7 @@ void MainWindow::setActiveView(Viewer* view) {
     if (view == myViewer || std::find(myViews.begin(), myViews.end(), view) == myViews.end()) return;
     myViewer = view;
     updateCenterActions();
+    updateActiveFrame();
     updateVisibility();      // the eyes show the active view
     updateDisplayActions();  // so do the display buttons
 }

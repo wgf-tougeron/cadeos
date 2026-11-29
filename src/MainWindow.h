@@ -433,6 +433,7 @@ private:
     void connectViewer(Viewer* view);
     void setActiveView(Viewer* view);
     void updateCenterActions();
+    void updateActiveFrame();  // the active 3D view framed (several views)
     void logSelectionModes(const QString& why);
     QAction* myPickCenterAct = nullptr;
     QAction* myResetCenterAct = nullptr;
