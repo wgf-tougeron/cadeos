@@ -410,6 +410,7 @@ private:
     QDockWidget* myParamsDock = nullptr;  // properties, or the open operation's panel
     QDockWidget* myInfoDock = nullptr;    // counts of the selection's sub-shapes
     std::vector<QLabel*> myInfoValues;
+    QLabel* myInfoDetails = nullptr;  // points / vectors: coordinates
     void updateInfo();
     QVBoxLayout* myParamsLayout = nullptr;
     QScrollArea* myPropsScroll = nullptr;

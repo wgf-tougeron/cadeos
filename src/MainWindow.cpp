@@ -69,6 +69,7 @@
 #include <QJsonArray>
 #include <QHeaderView>
 #include <QLabel>
+#include <QScreen>
 #include <QFrame>
 #include <QAbstractSpinBox>
 #include <QKeyEvent>
@@ -1781,6 +1782,15 @@ void MainWindow::createSidePanel() {
         infoForm->addRow(row, value);
         myInfoValues.push_back(value);
     }
+    // Points and vectors of the selection: their coordinates (and length).
+    auto* line = new QFrame;
+    line->setFrameShape(QFrame::HLine);
+    line->setFrameShadow(QFrame::Sunken);
+    infoForm->addRow(line);
+    myInfoDetails = new QLabel;
+    myInfoDetails->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    myInfoDetails->setWordWrap(true);
+    infoForm->addRow(myInfoDetails);
     myInfoDock = new QDockWidget("Info", this);
     myInfoDock->setObjectName("InfoDock");
     myInfoDock->setFeatures(features);
@@ -6569,10 +6579,14 @@ void MainWindow::exportShapes() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::showMouseControls() {
-    QMessageBox::information(
-        this, "Mouse controls",
+    // In a scrolled area: the list is taller than some screens.
+    const QString text =
         "<table cellspacing=6>"
         "<tr><td><b>Left click</b></td><td>Select (Shift: add/remove)</td></tr>"
+        "<tr><td><b>Ctrl + left click</b></td><td>Add the shortest path from the last selected "
+        "sub-shape to this one (Ctrl + left drag: zoom)</td></tr>"
+        "<tr><td><b>O</b></td><td>Circle selection: left button held adds what is seen under the "
+        "circle, Shift + left removes, wheel: radius, right click / Esc / O: leave</td></tr>"
         "<tr><td><b>Right drag</b></td><td>Box selection: what is entirely inside the box, "
         "hidden or not</td></tr>"
         "<tr><td><b>Shift + Right button held</b></td><td>Polygon selection: move the mouse to "
@@ -6621,7 +6635,26 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>Ctrl + numpad 1 / 3 / 7 / 0</b></td><td>Same view from the opposite side "
         "(back / left / bottom / opposite iso)</td></tr>"
         "<tr><td><b>Del</b></td><td>Delete selection</td></tr>"
-        "</table>");
+        "</table>";
+    QDialog dialog(this);
+    dialog.setWindowTitle("Mouse controls");
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* label = new QLabel(text);
+    label->setTextFormat(Qt::RichText);
+    label->setWordWrap(true);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    label->setMargin(8);
+    auto* scroll = new QScrollArea;
+    scroll->setWidget(label);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    layout->addWidget(scroll);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    const QRect screen = this->screen() ? this->screen()->availableGeometry() : QRect(0, 0, 1200, 800);
+    dialog.resize(std::min(720, screen.width() * 9 / 10), std::min(label->sizeHint().height() + 80, screen.height() * 8 / 10));
+    dialog.exec();
 }
 
 void MainWindow::showAbout() {
@@ -6736,6 +6769,35 @@ void MainWindow::updateInfo() {
         if (types[i] == TopAbs_COMPOUND && n > 0) --n;  // not the one made here
         myInfoValues[i + 1]->setText(any ? QString::number(n) : QString());
     }
+    // Points (objects or vertices) and vectors: coordinates; at most 20 lines.
+    auto num = [](double v) {
+        if (std::abs(v) < 1e-12) v = 0;
+        return QString::number(v, 'g', 10);
+    };
+    auto xyz = [&](const gp_XYZ& c) { return QString("%1, %2, %3").arg(num(c.X()), num(c.Y()), num(c.Z())); };
+    QStringList lines;
+    for (const Part* p : parts) {
+        if (p->shape.IsNull()) continue;
+        if (p->kind == PrimKind::Vector) {
+            TopoDS_Vertex a, b;
+            TopExp::Vertices(TopoDS::Edge(TopExp_Explorer(p->shape, TopAbs_EDGE).Current()), a, b, Standard_True);
+            if (a.IsNull() || b.IsNull()) continue;
+            const gp_XYZ d = BRep_Tool::Pnt(b).XYZ() - BRep_Tool::Pnt(a).XYZ();
+            lines << QString("<b>%1</b>: %2 (from %3), length %4")
+                         .arg(p->name.toHtmlEscaped(), xyz(d), xyz(BRep_Tool::Pnt(a).XYZ()), num(d.Modulus()));
+        } else if (p->shape.ShapeType() == TopAbs_VERTEX) {
+            lines << QString("<b>%1</b>: %2").arg(p->name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ()));
+        }
+    }
+    for (const SubShape& s : selectedSubShapes())
+        if (s.shape.ShapeType() == TopAbs_VERTEX)
+            lines << QString("<b>%1</b>: %2").arg(s.name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(s.shape)).XYZ()));
+    if (lines.size() > 20) {
+        const int more = lines.size() - 20;
+        lines = lines.mid(0, 20);
+        lines << QString("(%1 more)").arg(more);
+    }
+    myInfoDetails->setText(lines.join("<br>"));
 }
 
 void MainWindow::refreshProperties() {
