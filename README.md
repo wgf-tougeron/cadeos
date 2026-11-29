@@ -44,7 +44,7 @@ Open CASCADE 7.6 or later (with their development files), then run `./install.sh
 ```
 
 `run.sh` starts Cadeos in development mode: the session is saved to `../dev.cdos` (outside the
-repository) on close and restored on the next start. Developer notes: [CLAUDE.md](CLAUDE.md).
+repository) on close and restored on the next start.
 
 ## License
 
