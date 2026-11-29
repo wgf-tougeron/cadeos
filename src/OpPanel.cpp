@@ -226,8 +226,25 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
     box->setObjectName(name);
     box->setChecked(checked);
     connect(box, &QCheckBox::toggled, this, &OpPanel::changed);
+    connect(box, &QCheckBox::clicked, box, [box] { box->setProperty("touched", true); });
     form(tab)->addRow(box);
     myValues.push_back({name, tab, box, 0});
+}
+
+void OpPanel::setOption(const QString& name, bool checked) {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* c = qobject_cast<QCheckBox*>(v.widget)) {
+                QSignalBlocker block(c);
+                c->setChecked(checked);
+            }
+}
+
+bool OpPanel::optionTouched(const QString& name) const {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* c = qobject_cast<QCheckBox*>(v.widget)) return c->property("touched").toBool();
+    return false;
 }
 
 void OpPanel::addColor(int tab, const QString& name, const QString& label, const QColor& value) {

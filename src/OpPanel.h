@@ -111,6 +111,10 @@ public:
     void setNumber(const QString& name, double value);  // no changed() signal
     int choice(const QString& name) const;
     bool option(const QString& name) const;
+    /// Checks / unchecks an option (no changed() signal; not "touched").
+    void setOption(const QString& name, bool checked);
+    /// The user clicked this option at least once.
+    bool optionTouched(const QString& name) const;
     /// Fills a Single field (e.g. the center of an interactive rotation); no
     /// changed() signal.
     void setFieldShape(const QString& field, const TopoDS_Shape& shape, const QString& name);

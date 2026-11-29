@@ -4310,12 +4310,22 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     else
         ctx->Display(myOpResult->ais, AIS_Shaded, -1, Standard_False);
     const bool withEdges = subShapesOf(myOpResult->shape, TopAbs_FACE).NbChildren() > 0;
+    // Preview on top: by default for points and lines (no faces), unless the
+    // user chose (the box clicked).
+    bool onTop = false;
+    if (myOpPanel) {
+        if (!myOpPanel->optionTouched("onTop")) myOpPanel->setOption("onTop", !withEdges);
+        onTop = myOpPanel->option("onTop");
+    }
+    const Graphic3d_ZLayerId layer = onTop ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Default;
     if (withEdges && ctx->IsDisplayed(myOpResult->edges))
         ctx->Redisplay(myOpResult->edges, Standard_False);
     else if (withEdges)
         ctx->Display(myOpResult->edges, AIS_WireFrame, -1, Standard_False);
     else if (ctx->IsDisplayed(myOpResult->edges))
         ctx->Erase(myOpResult->edges, Standard_False);
+    for (const Handle(AIS_Shape)& o : {myOpResult->ais, myOpResult->edges})
+        if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->SetZLayer(o, layer);
     ctx->UpdateCurrentViewer();
 }
 
@@ -4813,6 +4823,10 @@ void MainWindow::startOp(Op op) {
                                     op == Op::AddSubShapes || op == Op::ChangeColor ||
                                     op == Op::Transparency || op == Op::Deflection;
     if (!onlyChangesObjects) p->addNameField();
+    // The preview drawn over everything (not hidden by other objects): by
+    // default for points and lines, not for surfaces and volumes (setOpResult).
+    const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection;
+    if (!lookOnly) p->addOption(-1, "onTop", "Preview on top", false);
     myOpPanel = p;
     myTransformDelta = gp_Trsf();
     myTransformed.clear();
@@ -6461,6 +6475,25 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
+    // An operation open: Return = OK, Shift + Return = OK & Continue (not while
+    // renaming in the tree, not in dialogs).
+    if (myPanel && event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        QWidget* focus = QApplication::focusWidget();
+        const bool renaming = focus && focus != myTree && myTree->isAncestorOf(focus);
+        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && !renaming &&
+            !QApplication::activeModalWidget() && QApplication::activeWindow() == this &&
+            watched == (focus ? focus : static_cast<QWidget*>(this))) {
+            const bool again = key->modifiers() & Qt::ShiftModifier;
+            dlog::write("operation", again ? "Shift+Return: OK & Continue" : "Return: OK");
+            QTimer::singleShot(0, this, [this, again] {  // not while the key event is delivered
+                if (!myPanel) return;
+                if (again) okAndContinue();
+                else finishOperation(true);
+            });
+            return true;
+        }
+    }
     // Return / Esc in a text field of the main window: the edit is done, the
     // focus goes back to the 3D view (so that N clicks again instead of typing).
     if (event->type() == QEvent::KeyPress) {
