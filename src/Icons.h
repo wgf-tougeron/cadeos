@@ -40,6 +40,9 @@ QIcon subShapeType(TopAbs_ShapeEnum type);
 QIcon hover();
 /// Display mode buttons: a cube drawn in that mode.
 QIcon displayMode(DisplayMode mode);
+/// Display toggles: kShowPoints, kShowEdges or kShowFaces (one square, its
+/// corners / outline / fill).
+QIcon displayFlag(int flag);
 /// Visibility eye of the scene tree.
 enum class EyeState {
     Visible,          // black

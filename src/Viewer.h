@@ -12,18 +12,18 @@
 #include <QWidget>
 #include <optional>
 
-/// Presentation of an object: an AIS_Shape with one more display mode used for
-/// highlighting, the wireframe with every edge solid (the wireframe display
-/// dashes the edges shared by several faces; a dashed highlight over the black
-/// edges of a shaded object would look broken).
 /// The selectable presentation of an object: colors per sub-shape
-/// (AIS_ColoredShape), plus a highlight mode.
+/// (AIS_ColoredShape), plus two display modes: the highlight (the wireframe,
+/// edges styled like the wireframe display: dashed shared edges with
+/// Connections on) and an empty one (an object showing neither faces nor
+/// edges: nothing drawn, still selectable).
 class PartPresentation : public AIS_ColoredShape {
 public:
     static constexpr int kHighlightMode = 3;
+    static constexpr int kEmptyMode = 4;
     using AIS_ColoredShape::AIS_ColoredShape;
     Standard_Boolean AcceptDisplayMode(const Standard_Integer mode) const override {
-        return mode == kHighlightMode || AIS_ColoredShape::AcceptDisplayMode(mode);
+        return mode == kHighlightMode || mode == kEmptyMode || AIS_ColoredShape::AcceptDisplayMode(mode);
     }
 
 protected:

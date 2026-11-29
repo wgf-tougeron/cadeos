@@ -31,10 +31,17 @@ constexpr PrimKind kAllKinds[] = {
     PrimKind::Shell, PrimKind::Solid,  PrimKind::Compound, PrimKind::Imported,
     PrimKind::Measure};
 
-/// How an object is drawn in the 3D view (as in Salome).
+/// What an object (or a face / solid) shows: points, edges, faces, cumulative
+/// flags (`Part::display`).
+enum DisplayFlag : int { kShowPoints = 1, kShowEdges = 2, kShowFaces = 4 };
+constexpr int kDefaultDisplay = kShowEdges | kShowFaces;
+/// Presets (shortcuts W / S / Shift+E): they set the edges and faces flags.
 enum class DisplayMode { ShadedWithEdges, Shaded, Wireframe };
 constexpr DisplayMode kDisplayModes[] = {DisplayMode::ShadedWithEdges, DisplayMode::Shaded,
                                          DisplayMode::Wireframe};
+inline int edgesAndFaces(DisplayMode m) {
+    return m == DisplayMode::Wireframe ? kShowEdges : m == DisplayMode::Shaded ? kShowFaces : kShowEdges | kShowFaces;
+}
 
 /// Describes one primitive parameter (used to build the properties UI).
 struct ParamDef {
@@ -71,14 +78,14 @@ struct Part {
     /// whole object's color / display mode changes.
     using SubKey = std::pair<int, int>;
     std::map<SubKey, quint32> subColors;
-    std::map<SubKey, DisplayMode> subDisplay;
+    std::map<SubKey, int> subDisplay;  // display flags
     /// Transparency (0-1) and display precision (deviation coefficient) of
     /// faces and solids: a face's own wins over its solid's, which wins over the
     /// object's. Cleared like the colors.
     std::map<SubKey, double> subTransparency;
     std::map<SubKey, double> subDeflection;
-    /// Faces with a display mode of their own (theirs, or their solid's).
-    std::map<int, DisplayMode> faceModes() const;
+    /// Faces with display flags of their own (theirs, or their solid's).
+    std::map<int, int> faceModes() const;
     /// Faces with a value of their own in `values` (subTransparency...): theirs,
     /// or their solid's.
     std::map<int, double> faceValues(const std::map<SubKey, double>& values) const;
@@ -91,7 +98,10 @@ struct Part {
     bool hasTextPosition = false;
     gp_Pnt textPosition;
     Handle(AIS_InteractiveObject) dimension;  // the measure's presentation (PrsDim)
-    DisplayMode display = DisplayMode::ShadedWithEdges;
+    int display = kDefaultDisplay;  // DisplayFlag combination
+    /// Contents of the vertices overlay: every vertex (points shown, or vertices
+    /// selectable), or those of faces showing points (see updatePresentation).
+    TopoDS_Shape allVertices, someVertices;
     double transparency = 0;  // 0: opaque, 1: invisible faces
     double deflection = 0;    // display precision (deviation coefficient); 0: the default
     Handle(AIS_Shape) ais;    // shaded faces in the 3D view (selectable)
@@ -178,7 +188,8 @@ std::vector<ParamDef> params(PrimKind k);
 
 namespace display {
 QString name(DisplayMode m);
-/// Stable identifier used in study files ("shaded_edges"...).
-QString id(DisplayMode m);
-bool fromId(const QString& id, DisplayMode& mode);
+/// Stable identifier of display flags in study files ("points+edges+faces",
+/// "none"); older files: "shaded_edges", "shaded", "wireframe".
+QString id(int flags);
+bool fromId(const QString& id, int& flags);
 }  // namespace display

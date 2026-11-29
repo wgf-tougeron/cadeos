@@ -715,6 +715,32 @@ QIcon hover() {
     return render(paintHover);
 }
 
+QIcon displayFlag(int flag) {
+    return render([flag](QPainter& p) {
+        // A square lying flat (iso view), a little bigger than the cube's top.
+        const QPointF c(32, 34);
+        const Face top = cubeFace(V3d_Zpos);
+        QPointF center(0, 0);
+        for (const QPointF& q : top) center += q / 4;
+        std::array<QPointF, 4> sq;
+        for (int i = 0; i < 4; ++i) sq[i] = c + (top[i] - center) * 1.25;
+        const QColor fill(120, 160, 220);
+        if (flag == kShowFaces) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(fill);
+            p.drawPolygon(sq.data(), 4);
+        } else if (flag == kShowEdges) {
+            p.setPen(outlinePen(3.5));
+            p.setBrush(Qt::NoBrush);
+            p.drawPolygon(sq.data(), 4);
+        } else {
+            p.setPen(Qt::NoPen);
+            p.setBrush(kOutline);
+            for (const QPointF& q : sq) p.drawEllipse(q, 5.5, 5.5);
+        }
+    });
+}
+
 QIcon displayMode(DisplayMode mode) {
     return render([mode](QPainter& p) { paintDisplayMode(p, mode); });
 }

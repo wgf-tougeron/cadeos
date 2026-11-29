@@ -73,7 +73,7 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
     for (const auto& [type, color] : highlights) {
         const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(type);
         style->SetColor(color);
-        style->SetDisplayMode(PartPresentation::kHighlightMode);  // wireframe, solid edges
+        style->SetDisplayMode(PartPresentation::kHighlightMode);  // wireframe
         style->SetZLayer(Graphic3d_ZLayerId_Top);
     }
     // Sub-shapes (vertices, edges, faces, solids): same colors, faces filled.
@@ -108,15 +108,12 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
 
 void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager,
                                const Handle(Prs3d_Presentation)& prs, const Standard_Integer mode) {
+    if (mode == kEmptyMode) return;  // nothing drawn
     if (mode != kHighlightMode) {
         AIS_ColoredShape::Compute(manager, prs, mode);
         return;
     }
-    // The wireframe, with shared edges drawn solid like the others.
-    const Handle(Prs3d_LineAspect) shared = myDrawer->UnFreeBoundaryAspect();
-    myDrawer->SetUnFreeBoundaryAspect(myDrawer->FreeBoundaryAspect());
-    AIS_Shape::Compute(manager, prs, AIS_WireFrame);
-    myDrawer->SetUnFreeBoundaryAspect(shared);
+    AIS_Shape::Compute(manager, prs, AIS_WireFrame);  // shared edges dashed or not, like the display
 }
 
 QPoint Viewer::toPixels(const QPointF& p) const {

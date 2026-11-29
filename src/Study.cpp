@@ -147,7 +147,7 @@ void applySubAppearance(Part& p, const QJsonObject& r) {
     }
     for (const QJsonValue& v : r["subDisplay"].toArray()) {
         const QJsonArray a = v.toArray();
-        DisplayMode mode;
+        int mode = 0;
         if (a.size() == 3 && display::fromId(a[2].toString(), mode)) p.subDisplay[{a[0].toInt(), a[1].toInt()}] = mode;
     }
     for (const QJsonValue& v : r["subTransparency"].toArray()) {

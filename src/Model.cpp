@@ -1,4 +1,5 @@
 #include <map>
+#include <QStringList>
 #include "Model.h"
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopExp_Explorer.hxx>
@@ -73,8 +74,8 @@ TopoDS_Shape Part::buildShape() const {
     return TopoDS_Shape();
 }
 
-std::map<int, DisplayMode> Part::faceModes() const {
-    std::map<int, DisplayMode> modes;
+std::map<int, int> Part::faceModes() const {
+    std::map<int, int> modes;
     if (subDisplay.empty() || shape.IsNull()) return modes;
     TopTools_IndexedMapOfShape faces, solids;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
@@ -311,23 +312,30 @@ QString name(DisplayMode m) {
     return {};
 }
 
-QString id(DisplayMode m) {
-    switch (m) {
-        case DisplayMode::ShadedWithEdges: return "shaded_edges";
-        case DisplayMode::Shaded: return "shaded";
-        case DisplayMode::Wireframe: return "wireframe";
-    }
-    return {};
+QString id(int flags) {
+    QStringList parts;
+    if (flags & kShowPoints) parts << "points";
+    if (flags & kShowEdges) parts << "edges";
+    if (flags & kShowFaces) parts << "faces";
+    return parts.isEmpty() ? QString("none") : parts.join('+');
 }
 
-bool fromId(const QString& s, DisplayMode& mode) {
-    for (DisplayMode m : kDisplayModes) {
-        if (id(m) == s) {
-            mode = m;
-            return true;
+bool fromId(const QString& s, int& flags) {
+    if (s == "shaded_edges") flags = kShowEdges | kShowFaces;  // older files
+    else if (s == "shaded") flags = kShowFaces;
+    else if (s == "wireframe") flags = kShowEdges;
+    else if (s == "none") flags = 0;
+    else {
+        int f = 0;
+        for (const QString& part : s.split('+')) {
+            if (part == "points") f |= kShowPoints;
+            else if (part == "edges") f |= kShowEdges;
+            else if (part == "faces") f |= kShowFaces;
+            else return false;
         }
+        flags = f;
     }
-    return false;
+    return true;
 }
 
 }  // namespace display

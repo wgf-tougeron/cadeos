@@ -65,7 +65,7 @@ void OpPanel::addNameField() {
     myName = new QLineEdit;
     myName->setObjectName("resultName");
     myName->setPlaceholderText("automatic");
-    f->addRow("Name", myName);
+    f->addRow("N&ame", myName);  // Alt+A: to the name, its text selected
     myLayout->insertWidget(1, row);  // under the title
 }
 

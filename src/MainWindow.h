@@ -354,6 +354,12 @@ private:
 
     // Display modes
     void setDisplayMode(DisplayMode mode);
+    void toggleDisplayFlag(int flag);
+    void resetSubDisplay();
+    void changeDisplay(const std::function<int(int)>& change);
+    int currentDisplay() const;
+    std::map<Part*, std::vector<Part::SubKey>> selectedDisplaySubs() const;
+    void addDisplayMenu(QMenu& menu);
     void updateDisplayActions();
 
     // Study files
@@ -457,7 +463,9 @@ private:
     };
     std::vector<KeypadView> myKeypadViews;
     bool handleKeypadView(QKeyEvent* event);
-    std::map<DisplayMode, QAction*> myDisplayActions;
+    std::map<DisplayMode, QAction*> myDisplayActions;  // presets
+    QAction* myDisplayFlagActs[3] = {};  // Points, Edges, Faces toggles
+    QAction* myResetDisplayAct = nullptr;
     std::vector<QAction*> mySelectionActions;  // enabled only when objects are selected
     QAction* myFitSelectionAct = nullptr;
     QAction* myChangeColorAct = nullptr;

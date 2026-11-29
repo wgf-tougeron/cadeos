@@ -76,6 +76,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QStyledItemDelegate>
 #include <QScrollArea>
 #include <QSplitter>
 #include <QStatusBar>
@@ -94,6 +95,28 @@ constexpr int kRolePart = Qt::UserRole;        // pointer to the Part (objects)
 constexpr int kRoleIsColl = Qt::UserRole + 1;  // true for a collection
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // collection: its own visibility
 constexpr int kRoleCollSelectable = Qt::UserRole + 3;  // collection: its own selectability
+constexpr int kRoleCut = Qt::UserRole + 4;  // waiting to be moved by Ctrl+V (name grayed)
+
+/// Tree names: cut items (Ctrl+X) half way to the background, selected or not.
+class CutItemDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (!index.data(kRoleCut).toBool()) return;
+        auto mix = [](const QColor& a, const QColor& b) {
+            return QColor((a.red() + b.red()) / 2, (a.green() + b.green()) / 2, (a.blue() + b.blue()) / 2);
+        };
+        QPalette& pal = option->palette;
+        for (QPalette::ColorGroup g : {QPalette::Active, QPalette::Inactive}) {
+            pal.setColor(g, QPalette::Text, mix(pal.color(g, QPalette::Text), pal.color(g, QPalette::Base)));
+            pal.setColor(g, QPalette::HighlightedText,
+                         mix(pal.color(g, QPalette::HighlightedText), pal.color(g, QPalette::Highlight)));
+        }
+    }
+};
 
 // Physical keys used for keyboard navigation (X11 / evdev key codes): the keys
 // labelled W, A, S, D on a QWERTY keyboard (Z, Q, S, D on AZERTY).
@@ -291,9 +314,9 @@ void applySubAppearance(Part& part) {
         }
         for (const TopoDS_Shape& s : others) colored->SetCustomTransparency(s, part.transparency);
     }
-    if (part.display != DisplayMode::Wireframe)
-        for (const auto& [face, mode] : part.faceModes())
-            if (mode == DisplayMode::Wireframe) {
+    if (part.display & kShowFaces)  // faces not showing their face: invisible, still selectable
+        for (const auto& [face, flags] : part.faceModes())
+            if (!(flags & kShowFaces)) {
                 const TopoDS_Shape s = sub(TopAbs_FACE, face);
                 if (!s.IsNull()) colored->SetCustomTransparency(s, 1.0);
             }
@@ -606,57 +629,58 @@ void updatePresentation(Part& part) {
     }
     part.junctions->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O, markColor, 2.0));
     part.wireEnds->Attributes()->SetPointAspect(diamondAspect(markColor));
-    // Display modes of faces (their own, or their solid's): the edges drawn
-    // over the shaded object leave out those of faces explicitly "shaded"
-    // (without edges); faces wanting edges while the object is shaded without
-    // them get theirs from `subEdges`; faces wanting shading while the object is
-    // in wireframe get it from `subShaded`.
-    TopoDS_Shape overEdges = edgesOf(shown);
-    TopoDS_Compound wantEdges, wantShading;
+    // Display flags of faces (their own, or their solid's; otherwise the
+    // object's): `edges` = the edges wanted (an edge of faces: one of them shows
+    // edges; a free edge: the object), drawn over the faces; `subEdges` = the
+    // others (shown while edges are selectable); `subShaded` = faces showing
+    // their face while the object does not; `someVertices` = vertices of faces
+    // showing points while the object does not.
+    const std::map<int, int> faceModes = part.faceModes();
+    TopTools_IndexedMapOfShape faceIndex;
+    TopExp::MapShapes(part.shape, TopAbs_FACE, faceIndex);
+    auto flagsOf = [&](const TopoDS_Shape& face) {
+        const auto it = faceModes.find(faceIndex.FindIndex(face));
+        return it == faceModes.end() ? part.display : it->second;
+    };
+    TopoDS_Compound wanted, unwanted, wantShading, someVertices;
     BRep_Builder sb;
-    sb.MakeCompound(wantEdges);
-    sb.MakeCompound(wantShading);
-    const std::map<int, DisplayMode> faceModes = part.faceModes();
-    if (!faceModes.empty()) {
-        TopTools_IndexedMapOfShape faces;
-        TopExp::MapShapes(part.shape, TopAbs_FACE, faces);
+    for (TopoDS_Compound* c : {&wanted, &unwanted, &wantShading, &someVertices}) sb.MakeCompound(*c);
+    {
         TopTools_IndexedDataMapOfShapeListOfShape facesOfEdge;
         TopExp::MapShapesAndAncestors(shown, TopAbs_EDGE, TopAbs_FACE, facesOfEdge);
-        auto modeOf = [&](const TopoDS_Shape& face) {
-            auto it = faceModes.find(faces.FindIndex(face));
-            return it == faceModes.end() ? std::optional<DisplayMode>() : std::optional(it->second);
-        };
-        TopoDS_Compound kept;
-        sb.MakeCompound(kept);
-        TopTools_IndexedMapOfShape edgesWanted;
-        for (int i = 1; i <= facesOfEdge.Extent(); ++i) {
-            bool allShaded = !facesOfEdge(i).IsEmpty(), anyWants = false;
-            for (const TopoDS_Shape& f : facesOfEdge(i)) {
-                const auto m = modeOf(f);
-                if (m != DisplayMode::Shaded) allShaded = false;
-                if (m == DisplayMode::ShadedWithEdges || m == DisplayMode::Wireframe) anyWants = true;
-            }
-            if (!allShaded) sb.Add(kept, facesOfEdge.FindKey(i));
-            if (anyWants) sb.Add(wantEdges, facesOfEdge.FindKey(i));
+        for (TopExp_Explorer ex(edgesOf(shown), TopAbs_EDGE); ex.More(); ex.Next()) {
+            const int i = facesOfEdge.FindIndex(ex.Current());
+            bool want = false;
+            if (i == 0 || facesOfEdge(i).IsEmpty()) want = part.display & kShowEdges;
+            else
+                for (const TopoDS_Shape& f : facesOfEdge(i))
+                    if (flagsOf(f) & kShowEdges) want = true;
+            sb.Add(want ? wanted : unwanted, ex.Current());
         }
-        for (TopExp_Explorer ex(edgesOf(shown), TopAbs_EDGE); ex.More(); ex.Next())
-            if (!facesOfEdge.Contains(ex.Current())) sb.Add(kept, ex.Current());  // free edges
-        overEdges = kept;
-        for (TopExp_Explorer ex(shown, TopAbs_FACE); ex.More(); ex.Next()) {
-            const auto m = modeOf(ex.Current());
-            if (m == DisplayMode::Shaded || m == DisplayMode::ShadedWithEdges) sb.Add(wantShading, ex.Current());
+        if (!faceModes.empty()) {
+            TopTools_IndexedMapOfShape points;
+            for (TopExp_Explorer ex(shown, TopAbs_FACE); ex.More(); ex.Next()) {
+                const int flags = flagsOf(ex.Current());
+                if (!(part.display & kShowFaces) && (flags & kShowFaces)) sb.Add(wantShading, ex.Current());
+                if (!(part.display & kShowPoints) && (flags & kShowPoints))
+                    TopExp::MapShapes(ex.Current(), TopAbs_VERTEX, points);
+            }
+            for (int k = 1; k <= points.Extent(); ++k) sb.Add(someVertices, points(k));
         }
     }
+    const TopoDS_Shape overEdges = wanted, wantEdges = unwanted;
+    part.allVertices = plainVertices.IsNull() ? emptyCompound() : plainVertices;
+    part.someVertices = someVertices;
     if (part.ais.IsNull()) {
         part.ais = new PartPresentation(shown);
         part.edges = new AIS_ColoredShape(overEdges);
-        part.vertices = new AIS_ColoredShape(plainVertices.IsNull() ? emptyCompound() : plainVertices);
+        part.vertices = new AIS_ColoredShape(part.allVertices);
         part.subEdges = new AIS_ColoredShape(wantEdges);
         part.subShaded = new AIS_ColoredShape(wantShading);
     } else {
         part.ais->SetShape(shown);
         part.edges->SetShape(overEdges);
-        part.vertices->SetShape(plainVertices.IsNull() ? emptyCompound() : plainVertices);
+        part.vertices->SetShape(part.allVertices);
         if (part.subEdges.IsNull()) part.subEdges = new AIS_ColoredShape(wantEdges);
         else part.subEdges->SetShape(wantEdges);
         if (part.subShaded.IsNull()) part.subShaded = new AIS_ColoredShape(wantShading);
@@ -932,19 +956,31 @@ void MainWindow::createActions() {
                                                    &MainWindow::selectableOnlySelection);
     activateOnlyAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_C));
     viewMenu->addSeparator();
-    // Display mode of the selected objects: the pressed buttons show the modes
-    // of the selection; clicking one applies it to all selected objects.
+    // Display of the selected objects (or faces / solids): points, edges and
+    // faces, cumulative toggles (pressed = shown by the first of the selection);
+    // then presets setting edges and faces; Reset display: faces / solids
+    // display like their object again.
     QMenu* displayMenu = viewMenu->addMenu("&Display mode");
+    const std::pair<int, const char*> flagActs[] = {
+        {kShowPoints, "Points"}, {kShowEdges, "Edges"}, {kShowFaces, "Faces"}};
+    for (int i = 0; i < 3; ++i) {
+        const int flag = flagActs[i].first;
+        myDisplayFlagActs[i] = displayMenu->addAction(icons::displayFlag(flag), flagActs[i].second, this,
+                                                      [this, flag] { toggleDisplayFlag(flag); });
+        myDisplayFlagActs[i]->setCheckable(true);
+    }
+    displayMenu->addSeparator();
     for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges}) {
         QAction* a = displayMenu->addAction(icons::displayMode(m), display::name(m), this,
                                             [this, m] { setDisplayMode(m); });
-        a->setCheckable(true);
         const QKeySequence key(m == DisplayMode::ShadedWithEdges ? QKeySequence(Qt::SHIFT | Qt::Key_E)
                                : m == DisplayMode::Shaded        ? QKeySequence(Qt::Key_S)
                                                                  : QKeySequence(Qt::Key_W));
         a->setShortcut(key);
         myDisplayActions[m] = a;
     }
+    displayMenu->addSeparator();
+    myResetDisplayAct = displayMenu->addAction("Reset display", this, &MainWindow::resetSubDisplay);
     myConnectionsAct = viewMenu->addAction(icons::connections(), "Connections");
     myConnectionsAct->setCheckable(true);
     myConnectionsAct->setChecked(gShowConnections);
@@ -1197,8 +1233,11 @@ void MainWindow::createActions() {
     QToolBar* displayBar = addToolBar("Display");
     displayBar->setObjectName("DisplayToolbar");
     displayBar->setIconSize(iconSize);
+    for (QAction* a : myDisplayFlagActs) displayBar->addAction(a);
+    displayBar->addSeparator();
     for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges})
         displayBar->addAction(myDisplayActions[m]);
+    displayBar->addSeparator();
     displayBar->addAction(myConnectionsAct);
     displayBar->addSeparator();
     displayBar->addAction(myChangeColorAct);
@@ -1469,6 +1508,7 @@ void MainWindow::createSidePanel() {
     myTree = new SceneTree([this](const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent) {
         return canDrop(moved, parent);
     });
+    myTree->setItemDelegate(new CutItemDelegate(myTree));
     myTree->setColumnCount(3);
     myTree->setHeaderHidden(true);
     myTree->header()->setStretchLastSection(false);
@@ -1590,9 +1630,7 @@ void MainWindow::createSidePanel() {
                 selectableOnlySelection();
             })->setShortcut(myActivateOnlyAct->shortcut());
             menu.addSeparator();
-            QMenu* modes = menu.addMenu("Display mode");
-            for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges})
-                modes->addAction(myDisplayActions[m]);
+            addDisplayMenu(menu);
             menu.addAction(myChangeColorAct);
             menu.addAction(myTransparencyAct);
             menu.addAction(myDeflectionAct);
@@ -1958,13 +1996,11 @@ void MainWindow::updateCutMarks() {
     std::set<QTreeWidgetItem*> cutFolders;
     for (const auto& path : myCutFolders)
         if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it)) cutFolders.insert(it);
-    const QBrush gray = myTree->palette().brush(QPalette::Disabled, QPalette::Text);
     std::function<void(QTreeWidgetItem*, bool)> walk = [&](QTreeWidgetItem* it, bool inCut) {
         const Part* p = partOf(it);
         const bool cut = inCut || cutFolders.count(it) ||
                          (p && std::find(myCutParts.begin(), myCutParts.end(), p->id) != myCutParts.end());
-        if (cut) it->setForeground(kColName, gray);
-        else it->setData(kColName, Qt::ForegroundRole, QVariant());
+        it->setData(kColName, kRoleCut, cut ? QVariant(true) : QVariant());
         for (int i = 0; i < it->childCount(); ++i) walk(it->child(i), cut);
     };
     QSignalBlocker block(myTree);
@@ -2668,9 +2704,7 @@ void MainWindow::addSelectionActions(QMenu& menu) {
         });
     menu.addSeparator();
     if (!parts.empty() || facesOrSolids) {
-        QMenu* modes = menu.addMenu("Display mode");
-        for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges})
-            modes->addAction(myDisplayActions[m]);
+        addDisplayMenu(menu);
     }
     menu.addAction(myChangeColorAct);
     menu.addAction(myTransparencyAct);
@@ -3321,7 +3355,7 @@ void MainWindow::createBaseObjects() {
         part->kind = PrimKind::Face;
         part->name = name;
         part->color = defaultColor(PrimKind::Face);
-        part->display = DisplayMode::Wireframe;
+        part->display = kShowEdges;
         part->visible = false;
         part->inputs = QStringList{"base plane"};
         part->setShape(BRepBuilderAPI_MakeFace(gp_Pln(gp::Origin(), normal), -b / 2, b / 2, -b / 2, b / 2).Shape());
@@ -3546,13 +3580,27 @@ void MainWindow::updateVisibility() {
             }
             continue;
         }
-        const int mode = p->display == DisplayMode::Wireframe ? AIS_WireFrame : AIS_Shaded;
-        // Black edges: in "shading with edges", and in "shading" while edges are
-        // selectable (so that they can be seen and clicked).
+        // Display flags: faces -> the presentation shaded; edges only -> in
+        // wireframe; neither -> drawing nothing (still selectable). A point
+        // object shows its point unless it shows nothing at all.
         const bool edgesSelectable = interactive && mySubShapeTypes.count(TopAbs_EDGE) > 0;
-        const bool showEdges = shown && (p->display == DisplayMode::ShadedWithEdges ||
-                                              (p->display == DisplayMode::Shaded && edgesSelectable));
-        const bool showVertices = shown && interactive && mySubShapeTypes.count(TopAbs_VERTEX) > 0;
+        const bool verticesSelectable = interactive && mySubShapeTypes.count(TopAbs_VERTEX) > 0;
+        const bool hasFaces = TopExp_Explorer(p->shape, TopAbs_FACE).More();
+        const bool onlyPoints = !TopExp_Explorer(p->shape, TopAbs_EDGE).More();
+        const bool faces = hasFaces && (p->display & kShowFaces);
+        const bool edges = p->display & kShowEdges;
+        const int mode = onlyPoints ? (p->display ? AIS_WireFrame : PartPresentation::kEmptyMode)
+                         : faces    ? AIS_Shaded
+                         : edges || edgesSelectable ? AIS_WireFrame
+                                                    : PartPresentation::kEmptyMode;
+        // Edges over the faces: those wanted (`edges`), all of them while edges
+        // are selectable (+ `subEdges`); without faces, the wanted edges of
+        // faces showing theirs.
+        const bool overEdges = mode != AIS_WireFrame && TopoDS_Iterator(p->edges->Shape()).More();
+        const bool showEdges = shown && overEdges;
+        const bool showVertices = shown && !onlyPoints &&
+                                  ((p->display & kShowPoints) || verticesSelectable ||
+                                   TopoDS_Iterator(p->someVertices).More());
 
         if (!shown) {
             if (ctx->IsDisplayed(p->ais)) {
@@ -3573,20 +3621,29 @@ void MainWindow::updateVisibility() {
             ctx->Display(p->edges, AIS_WireFrame, -1, Standard_False);
         else if (!showEdges && ctx->IsDisplayed(p->edges))
             ctx->Erase(p->edges, Standard_False);
-        // Wire junctions and free ends: with Connections on, where vertices are
-        // drawn (the vertices overlay leaves them out then).
+        // Vertices: all of them (points shown, or selectable), or those of faces
+        // showing points.
+        const TopoDS_Shape vertexShape =
+            (p->display & kShowPoints) || verticesSelectable ? p->allVertices : p->someVertices;
+        if (!vertexShape.IsNull() && !p->vertices->Shape().IsSame(vertexShape)) {
+            p->vertices->SetShape(vertexShape);
+            if (ctx->IsDisplayed(p->vertices)) ctx->Redisplay(p->vertices, Standard_False);
+        }
+        // Wire junctions and free ends: with Connections on, where all vertices
+        // are drawn (the vertices overlay leaves them out then).
         for (const Handle(AIS_Shape)& marks : {p->junctions, p->wireEnds}) {
-            const bool show = showVertices && gShowConnections && TopoDS_Iterator(marks->Shape()).More();
+            const bool show = shown && ((p->display & kShowPoints) || verticesSelectable) && gShowConnections &&
+                              TopoDS_Iterator(marks->Shape()).More();
             if (show && !ctx->IsDisplayed(marks))
                 ctx->Display(marks, AIS_WireFrame, -1, Standard_False);
             else if (!show && ctx->IsDisplayed(marks))
                 ctx->Erase(marks, Standard_False);
         }
-        // Sub-shapes with a display mode of their own (see updatePresentation).
-        const bool showSubEdges = shown && p->display == DisplayMode::Shaded && !showEdges &&
+        // The other edges while edges are selectable; faces showing their face
+        // while the object does not.
+        const bool showSubEdges = shown && mode != AIS_WireFrame && edgesSelectable &&
                                   TopoDS_Iterator(p->subEdges->Shape()).More();
-        const bool showSubShaded = shown && p->display == DisplayMode::Wireframe &&
-                                   TopoDS_Iterator(p->subShaded->Shape()).More();
+        const bool showSubShaded = shown && !faces && TopoDS_Iterator(p->subShaded->Shape()).More();
         if (showSubEdges && !ctx->IsDisplayed(p->subEdges))
             ctx->Display(p->subEdges, AIS_WireFrame, -1, Standard_False);
         else if (!showSubEdges && ctx->IsDisplayed(p->subEdges))
@@ -5026,8 +5083,18 @@ std::vector<Part*> MainWindow::selectedParts() const {
     return parts;
 }
 
-void MainWindow::setDisplayMode(DisplayMode mode) {
-    // Selected faces / solids: their own display mode.
+/// Display flags of a face / solid (its own, its solid's, or its object's).
+static int subDisplayOf(const Part& p, const Part::SubKey& key) {
+    if (key.first == TopAbs_SOLID) {
+        const auto it = p.subDisplay.find(key);
+        return it != p.subDisplay.end() ? it->second : p.display;
+    }
+    const auto faces = p.faceModes();
+    const auto it = faces.find(key.second);
+    return it != faces.end() ? it->second : p.display;
+}
+
+std::map<Part*, std::vector<Part::SubKey>> MainWindow::selectedDisplaySubs() const {
     std::map<Part*, std::vector<Part::SubKey>> subs;
     for (const SubShape& s : selectedSubShapes()) {
         const TopAbs_ShapeEnum type = s.shape.ShapeType();
@@ -5035,30 +5102,95 @@ void MainWindow::setDisplayMode(DisplayMode mode) {
         int index = 0;
         if (Part* owner = subShapeOwner(s.shape, index)) subs[owner].push_back({type, index});
     }
+    return subs;
+}
+
+/// Display flags of the selected faces / solids (when any) or objects:
+/// change(flags) gives the new ones. A whole object's change drops its faces'
+/// and solids' own flags.
+void MainWindow::changeDisplay(const std::function<int(int)>& change) {
+    const auto subs = selectedDisplaySubs();
     if (!subs.empty()) {
         for (const auto& [part, keys] : subs) {
             Part* p = part;
-            const auto k = keys;
-            refreshGeometry(p, [p, k, mode] {
-                for (const Part::SubKey& key : k) p->subDisplay[key] = mode;
+            std::map<Part::SubKey, int> flags;
+            for (const Part::SubKey& key : keys) flags[key] = change(subDisplayOf(*p, key));
+            refreshGeometry(p, [p, flags] {
+                for (const auto& [key, f] : flags) p->subDisplay[key] = f;
             }, false);
         }
-        updateVisibility();
-        setModified(true);
-        updateDisplayActions();
-        return;
+    } else {
+        const auto parts = selectedObjects();
+        if (parts.empty()) return;
+        for (Part* p : parts) {
+            const int flags = change(p->display);
+            if (flags == p->display && p->subDisplay.empty()) continue;
+            refreshGeometry(p, [p, flags] {
+                p->display = flags;
+                p->subDisplay.clear();
+            }, false);
+        }
     }
-    // Whole objects: their sub-shapes take the object's look again.
-    const auto parts = selectedObjects();
-    for (Part* p : parts) {
-        p->display = mode;
-        if (!p->subDisplay.empty()) refreshGeometry(p, [p] { p->subDisplay.clear(); }, false);
-    }
-    if (!parts.empty()) {
-        updateVisibility();
-        setModified(true);
-    }
+    updateVisibility();
+    setModified(true);
     updateDisplayActions();
+}
+
+/// Presets (W / S / Shift+E): edges and faces set, points kept.
+void MainWindow::setDisplayMode(DisplayMode mode) {
+    changeDisplay([mode](int flags) { return (flags & kShowPoints) | edgesAndFaces(mode); });
+}
+
+/// Points / Edges / Faces: off if the first of the selection shows it, on otherwise.
+void MainWindow::toggleDisplayFlag(int flag) {
+    const bool on = !(currentDisplay() & flag);
+    changeDisplay([flag, on](int flags) { return on ? flags | flag : flags & ~flag; });
+}
+
+/// Flags of the first selected face / solid, or object; -1: nothing selected.
+int MainWindow::currentDisplay() const {
+    const auto subs = selectedDisplaySubs();
+    if (!subs.empty()) return subDisplayOf(*subs.begin()->first, subs.begin()->second.front());
+    const auto parts = selectedObjects();
+    return parts.empty() ? -1 : parts.front()->display;
+}
+
+/// Reset display: the selected faces / solids display like their object again
+/// (their own flags dropped; a solid's faces too).
+void MainWindow::resetSubDisplay() {
+    const auto subs = selectedDisplaySubs();
+    for (const auto& [part, keys] : subs) {
+        Part* p = part;
+        const auto k = keys;
+        refreshGeometry(p, [p, k] {
+            TopTools_IndexedMapOfShape faces, solids;
+            TopExp::MapShapes(p->shape, TopAbs_FACE, faces);
+            TopExp::MapShapes(p->shape, TopAbs_SOLID, solids);
+            for (const Part::SubKey& key : k) {
+                p->subDisplay.erase(key);
+                if (key.first == TopAbs_SOLID && key.second <= solids.Extent())
+                    for (TopExp_Explorer ex(solids(key.second), TopAbs_FACE); ex.More(); ex.Next())
+                        p->subDisplay.erase({TopAbs_FACE, faces.FindIndex(ex.Current())});
+            }
+        }, false);
+    }
+    if (subs.empty()) return;
+    updateVisibility();
+    setModified(true);
+    updateDisplayActions();
+}
+
+/// Context menus: the display submenu (toggles, presets, reset).
+void MainWindow::addDisplayMenu(QMenu& menu) {
+    QMenu* modes = menu.addMenu("Display mode");
+    for (QAction* a : myDisplayFlagActs) modes->addAction(a);
+    modes->addSeparator();
+    for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges})
+        modes->addAction(myDisplayActions[m]);
+    if (!selectedDisplaySubs().empty()) {
+        modes->addSeparator();
+        modes->addAction(myResetDisplayAct);
+    }
 }
 
 /// Frames the selected objects (a collection: its objects) and sub-shapes.
@@ -5082,12 +5214,15 @@ void MainWindow::updateDisplayActions() {
     bool facesOrSolids = false;  // display modes also apply to them
     for (const SubShape& s : selectedSubShapes())
         if (s.shape.ShapeType() == TopAbs_FACE || s.shape.ShapeType() == TopAbs_SOLID) facesOrSolids = true;
-    for (auto& [mode, action] : myDisplayActions) {
-        const DisplayMode m = mode;
-        action->setEnabled(!parts.empty() || facesOrSolids);
-        action->setChecked(std::any_of(parts.begin(), parts.end(),
-                                       [m](const Part* p) { return p->display == m; }));
+    for (auto& [mode, action] : myDisplayActions) action->setEnabled(!parts.empty() || facesOrSolids);
+    const int current = currentDisplay();
+    const int flags[] = {kShowPoints, kShowEdges, kShowFaces};
+    for (int i = 0; i < 3; ++i) {
+        if (!myDisplayFlagActs[i]) continue;
+        myDisplayFlagActs[i]->setEnabled(current >= 0);
+        myDisplayFlagActs[i]->setChecked(current >= 0 && (current & flags[i]));
     }
+    if (myResetDisplayAct) myResetDisplayAct->setEnabled(facesOrSolids);
 }
 
 void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
