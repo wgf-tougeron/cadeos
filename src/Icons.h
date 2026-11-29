@@ -12,11 +12,13 @@ class QPointF;
 namespace icons {
 /// Toolbar / menu icon of a primitive or shape kind (pixel art, 24 x 24).
 QIcon primitive(PrimKind kind);
-/// Scene tree icon of a shape kind (drawn for small sizes).
+/// Scene tree icon of a shape kind (pixel art, 16 x 16).
 QIcon shapeType(PrimKind kind);
 /// Measure icons: 0 distance, 1 angle, 2 radius.
 QIcon measure(int type);
 QIcon newFolder();
+/// A folder of the scene tree (16 x 16).
+QIcon folder();
 QIcon newStudy();
 QIcon openStudy();
 QIcon saveStudy();

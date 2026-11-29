@@ -1066,8 +1066,6 @@ void MainWindow::createActions() {
         });
         primActs.push_back(a);
     };
-    addPrimitive(PrimKind::Point);
-    addPrimitive(PrimKind::Vector);
     primActs.push_back(createMenu->addAction(icons::rectangle(), "Rectangle", this,
                                              [this] { startOp(Op::Rectangle); }));
     primActs.push_back(createMenu->addAction(icons::disk(), "Disk", this, [this] { startOp(Op::Disk); }));
@@ -1077,17 +1075,30 @@ void MainWindow::createActions() {
     // --- Create: the basic shape types from other shapes ---
     QMenu* buildMenu = menuBar()->addMenu("C&reate");  // Alt+C: OK & Continue of the panels
     std::vector<QAction*> buildActs;
+    // The basic elements (point, vector, edge, face, solid), then the
+    // aggregations (wire, shell, compsolid, compound); nullptr: a separator.
     buildActs.push_back(buildMenu->addAction(icons::primitive(PrimKind::Point), "New point", this,
                                              [this] { startOp(Op::Point); }));
+    buildActs.push_back(buildMenu->addAction(icons::primitive(PrimKind::Vector), "New vector", this, [this] {
+        myPrimKind = PrimKind::Vector;  // the vector primitive: start point and DX, DY, DZ
+        startOp(Op::Primitive);
+    }));
     for (const auto& [k, o] : std::initializer_list<std::pair<PrimKind, Op>>{
-             {PrimKind::Edge, Op::Edge}, {PrimKind::Wire, Op::Wire}, {PrimKind::Face, Op::Face},
-             {PrimKind::Shell, Op::Shell}, {PrimKind::Solid, Op::Solid}, {PrimKind::CompSolid, Op::CompSolid},
+             {PrimKind::Edge, Op::Edge}, {PrimKind::Face, Op::Face}, {PrimKind::Solid, Op::Solid},
+             {PrimKind::Imported, Op::Point},  // separator
+             {PrimKind::Wire, Op::Wire}, {PrimKind::Shell, Op::Shell}, {PrimKind::CompSolid, Op::CompSolid},
              {PrimKind::Compound, Op::Compound}}) {
+        if (k == PrimKind::Imported) {
+            buildMenu->addSeparator();
+            buildActs.push_back(nullptr);
+            continue;
+        }
         const Op op = o;
         buildActs.push_back(buildMenu->addAction(icons::primitive(k), "New " + prim::kindName(k).toLower(),
                                                  this, [this, op] { startOp(op); }));
     }
     buildMenu->addSeparator();
+    buildActs.push_back(nullptr);
     QAction* newCollAct = buildMenu->addAction(icons::newFolder(),
                                                "New folder", this,
                                                &MainWindow::groupIntoCollection);
@@ -1332,7 +1343,10 @@ void MainWindow::createActions() {
     QToolBar* buildBar = addToolBar("Create");
     buildBar->setObjectName("BuildToolbar");
     buildBar->setIconSize(iconSize);
-    for (QAction* a : buildActs) buildBar->addAction(a);
+    for (QAction* a : buildActs) {
+        if (a) buildBar->addAction(a);
+        else buildBar->addSeparator();
+    }
 
     QToolBar* operationsBar = addToolBar("Operations");
     operationsBar->setObjectName("OperationsToolbar");
@@ -1700,7 +1714,7 @@ void MainWindow::createSidePanel() {
             it->setSelected(true);
         }
         if (Part* p = partOf(it); p && p->shape.ShapeType() == TopAbs_COMPOUND)
-            menu.addAction(style()->standardIcon(QStyle::SP_DirIcon), "To folder", this,
+            menu.addAction(icons::folder(), "To folder", this,
                            &MainWindow::compoundToCollection);
         if (isCollection(it) && it->childCount() > 0)
             menu.addAction(icons::primitive(PrimKind::Compound), "To compound", this,
@@ -1795,7 +1809,7 @@ void MainWindow::createSidePanel() {
     // be moved anywhere (left, right, top, bottom, side by side) or floated.
     const auto features = QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable |
                           QDockWidget::DockWidgetFloatable;
-    myDock = new QDockWidget("Scene", this);
+    myDock = new QDockWidget("Tree", this);
     myDock->setObjectName("SceneDock");
     myDock->setFeatures(features);
     myDock->setWidget(treeBox);
@@ -1967,7 +1981,7 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bo
     QSignalBlocker block(myTree);
     auto* item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(myTree);
     item->setText(kColName, name);
-    item->setIcon(kColName, style()->standardIcon(QStyle::SP_DirIcon));
+    item->setIcon(kColName, icons::folder());
     item->setData(kColName, kRoleIsColl, true);
     item->setData(kColName, kRoleCollVisible, visible);
     item->setData(kColName, kRoleCollSelectable, selectable);
