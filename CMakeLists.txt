@@ -79,3 +79,6 @@ target_link_libraries(cadeos PRIVATE
   X11
   ${OCCT_LIB_FILES}
 )
+
+# Installation (install.sh: cmake --install, ~/.local by default).
+install(TARGETS cadeos RUNTIME DESTINATION bin)
