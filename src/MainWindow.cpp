@@ -4649,13 +4649,15 @@ void MainWindow::startOp(Op op) {
         case Op::Extrusion:
             p->addField(-1, shapesField("click the shapes to extrude"));
             p->addOption(-1, "bothSides", "Both sides");
-            // The section scaled along the way: 1 + rate x distance (per length
-            // unit, so a longer extrusion keeps the same slope).
-            p->addNumber(-1, "scaleRate", "Scaling rate", 0, -1e6, 1e6, 4, 0.05);
-            p->addOption(-1, "scalePerAxis", "Different rates along X, Y, Z");
-            p->addNumber(-1, "scaleRateX", "Rate X", 0, -1e6, 1e6, 4, 0.05);
-            p->addNumber(-1, "scaleRateY", "Rate Y", 0, -1e6, 1e6, 4, 0.05);
-            p->addNumber(-1, "scaleRateZ", "Rate Z", 0, -1e6, 1e6, 4, 0.05);
+            // The section scaled along the way: the factor reached after one length
+            // unit, s (1: straight, below 1: narrowing, above 1: widening); at a
+            // distance d the factor is 1 + (s - 1) d, so a longer extrusion keeps
+            // the same slope.
+            p->addNumber(-1, "scaleRate", "Scale per length unit", 1, -1e6, 1e6, 4, 0.05);
+            p->addOption(-1, "scalePerAxis", "Different scales along X, Y, Z");
+            p->addNumber(-1, "scaleRateX", "Scale X", 1, -1e6, 1e6, 4, 0.05);
+            p->addNumber(-1, "scaleRateY", "Scale Y", 1, -1e6, 1e6, 4, 0.05);
+            p->addNumber(-1, "scaleRateZ", "Scale Z", 1, -1e6, 1e6, 4, 0.05);
             vectorTabs(p);
             {  // each face along its own normal (no vector to pick)
                 const int normal = p->addTab("Normal");
@@ -5095,11 +5097,13 @@ void MainWindow::updateOp() {
             baseName = "Extrusion";
             gp_Vec vector(0, 0, 0);
             const bool perAxis = p->option("scalePerAxis");
-            const gp_XYZ rates = perAxis ? gp_XYZ(p->number("scaleRateX"), p->number("scaleRateY"), p->number("scaleRateZ"))
-                                         : gp_XYZ(1, 1, 1) * p->number("scaleRate");
+            // Scale per length unit s -> rate s - 1 (build::scaledExtrusion: 1 + rate d).
+            const gp_XYZ scales = perAxis ? gp_XYZ(p->number("scaleRateX"), p->number("scaleRateY"), p->number("scaleRateZ"))
+                                          : gp_XYZ(1, 1, 1) * p->number("scaleRate");
+            const gp_XYZ rates = scales - gp_XYZ(1, 1, 1);
             const bool scaled = rates.Modulus() > 0;
-            if (scaled) extra << (perAxis ? QString("(scaling rates %1, %2, %3)").arg(rates.X()).arg(rates.Y()).arg(rates.Z())
-                                          : QString("(scaling rate %1)").arg(rates.X()));
+            if (scaled) extra << (perAxis ? QString("(scales %1, %2, %3 per unit)").arg(scales.X()).arg(scales.Y()).arg(scales.Z())
+                                          : QString("(scale %1 per unit)").arg(scales.X()));
             auto extrude = [&](const TopoDS_Shape& src, const gp_Vec& v) {
                 return scaled ? build::scaledExtrusion(src, v, rates, &error, p->option("bothSides"))
                               : build::extrusion(src, v, &error, p->option("bothSides"));

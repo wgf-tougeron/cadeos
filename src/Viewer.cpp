@@ -1346,14 +1346,15 @@ void Viewer::clearOverlay() {
 void Viewer::addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor color, bool dashed) {
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
-    BRepBuilderAPI_MakePolygon poly;
-    for (const QPoint& p : points) poly.Add(gp_Pnt(p.x(), h - p.y(), 0));  // overlay: y goes up
-    if (!poly.IsDone()) return;  // fewer than two distinct points
-    auto line = [&](Quantity_NameOfColor c, Aspect_TypeOfLine type, uint16_t pattern) {
+    // A 1-pixel line through pixel centers (overlay: y goes up), shifted by (dx, dy) pixels.
+    auto line = [&](int dx, int dy, Quantity_NameOfColor c, Aspect_TypeOfLine type, uint16_t pattern) {
+        BRepBuilderAPI_MakePolygon poly;
+        for (const QPoint& p : points) poly.Add(gp_Pnt(p.x() + dx + 0.5, h - (p.y() + dy) - 0.5, 0));
+        if (!poly.IsDone()) return;  // fewer than two distinct points
         Handle(AIS_Shape) ais = new AIS_Shape(poly.Shape());
         ais->SetTransformPersistence(new Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_LOWER));
         ais->SetColor(c);
-        Handle(Prs3d_LineAspect) aspect = new Prs3d_LineAspect(c, type, 2.0);
+        Handle(Prs3d_LineAspect) aspect = new Prs3d_LineAspect(c, type, 1.0);
         if (pattern) aspect->Aspect()->SetLinePattern(pattern);
         ais->Attributes()->SetWireAspect(aspect);
         myContext->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
@@ -1362,12 +1363,17 @@ void Viewer::addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor 
         myOverlay.push_back(ais);
     };
     if (color == Quantity_NOC_WHITE) {
-        // Selection outlines (Salome-like): a 2-pixel black and white checker,
-        // seen on any background: white, then black dashes of 2 pixels.
-        line(Quantity_NOC_WHITE, Aspect_TOL_SOLID, 0);
-        line(Quantity_NOC_BLACK, Aspect_TOL_DASH, 0xCCCC);
+        // Selection outlines (Salome-like): a 2-pixel band of 1-pixel black and
+        // white checks: two 1-pixel lines (white, black every other pixel), the
+        // second one shifted by one pixel.
+        // (The dash phase follows the screen position: the second line takes the
+        // complementary pattern.)
+        for (int k = 0; k < 2; ++k) {
+            line(k, k, Quantity_NOC_WHITE, Aspect_TOL_SOLID, 0);
+            line(k, k, Quantity_NOC_BLACK, Aspect_TOL_DASH, k ? 0x5555 : 0xAAAA);
+        }
     } else {
-        line(color, dashed ? Aspect_TOL_DASH : Aspect_TOL_SOLID, 0);
+        line(0, 0, color, dashed ? Aspect_TOL_DASH : Aspect_TOL_SOLID, 0);
     }
 }
 
