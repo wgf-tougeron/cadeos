@@ -30,7 +30,7 @@ QImage deflection();
 
 /// The other toolbar icons.
 enum class Icon {
-    SelectVertices, SelectEdges, SelectFaces, SelectSolids, SelectAdd, SelectRemove, SelectEmpty, CircleSelection,
+    SelectVertices, SelectEdges, SelectFaces, SelectSolids, SelectObjects, SelectAdd, SelectRemove, SelectEmpty, CircleSelection,
     NewPoint, NewEdge, NewWire, NewFace, NewShell, NewSolid, NewCompSolid, NewCompound, NewFolder,
     Duplicate, Projection, Normal, ClosestPoints,
     Circle, Arc, Block, Filling,
@@ -43,7 +43,13 @@ enum class Icon {
     NewStudy, OpenStudy, Save, Import, Export,
 };
 QImage icon(Icon which);
-/// A selection channel button: a rounded square of its color with its number.
-QImage channel(int number, const QColor& color);
+/// A selection channel button: a rounded square of its color (with its number in
+/// pixels, or without: the number is then drawn with a font).
+QImage channel(int number, const QColor& color, bool withDigit = true);
+
+/// Scene tree icons, 16 x 16 pixels.
+enum class Small { Point, Edge, Wire, Face, Shell, Solid, CompSolid, Compound, Measure, Folder, Eye, Check };
+/// `color`: the eye's / check mark's (its state).
+QImage small(Small which, const QColor& color = QColor(30, 36, 48));
 
 }  // namespace pixelicons

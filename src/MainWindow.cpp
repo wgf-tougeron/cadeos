@@ -1213,6 +1213,15 @@ void MainWindow::createActions() {
         selectActs.push_back(a);
         mySubShapeActions[t] = a;
     }
+    // Whole objects: no sub-shape mode (key 5); checked while none is active.
+    myWholeObjectsAct = selectMenu->addAction(icons::subShapeType(TopAbs_SHAPE), "Whole objects");
+    myWholeObjectsAct->setCheckable(true);
+    myWholeObjectsAct->setChecked(true);
+    connect(myWholeObjectsAct, &QAction::triggered, this, [this] {
+        setSubShapeTypes({});
+        myWholeObjectsAct->setChecked(true);  // a click on it never unchecks it
+    });
+    selectActs.push_back(myWholeObjectsAct);
     // Selection channels: four independent selections.
     editMenu->addSeparator();
     selectActs.push_back(nullptr);
@@ -2049,10 +2058,44 @@ void MainWindow::addPrimitive(PrimKind kind) {
     addPart(std::move(part));
 }
 
+/// Del with sub-shapes selected: they leave their objects at once, like Remove
+/// sub-shapes without its panel (one undo step). False when none is selected.
+bool MainWindow::removeSelectedSubShapes() {
+    const std::vector<SubShape> selected = selectedSubShapes();
+    if (selected.empty()) return false;
+    std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byPart;
+    for (const SubShape& sub : selected) {
+        if (!sub.part) continue;
+        auto it = std::find_if(byPart.begin(), byPart.end(), [&](const auto& e) { return e.first == sub.part; });
+        if (it == byPart.end()) byPart.push_back({sub.part, {sub.shape}});
+        else it->second.push_back(sub.shape);
+    }
+    std::vector<std::pair<Part*, TopoDS_Shape>> results;
+    for (const auto& [part, subs] : byPart) {
+        QString error;
+        const TopoDS_Shape r = build::removeSubShapes(part->shape, subs, &error);
+        if (r.IsNull()) {
+            statusBar()->showMessage("Remove sub-shapes: " + (error.isEmpty() ? QString("failed.") : error), 8000);
+            return true;
+        }
+        results.emplace_back(part, build::simplest(r));
+    }
+    dlog::write("op", QString("Del: %1 sub-shape(s) removed from %2 object(s)").arg(selected.size()).arg(results.size()));
+    clearSelectionNow();  // the selected sub-shapes are about to disappear
+    myInPlace = results;
+    myInPlaceDeleted.clear();
+    applyInPlace();
+    myInPlace.clear();
+    return true;
+}
+
 void MainWindow::deleteSelection() {
     // Inputs selected in a list of the operation panel: Del removes them from it.
     if (myOpPanel && myOpPanel->removeHighlighted()) return;
     finishOperation();  // the panel may refer to the objects being deleted
+    // Sub-shapes selected: removed from their objects at once (no confirmation:
+    // Ctrl+Z gives them back).
+    if (removeSelectedSubShapes()) return;
     const auto selectedItems = myTree->selectedItems();
     if (selectedItems.isEmpty()) return;
     {
@@ -4117,6 +4160,7 @@ void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
         mySubShapeTypes.insert(type);
     else
         mySubShapeTypes.erase(type);
+    if (myWholeObjectsAct) myWholeObjectsAct->setChecked(mySubShapeTypes.empty());
     updateVisibility();  // overlays and selection modes
     logSelectionModes(QString("%1 %2").arg(selectable ? "+" : "-").arg(int(type)));
     resyncSelection();
@@ -6046,6 +6090,21 @@ void MainWindow::restoreLayout() {
         for (int n = s->value("window/views", 1).toInt(); int(myViews.size()) < n;) addView();
     }
     myViewArea->restoreState(s->value("window/viewArea").toByteArray());
+    // A saved layout may put views out of sight (seen: every view placed outside the
+    // area after views were opened and closed): checked once laid out, and if so,
+    // the views go back side by side.
+    QTimer::singleShot(0, this, [this] {
+        const QRect area = myViewArea->rect();
+        for (QDockWidget* d : myViewDocks) {
+            const QRect g = d->isFloating() ? QRect() : d->geometry();
+            if (d->isHidden() || (!d->isFloating() && (!area.intersects(g) || g.width() < 50 || g.height() < 50))) {
+                dlog::write("layout", QString("%1 out of sight (%2, %3, %4 x %5): views laid out again")
+                                          .arg(d->objectName()).arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height()));
+                resetViewLayout();
+                return;
+            }
+        }
+    });
     myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
     setIconSize(s->value("view/iconSize", myIconSize).toInt());
     for (Viewer* v : myViews) v->setRotationZoneRatio(s->value("view/rotationZone", 0.45).toDouble());
@@ -6655,6 +6714,19 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         finishOperation(false);  // Esc = Cancel
         return true;
     }
+    // Esc outside operations: empties the selection (not while typing, not in a
+    // dialog or a menu).
+    if (!myPanel && event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
+        QApplication::activeWindow() == this && !QApplication::activePopupWidget()) {
+        QWidget* focus = QApplication::focusWidget();
+        auto* line = qobject_cast<QLineEdit*>(focus);
+        const bool typing = (line && !line->isReadOnly()) || qobject_cast<QTextEdit*>(focus) ||
+                            qobject_cast<QPlainTextEdit*>(focus) || qobject_cast<QAbstractSpinBox*>(focus);
+        if (!typing) {
+            emptySelection();
+            return true;
+        }
+    }
     if (event->type() == QEvent::KeyPress && handleKeypadView(static_cast<QKeyEvent*>(event)))
         return true;  // consumed
     // Physical keys 1..5 of the top row (X11 key codes 10..14, whatever the layout):
@@ -7001,6 +7073,20 @@ void MainWindow::onTreeSelectionChanged() {
 
 /// A new 3D view (a dock next to the last one), with the same settings and
 /// camera as the first view.
+/// The views side by side again, in their order (a broken saved layout).
+void MainWindow::resetViewLayout() {
+    for (QDockWidget* d : myViewDocks) {
+        d->setFloating(false);
+        myViewArea->removeDockWidget(d);
+    }
+    for (size_t i = 0; i < myViewDocks.size(); ++i) {
+        QDockWidget* d = myViewDocks[i];
+        myViewArea->addDockWidget(Qt::LeftDockWidgetArea, d);
+        if (i > 0) myViewArea->splitDockWidget(myViewDocks[i - 1], d, Qt::Horizontal);
+        d->show();
+    }
+}
+
 Viewer* MainWindow::addView(int wantedId) {
     Viewer* first = myViews.empty() ? nullptr : myViews.front();
     const int number = wantedId > 0 ? wantedId : myViewCounter + 1;

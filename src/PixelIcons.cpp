@@ -797,7 +797,7 @@ QImage deflection() {
 }
 
 
-QImage channel(int number, const QColor& color) {
+QImage channel(int number, const QColor& color, bool withDigit) {
     QImage im = blank();
     rect(im, 1, 1, 22, 22, color);
     frame(im, 1, 1, 22, 22, kInk);
@@ -805,14 +805,103 @@ QImage channel(int number, const QColor& color) {
         px(im, x, y, Qt::transparent);
         px(im, x + (x == 1 ? 1 : -1), y + (y == 1 ? 1 : -1), kInk);
     }
-    digit(im, std::clamp(number, 0, 9), 7, 5, 2, true, color.lightness() > 150 ? kInk : QColor(Qt::white));
+    if (withDigit) digit(im, std::clamp(number, 0, 9), 7, 5, 2, true, color.lightness() > 150 ? kInk : QColor(Qt::white));
     return im;
+}
+
+QImage small(Small which, const QColor& color) {
+    // Drawn in the top left 16 x 16 pixels of a 24 x 24 canvas (the helpers' grid).
+    QImage im = blank();
+    switch (which) {
+        case Small::Point:
+            put(im, roundDisk(8, 8, 6), kInk);
+            break;
+        case Small::Edge:
+            put(im, diag(3, 12, 1, -1, 9, 1), kInk);
+            put(im, dot(3, 12, 3), kInk);
+            put(im, dot(12, 3, 3), kInk);
+            break;
+        case Small::Wire: {
+            const std::vector<QPoint> pts = {{1, 14}, {5, 6}, {9, 14}, {14, 4}};
+            Pix line;
+            for (size_t i = 0; i + 1 < pts.size(); ++i) {
+                const QPoint a = pts[i], b = pts[i + 1];
+                const int n = std::abs(b.y() - a.y()), sx = b.x() > a.x() ? 1 : -1, sy = b.y() > a.y() ? 1 : -1;
+                for (int k = 0; k <= n; ++k) line.insert({a.x() + sx * (k / 2), a.y() + sy * k});
+            }
+            put(im, line, kInk);
+            put(im, dot(1, 14, 3), kInk);
+            put(im, dot(14, 4, 3), kInk);
+            put(im, dot(5, 6, 3), kInk);  // the vertices between the edges
+            put(im, dot(9, 14, 3), kInk);
+            break;
+        }
+        case Small::Face:
+            IsoBox{8, 5, 3, 3, 0}.draw(im, kGray);
+            break;
+        case Small::Shell: {
+            const IsoBox floor{9, 8, 3, 3, 0};
+            const QPoint l = floor.left();
+            const Pix wall = unite({iso21(l.x(), l.y() - 7, 1, -1, 3), vline(l.x(), l.y() - 7, l.y()), vline(floor.u, floor.v - 7, floor.v),
+                                    iso21(l.x(), l.y(), 1, -1, 3)});
+            floor.draw(im, kGray);
+            put(im, flood(wall, l.x() + 2, l.y() - 3), kGrayRight);
+            put(im, wall, kInk);
+            break;
+        }
+        case Small::Solid:
+            IsoBox{8, 0, 3, 3, 9}.draw(im, kGray);
+            break;
+        case Small::CompSolid:
+            IsoBox{8, 0, 3, 1, 9}.draw(im, kGray);
+            IsoBox{10, 1, 3, 2, 9}.draw(im, tones(kBlue));
+            break;
+        case Small::Compound: {
+            IsoBox{6, 0, 3, 3, 8}.draw(im, kGray);
+            const Pix ball = disk(11.5, 11.5, 7);  // 7 pixels, centered on pixel (11, 11)
+            put(im, ball, QColor("#9C9C9C"));
+            put(im, dot(10, 10, 3), QColor("#C4C4C4"));
+            put(im, outline(ball), kInk);
+            break;
+        }
+        case Small::Measure:
+            put(im, unite({vline(0, 3, 13), vline(15, 3, 13)}), kInk);
+            put(im, rectPix(2, 8, 13, 8), kMeasure);
+            put(im, headLeft(1, 8, 3), kMeasure);
+            put(im, headRight(14, 8, 3), kMeasure);
+            break;
+        case Small::Folder: {
+            const QColor body("#E8C46A"), tab("#D4A94A");
+            rect(im, 1, 3, 6, 4, tab);
+            frame(im, 1, 2, 6, 4, kInk);
+            rect(im, 1, 4, 14, 13, body);
+            frame(im, 1, 4, 14, 13, kInk);
+            break;
+        }
+        case Small::Eye: {
+            const char* const rows[] = {".....######.....", "...##......##...", "..#...####...#..", ".#...######...#.", "#....######....#",
+                                        "#....######....#", ".#...######...#.", "..#...####...#..", "...##......##...", ".....######....."};
+            for (int r = 0; r < 10; ++r)
+                for (int c = 0; c < 16; ++c)
+                    if (rows[r][c] == '#') px(im, c, 3 + r, color);
+            break;
+        }
+        case Small::Check: {
+            for (int k = 0; k <= 4; ++k) { px(im, 2 + k, 7 + k, color); px(im, 2 + k, 8 + k, color); }
+            for (int k = 0; k <= 8; ++k) { px(im, 6 + k, 11 - k, color); px(im, 6 + k, 12 - k, color); }
+            break;
+        }
+    }
+    return im.copy(0, 0, 16, 16);
 }
 
 QImage icon(Icon which) {
     QImage im = blank();
     switch (which) {
         // --- Selection -------------------------------------------------------------------
+        case Icon::SelectObjects:  // no sub-shape mode: a plain gray cube
+            IsoBox{11, 1, 5, 5, 11}.draw(im, kGray);
+            break;
         case Icon::SelectVertices:
         case Icon::SelectEdges:
         case Icon::SelectFaces:
@@ -879,6 +968,8 @@ QImage icon(Icon which) {
             put(im, line, kInk);
             put(im, roundDot(2, 20, 5), kInk);
             put(im, roundDot(21, 6, 5), kInk);
+            put(im, roundDot(8, 8, 5), kInk);  // the vertices between the edges
+            put(im, roundDot(15, 18, 5), kInk);
             break;
         }
         case Icon::NewFace:

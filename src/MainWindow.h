@@ -264,6 +264,9 @@ private:
     /// Empties the selection without reacting to it (inputs consumed by a panel).
     void clearSelectionQuietly();
     void clearSelectionNow();
+    bool removeSelectedSubShapes();  // Del on sub-shapes: Remove sub-shapes at once
+    QAction* myWholeObjectsAct = nullptr;  // selection toolbar: no sub-shape mode
+    void resetViewLayout();  // the 3D views side by side again
 
     /// Closes the open operation panel. accept (OK, a click elsewhere, another
     /// operation...): its result is kept / created; otherwise (Cancel, Esc) it

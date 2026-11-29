@@ -515,6 +515,7 @@ QIcon subShapeType(TopAbs_ShapeEnum type) {
         case TopAbs_EDGE: return renderPixels(pixelicons::icon(I::SelectEdges));
         case TopAbs_FACE: return renderPixels(pixelicons::icon(I::SelectFaces));
         case TopAbs_SOLID: return renderPixels(pixelicons::icon(I::SelectSolids));
+        case TopAbs_SHAPE: return renderPixels(pixelicons::icon(I::SelectObjects));  // whole objects
         default: return render([type](QPainter& p) { paintSubShapeType(p, type); });
     }
 }
