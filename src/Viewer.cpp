@@ -1,4 +1,6 @@
 #include "Viewer.h"
+#include <cmath>
+#include <QCursor>
 #include <Prs3d_PointAspect.hxx>
 #include <Geom_CartesianPoint.hxx>
 #include <AIS_Point.hxx>
@@ -429,6 +431,20 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
         return;
     }
     if (myMode == Mode::BoxSelect) return;
+    if (myCircleMode) {
+        if (e->button() == Qt::RightButton) {  // leaves the mode
+            setCircleSelection(false);
+            return;
+        }
+        if (e->button() == Qt::LeftButton && !ctrl) {
+            myMode = Mode::CirclePaint;
+            myCircleScheme = myShiftAtPress ? AIS_SelectionScheme_Remove : AIS_SelectionScheme_Add;
+            myCircleChanged = false;
+            paintCircle(p);
+            return;
+        }
+        // Middle (pan), Ctrl + buttons (zoom, pan, rotate): as usual below.
+    }
     if (myPickingCenter) {
         myPickingCenter = false;
         unsetCursor();
@@ -518,6 +534,11 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         setRotationZoneVisible(true);
     }
 
+    if (myMode == Mode::CirclePaint) {
+        paintCircle(p);
+        myLastPos = p;
+        return;
+    }
     switch (myMode) {
         case Mode::BoxSelect:
         case Mode::PolygonSelect:
@@ -538,9 +559,14 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
             myView->Zoom(myLastPos.x(), myLastPos.y(), p.x(), p.y());
             break;
         case Mode::None:
+            if (myCircleMode) {
+                showCircle(p);  // no hover: the circle says what would be selected
+                break;
+            }
             // Pre-selection on hover.
             if (myHoverEnabled) myContext->MoveTo(p.x(), p.y(), myView, Standard_True);
             break;
+        case Mode::CirclePaint:
         case Mode::PendingClick:
             break;
     }
@@ -548,6 +574,10 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void Viewer::mouseReleaseEvent(QMouseEvent* e) {
+    if (myMode == Mode::CirclePaint && e->button() == Qt::LeftButton) {
+        finishCircleStroke();
+        return;
+    }
     if (myMode == Mode::DragLabel && e->button() == Qt::LeftButton) {
         gp_Pnt position;
         if (labelPosition(toPixels(e->position()), position)) emit labelMoved(myDraggedDimension, position);
@@ -570,7 +600,8 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
     if (myMode == Mode::BoxSelect || myMode == Mode::PolygonSelect) return;  // left click in a polygon
     if (myMode == Mode::PendingClick && e->button() == Qt::LeftButton) {
         myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
-        myContext->SelectDetected(clickScheme());
+        myLastScheme = clickScheme();
+        myContext->SelectDetected(myLastScheme);
         // Without hover, do not leave the clicked object pre-highlighted.
         if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
         myContext->UpdateCurrentViewer();
@@ -583,13 +614,83 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void Viewer::wheelEvent(QWheelEvent* e) {
-    if (myCameraLocked) return;
     const QPoint p = toPixels(e->position());
+    if (myCircleMode && !(e->modifiers() & Qt::ControlModifier)) {  // the circle's radius
+        const double notches = e->angleDelta().y() / 120.0;
+        myCircleRadius = std::clamp(myCircleRadius * std::pow(1.15, notches), 3.0, 5000.0);
+        showCircle(p);
+        return;
+    }
+    if (myCameraLocked) return;
     // One wheel notch = 120 -> about 20% zoom, centered on the cursor.
     const int d = int(e->angleDelta().y() / 12);
     if (d == 0) return;
     myView->StartZoomAtPoint(p.x(), p.y());
     myView->ZoomAtPoint(0, 0, d, d);
+}
+
+void Viewer::leaveEvent(QEvent* e) {
+    if (myCircleMode && myMode != Mode::CirclePaint) {  // no circle left behind
+        clearOverlay();
+        myView->Redraw();
+    }
+    QWidget::leaveEvent(e);
+}
+
+void Viewer::setCircleSelection(bool on) {
+    if (on == myCircleMode) return;
+    if (!on && myMode == Mode::CirclePaint) finishCircleStroke();
+    myCircleMode = on;
+    clearOverlay();
+    if (on) {
+        myContext->ClearDetected(Standard_False);
+        setCursor(Qt::CrossCursor);
+        const QPoint cursor = mapFromGlobal(QCursor::pos());
+        if (rect().contains(cursor)) showCircle(toPixels(cursor));
+    } else {
+        unsetCursor();
+    }
+    myView->Redraw();
+    emit circleSelectionChanged(on);
+}
+
+namespace {
+std::vector<QPoint> circlePoints(const QPoint& c, double r, int n) {
+    std::vector<QPoint> points;
+    for (int i = 0; i <= n; ++i) {
+        const double a = 2 * M_PI * i / n;
+        points.emplace_back(c.x() + int(std::lround(r * std::cos(a))), c.y() + int(std::lround(r * std::sin(a))));
+    }
+    return points;
+}
+}  // namespace
+
+void Viewer::showCircle(const QPoint& center) {
+    clearOverlay();
+    addOverlay(circlePoints(center, myCircleRadius, 48), Quantity_NOC_WHITE, false);
+    myView->Redraw();
+}
+
+/// What the circle touches (inside or crossing it) is added / removed.
+void Viewer::paintCircle(const QPoint& center) {
+    const std::vector<QPoint> ring = circlePoints(center, myCircleRadius, 24);
+    TColgp_Array1OfPnt2d points(1, 24);
+    for (int i = 0; i < 24; ++i) points.SetValue(i + 1, gp_Pnt2d(ring[i].x(), ring[i].y()));
+    const int before = myContext->NbSelected();
+    myContext->MainSelector()->AllowOverlapDetection(Standard_True);  // touching counts
+    myContext->SelectPolygon(points, myView, myCircleScheme);
+    myContext->MainSelector()->AllowOverlapDetection(Standard_False);
+    if (myContext->NbSelected() != before) myCircleChanged = true;
+    clearOverlay();
+    addOverlay(circlePoints(center, myCircleRadius, 48), Quantity_NOC_WHITE, false);
+    myContext->UpdateCurrentViewer();
+}
+
+void Viewer::finishCircleStroke() {
+    myMode = Mode::None;
+    if (!myCircleChanged) return;
+    myLastScheme = myCircleScheme;  // adding / removing: hidden selected things stay
+    emit selectionChanged();
 }
 
 void Viewer::keyReleaseEvent(QKeyEvent* e) {
@@ -716,6 +817,7 @@ void Viewer::finishBoxSelection() {
         // On something not selected: it becomes the selection (like in the tree).
         myContext->MoveTo(a.x(), a.y(), myView, Standard_False);
         if (myContext->HasDetected() && !myContext->DetectedOwner()->IsSelected()) {
+            myLastScheme = AIS_SelectionScheme_Replace;
             myContext->SelectDetected(AIS_SelectionScheme_Replace);
             if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
             myContext->UpdateCurrentViewer();
@@ -732,6 +834,7 @@ void Viewer::finishBoxSelection() {
         return;
     }
     myContext->MainSelector()->AllowOverlapDetection(Standard_False);  // entirely inside
+    myLastScheme = clickScheme();
     myContext->SelectRectangle(Graphic3d_Vec2i(std::min(a.x(), c.x()), std::min(a.y(), c.y())),
                                Graphic3d_Vec2i(std::max(a.x(), c.x()), std::max(a.y(), c.y())),
                                myView, clickScheme());
@@ -761,6 +864,7 @@ void Viewer::finishPolygonSelection() {
     for (size_t i = 0; i < polygon.size(); ++i)
         points.SetValue(int(i) + 1, gp_Pnt2d(polygon[i].x(), polygon[i].y()));
     myContext->MainSelector()->AllowOverlapDetection(Standard_True);  // touching counts
+    myLastScheme = myScheme;
     myContext->SelectPolygon(points, myView, myScheme);  // Shift draws the polygon: no toggle
     myContext->MainSelector()->AllowOverlapDetection(Standard_False);
     myContext->UpdateCurrentViewer();

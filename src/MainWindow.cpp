@@ -1212,10 +1212,18 @@ void MainWindow::createActions() {
     }
     QAction* emptySelectionAct =
         editMenu->addAction(icons::selectionEmpty(), "Empty selection", this, &MainWindow::emptySelection);
+    // Circle selection (Blender-like brush, see Viewer::setCircleSelection).
+    QAction* circleAct = editMenu->addAction(icons::circleSelection(), "Circle selection");
+    circleAct->setCheckable(true);
+    circleAct->setShortcut(Qt::Key_O);
+    connect(circleAct, &QAction::toggled, myViewer, &Viewer::setCircleSelection);
+    connect(myViewer, &Viewer::circleSelectionChanged, circleAct, &QAction::setChecked);
     selectActs.push_back(nullptr);  // separator in the toolbar
     selectActs.push_back(myAddSelectionAct);
     selectActs.push_back(myRemoveSelectionAct);
     selectActs.push_back(emptySelectionAct);
+    selectActs.push_back(nullptr);
+    selectActs.push_back(circleAct);
 
     editMenu->addSeparator();
     editMenu->addAction("&Keyboard shortcuts...", this, &MainWindow::showShortcuts);
@@ -6034,6 +6042,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         myNavHeld.clear();  // keys released elsewhere would stay "held"
         myNavTimer->stop();
         myViewer->setCameraLocked(false);
+    }
+    if (myViewer->circleSelection() && event->type() == QEvent::KeyPress &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        myViewer->setCircleSelection(false);  // Esc leaves the circle selection first
+        return true;
     }
     if (myPanel && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {

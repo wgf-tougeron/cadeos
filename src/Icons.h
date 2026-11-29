@@ -15,6 +15,7 @@ QIcon pick();
 QIcon transparency();
 QIcon deflection();
 QIcon randomColors();
+QIcon circleSelection();
 QIcon connections();
 QIcon detach();
 QIcon channel(int number, const QColor& color);  // selection channel button

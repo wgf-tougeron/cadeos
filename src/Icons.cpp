@@ -551,6 +551,21 @@ QIcon selectionEmpty() {
     });
 }
 
+QIcon circleSelection() {
+    return render([](QPainter& p) {
+        // A brush circle over selected dots.
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(221, 102, 37));
+        for (const QPointF& d : {QPointF(24, 26), QPointF(36, 22), QPointF(30, 38), QPointF(42, 36)})
+            p.drawEllipse(d, 4.5, 4.5);
+        p.setBrush(kOutline);
+        for (const QPointF& d : {QPointF(10, 52), QPointF(54, 10), QPointF(56, 54)}) p.drawEllipse(d, 4, 4);
+        p.setPen(QPen(kOutline, 3.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(32, 31), 20, 20);
+    });
+}
+
 QIcon rotationCenter(bool reset) {
     return render([reset](QPainter& p) {
         // A curved arrow around a target.

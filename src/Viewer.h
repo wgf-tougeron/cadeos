@@ -103,8 +103,15 @@ public:
     /// toggle), Add or Remove.
     void setSelectionScheme(AIS_SelectionScheme scheme) { myScheme = scheme; }
     AIS_SelectionScheme selectionScheme() const { return myScheme; }
-    /// The scheme of the last click / box (Shift in replace mode: toggle).
-    AIS_SelectionScheme lastClickScheme() const { return clickScheme(); }
+    /// The scheme of the last click / box / circle stroke (Shift in replace
+    /// mode: toggle).
+    AIS_SelectionScheme lastClickScheme() const { return myLastScheme; }
+
+    /// Circle selection (Blender-like): a circle follows the cursor; left
+    /// button held: what it touches is added to the selection, Shift + left:
+    /// removed; wheel: radius (Ctrl + wheel: zoom); right click / Esc: leave.
+    void setCircleSelection(bool on);
+    bool circleSelection() const { return myCircleMode; }
 
     /// Camera position/orientation/zoom, for saving in a study.
     QJsonObject cameraState() const;
@@ -123,6 +130,8 @@ signals:
     void selectionChanged();
     /// A short message for the status bar.
     void message(const QString& text);
+    /// Circle selection was turned on or off (by the viewer itself too).
+    void circleSelectionChanged(bool on);
     /// The label of a dimension (measure) was dragged to a new position.
     void labelMoved(const Handle(AIS_InteractiveObject)& dimension, const gp_Pnt& position);
 
@@ -134,9 +143,17 @@ protected:
     void mouseMoveEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
     void keyReleaseEvent(QKeyEvent*) override;
+    void leaveEvent(QEvent*) override;
 
 private:
-    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel };
+    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint };
+    bool myCircleMode = false;
+    double myCircleRadius = 40;  // physical pixels
+    AIS_SelectionScheme myCircleScheme = AIS_SelectionScheme_Add;  // of the stroke in progress
+    bool myCircleChanged = false;  // the stroke selected / deselected something
+    void showCircle(const QPoint& center);
+    void paintCircle(const QPoint& center);  // selects / deselects under the circle
+    void finishCircleStroke();
     Handle(PrsDim_Dimension) myDraggedDimension;  // a press on a dimension's label: drag it
     bool labelPosition(const QPoint& pixel, gp_Pnt& position) const;
 
@@ -167,6 +184,7 @@ private:
     bool myShiftAtPress = false;
     bool myHoverEnabled = true;
     AIS_SelectionScheme myScheme = AIS_SelectionScheme_Replace;
+    AIS_SelectionScheme myLastScheme = AIS_SelectionScheme_Replace;
     AIS_SelectionScheme clickScheme() const {
         if (myScheme != AIS_SelectionScheme_Replace) return myScheme;
         return myShiftAtPress ? AIS_SelectionScheme_XOR : AIS_SelectionScheme_Replace;
