@@ -20,13 +20,13 @@ bool gPixelated = true;  // preference: crisp icons (no anti-aliasing), or smoot
 // Every toolbar size gets its own pixmap (a scaled one would be blurred).
 constexpr int kIconSizes[] = {16, 20, 22, 24, 28, 32, 40, 48, 64};
 
-QIcon render(const Painter& paint) {
+QIcon render(const Painter& paint, bool smooth = false) {
     QIcon icon;
     for (int size : kIconSizes) {
         QPixmap pm(size, size);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing, !gPixelated);
+        p.setRenderHint(QPainter::Antialiasing, smooth || !gPixelated);
         p.scale(size / 64.0, size / 64.0);
         paint(p);
         icon.addPixmap(pm);
@@ -422,16 +422,17 @@ QIcon displayMode(DisplayMode mode) {
 }
 
 QIcon eye(EyeState state) {
-    // Built once: used for every row of the scene tree.
-    static const QIcon visible = render([](QPainter& p) { paintEye(p, QColor(40, 40, 40)); });
-    static const QIcon byParent = render([](QPainter& p) { paintEye(p, QColor(115, 115, 115)); });
-    static const QIcon hidden = render([](QPainter& p) { paintEye(p, QColor(190, 190, 190)); });
+    // Built once: used for every row of the scene tree. Anti-aliased, like the
+    // check marks: not meant to catch the eye.
+    static const QIcon visible = render([](QPainter& p) { paintEye(p, QColor(40, 40, 40)); }, true);
+    static const QIcon byParent = render([](QPainter& p) { paintEye(p, QColor(115, 115, 115)); }, true);
+    static const QIcon hidden = render([](QPainter& p) { paintEye(p, QColor(190, 190, 190)); }, true);
     static const QIcon partly = render([](QPainter& p) {
         paintEye(p, QColor(40, 40, 40));
         p.setClipRect(QRectF(32, 0, 32, 64));  // right half: light gray
         p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
         p.fillRect(QRectF(32, 0, 32, 64), QColor(190, 190, 190));
-    });
+    }, true);
     switch (state) {
         case EyeState::Visible: return visible;
         case EyeState::HiddenByParent: return byParent;
@@ -446,9 +447,9 @@ QIcon check(EyeState state) {
         return render([c](QPainter& p) {
             p.setPen(QPen(c, 7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
-            const QPointF tick[] = {{12, 34}, {26, 48}, {52, 16}};
+            const QPointF tick[] = {{12, 34}, {26, 48}, {54, 20}};  // both strokes at 45 degrees
             p.drawPolyline(tick, 3);
-        });
+        }, true);
     };
     static const QIcon on = paint(QColor(40, 40, 40));
     static const QIcon byParent = paint(QColor(115, 115, 115));

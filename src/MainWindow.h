@@ -542,6 +542,7 @@ private:
     int myCollectionCounter = 0;
     bool mySyncing = false;  // prevents selection sync loops
     bool myLoading = false;  // true while a study is being loaded
+    bool myKeepLooks = false;  // inserted objects keep their looks (undo, origin): not only in the active view
 
     QString myStudyPath;  // file of the current study, empty if never saved
     bool myModified = false;

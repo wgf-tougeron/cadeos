@@ -12,6 +12,8 @@
 // same field (myMergeKey) also make one step.
 
 #include "MainWindow.h"
+
+#include <QScopedValueRollback>
 #include <functional>
 #include "OpPanel.h"
 #include "Viewer.h"
@@ -85,6 +87,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
 }
 
 void MainWindow::restoreScene(const SceneState& state) {
+    const QScopedValueRollback keep(myKeepLooks, true);  // restored objects keep their looks
     myLoading = true;  // no modification tracking while restoring
     const auto& ctx = myViewer->context();
     ctx->ClearSelected(Standard_False);

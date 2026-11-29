@@ -71,6 +71,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QToolButton>
+#include <QScopedValueRollback>
 #include <QScreen>
 #include <QFrame>
 #include <QAbstractSpinBox>
@@ -2019,6 +2020,18 @@ void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
 QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* coll) {
     if (part->id == 0) part->id = myNextPartId++;
     myNextPartId = std::max(myNextPartId, part->id + 1);
+    // A new object appears in the active view only (hidden in the other views);
+    // objects loaded, restored by undo or of the origin keep their looks.
+    if (!myLoading && !myKeepLooks && myViews.size() > 1 && part->viewLooks.empty() && part->visible) {
+        const std::vector<int> ids = viewIds();
+        const int active = activeViewId();
+        const Part::ViewLook look = part->lookIn(1);
+        Part::ViewLook hidden = look;
+        hidden.visible = false;
+        for (int id : ids)
+            if (id != active) part->setLookIn(id, hidden, ids);
+        part->setLookIn(active, look, ids);
+    }
     updatePresentation(*part);
     QTreeWidgetItem* item = createPartItem(part.get(), coll);
     myParts.push_back(std::move(part));
@@ -3824,6 +3837,7 @@ void MainWindow::recolor(Part* part) {
 /// Origin and base vectors, created in every new study (as Salome GEOM does),
 /// in their own "Origin" collection.
 void MainWindow::createBaseObjects() {
+    const QScopedValueRollback keep(myKeepLooks, true);  // the origin: in every view
     // Visible but not selectable: a reference that clicks should not pick by accident.
     QTreeWidgetItem* coll = addCollection("Origin", true, false);
     --myCollectionCounter;  // not counted when naming new collections
@@ -7104,9 +7118,10 @@ Viewer* MainWindow::addView(int wantedId) {
     // active view when there are several (updateActiveFrame).
     auto* frame = new QWidget(dock);
     frame->setObjectName("viewFrame");
-    frame->setAutoFillBackground(true);
+    frame->setAttribute(Qt::WA_StyledBackground);  // its style sheet paints the border
     auto* frameLayout = new QVBoxLayout(frame);
     frameLayout->setContentsMargins(2, 2, 2, 2);
+    frameLayout->setSpacing(0);  // the blue border only around the view and its bar
     auto* view = new Viewer(frame, first);
     view->setId(number);
     frameLayout->addWidget(createViewBar(view, frame));
@@ -7345,10 +7360,10 @@ void MainWindow::updateActiveFrame() {
     for (Viewer* v : myViews) {
         QWidget* frame = v->parentWidget();
         if (!frame) continue;
-        QPalette pal = frame->palette();
-        pal.setColor(QPalette::Window, myViews.size() > 1 && v == myViewer ? QColor("#2F6FE0")
-                                                                          : palette().color(QPalette::Window));
-        frame->setPalette(pal);
+        // A style sheet on the frame only (a palette would reach its children:
+        // the separators of the view's bar turned blue).
+        frame->setStyleSheet(myViews.size() > 1 && v == myViewer ? "QWidget#viewFrame { background-color: #2F6FE0; }"
+                                                                  : QString());
     }
 }
 
@@ -7369,7 +7384,6 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     auto* bar = new QToolBar(parent);
     bar->setObjectName("viewBar");
     bar->setIconSize(QSize(myIconSize, myIconSize));
-    bar->setPalette(QApplication::palette());  // not the frame's (blue around the active view)
     bar->setAutoFillBackground(true);
     bar->setMovable(false);
     auto add = [this, bar, view](const QIcon& icon, const QString& text, std::function<void()> f) {
