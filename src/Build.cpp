@@ -10,6 +10,7 @@
 
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepOffsetAPI_MakeFilling.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <Precision.hxx>
@@ -1081,14 +1082,31 @@ TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& 
     }
 }
 
+/// The face bounded by a closed wire: planar when it is, otherwise a surface
+/// stretched over the contour (OpenCascade's n-sided filling, the edges as C0
+/// boundary constraints). Null if none can be made.
+static TopoDS_Shape faceOnContour(const TopoDS_Wire& wire, QString* error) {
+    BRepBuilderAPI_MakeFace planar(wire, Standard_True);
+    if (planar.IsDone()) return planar.Shape();
+    try {
+        BRepOffsetAPI_MakeFilling filling;
+        for (TopExp_Explorer e(wire, TopAbs_EDGE); e.More(); e.Next())
+            filling.Add(TopoDS::Edge(e.Current()), GeomAbs_C0, Standard_True);
+        filling.Build();
+        if (filling.IsDone() && !filling.Shape().IsNull()) return filling.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("No surface over this contour (OpenCascade: %1).").arg(e.GetMessageString()));
+    }
+    return fail(error, "No surface over this contour.");
+}
+
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error) {
     try {
         TopoDS_Wire wire = closedCurve.ShapeType() == TopAbs_WIRE
                                ? TopoDS::Wire(closedCurve)
                                : BRepBuilderAPI_MakeWire(TopoDS::Edge(closedCurve)).Wire();
-        BRepBuilderAPI_MakeFace maker(wire, Standard_True);
-        if (!maker.IsDone()) return fail(error, "The contour is not closed and planar.");
-        return maker.Shape();
+        if (!BRep_Tool::IsClosed(wire)) return fail(error, "The contour is not closed.");
+        return faceOnContour(wire, error);
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }
@@ -1241,7 +1259,7 @@ QString inputHint(PrimKind kind) {
     switch (kind) {
         case PrimKind::Edge: return "two points (segment) or more (spline)";
         case PrimKind::Wire: return "connected edges, or points (polyline)";
-        case PrimKind::Face: return "edges forming a closed planar contour, or three points or more";
+        case PrimKind::Face: return "edges forming a closed contour, or three points or more";
         case PrimKind::Shell: return "faces";
         case PrimKind::Solid: return "a closed shell, or faces enclosing a volume";
         case PrimKind::CompSolid: return "solids";
@@ -1286,10 +1304,7 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                     if (inputs.size() < 3) return fail(error, "Select at least three points.");
                     const TopoDS_Shape wire = polyline(pointsOf(inputs), true, error);
                     if (wire.IsNull()) return wire;
-                    BRepBuilderAPI_MakeFace maker(TopoDS::Wire(wire), Standard_True);
-                    if (!maker.IsDone())
-                        return fail(error, "The points are not in one plane (only planar faces for now).");
-                    return maker.Shape();
+                    return faceOnContour(TopoDS::Wire(wire), error);  // planar, or stretched over them
                 }
                 if (!allOfTypes(inputs, {TopAbs_EDGE, TopAbs_WIRE}))
                     return fail(error, "Select edges (or a wire), or three points or more.");
@@ -1299,10 +1314,9 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                 for (int i = 1; i <= wires->Length(); ++i) {
                     const TopoDS_Wire wire = TopoDS::Wire(wires->Value(i));
                     if (!BRep_Tool::IsClosed(wire)) return fail(error, "A contour is not closed.");
-                    BRepBuilderAPI_MakeFace maker(wire, Standard_True);  // planar faces only
-                    if (!maker.IsDone())
-                        return fail(error, "A contour is not planar (only planar faces for now).");
-                    pieces.push_back(maker.Shape());
+                    const TopoDS_Shape face = faceOnContour(wire, error);  // planar, or not
+                    if (face.IsNull()) return face;
+                    pieces.push_back(face);
                 }
                 return piecesOf(pieces);
             }
