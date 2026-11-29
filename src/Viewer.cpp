@@ -46,7 +46,7 @@ constexpr double kAlwaysInPlane = 1e-9;
 constexpr int kDragThreshold = 4;
 }  // namespace
 
-Viewer::Viewer(QWidget* parent) : QWidget(parent) {
+Viewer::Viewer(QWidget* parent, Viewer* shared) : QWidget(parent) {
     // The OpenGL view draws directly into a native X11 window.
     setAttribute(Qt::WA_NativeWindow);
     setAttribute(Qt::WA_PaintOnScreen);
@@ -55,6 +55,14 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     setMinimumSize(200, 200);
 
+    if (shared) {  // another camera on the same scene
+        myOwnsScene = false;
+        myViewer = shared->myViewer;
+        myContext = shared->myContext;
+        myHoverEnabled = shared->myHoverEnabled;
+        createView(myViewer->Driver()->GetDisplayConnection());
+        return;
+    }
     Handle(Aspect_DisplayConnection) display = new Aspect_DisplayConnection();
     Handle(OpenGl_GraphicDriver) driver = new OpenGl_GraphicDriver(display, false);
 
@@ -99,7 +107,22 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
         style->SetZLayer(Graphic3d_ZLayerId_Top);
     }
     setSelectedEdgeWidth(2.5);
+    createView(display);
+}
 
+Viewer::~Viewer() {
+    clearOverlay();
+    if (!myZoneCircle.IsNull()) myContext->Remove(myZoneCircle, Standard_False);
+    if (!myCenterMarker.IsNull()) myContext->Remove(myCenterMarker, Standard_False);
+    if (!myOwnsScene && !myView.IsNull()) myView->Remove();
+}
+
+void Viewer::onlyHere(const Handle(AIS_InteractiveObject)& object) {
+    for (V3d_ListOfViewIterator it = myViewer->DefinedViewIterator(); it.More(); it.Next())
+        if (it.Value() != myView) myContext->SetViewAffinity(object, it.Value(), Standard_False);
+}
+
+void Viewer::createView(const Handle(Aspect_DisplayConnection)& display) {
     myView = myViewer->CreateView();
     Handle(Xw_Window) window = new Xw_Window(display, (Aspect_Drawable)winId());
     myView->SetWindow(window);
@@ -325,6 +348,7 @@ void Viewer::setRotationZoneVisible(bool visible) {
         myZoneCircle->SetColor(Quantity_NOC_GRAY50);
         myZoneCircle->SetWidth(1.5);
         myContext->Display(myZoneCircle, AIS_WireFrame, -1, Standard_False);  // not selectable
+        onlyHere(myZoneCircle);
         myContext->SetZLayer(myZoneCircle, Graphic3d_ZLayerId_TopOSD);
     }
     myView->Redraw();
@@ -357,6 +381,7 @@ void Viewer::showCenterMarker() {
         marker->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_PLUS, Quantity_NOC_BLACK, 5.0));
         marker->SetInfiniteState(true);  // not part of "fit all" nor of the scene's center
         myContext->Display(marker, 0, -1, Standard_False);  // not selectable
+        onlyHere(marker);
         myContext->SetZLayer(marker, Graphic3d_ZLayerId_Topmost);
         myCenterMarker = marker;
     }
@@ -1057,6 +1082,7 @@ void Viewer::addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor 
         ais->Attributes()->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_DASH, 1.5));
     }
     myContext->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
+    onlyHere(ais);
     myContext->SetZLayer(ais, Graphic3d_ZLayerId_TopOSD);
     myOverlay.push_back(ais);
 }

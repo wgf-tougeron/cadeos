@@ -34,7 +34,11 @@ protected:
 class Viewer : public QWidget {
     Q_OBJECT
 public:
-    explicit Viewer(QWidget* parent = nullptr);
+    /// shared: another view whose scene (objects, selection) this one shows
+    /// with its own camera; null: a new scene.
+    explicit Viewer(QWidget* parent = nullptr, Viewer* shared = nullptr);
+    ~Viewer() override;
+    bool hoverEnabled() const { return myHoverEnabled; }
 
     const Handle(AIS_InteractiveContext)& context() const { return myContext; }
     const Handle(V3d_View)& view() const { return myView; }
@@ -194,6 +198,9 @@ private:
     void finishPolygonSelection();
     void clearOverlay();
     void addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor color, bool dashed);
+    /// Shown in this view only (overlays, markers: not in the other views).
+    void onlyHere(const Handle(AIS_InteractiveObject)& object);
+    bool myOwnsScene = true;  // false: a view of another viewer's scene
     /// True if the segment a-b crosses an edge of the open chain `chain`
     /// (edges sharing an end point with a-b are not counted).
     static bool crossesChain(const QPoint& a, const QPoint& b, const std::vector<QPoint>& chain);
@@ -202,6 +209,7 @@ private:
     std::vector<Handle(AIS_Shape)> myOverlay;
 
     QPoint toPixels(const QPointF& p) const;
+    void createView(const Handle(Aspect_DisplayConnection)& display);
 
     Handle(V3d_Viewer) myViewer;
     Handle(V3d_View) myView;

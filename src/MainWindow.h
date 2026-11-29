@@ -408,7 +408,19 @@ private:
     QWidget* myProps = nullptr;
     QVBoxLayout* myPropsLayout = nullptr;
     QDockWidget* myParamsDock = nullptr;  // properties, or the open operation's panel
-    QDockWidget* myInfoDock = nullptr;    // counts of the selection's sub-shapes
+    QDockWidget* myInfoDock = nullptr;
+    // 3D views (docks in myViewArea); myViewer: the active one.
+    QMainWindow* myViewArea = nullptr;
+    std::vector<Viewer*> myViews;
+    std::vector<QDockWidget*> myViewDocks;
+    int myViewCounter = 0;
+    Viewer* addView();
+    void connectViewer(Viewer* view);
+    void setActiveView(Viewer* view);
+    void updateCenterActions();
+    QAction* myPickCenterAct = nullptr;
+    QAction* myResetCenterAct = nullptr;
+    QAction* myCircleAct = nullptr;    // counts of the selection's sub-shapes
     std::vector<QLabel*> myInfoValues;
     QLabel* myInfoDetails = nullptr;  // points / vectors: coordinates
     void updateInfo();

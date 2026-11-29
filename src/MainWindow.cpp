@@ -821,32 +821,17 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     setWindowTitle("Cadeos[*]");  // the [*] placeholder must exist before setWindowModified()
     resize(1400, 900);
 
-    myViewer = new Viewer(this);
-    setCentralWidget(myViewer);
-    connect(myViewer, &Viewer::selectionChanged, this, &MainWindow::onViewerSelectionChanged);
-    connect(myViewer, &Viewer::labelMoved, this, &MainWindow::moveMeasureLabel);
-    connect(myViewer, &Viewer::contextMenuRequested, this, &MainWindow::showContextMenu);
-    connect(myViewer, &Viewer::pathClicked, this, &MainWindow::selectShortestPath);
-    // New point "On click": the preview follows the cursor; a click creates it.
-    connect(myViewer, &Viewer::pointProbed, this, [this](bool found, const gp_Pnt& point) {
-        if (myOp != Op::Point || !myOpPanel) return;
-        if (found == myProbeFound && (!found || point.IsEqual(myProbePoint, 0))) return;
-        myProbeFound = found;
-        myProbePoint = point;
-        updateOp();
-    });
-    connect(myViewer, &Viewer::pointClicked, this, [this](bool found, const gp_Pnt& point) {
-        if (myOp != Op::Point || !myOpPanel) return;
-        myProbeFound = found;
-        myProbePoint = point;
-        updateOp();
-        if (!found) {  // nothing there: no point, the operation goes on
-            myOpPanel->setStatus("Nothing there: click on a shape, or near a vertex or an edge.", true);
-            return;
-        }
-        finishOperation(true);
-    });
-    connect(myViewer, &Viewer::message, this, [this](const QString& text) { statusBar()->showMessage(text, 3000); });
+    // 3D views: docks in the central area (side by side, tabbed, floating);
+    // one scene, one selection, a camera each. myViewer = the active view (the
+    // last one clicked or focused).
+    myViewArea = new QMainWindow(this);
+    myViewArea->setWindowFlags(Qt::Widget);  // QMainWindow makes itself a window: a plain widget here
+    myViewArea->setObjectName("ViewArea");
+    myViewArea->setDockOptions(QMainWindow::AllowTabbedDocks | QMainWindow::AllowNestedDocks |
+                               QMainWindow::AnimatedDocks);
+    setCentralWidget(myViewArea);
+    myViewArea->show();
+    addView();
 
     createSidePanel();
     createActions();
@@ -954,7 +939,7 @@ void MainWindow::createActions() {
 
     // --- View ---
     QMenu* viewMenu = menuBar()->addMenu("&View");
-    QAction* fitAct = viewMenu->addAction(icons::fitAll(), "&Fit all", myViewer, &Viewer::fitAll);
+    QAction* fitAct = viewMenu->addAction(icons::fitAll(), "&Fit all", this, [this] { myViewer->fitAll(); });
     fitAct->setShortcut(Qt::Key_F);
     myFitSelectionAct = viewMenu->addAction(icons::fitSelected(), "Fit &selected", this,
                                             &MainWindow::fitSelection);
@@ -984,15 +969,15 @@ void MainWindow::createActions() {
         pickCenterAct->setChecked(true);
         myViewer->startPickingRotationCenter();
     });
-    connect(resetCenterAct, &QAction::triggered, myViewer, &Viewer::resetRotationCenter);
-    connect(myViewer, &Viewer::rotationCenterChanged, this, [this, pickCenterAct, resetCenterAct] {
-        pickCenterAct->setChecked(myViewer->hasUserRotationCenter());
-        resetCenterAct->setEnabled(myViewer->hasUserRotationCenter());
-    });
+    connect(resetCenterAct, &QAction::triggered, this, [this] { myViewer->resetRotationCenter(); });
+    myPickCenterAct = pickCenterAct;
+    myResetCenterAct = resetCenterAct;
     QAction* hoverAct = viewMenu->addAction(icons::hover(), "&Highlight under cursor");
     hoverAct->setCheckable(true);
     hoverAct->setChecked(true);
-    connect(hoverAct, &QAction::toggled, myViewer, &Viewer::setHoverEnabled);
+    connect(hoverAct, &QAction::toggled, this, [this](bool on) {
+        for (Viewer* v : myViews) v->setHoverEnabled(on);
+    });
     myHoverAct = hoverAct;
     QAction* hideAct = myHideAct = viewMenu->addAction("Show / &hide selection", this,
                                            &MainWindow::toggleSelectionVisibility);
@@ -1052,6 +1037,7 @@ void MainWindow::createActions() {
     QAction* lessTransparent = viewMenu->addAction("Less transparent", this, [this] { changeTransparency(-0.1); });
     lessTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Down));
     viewMenu->addSeparator();
+    viewMenu->addAction("New 3D view", this, [this] { setActiveView(addView()); });
     viewMenu->addAction(myDock->toggleViewAction());
     viewMenu->addAction(myParamsDock->toggleViewAction());
     viewMenu->addAction(myInfoDock->toggleViewAction());
@@ -1250,8 +1236,10 @@ void MainWindow::createActions() {
     QAction* circleAct = editMenu->addAction(icons::circleSelection(), "Circle selection");
     circleAct->setCheckable(true);
     circleAct->setShortcut(Qt::Key_O);
-    connect(circleAct, &QAction::toggled, myViewer, &Viewer::setCircleSelection);
-    connect(myViewer, &Viewer::circleSelectionChanged, circleAct, &QAction::setChecked);
+    connect(circleAct, &QAction::toggled, this, [this](bool on) {
+        for (Viewer* v : myViews) v->setCircleSelection(on);
+    });
+    myCircleAct = circleAct;
     selectActs.push_back(nullptr);  // separator in the toolbar
     selectActs.push_back(myAddSelectionAct);
     selectActs.push_back(myRemoveSelectionAct);
@@ -2714,7 +2702,7 @@ bool MainWindow::fillFieldsFromChannels(OperationPanel* panel) {
 }
 
 void MainWindow::setSelectMode(SelectMode mode) {
-    myViewer->setSelectionScheme(mode == SelectMode::Add      ? AIS_SelectionScheme_Add
+    for (Viewer* v : myViews) v->setSelectionScheme(mode == SelectMode::Add      ? AIS_SelectionScheme_Add
                                  : mode == SelectMode::Remove ? AIS_SelectionScheme_Remove
                                                               : AIS_SelectionScheme_Replace);
     // In the tree too: a click toggles an item instead of replacing the selection.
@@ -3245,7 +3233,7 @@ void MainWindow::restoreColors() {
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 void MainWindow::finishOperation(bool accept) {
     if (!myPanel) return;
-    myViewer->setPointProbe(false);
+    for (Viewer* v : myViews) v->setPointProbe(false);
     if (myOp == Op::ChangeColor && !accept) restoreColors();
     myColorOriginals.clear();
     if ((myOp == Op::Transparency || myOp == Op::Deflection) && !accept) restoreLooks();
@@ -4805,7 +4793,7 @@ void MainWindow::updateOp() {
                 ok = myProbeFound;
                 point = myProbePoint;
             }
-            myViewer->setPointProbe(tab == 3, gSnapPixels);
+            for (Viewer* v : myViews) v->setPointProbe(tab == 3, gSnapPixels);
             if (ok) {
                 custom = std::make_unique<Part>();
                 custom->kind = PrimKind::Point;
@@ -5810,13 +5798,15 @@ void MainWindow::restoreLayout() {
     const auto s = openSettings();
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
+    for (int n = s->value("window/views", 1).toInt(); int(myViews.size()) < n;) addView();
+    myViewArea->restoreState(s->value("window/viewArea").toByteArray());
     myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
     setIconSize(s->value("view/iconSize", myIconSize).toInt());
-    myViewer->setRotationZoneRatio(s->value("view/rotationZone", 0.45).toDouble());
-    myViewer->setRotationZoneShown(s->value("view/showRotationZone", true).toBool());
-    myViewer->setRotationZoneSquare(s->value("view/rotationZoneSquare", false).toBool());
-    myViewer->setRotationCenterShown(s->value("view/showRotationCenter", false).toBool());
-    myViewer->setRotationStyle(s->value("view/rotationStyle", "gravity").toString() == "sceneCenter"
+    for (Viewer* v : myViews) v->setRotationZoneRatio(s->value("view/rotationZone", 0.45).toDouble());
+    for (Viewer* v : myViews) v->setRotationZoneShown(s->value("view/showRotationZone", true).toBool());
+    for (Viewer* v : myViews) v->setRotationZoneSquare(s->value("view/rotationZoneSquare", false).toBool());
+    for (Viewer* v : myViews) v->setRotationCenterShown(s->value("view/showRotationCenter", false).toBool());
+    for (Viewer* v : myViews) v->setRotationStyle(s->value("view/rotationStyle", "gravity").toString() == "sceneCenter"
                                    ? Viewer::RotationStyle::SceneCenter
                                    : Viewer::RotationStyle::GravityPoint);
     setIsoLines(s->value("view/isoLines", 1).toInt());
@@ -5948,7 +5938,7 @@ void MainWindow::showPreferences() {
     style->addItems({"Around the gravity point", "Around the center of the scene"});
     style->setCurrentIndex(myViewer->rotationStyle() == Viewer::RotationStyle::SceneCenter ? 1 : 0);
     connect(style, &QComboBox::currentIndexChanged, this, [this](int index) {
-        myViewer->setRotationStyle(index == 1 ? Viewer::RotationStyle::SceneCenter
+        for (Viewer* v : myViews) v->setRotationStyle(index == 1 ? Viewer::RotationStyle::SceneCenter
                                               : Viewer::RotationStyle::GravityPoint);
         scheduleLayoutSave();
     });
@@ -5956,7 +5946,7 @@ void MainWindow::showPreferences() {
     auto* showCenter = new QCheckBox("Show the rotation center (when set by a click)");
     showCenter->setChecked(myViewer->rotationCenterShown());
     connect(showCenter, &QCheckBox::toggled, this, [this](bool on) {
-        myViewer->setRotationCenterShown(on);
+        for (Viewer* v : myViews) v->setRotationCenterShown(on);
         scheduleLayoutSave();
     });
     form->addRow(QString(), showCenter);
@@ -5967,7 +5957,7 @@ void MainWindow::showPreferences() {
         const double ratio = zone->value(&ok);
         if (!ok) return;
         if (ratio <= 0) return refuse(zone, "Must be positive");
-        myViewer->setRotationZoneRatio(ratio);
+        for (Viewer* v : myViews) v->setRotationZoneRatio(ratio);
         scheduleLayoutSave();
     });
     form->addRow("Screen-plane rotation zone", zone);
@@ -5975,14 +5965,14 @@ void MainWindow::showPreferences() {
     shape->addItems({"Circle", "Square"});
     shape->setCurrentIndex(myViewer->rotationZoneSquare() ? 1 : 0);
     connect(shape, &QComboBox::currentIndexChanged, this, [this](int index) {
-        myViewer->setRotationZoneSquare(index == 1);
+        for (Viewer* v : myViews) v->setRotationZoneSquare(index == 1);
         scheduleLayoutSave();
     });
     form->addRow("Rotation zone shape", shape);
     auto* showZone = new QCheckBox("Show the rotation zone circle during rotations");
     showZone->setChecked(myViewer->rotationZoneShown());
     connect(showZone, &QCheckBox::toggled, this, [this](bool on) {
-        myViewer->setRotationZoneShown(on);
+        for (Viewer* v : myViews) v->setRotationZoneShown(on);
         scheduleLayoutSave();
     });
     form->addRow(QString(), showZone);
@@ -6084,6 +6074,8 @@ void MainWindow::saveLayout() {
     const auto s = openSettings();
     s->setValue("window/geometry", saveGeometry());
     s->setValue("window/state", saveState(kLayoutVersion));  // toolbars and panels
+    s->setValue("window/views", int(myViews.size()));          // 3D views and their layout
+    s->setValue("window/viewArea", myViewArea->saveState());
     s->setValue("view/hoverHighlight", myHoverAct->isChecked());
     s->setValue("view/iconSize", myIconSize);
     s->setValue("view/rotationZone", myViewer->rotationZoneRatio());
@@ -6315,6 +6307,10 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    // The active 3D view: the last one clicked, scrolled or focused.
+    if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::Wheel ||
+        event->type() == QEvent::FocusIn)
+        if (auto* view = qobject_cast<Viewer*>(watched)) setActiveView(view);
     // Undo / redo also work while a numeric field has the focus: the field must
     // not take Ctrl+Z for its own text (it is then handled by the Edit actions).
     if (event->type() == QEvent::ShortcutOverride) {
@@ -6356,7 +6352,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     }
     if (myViewer->circleSelection() && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
-        myViewer->setCircleSelection(false);  // Esc leaves the circle selection first
+        for (Viewer* v : myViews) v->setCircleSelection(false);  // Esc leaves the circle selection first
         return true;
     }
     if (myPanel && event->type() == QEvent::KeyPress &&
@@ -6699,6 +6695,96 @@ void MainWindow::onTreeSelectionChanged() {
     refreshProperties();
     updateOwnerHighlight();
     onUserSelectionChanged();
+}
+
+/// A new 3D view (a dock next to the last one), with the same settings and
+/// camera as the first view.
+Viewer* MainWindow::addView() {
+    Viewer* first = myViews.empty() ? nullptr : myViews.front();
+    const int number = ++myViewCounter;
+    auto* dock = new QDockWidget(QString("3D view %1").arg(number), myViewArea);
+    dock->setObjectName(QString("View%1").arg(number));
+    // Created in its dock: its native window (where OpenCascade draws) must not
+    // be created as a top-level window first.
+    auto* view = new Viewer(dock, first);
+    dock->setWidget(view);
+    dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
+                      (first ? QDockWidget::DockWidgetClosable : QDockWidget::NoDockWidgetFeatures));
+    if (!myViewDocks.empty()) {
+        myViewArea->addDockWidget(Qt::LeftDockWidgetArea, dock);
+        myViewArea->splitDockWidget(myViewDocks.back(), dock, Qt::Horizontal);  // side by side
+    } else {
+        myViewArea->addDockWidget(Qt::LeftDockWidgetArea, dock);
+    }
+    if (first) {
+        view->setHoverEnabled(first->hoverEnabled());
+        view->setSelectionScheme(first->selectionScheme());
+        view->setRotationStyle(first->rotationStyle());
+        view->setRotationZoneRatio(first->rotationZoneRatio());
+        view->setRotationZoneSquare(first->rotationZoneSquare());
+        view->setRotationZoneShown(first->rotationZoneShown());
+        view->setRotationCenterShown(first->rotationCenterShown());
+        view->setCircleSelection(first->circleSelection());
+        view->setPointProbe(first->pointProbe(), gSnapPixels);
+        const QJsonObject camera = (myViewer ? myViewer : first)->cameraState();
+        QTimer::singleShot(0, view, [view, camera] { view->setCameraState(camera); });
+        // Closing it deletes it.
+        dock->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dock, &QObject::destroyed, this, [this, dock, view] {
+            myViewDocks.erase(std::remove(myViewDocks.begin(), myViewDocks.end(), dock), myViewDocks.end());
+            myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
+            if (myViewer == view) myViewer = myViews.front();
+            myViewer->context()->UpdateCurrentViewer();
+        });
+    }
+    myViews.push_back(view);
+    myViewDocks.push_back(dock);
+    if (!myViewer) myViewer = view;
+    connectViewer(view);
+    return view;
+}
+
+void MainWindow::connectViewer(Viewer* view) {
+    connect(view, &Viewer::selectionChanged, this, &MainWindow::onViewerSelectionChanged);
+    connect(view, &Viewer::labelMoved, this, &MainWindow::moveMeasureLabel);
+    connect(view, &Viewer::contextMenuRequested, this, &MainWindow::showContextMenu);
+    connect(view, &Viewer::pathClicked, this, &MainWindow::selectShortestPath);
+    // New point "On click": the preview follows the cursor; a click creates it.
+    connect(view, &Viewer::pointProbed, this, [this](bool found, const gp_Pnt& point) {
+        if (myOp != Op::Point || !myOpPanel) return;
+        if (found == myProbeFound && (!found || point.IsEqual(myProbePoint, 0))) return;
+        myProbeFound = found;
+        myProbePoint = point;
+        updateOp();
+    });
+    connect(view, &Viewer::pointClicked, this, [this](bool found, const gp_Pnt& point) {
+        if (myOp != Op::Point || !myOpPanel) return;
+        myProbeFound = found;
+        myProbePoint = point;
+        updateOp();
+        if (!found) {  // nothing there: no point, the operation goes on
+            myOpPanel->setStatus("Nothing there: click on a shape, or near a vertex or an edge.", true);
+            return;
+        }
+        finishOperation(true);
+    });
+    connect(view, &Viewer::message, this, [this](const QString& text) { statusBar()->showMessage(text, 3000); });
+    connect(view, &Viewer::rotationCenterChanged, this, [this] { updateCenterActions(); });
+    connect(view, &Viewer::circleSelectionChanged, this, [this](bool on) {
+        if (myCircleAct && myCircleAct->isChecked() != on) myCircleAct->setChecked(on);
+    });
+}
+
+void MainWindow::updateCenterActions() {
+    if (!myPickCenterAct) return;
+    myPickCenterAct->setChecked(myViewer->hasUserRotationCenter());
+    myResetCenterAct->setEnabled(myViewer->hasUserRotationCenter());
+}
+
+void MainWindow::setActiveView(Viewer* view) {
+    if (view == myViewer || std::find(myViews.begin(), myViews.end(), view) == myViews.end()) return;
+    myViewer = view;
+    updateCenterActions();
 }
 
 void MainWindow::onViewerSelectionChanged() {
