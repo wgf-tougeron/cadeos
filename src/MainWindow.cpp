@@ -4557,7 +4557,16 @@ void MainWindow::startOp(Op op) {
             p->addNumber(coords, "x", "X", 0, -1e6, 1e6, 3, 1);
             p->addNumber(coords, "y", "Y", 0, -1e6, 1e6, 3, 1);
             p->addNumber(coords, "z", "Z", 0, -1e6, 1e6, 3, 1);
-            p->addTab("On click");  // a point under the cursor (Viewer::setPointProbe)
+            // Live: the point under the cursor fills X, Y, Z until a click fixes it
+            // (or a value is typed); like the extrusion with the mouse (E).
+            myPointLive = true;
+            for (const char* name : {"x", "y", "z"})
+                if (auto* edit = p->findChild<NumberEdit*>(name))
+                    connect(edit, &NumberEdit::edited, this, [this] {
+                        if (!myPointLive || myProbeFilling) return;  // typed by the user: no longer live
+                        myPointLive = false;
+                        for (Viewer* v : myViews) v->setPointProbe(false);
+                    });
             const int onEdge = p->addTab("On edge");
             p->addField(onEdge, single("edge", "Edge", "click an edge", TopAbs_EDGE));
             p->addNumber(onEdge, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
@@ -4566,6 +4575,7 @@ void MainWindow::startOp(Op op) {
             p->addNumber(onFace, "u", "U (0..1)", 0.5, 0, 1, 4, 0.05);
             p->addNumber(onFace, "v", "V (0..1)", 0.5, 0, 1, 4, 0.05);
             myProbeFound = false;
+            myProbePoint = gp::Origin();
             break;
         }
         case Op::Edge: {
@@ -4916,15 +4926,12 @@ void MainWindow::updateOp() {
         case Op::Point: {
             gp_Pnt point;
             bool ok = false;
-            // Tabs: Coordinates, On click, On edge, On face.
+            // Tabs: Coordinates (live at first: the point under the cursor), On edge, On face.
             if (tab == 0) {
                 point.SetCoord(p->number("x"), p->number("y"), p->number("z"));
                 ok = true;
-            } else if (tab == 1) {  // On click: the point under the cursor
-                if (!myProbeFound) need = "Click on a shape (Shift: an edge, Ctrl: a vertex).";
-                ok = myProbeFound;
-                point = myProbePoint;
-            } else if (tab == 2) {
+                if (myPointLive) extra << "(hover a shape: Shift an edge, Ctrl a vertex; click to fix)";
+            } else if (tab == 1) {
                 if (p->shape("edge").IsNull()) need = "Click an edge.";
                 else ok = build::pointOnEdge(p->shape("edge"), p->number("position"), point);
                 extra << QString("(at %1)").arg(p->number("position"));
@@ -4933,7 +4940,7 @@ void MainWindow::updateOp() {
                 else ok = build::pointOnFace(p->shape("face"), p->number("u"), p->number("v"), point);
                 extra << QString("(at u=%1 v=%2)").arg(p->number("u")).arg(p->number("v"));
             }
-            for (Viewer* v : myViews) v->setPointProbe(tab == 1, gSnapPixels);
+            for (Viewer* v : myViews) v->setPointProbe(tab == 0 && myPointLive, gSnapPixels);
             if (ok) {
                 custom = std::make_unique<Part>();
                 custom->kind = PrimKind::Point;
@@ -6959,26 +6966,30 @@ void MainWindow::connectViewer(Viewer* view) {
     connect(view, &Viewer::labelMoved, this, &MainWindow::moveMeasureLabel);
     connect(view, &Viewer::contextMenuRequested, this, &MainWindow::showContextMenu);
     connect(view, &Viewer::pathClicked, this, &MainWindow::selectShortestPath);
-    // New point "On click": the preview follows the cursor; a click creates it.
-    connect(view, &Viewer::pointProbed, this, [this](bool found, const gp_Pnt& point) {
-        if (myOp != Op::Point || !myOpPanel) return;
-        if (found == myProbeFound && (!found || point.IsEqual(myProbePoint, 0))) return;
-        dlog::write("probe", found ? QString("under the cursor: %1, %2, %3").arg(point.X()).arg(point.Y()).arg(point.Z())
-                                   : QString("under the cursor: nothing"));
-        myProbeFound = found;
-        myProbePoint = point;
+    // New point, live: the point under the cursor fills X, Y, Z; a click fixes it.
+    auto fill = [this](const gp_Pnt& point) {
+        myProbeFilling = true;
+        myOpPanel->setNumber("x", point.X());
+        myOpPanel->setNumber("y", point.Y());
+        myOpPanel->setNumber("z", point.Z());
+        myProbeFilling = false;
         updateOp();
+    };
+    connect(view, &Viewer::pointProbed, this, [this, fill](bool found, const gp_Pnt& point) {
+        if (myOp != Op::Point || !myOpPanel || !myPointLive) return;
+        if (!found) return;  // in the void: nothing changes
+        if (point.IsEqual(myProbePoint, 0) && myProbeFound) return;
+        myProbeFound = true;
+        myProbePoint = point;
+        dlog::write("probe", QString("under the cursor: %1, %2, %3").arg(point.X()).arg(point.Y()).arg(point.Z()));
+        fill(point);
     });
-    connect(view, &Viewer::pointClicked, this, [this](bool found, const gp_Pnt& point) {
-        if (myOp != Op::Point || !myOpPanel) return;
-        myProbeFound = found;
+    connect(view, &Viewer::pointClicked, this, [this, fill](bool found, const gp_Pnt& point) {
+        if (myOp != Op::Point || !myOpPanel || !myPointLive || !found) return;  // a click in the void: still live
+        myPointLive = false;  // fixed: the values can still be edited
+        for (Viewer* v : myViews) v->setPointProbe(false);
         myProbePoint = point;
-        updateOp();
-        if (!found) {  // nothing there: no point, the operation goes on
-            myOpPanel->setStatus("Nothing there: click on a shape, or near a vertex or an edge.", true);
-            return;
-        }
-        finishOperation(true);
+        fill(point);
     });
     connect(view, &Viewer::message, this, [this](const QString& text) { statusBar()->showMessage(text, 3000); });
     connect(view, &Viewer::rotationCenterChanged, this, [this] { updateCenterActions(); });

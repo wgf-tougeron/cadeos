@@ -227,7 +227,9 @@ private:
     QAction* myRandomColorsAct = nullptr;
     void setShowConnections(bool on);  // View > Connections
     void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences
-    bool myProbeFound = false;  // New point "On click": the point under the cursor
+    bool myProbeFound = false;  // New point, live: the point under the cursor
+    bool myPointLive = false;   // New point: X, Y, Z follow the cursor (until a click / typing)
+    bool myProbeFilling = false;  // X, Y, Z being filled by the probe (not typed)
     gp_Pnt myProbePoint;
     QAction* myConnectionsAct = nullptr;   // shortcuts: +/- 10 %
     /// Change color: the colors before the operation (restored by Cancel).
