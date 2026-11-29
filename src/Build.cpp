@@ -531,6 +531,94 @@ TopoDS_Shape extrusion(const TopoDS_Shape& shape, const gp_Vec& vector, QString*
     }
 }
 
+namespace {
+/// A copy of `shape` moved by `move` and scaled about `center` + `move` by the
+/// factors (per global axis).
+TopoDS_Shape movedScaled(const TopoDS_Shape& shape, const gp_Vec& move, const gp_Pnt& center, const gp_XYZ& f) {
+    const gp_Pnt c = center.Translated(move);
+    if (std::abs(f.X() - f.Y()) < 1e-12 && std::abs(f.Y() - f.Z()) < 1e-12) {  // uniform: exact
+        gp_Trsf t, s;
+        t.SetTranslation(move);
+        s.SetScale(c, f.X());
+        return BRepBuilderAPI_Transform(shape, s * t, Standard_True).Shape();
+    }
+    gp_GTrsf g;  // x' = c + F (x + move - c)
+    gp_Mat m(f.X(), 0, 0, 0, f.Y(), 0, 0, 0, f.Z());
+    g.SetVectorialPart(m);
+    const gp_XYZ shift = c.XYZ() + m * (move.XYZ() - c.XYZ());
+    g.SetTranslationPart(shift);
+    return BRepBuilderAPI_GTransform(shape, g, Standard_True).Shape();
+}
+
+/// Ruled loft between two wires (open or closed); solid when closed and `solid`.
+TopoDS_Shape loft(const TopoDS_Wire& a, const TopoDS_Wire& b, bool solid) {
+    BRepOffsetAPI_ThruSections sections(solid, Standard_True);  // ruled
+    sections.CheckCompatibility(Standard_False);  // same topology: keep the correspondence
+    sections.AddWire(a);
+    sections.AddWire(b);
+    sections.Build();
+    return sections.IsDone() ? sections.Shape() : TopoDS_Shape();
+}
+
+TopoDS_Wire wireOf(const TopoDS_Shape& s) {
+    if (s.ShapeType() == TopAbs_WIRE) return TopoDS::Wire(s);
+    BRepBuilderAPI_MakeWire w;
+    for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) w.Add(TopoDS::Edge(ex.Current()));
+    return w.IsDone() ? w.Wire() : TopoDS_Wire();
+}
+}  // namespace
+
+TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, const gp_XYZ& rates,
+                             QString* error, bool bothSides) {
+    const double length = vector.Magnitude();
+    if (length < kTolerance) return fail(error, "The extrusion vector is null.");
+    // Factors at the start and at the end of the extrusion.
+    const gp_XYZ one(1, 1, 1);
+    const gp_XYZ end = one + rates * length, start = bothSides ? one - rates * length : one;
+    if (end.X() <= 0 || end.Y() <= 0 || end.Z() <= 0 || start.X() <= 0 || start.Y() <= 0 || start.Z() <= 0)
+        return fail(error, "The scaling rate makes a section vanish (factor 0 or less): use a smaller rate or length.");
+    try {
+        const gp_Pnt center = centerOf({shape});
+        const gp_Vec back = bothSides ? vector.Reversed() : gp_Vec(0, 0, 0);
+        auto sections = [&](const TopoDS_Shape& profile, TopoDS_Shape& a, TopoDS_Shape& b) {
+            a = movedScaled(profile, back, center, start);
+            b = movedScaled(profile, vector, center, end);
+        };
+        std::vector<TopoDS_Shape> pieces;
+        if (shape.ShapeType() == TopAbs_FACE || TopExp_Explorer(shape, TopAbs_FACE).More()) {
+            if (TopExp_Explorer(shape, TopAbs_SOLID).More() || TopExp_Explorer(shape, TopAbs_SHELL).More())
+                return fail(error, "Scaled extrusion: edges, wires and faces only.");
+            for (TopExp_Explorer fx(shape, TopAbs_FACE); fx.More(); fx.Next()) {
+                const TopoDS_Face face = TopoDS::Face(fx.Current());
+                const TopoDS_Wire outer = BRepTools::OuterWire(face);
+                TopoDS_Shape a, b;
+                sections(outer, a, b);
+                TopoDS_Shape solid = loft(TopoDS::Wire(a), TopoDS::Wire(b), true);
+                if (solid.IsNull()) return fail(error, "The scaled extrusion failed.");
+                for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next()) {  // holes
+                    if (wx.Current().IsSame(outer)) continue;
+                    sections(wx.Current(), a, b);
+                    const TopoDS_Shape hole = loft(TopoDS::Wire(a), TopoDS::Wire(b), true);
+                    if (hole.IsNull()) return fail(error, "The scaled extrusion of a hole failed.");
+                    solid = BRepAlgoAPI_Cut(solid, hole).Shape();
+                }
+                pieces.push_back(solid);
+            }
+        } else {
+            const TopoDS_Wire wire = wireOf(shape);
+            if (wire.IsNull()) return fail(error, "Scaled extrusion: edges, wires and faces only.");
+            TopoDS_Shape a, b;
+            sections(wire, a, b);
+            const TopoDS_Shape surface = loft(TopoDS::Wire(a), TopoDS::Wire(b), false);
+            if (surface.IsNull()) return fail(error, "The scaled extrusion failed.");
+            pieces.push_back(surface);
+        }
+        return piecesOf(pieces);
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
 TopoDS_Shape revolution(const TopoDS_Shape& shape, const TopoDS_Shape& axis, double angleDeg,
                         QString* error, bool bothSides) {
     if (axis.IsNull() || axis.ShapeType() != TopAbs_EDGE)

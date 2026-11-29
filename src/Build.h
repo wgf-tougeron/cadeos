@@ -56,6 +56,13 @@ TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, bool trim,
 /// bothSides: as far on the other side (the shape stays in the middle).
 TopoDS_Shape extrusion(const TopoDS_Shape& shape, const gp_Vec& vector, QString* error,
                        bool bothSides = false);
+/// Extrusion whose section is scaled along the way (like Salome's scaled
+/// prism): at a distance d from the base, scaled by 1 + rate * d about the
+/// base's geometric center, per global axis (rates.X() / Y() / Z(); equal:
+/// uniform). Ruled between the two end sections: straight sides. Edges, wires
+/// and faces (holes included).
+TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, const gp_XYZ& rates,
+                             QString* error, bool bothSides = false);
 
 /// Revolution of a shape around a straight edge (oriented first -> last vertex),
 /// angle in degrees.

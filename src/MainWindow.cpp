@@ -4654,6 +4654,13 @@ void MainWindow::startOp(Op op) {
         case Op::Extrusion:
             p->addField(-1, shapesField("click the shapes to extrude"));
             p->addOption(-1, "bothSides", "Both sides");
+            // The section scaled along the way: 1 + rate x distance (per length
+            // unit, so a longer extrusion keeps the same slope).
+            p->addNumber(-1, "scaleRate", "Scaling rate", 0, -1e6, 1e6, 4, 0.05);
+            p->addOption(-1, "scalePerAxis", "Different rates along X, Y, Z");
+            p->addNumber(-1, "scaleRateX", "Rate X", 0, -1e6, 1e6, 4, 0.05);
+            p->addNumber(-1, "scaleRateY", "Rate Y", 0, -1e6, 1e6, 4, 0.05);
+            p->addNumber(-1, "scaleRateZ", "Rate Z", 0, -1e6, 1e6, 4, 0.05);
             vectorTabs(p);
             {  // each face along its own normal (no vector to pick)
                 const int normal = p->addTab("Normal");
@@ -5091,6 +5098,16 @@ void MainWindow::updateOp() {
         case Op::Extrusion: {
             baseName = "Extrusion";
             gp_Vec vector(0, 0, 0);
+            const bool perAxis = p->option("scalePerAxis");
+            const gp_XYZ rates = perAxis ? gp_XYZ(p->number("scaleRateX"), p->number("scaleRateY"), p->number("scaleRateZ"))
+                                         : gp_XYZ(1, 1, 1) * p->number("scaleRate");
+            const bool scaled = rates.Modulus() > 0;
+            if (scaled) extra << (perAxis ? QString("(scaling rates %1, %2, %3)").arg(rates.X()).arg(rates.Y()).arg(rates.Z())
+                                          : QString("(scaling rate %1)").arg(rates.X()));
+            auto extrude = [&](const TopoDS_Shape& src, const gp_Vec& v) {
+                return scaled ? build::scaledExtrusion(src, v, rates, &error, p->option("bothSides"))
+                              : build::extrusion(src, v, &error, p->option("bothSides"));
+            };
             if (tab == 0) {
                 vector.SetCoord(p->number("dx"), p->number("dy"), p->number("dz"));
                 if (vector.Magnitude() < 1e-9) error = "An extrusion of length 0 makes no shape.";
@@ -5119,7 +5136,7 @@ void MainWindow::updateOp() {
                         return TopoDS_Shape();
                     }
                     if (!build::faceNormal(src, nullptr, origin, normal, &error)) return TopoDS_Shape();
-                    return build::extrusion(src, gp_Vec(normal) * distance, &error, p->option("bothSides"));
+                    return extrude(src, gp_Vec(normal) * distance);
                 });
                 if (!shape.IsNull()) kind = kindFor(shape);
                 break;
@@ -5127,9 +5144,7 @@ void MainWindow::updateOp() {
             if (p->shapes("shapes").empty()) need = "Click the shapes to extrude.";
             if (need.isEmpty() && error.isEmpty()) {
                 extra << QString("(vector %1, %2, %3)").arg(vector.X()).arg(vector.Y()).arg(vector.Z());
-                shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::extrusion(src, vector, &error, p->option("bothSides"));
-                });
+                shape = eachSource([&](const TopoDS_Shape& src) { return extrude(src, vector); });
                 if (p->option("bothSides")) extra << "(both sides)";
             }
             if (!shape.IsNull()) kind = kindFor(shape);
