@@ -6948,11 +6948,14 @@ void MainWindow::showMouseControls() {
 }
 
 void MainWindow::showAbout() {
-    QMessageBox::about(this, "About Cadeos",
-                       "<h3>Cadeos</h3>"
-                       "<p>A simple B-Rep CAD application.</p>"
-                       "<p>Built with OpenCascade " OCC_VERSION_COMPLETE " and Qt " QT_VERSION_STR
-                       ".</p>");
+    QMessageBox box(this);
+    box.setWindowTitle("About Cadeos");
+    box.setIconPixmap(icons::application().pixmap(96, 96));
+    box.setText("<h3>Cadeos</h3>"
+                "<p>Version " CADEOS_VERSION "</p>"
+                "<p>A simple B-Rep CAD application.</p>"
+                "<p>Built with OpenCascade " OCC_VERSION_COMPLETE " and Qt " QT_VERSION_STR ".</p>");
+    box.exec();
 }
 
 // ---------------------------------------------------------------------------

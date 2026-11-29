@@ -1,6 +1,7 @@
 #include "Icons.h"
 
 #include <QPainter>
+#include <QLinearGradient>
 #include <QPainterPath>
 #include <QPixmap>
 #include <array>
@@ -647,6 +648,47 @@ QIcon deflection() {
             prev = pt;
         }
     });
+}
+
+void paintApplicationCube(QPainter& p, const QPointF& center, double size) {
+    auto iso = [&](double x, double y, double z) {
+        return center + QPointF((x - y) * 0.866 * size, ((x + y) * 0.5 - z) * size);
+    };
+    auto gradient = [](const QPolygonF& q, const char* from, const char* to) {
+        QLinearGradient g(q.boundingRect().topLeft(), q.boundingRect().bottomRight());
+        g.setColorAt(0, QColor(from));
+        g.setColorAt(1, QColor(to));
+        return g;
+    };
+    auto slab = [&](double z0, double z1) {
+        QPolygonF top, left, right;
+        top << iso(-.5, -.5, z1) << iso(.5, -.5, z1) << iso(.5, .5, z1) << iso(-.5, .5, z1);
+        left << iso(-.5, .5, z1) << iso(.5, .5, z1) << iso(.5, .5, z0) << iso(-.5, .5, z0);
+        right << iso(.5, .5, z1) << iso(.5, -.5, z1) << iso(.5, -.5, z0) << iso(.5, .5, z0);
+        p.setPen(Qt::NoPen);
+        p.setBrush(gradient(top, "#E4ECFF", "#A9C0FF"));
+        p.drawPolygon(top);
+        p.setBrush(gradient(left, "#7FA0FF", "#4A6EE8"));
+        p.drawPolygon(left);
+        p.setBrush(gradient(right, "#3E5CCB", "#22377F"));
+        p.drawPolygon(right);
+    };
+    slab(-.5, -1.0 / 6);  // the lower third first: the upper one is in front of it
+    slab(1.0 / 6, .5);
+}
+
+QIcon application() {
+    QIcon icon;
+    for (int size : {16, 22, 24, 32, 48, 64, 128, 256, 512}) {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing);
+        paintApplicationCube(p, QPointF(size / 2.0, size / 2.0), size * 0.45);  // about 90 % of the height
+        p.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
 }
 
 QIcon connections() {

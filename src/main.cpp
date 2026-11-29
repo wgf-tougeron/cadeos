@@ -1,15 +1,23 @@
+#include "Icons.h"
 #include "MainWindow.h"
+#include "Splash.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QSplashScreen>
+#include <QTimer>
 #include <QCommandLineParser>
 #include <QLocale>
 #include <clocale>
+#include <memory>
 
 int main(int argc, char** argv) {
     // The OpenCascade view renders into a native X11 window.
     qputenv("QT_QPA_PLATFORM", "xcb");
     QApplication app(argc, argv);
     QApplication::setApplicationName("Cadeos");
+    QApplication::setApplicationVersion(CADEOS_VERSION);
+    QApplication::setDesktopFileName("cadeos");  // the desktop entry (icon in the launcher, the task bar)
 
     // No localization: always US number format ("." as decimal separator),
     // whatever the system language.
@@ -27,9 +35,36 @@ int main(int argc, char** argv) {
         "Development mode: save the session to <file> on close and restore it on startup.",
         "file");
     parser.addOption(devStudy);
+    QCommandLineOption writeIcons("write-icons",
+                                  "Write the application icon as PNG files into <dir>/<size>x<size>/apps/cadeos.png "
+                                  "(a hicolor icon theme tree) and quit.",
+                                  "dir");
+    parser.addOption(writeIcons);
+    QCommandLineOption noSplash("no-splash", "Start without the splash screen.");
+    parser.addOption(noSplash);
+    parser.addVersionOption();
     parser.process(app);
 
+    QApplication::setWindowIcon(icons::application());
+    if (parser.isSet(writeIcons)) {
+        const QDir root(parser.value(writeIcons));
+        for (int size : {16, 22, 24, 32, 48, 64, 128, 256, 512}) {
+            const QString dir = root.filePath(QString("%1x%1/apps").arg(size));
+            QDir().mkpath(dir);
+            icons::application().pixmap(size, size).save(dir + "/cadeos.png");
+        }
+        return 0;
+    }
+
+    // The splash screen while the window is built, shown for at least 1.5 s.
+    std::unique_ptr<QSplashScreen> splashScreen;
+    if (!parser.isSet(noSplash)) {
+        splashScreen = std::make_unique<QSplashScreen>(splash::pixmap(CADEOS_VERSION, app.devicePixelRatio()));
+        splashScreen->show();
+        app.processEvents();
+    }
     MainWindow w(parser.value(devStudy));
     w.show();
+    if (splashScreen) QTimer::singleShot(1500, splashScreen.get(), [&] { splashScreen->finish(&w); });
     return app.exec();
 }

@@ -6,6 +6,8 @@
 #include <TopAbs_ShapeEnum.hxx>
 #include <V3d_TypeOfOrientation.hxx>
 #include <QIcon>
+class QPainter;
+class QPointF;
 
 namespace icons {
 QIcon primitive(PrimKind kind);
@@ -17,6 +19,11 @@ QIcon deflection();
 QIcon randomColors();
 QIcon circleSelection();
 QIcon connections();
+/// The application's icon: an iso cube cut through (two slabs and an empty
+/// third), the blue gradients of the faces; transparent background.
+QIcon application();
+/// Draws that cube, centered on `center`, edge length `size` (pixels).
+void paintApplicationCube(QPainter& p, const QPointF& center, double size);
 QIcon detach();
 QIcon channel(int number, const QColor& color);  // selection channel button
 QIcon rotationCenter(bool reset);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Cadeos LANGUAGES CXX)
+project(Cadeos VERSION 0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,9 +38,11 @@ add_executable(cadeos
   src/ShapeIO.cpp    src/ShapeIO.h
   src/KeyboardLayout.cpp src/KeyboardLayout.h
   src/OpPanel.cpp src/OpPanel.h
-  src/NumberEdit.cpp src/NumberEdit.h src/Palette.h src/Log.cpp src/Log.h
+  src/NumberEdit.cpp src/NumberEdit.h src/Palette.h src/Log.cpp src/Log.h src/Splash.cpp src/Splash.h
   src/OperationPanel.h
 )
+# The version shown by the application (splash screen, About).
+target_compile_definitions(cadeos PRIVATE CADEOS_VERSION="${PROJECT_VERSION}")
 
 target_include_directories(cadeos SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
 
