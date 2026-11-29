@@ -70,6 +70,7 @@
 #include <QJsonArray>
 #include <QHeaderView>
 #include <QLabel>
+#include <QToolButton>
 #include <QScreen>
 #include <QFrame>
 #include <QAbstractSpinBox>
@@ -1442,7 +1443,18 @@ void MainWindow::showShortcuts() {
     auto* filter = new QLineEdit;
     filter->setPlaceholderText("Search");
     filter->setClearButtonEnabled(true);
-    layout->addWidget(filter);
+    // Search by key: press a shortcut, only the commands using it stay.
+    auto* keyFilter = new QKeySequenceEdit;
+    keyFilter->setToolTip("Press a shortcut");
+    auto* keyClear = new QToolButton;
+    keyClear->setIcon(style()->standardIcon(QStyle::SP_LineEditClearButton));
+    connect(keyClear, &QToolButton::clicked, keyFilter, &QKeySequenceEdit::clear);
+    auto* searchRow = new QHBoxLayout;
+    searchRow->addWidget(filter, 2);
+    searchRow->addWidget(new QLabel("Key:"));
+    searchRow->addWidget(keyFilter, 1);
+    searchRow->addWidget(keyClear);
+    layout->addLayout(searchRow);
     auto* tree = new QTreeWidget;
     tree->setColumnCount(2);
     tree->setHeaderLabels({"Command", "Shortcut"});
@@ -1528,21 +1540,31 @@ void MainWindow::showShortcuts() {
         edits.push_back(edit);
         rows.push_back(row);
     }
-    connect(filter, &QLineEdit::textChanged, &dialog, [&](const QString& text) {
+    auto applyFilter = [&] {
+        const QString text = filter->text();
+        // The key pressed: its first chord only (one key combination).
+        const QKeySequence pressed = keyFilter->keySequence().isEmpty()
+                                         ? QKeySequence()
+                                         : QKeySequence(keyFilter->keySequence()[0]);
         for (auto& [name, cat] : categories) {
             bool any = false;
             for (int i = 0; i < cat->childCount(); ++i) {
                 QTreeWidgetItem* row = cat->child(i);
                 const auto idx = size_t(std::find(rows.begin(), rows.end(), row) - rows.begin());
-                const bool match = text.isEmpty() || row->text(0).contains(text, Qt::CaseInsensitive) ||
-                                   name.contains(text, Qt::CaseInsensitive) ||
-                                   edits[idx]->keySequence().toString().contains(text, Qt::CaseInsensitive);
+                const QKeySequence own = edits[idx]->keySequence();
+                const bool keyMatch = pressed.isEmpty() || (!own.isEmpty() && QKeySequence(own[0]) == pressed);
+                const bool match = keyMatch &&
+                                   (text.isEmpty() || row->text(0).contains(text, Qt::CaseInsensitive) ||
+                                    name.contains(text, Qt::CaseInsensitive) ||
+                                    own.toString().contains(text, Qt::CaseInsensitive));
                 row->setHidden(!match);
                 any = any || match;
             }
             cat->setHidden(!any);
         }
-    });
+    };
+    connect(filter, &QLineEdit::textChanged, &dialog, applyFilter);
+    connect(keyFilter, &QKeySequenceEdit::keySequenceChanged, &dialog, applyFilter);
     connect(resetAll, &QPushButton::clicked, &dialog, [&] {
         for (size_t i = 0; i < edits.size(); ++i) {
             QSignalBlocker block(edits[i]);
@@ -3243,6 +3265,16 @@ void MainWindow::finishOperation(bool accept) {
     if (!myPanel) return;
     dlog::write("operation", QString("finish (%1)").arg(accept ? "OK" : "Cancel"));
     for (Viewer* v : myViews) v->setPointProbe(false);
+    // On OK, what the operation made or changed becomes the selection (below).
+    std::set<int> before;
+    std::set<int> changed;
+    if (accept) {
+        for (const auto& up : myParts) before.insert(up->id);
+        for (const auto& [part, saved] : myColorOriginals) changed.insert(part->id);
+        for (const auto& [part, saved] : myLookOriginals) changed.insert(part->id);
+        for (const auto& [part, start] : myTransformed) changed.insert(part->id);
+        for (const auto& [part, shape] : myInPlace) changed.insert(part->id);
+    }
     if (myOp == Op::ChangeColor && !accept) restoreColors();
     myColorOriginals.clear();
     if ((myOp == Op::Transparency || myOp == Op::Deflection) && !accept) restoreLooks();
@@ -3274,6 +3306,24 @@ void MainWindow::finishOperation(bool accept) {
     updateVisibility();
     setSubShapeTypes({});  // back to "no filter": whole objects
     logSelectionModes("end of the operation");
+    if (accept) {  // new objects, and the objects changed in place
+        std::vector<QTreeWidgetItem*> result;
+        for (QTreeWidgetItem* it : partItems())
+            if (const Part* p = partOf(it); p && (!before.count(p->id) || changed.count(p->id))) result.push_back(it);
+        if (!result.empty()) {
+            {
+                QSignalBlocker block(myTree);
+                myTree->clearSelection();
+                for (QTreeWidgetItem* it : result) it->setSelected(true);
+                myTree->setCurrentItem(result.front(), kColName, QItemSelectionModel::NoUpdate);
+            }
+            myKeptSubShapes.clear();
+            myViewer->context()->ClearSelected(Standard_False);
+            resyncSelection();
+            updateOwnerHighlight();
+            dlog::write("selection", QString("result of the operation: %1 object(s)").arg(result.size()));
+        }
+    }
     myPropsScroll->show();
     refreshProperties();
     endUndoGroup();
