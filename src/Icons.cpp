@@ -207,41 +207,6 @@ void drawArrowHead(QPainter& p, const QPointF& tip, const QPointF& dir, const QC
     p.drawPolygon(head, 3);
 }
 
-void paintTranslation(QPainter& p) {
-    // Ghost cube, arrow, solid cube further.
-    p.save();
-    p.translate(-14, 10);
-    p.scale(0.55, 0.55);
-    QColor ghost(192, 191, 188, 110);
-    drawIsoCube(p, ghost, ghost, ghost);
-    p.restore();
-    p.save();
-    p.translate(22, -14);
-    p.scale(0.6, 0.6);
-    const QColor c(192, 191, 188);
-    drawIsoCube(p, c.lighter(115), c, c.darker(125));
-    p.restore();
-    const QColor green(40, 160, 70);
-    p.setPen(QPen(green, 5, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(QPointF(14, 44), QPointF(36, 30));
-    drawArrowHead(p, QPointF(44, 25), QPointF(22, -14), green);
-}
-
-void paintRotation(QPainter& p) {
-    p.save();
-    p.translate(14, 14);
-    p.scale(0.55, 0.55);
-    const QColor c(192, 191, 188);
-    drawIsoCube(p, c.lighter(115), c, c.darker(125));
-    p.restore();
-    // Circular arrow around the cube.
-    const QColor green(40, 160, 70);
-    p.setPen(QPen(green, 5, Qt::SolidLine, Qt::RoundCap));
-    p.setBrush(Qt::NoBrush);
-    p.drawArc(QRectF(6, 6, 52, 52), 100 * 16, 250 * 16);
-    drawArrowHead(p, QPointF(30, 7), QPointF(1, -0.15), green);
-}
-
 void paintSubShapeType(QPainter& p, TopAbs_ShapeEnum type) {
     const QColor light(235, 235, 235);
     if (type == TopAbs_SOLID) {
@@ -322,31 +287,6 @@ void paintTorus(QPainter& p) {
     p.drawPath(ring);
 }
 
-/// Small cube in the lower-left corner with a green arrow: towards the cube
-/// (import) or away from it (export).
-void paintTransfer(QPainter& p, bool incoming) {
-    p.save();
-    p.translate(-8, 8);
-    p.scale(0.7, 0.7);
-    const QColor c(200, 200, 200);
-    drawIsoCube(p, c.lighter(115), c, c.darker(120));
-    p.restore();
-
-    const QColor green(40, 160, 70);
-    QPointF from(58, 6), to(30, 34);
-    if (!incoming) std::swap(from, to);
-    QPen pen(green, 6, Qt::SolidLine, Qt::RoundCap);
-    p.setPen(pen);
-    const QPointF dir = (to - from) / std::hypot(to.x() - from.x(), to.y() - from.y());
-    p.drawLine(from, to - dir * 8);
-    // Arrow head.
-    const QPointF n(-dir.y(), dir.x());
-    QPointF head[] = {to, to - dir * 14 + n * 9, to - dir * 14 - n * 9};
-    p.setPen(Qt::NoPen);
-    p.setBrush(green);
-    p.drawPolygon(head, 3);
-}
-
 void paintEye(QPainter& p, const QColor& c) {
     QPainterPath almond;
     almond.moveTo(4, 32);
@@ -369,40 +309,19 @@ void setPixelated(bool pixelated) {
 }
 
 QIcon circle() {
-    return render([](QPainter& p) {
-        p.setPen(QPen(kOutline, 4.5));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QPointF(32, 32), 24, 24);
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Circle));
 }
 
 QIcon disk() {
-    return render([](QPainter& p) {
-        p.setPen(outlinePen());
-        p.setBrush(QColor(192, 191, 188));
-        p.drawEllipse(QPointF(32, 32), 25, 25);
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Disk));
 }
 
 QIcon arc() {
-    return render([](QPainter& p) {
-        p.setPen(QPen(kOutline, 4.5, Qt::SolidLine, Qt::RoundCap));
-        p.setBrush(Qt::NoBrush);
-        p.drawArc(QRectF(8, 14, 48, 48), 10 * 16, 160 * 16);  // Qt angles: 1/16 degree
-        p.setPen(Qt::NoPen);
-        p.setBrush(kOutline);
-        const double r = 24, cx = 32, cy = 38;
-        for (double deg : {10.0, 170.0})
-            p.drawEllipse(QPointF(cx + r * std::cos(deg * M_PI / 180), cy - r * std::sin(deg * M_PI / 180)), 5, 5);
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Arc));
 }
 
 QIcon rectangle() {
-    return render([](QPainter& p) {
-        p.setPen(outlinePen());
-        p.setBrush(QColor(192, 191, 188));
-        p.drawRect(QRectF(8, 16, 48, 32));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Rectangle));
 }
 
 QIcon changeColor() {
@@ -413,67 +332,20 @@ QIcon randomColors() {
     return renderPixels(pixelicons::randomColors());
 }
 
-namespace {
-void paintPointer(QPainter& p) {
-    QPainterPath arrow;
-    arrow.moveTo(8, 4);
-    arrow.lineTo(8, 42);
-    arrow.lineTo(17, 34);
-    arrow.lineTo(24, 50);
-    arrow.lineTo(31, 47);
-    arrow.lineTo(24, 31);
-    arrow.lineTo(37, 31);
-    arrow.closeSubpath();
-    p.setPen(outlinePen(3.5));
-    p.setBrush(Qt::white);
-    p.drawPath(arrow);
-}
-void paintSign(QPainter& p, bool plus, const QColor& color) {
-    p.setPen(QPen(color, 7, Qt::SolidLine, Qt::FlatCap));
-    p.drawLine(QPointF(38, 47), QPointF(60, 47));
-    if (plus) p.drawLine(QPointF(49, 36), QPointF(49, 58));
-}
-}  // namespace
-
 QIcon selectionAdd() {
-    return render([](QPainter& p) {
-        paintPointer(p);
-        paintSign(p, true, QColor(30, 140, 60));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::SelectAdd));
 }
 
 QIcon selectionRemove() {
-    return render([](QPainter& p) {
-        paintPointer(p);
-        paintSign(p, false, QColor(200, 40, 40));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::SelectRemove));
 }
 
 QIcon selectionEmpty() {
-    return render([](QPainter& p) {
-        QPen dashed(kOutline, 3, Qt::DashLine);
-        p.setPen(dashed);
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(QRectF(6, 6, 40, 40));
-        p.setPen(QPen(QColor(200, 40, 40), 6, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(36, 36), QPointF(58, 58));
-        p.drawLine(QPointF(58, 36), QPointF(36, 58));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::SelectEmpty));
 }
 
 QIcon circleSelection() {
-    return render([](QPainter& p) {
-        // A brush circle over selected dots.
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(221, 102, 37));
-        for (const QPointF& d : {QPointF(24, 26), QPointF(36, 22), QPointF(30, 38), QPointF(42, 36)})
-            p.drawEllipse(d, 4.5, 4.5);
-        p.setBrush(kOutline);
-        for (const QPointF& d : {QPointF(10, 52), QPointF(54, 10), QPointF(56, 54)}) p.drawEllipse(d, 4, 4);
-        p.setPen(QPen(kOutline, 3.5));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QPointF(32, 31), 20, 20);
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::CircleSelection));
 }
 
 QIcon rotationCenter(bool reset) {
@@ -481,32 +353,11 @@ QIcon rotationCenter(bool reset) {
 }
 
 QIcon channel(int number, const QColor& color) {
-    return render([number, color](QPainter& p) {
-        p.setPen(outlinePen(3));
-        p.setBrush(color);
-        p.drawRoundedRect(QRectF(6, 6, 52, 52), 8, 8);
-        QFont font("Sans");
-        font.setPixelSize(40);
-        font.setBold(true);
-        p.setFont(font);
-        p.setPen(color.lightness() > 150 ? Qt::black : Qt::white);
-        p.drawText(QRectF(6, 6, 52, 52), Qt::AlignCenter, QString::number(number));
-    });
+    return renderPixels(pixelicons::channel(number, color));
 }
 
 QIcon detach() {
-    return render([](QPainter& p) {
-        // A cube losing its top face, which goes up.
-        const QColor c(192, 191, 188), o(240, 140, 30);
-        p.save();
-        p.translate(0, 10);
-        p.scale(0.85, 0.85);
-        drawFace(p, cubeFace(V3d_Xneg), c, outlinePen());
-        drawFace(p, cubeFace(V3d_Yneg), c.darker(120), outlinePen());
-        p.translate(0, -26);
-        drawFace(p, cubeFace(V3d_Zpos), o, outlinePen());
-        p.restore();
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Detach));
 }
 
 QIcon transparency() {
@@ -579,7 +430,7 @@ QIcon pick() {
     });
 }
 
-QIcon primitive(PrimKind kind) {
+QIcon shapeType(PrimKind kind) {
     switch (kind) {
         case PrimKind::Point: return render(paintPoint);
         case PrimKind::Vector: return render(paintVector);
@@ -613,36 +464,71 @@ QIcon primitive(PrimKind kind) {
     return {};
 }
 
+QIcon primitive(PrimKind kind) {
+    using I = pixelicons::Icon;
+    switch (kind) {
+        case PrimKind::Point: return renderPixels(pixelicons::icon(I::Point));
+        case PrimKind::Vector: return renderPixels(pixelicons::icon(I::Vector));
+        case PrimKind::Box: return renderPixels(pixelicons::icon(I::Box));
+        case PrimKind::Cylinder: return renderPixels(pixelicons::icon(I::Cylinder));
+        case PrimKind::Sphere: return renderPixels(pixelicons::icon(I::Sphere));
+        case PrimKind::Cone: return renderPixels(pixelicons::icon(I::Cone));
+        case PrimKind::Torus: return renderPixels(pixelicons::icon(I::Torus));
+        case PrimKind::Edge: return renderPixels(pixelicons::icon(I::NewEdge));
+        case PrimKind::Wire: return renderPixels(pixelicons::icon(I::NewWire));
+        case PrimKind::Face: return renderPixels(pixelicons::icon(I::NewFace));
+        case PrimKind::Shell: return renderPixels(pixelicons::icon(I::NewShell));
+        case PrimKind::Solid: return renderPixels(pixelicons::icon(I::NewSolid));
+        case PrimKind::CompSolid: return renderPixels(pixelicons::icon(I::NewCompSolid));
+        case PrimKind::Compound: return renderPixels(pixelicons::icon(I::NewCompound));
+        case PrimKind::Measure: return renderPixels(pixelicons::icon(I::Distance));
+        case PrimKind::Imported: break;
+    }
+    return {};
+}
+
+QIcon measure(int type) {
+    using I = pixelicons::Icon;
+    return renderPixels(pixelicons::icon(type == 1 ? I::Angle : type == 2 ? I::Radius : I::Distance));
+}
+QIcon newFolder() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::NewFolder));
+}
+QIcon newStudy() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::NewStudy));
+}
+QIcon openStudy() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::OpenStudy));
+}
+QIcon saveStudy() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Save));
+}
+
 QIcon view(V3d_TypeOfOrientation orientation) {
     return renderPixels(pixelicons::view(orientation));
 }
 
 QIcon subShapeType(TopAbs_ShapeEnum type) {
-    return render([type](QPainter& p) { paintSubShapeType(p, type); });
+    using I = pixelicons::Icon;
+    switch (type) {
+        case TopAbs_VERTEX: return renderPixels(pixelicons::icon(I::SelectVertices));
+        case TopAbs_EDGE: return renderPixels(pixelicons::icon(I::SelectEdges));
+        case TopAbs_FACE: return renderPixels(pixelicons::icon(I::SelectFaces));
+        case TopAbs_SOLID: return renderPixels(pixelicons::icon(I::SelectSolids));
+        default: return render([type](QPainter& p) { paintSubShapeType(p, type); });
+    }
 }
 
 QIcon translation() {
-    return render(paintTranslation);
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Translation));
 }
 
 QIcon moveTo() {
-    return render([](QPainter& p) {
-        // A point going to a target (crosshair).
-        p.setPen(QPen(QColor(200, 40, 40), 3.5));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QPointF(46, 18), 11, 11);
-        p.drawLine(QPointF(46, 2), QPointF(46, 34));
-        p.drawLine(QPointF(30, 18), QPointF(62, 18));
-        p.setPen(QPen(kOutline, 4, Qt::DashLine, Qt::RoundCap));
-        p.drawLine(QPointF(14, 50), QPointF(38, 26));
-        p.setPen(Qt::NoPen);
-        p.setBrush(kOutline);
-        p.drawEllipse(QPointF(12, 52), 7, 7);
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::MoveTo));
 }
 
 QIcon rotation() {
-    return render(paintRotation);
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Rotation));
 }
 
 QIcon fitSelected() {
@@ -707,230 +593,68 @@ QIcon check(EyeState state) {
 }
 
 QIcon block() {
-    return render([](QPainter& p) {
-        // A skewed hexahedron: bottom and top quadrangles (the inputs) joined.
-        const QColor c(192, 191, 188);
-        const QPointF b[] = {{6, 50}, {30, 60}, {58, 48}, {34, 40}};
-        const QPointF t[] = {{12, 18}, {32, 26}, {52, 14}, {32, 6}};
-        auto quad = [&](QPointF a, QPointF bb, QPointF cc, QPointF d, const QColor& col) {
-            const QPointF q[] = {a, bb, cc, d};
-            p.setPen(outlinePen());
-            p.setBrush(col);
-            p.drawPolygon(q, 4);
-        };
-        quad(b[0], b[1], t[1], t[0], c);
-        quad(b[1], b[2], t[2], t[1], c.darker(125));
-        quad(t[0], t[1], t[2], t[3], QColor(120, 170, 230));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Block));
 }
 
 QIcon filling() {
-    return render([](QPainter& p) {
-        // A curved surface stretched between two curves (the profiles).
-        QPainterPath top, bottom, surface;
-        top.moveTo(8, 18);
-        top.cubicTo(22, 4, 38, 30, 56, 14);
-        bottom.moveTo(8, 50);
-        bottom.cubicTo(24, 36, 40, 62, 56, 46);
-        surface = top;
-        surface.lineTo(56, 46);
-        surface.cubicTo(40, 62, 24, 36, 8, 50);
-        surface.closeSubpath();
-        p.setPen(Qt::NoPen);
-        QLinearGradient g(0, 10, 0, 56);
-        g.setColorAt(0, QColor(150, 190, 235));
-        g.setColorAt(1, QColor(90, 130, 190));
-        p.setBrush(g);
-        p.drawPath(surface);
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(kOutline, 4, Qt::SolidLine, Qt::RoundCap));
-        p.drawPath(top);
-        p.drawPath(bottom);
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Filling));
 }
 
 QIcon extrusion() {
-    return render([](QPainter& p) {
-        // A flat profile at the bottom, pushed up into a prism (arrow).
-        const QColor c(192, 191, 188);
-        const QPointF b[] = {{8, 48}, {30, 58}, {54, 48}, {32, 38}};
-        const QPointF t[] = {{8, 26}, {30, 36}, {54, 26}, {32, 16}};
-        auto quad = [&](QPointF a, QPointF bb, QPointF cc, QPointF d, const QColor& col) {
-            const QPointF q[] = {a, bb, cc, d};
-            p.setPen(outlinePen());
-            p.setBrush(col);
-            p.drawPolygon(q, 4);
-        };
-        quad(b[0], b[1], t[1], t[0], c);
-        quad(b[1], b[2], t[2], t[1], c.darker(125));
-        quad(t[0], t[1], t[2], t[3], QColor(120, 170, 230));
-        drawArrowHead(p, QPointF(31, 2), QPointF(0, -1), QColor(200, 40, 40));
-        p.setPen(QPen(QColor(200, 40, 40), 4, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(31, 24), QPointF(31, 12));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Extrusion));
 }
 
 QIcon revolution() {
-    return render([](QPainter& p) {
-        // A vertical axis, a profile and the circular arrow around the axis.
-        p.setPen(QPen(kOutline, 2.5, Qt::DashLine));
-        p.drawLine(QPointF(32, 4), QPointF(32, 60));
-        p.setPen(QPen(QColor(120, 170, 230).darker(130), 4, Qt::SolidLine, Qt::RoundCap));
-        p.setBrush(QColor(120, 170, 230));
-        const QPointF profile[] = {{36, 14}, {50, 20}, {46, 40}, {36, 46}};
-        p.drawPolygon(profile, 4);
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(200, 40, 40), 4, Qt::SolidLine, Qt::RoundCap));
-        p.drawArc(QRectF(6, 44, 52, 16), 200 * 16, 300 * 16);
-        drawArrowHead(p, QPointF(56, 48), QPointF(0.6, -1), QColor(200, 40, 40));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Revolution));
 }
 
 QIcon scale() {
-    return render([](QPainter& p) {
-        // A small square and its enlarged copy, with a diagonal arrow.
-        p.setPen(QPen(kOutline, 2.5, Qt::DashLine));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(QRectF(6, 30, 26, 26));
-        p.setPen(outlinePen());
-        p.setBrush(QColor(120, 170, 230, 160));
-        p.drawRect(QRectF(6, 6, 50, 50));
-        p.setPen(QPen(QColor(200, 40, 40), 4, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(24, 38), QPointF(44, 18));
-        drawArrowHead(p, QPointF(50, 12), QPointF(1, -1), QColor(200, 40, 40));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Scale));
 }
-
-namespace {
-/// A shell of three faces (floor, back, side) with one of them marked.
-QIcon subShapeEdit(bool add) {
-    return render([add](QPainter& p) {
-        const QColor c(192, 191, 188);
-        drawFace(p, cubeFace(V3d_Ypos), c.darker(120), outlinePen());
-        drawFace(p, cubeFace(V3d_Zneg), c, outlinePen());
-        const QColor mark = add ? QColor(30, 140, 50) : QColor(200, 40, 40);
-        p.setPen(QPen(mark, 6, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(42, 48), QPointF(58, 48));
-        if (add) p.drawLine(QPointF(50, 40), QPointF(50, 56));
-    });
-}
-}  // namespace
 
 QIcon removeSubShapes() {
-    return subShapeEdit(false);
+    return renderPixels(pixelicons::icon(pixelicons::Icon::RemoveSubShapes));
 }
 QIcon addSubShapes() {
-    return subShapeEdit(true);
+    return renderPixels(pixelicons::icon(pixelicons::Icon::AddSubShapes));
 }
 
 QIcon split() {
-    return render([](QPainter& p) {
-        // A block cut in two by a knife line.
-        const QColor c(192, 191, 188);
-        p.setPen(outlinePen());
-        p.setBrush(c);
-        p.drawRect(QRectF(6, 20, 24, 34));
-        p.setBrush(c.darker(115));
-        p.drawRect(QRectF(34, 20, 24, 34));
-        p.setPen(QPen(QColor(200, 40, 40), 3, Qt::DashLine));
-        p.drawLine(QPointF(32, 4), QPointF(32, 60));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Split));
 }
-
-namespace {
-/// Two overlapping disks; which parts are filled tells the boolean operation.
-QIcon booleanIcon(int mode) {  // 0 fuse, 1 common, 2 cut
-    return render([mode](QPainter& p) {
-        QPainterPath a, b;
-        a.addEllipse(QPointF(24, 32), 18, 18);
-        b.addEllipse(QPointF(40, 32), 18, 18);
-        const QColor fill(120, 170, 230);
-        QPainterPath filled = mode == 0 ? a.united(b) : mode == 1 ? a.intersected(b) : a.subtracted(b);
-        p.setPen(Qt::NoPen);
-        p.setBrush(fill);
-        p.drawPath(filled);
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(kOutline, 2.5));
-        p.drawPath(a);
-        p.drawPath(b);
-    });
-}
-}  // namespace
 
 QIcon fuse() {
-    return booleanIcon(0);
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Fuse));
 }
 QIcon common() {
-    return booleanIcon(1);
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Common));
 }
 QIcon cut() {
-    return booleanIcon(2);
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Cut));
 }
 
 QIcon projection() {
-    return render([](QPainter& p) {
-        // A point above a face, projected straight down onto it.
-        const QPointF quad[] = {{4, 46}, {28, 34}, {60, 42}, {36, 56}};
-        p.setPen(outlinePen());
-        p.setBrush(QColor(192, 191, 188));
-        p.drawPolygon(quad, 4);
-        p.setPen(QPen(kOutline, 2.5, Qt::DashLine));
-        p.drawLine(QPointF(32, 10), QPointF(32, 44));
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(30, 60, 200));
-        p.drawEllipse(QPointF(32, 10), 5, 5);
-        p.setBrush(QColor(200, 40, 40));
-        p.drawEllipse(QPointF(32, 45), 5, 5);
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Projection));
 }
 
 QIcon normal() {
-    return render([](QPainter& p) {
-        const QPointF quad[] = {{4, 46}, {28, 34}, {60, 42}, {36, 56}};
-        p.setPen(outlinePen());
-        p.setBrush(QColor(192, 191, 188));
-        p.drawPolygon(quad, 4);
-        p.setPen(QPen(QColor(30, 60, 200), 4, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(32, 45), QPointF(32, 14));
-        drawArrowHead(p, QPointF(32, 4), QPointF(0, -1), QColor(30, 60, 200));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Normal));
 }
 
 QIcon closestPoints() {
-    return render([](QPainter& p) {
-        // Two shapes, their closest points joined by a dashed segment.
-        p.setPen(outlinePen());
-        p.setBrush(QColor(192, 191, 188));
-        p.drawEllipse(QPointF(16, 18), 13, 13);
-        p.drawRect(QRectF(34, 36, 24, 22));
-        p.setPen(QPen(QColor(200, 40, 40), 2.5, Qt::DashLine));
-        p.drawLine(QPointF(25, 27), QPointF(34, 36));
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(200, 40, 40));
-        p.drawEllipse(QPointF(25, 27), 4, 4);
-        p.drawEllipse(QPointF(34, 36), 4, 4);
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::ClosestPoints));
 }
 
 QIcon duplicate() {
-    return render([](QPainter& p) {
-        p.setPen(outlinePen());
-        p.setBrush(QColor(192, 191, 188).darker(115));
-        p.drawRoundedRect(QRectF(6, 6, 34, 34), 4, 4);
-        p.setBrush(QColor(192, 191, 188));
-        p.drawRoundedRect(QRectF(22, 22, 34, 34), 4, 4);
-        p.setPen(QPen(QColor(30, 120, 40), 5, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(39, 31), QPointF(39, 47));
-        p.drawLine(QPointF(31, 39), QPointF(47, 39));
-    });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Duplicate));
 }
 
 QIcon importShape() {
-    return render([](QPainter& p) { paintTransfer(p, true); });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Import));
 }
 
 QIcon exportShape() {
-    return render([](QPainter& p) { paintTransfer(p, false); });
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Export));
 }
 
 }  // namespace icons

@@ -28,4 +28,22 @@ QImage randomColors();
 QImage transparency();
 QImage deflection();
 
+/// The other toolbar icons.
+enum class Icon {
+    SelectVertices, SelectEdges, SelectFaces, SelectSolids, SelectAdd, SelectRemove, SelectEmpty, CircleSelection,
+    NewPoint, NewEdge, NewWire, NewFace, NewShell, NewSolid, NewCompSolid, NewCompound, NewFolder,
+    Duplicate, Projection, Normal, ClosestPoints,
+    Circle, Arc, Block, Filling,
+    Extrusion, Revolution,
+    Translation, Rotation, MoveTo,
+    Split, Scale, RemoveSubShapes, Detach, AddSubShapes,
+    Distance, Angle, Radius,
+    Fuse, Common, Cut,
+    Point, Vector, Rectangle, Disk, Box, Cylinder, Sphere, Cone, Torus,
+    NewStudy, OpenStudy, Save, Import, Export,
+};
+QImage icon(Icon which);
+/// A selection channel button: a rounded square of its color with its number.
+QImage channel(int number, const QColor& color);
+
 }  // namespace pixelicons

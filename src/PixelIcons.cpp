@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -250,6 +251,366 @@ void arrow(QImage& im, int x0, int y0) {
         }
 }
 
+
+// --- Generic helpers for the other icons -----------------------------------------
+
+const QColor kGrayTop("#E6E6E6"), kGrayLeft("#C8C8C8"), kGrayRight("#A6A6A6");  // shapes
+const QColor kGreen("#2E9E4F");
+const QColor kOrange("#EE8A3A");
+const QColor kMeasure("#1A3A8F");
+const QColor kMagenta("#D23FD2");  // selection modes
+
+constexpr int gBigCircle = 21;  // diameter of the big circles
+/// A big circle centered in the icon: even diameters around the center corner,
+/// odd ones on the center pixel.
+Pix bigDisk(int d) {
+    return d % 2 == 0 ? roundDisk(12, 12, d) : disk(11.5, 11.5, d);
+}
+
+struct Tones {
+    QColor top, left, right;
+};
+Tones tones(const QColor& base) {
+    return {base.lighter(125), base, base.darker(125)};
+}
+const Tones kGray{kGrayTop, kGrayLeft, kGrayRight};
+
+void rect(QImage& im, int x0, int y0, int x1, int y1, const QColor& c) {
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) px(im, x, y, c);
+}
+Pix rectPix(int x0, int y0, int x1, int y1) {
+    Pix r;
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) r.insert({x, y});
+    return r;
+}
+void frame(QImage& im, int x0, int y0, int x1, int y1, const QColor& c) {
+    for (int x = x0; x <= x1; ++x) { px(im, x, y0, c); px(im, x, y1, c); }
+    for (int y = y0; y <= y1; ++y) { px(im, x0, y, c); px(im, x1, y, c); }
+}
+/// Dashed frame: 2 pixels on, 2 off, following the outline.
+void dashedFrame(QImage& im, int x0, int y0, int x1, int y1, const QColor& c) {
+    std::vector<std::pair<int, int>> path;
+    for (int x = x0; x < x1; ++x) path.push_back({x, y0});
+    for (int y = y0; y < y1; ++y) path.push_back({x1, y});
+    for (int x = x1; x > x0; --x) path.push_back({x, y1});
+    for (int y = y1; y > y0; --y) path.push_back({x0, y});
+    for (size_t k = 0; k < path.size(); ++k)
+        if (k % 4 < 2) px(im, path[k].first, path[k].second, c);
+}
+/// Pixels whose center is inside the axis-aligned ellipse.
+Pix ellipse(double cx, double cy, double rx, double ry) {
+    Pix r;
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const double dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry;
+            if (dx * dx + dy * dy <= 1) r.insert({x, y});
+        }
+    return r;
+}
+/// 1-pixel 8-connected outline (pixels with an 8-neighbour outside).
+Pix outline8(const Pix& p) {
+    Pix r;
+    for (auto [x, y] : p)
+        for (int j = -1; j <= 1 && !r.count({x, y}); ++j)
+            for (int i = -1; i <= 1; ++i)
+                if (!p.count({x + i, y + j})) { r.insert({x, y}); break; }
+    return r;
+}
+Pix erodeAll(const Pix& p) {
+    return minus(p, outline8(p));
+}
+/// Round dot: 3 = 3 x 3; 5 = 5 x 5 without its corners.
+Pix roundDot(int x, int y, int d) {
+    Pix r;
+    const int h = d / 2;
+    for (int j = -h; j <= h; ++j)
+        for (int i = -h; i <= h; ++i)
+            if (!(d >= 5 && std::abs(i) == h && std::abs(j) == h)) r.insert({x + i, y + j});
+    return r;
+}
+/// 45-degree line, w pixels wide horizontally: from (x, y), n steps, dx / dy = +1 / -1.
+Pix diag(int x, int y, int dx, int dy, int n, int w = 1) {
+    Pix r;
+    for (int k = 0; k <= n; ++k)
+        for (int t = 0; t < w; ++t) r.insert({x + dx * k + t, y + dy * k});
+    return r;
+}
+/// Arrowheads: filled triangles with 45-degree sides. Up / down / left / right:
+/// tip at (x, y), h rows / columns.
+Pix headUp(int x, int y, int h) {
+    Pix r;
+    for (int k = 0; k < h; ++k)
+        for (int i = -k; i <= k; ++i) r.insert({x + i, y + k});
+    return r;
+}
+Pix headDown(int x, int y, int h) {
+    Pix r;
+    for (int k = 0; k < h; ++k)
+        for (int i = -k; i <= k; ++i) r.insert({x + i, y - k});
+    return r;
+}
+Pix headLeft(int x, int y, int h) {
+    Pix r;
+    for (int k = 0; k < h; ++k)
+        for (int i = -k; i <= k; ++i) r.insert({x + k, y + i});
+    return r;
+}
+Pix headRight(int x, int y, int h) {
+    Pix r;
+    for (int k = 0; k < h; ++k)
+        for (int i = -k; i <= k; ++i) r.insert({x - k, y + i});
+    return r;
+}
+/// Diagonal arrowhead: a right triangle, the tip at (x, y), its legs horizontal
+/// and vertical (n pixels), pointing (dx, dy) = (+1 / -1, +1 / -1).
+Pix headDiag(int x, int y, int dx, int dy, int n) {
+    Pix r;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n - j; ++i) r.insert({x - dx * i, y - dy * j});
+    return r;
+}
+/// Slender arrowhead (longer than wide) pointing up-right at 45 degrees: the
+/// pixels within the triangle from the tip (continuous coordinates) back `len`,
+/// `half` wide on each side at its base.
+Pix slenderHead(double tx, double ty, double len, double half) {
+    Pix r;
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const double dx = tx - (x + 0.5), dy = (y + 0.5) - ty;
+            const double along = (dx + dy) / std::sqrt(2.0), across = std::abs(dx - dy) / std::sqrt(2.0);
+            if (along >= 0 && along <= len && across <= half * along / len) r.insert({x, y});
+        }
+    return r;
+}
+Pix plusSign(int cx, int cy, int half, int thick = 3) {
+    Pix r;
+    for (int t = -(thick / 2); t <= thick / 2; ++t)
+        for (int k = -half; k <= half; ++k) {
+            r.insert({cx + k, cy + t});
+            r.insert({cx + t, cy + k});
+        }
+    return r;
+}
+Pix minusSign(int cx, int cy, int half, int thick = 3) {
+    Pix r;
+    for (int t = -(thick / 2); t <= thick / 2; ++t)
+        for (int k = -half; k <= half; ++k) r.insert({cx + k, cy + t});
+    return r;
+}
+/// A sign with a 1-pixel white border (so that it stands out over a drawing).
+void sign(QImage& im, const Pix& s, const QColor& c) {
+    Pix border;
+    for (auto [x, y] : s)
+        for (int j = -1; j <= 1; ++j)
+            for (int i = -1; i <= 1; ++i)
+                if (!s.count({x + i, y + j})) border.insert({x + i, y + j});
+    put(im, border, Qt::white);
+    put(im, s, c);
+}
+
+/// Pixel fonts: 5 x 7 (channel numbers) and 3 x 5 (small numbers).
+const char* const kDigits5x7[10][7] = {
+    {".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."}, {"..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."},
+    {".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"}, {"####.", "....#", "....#", ".###.", "....#", "....#", "####."},
+    {"...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."}, {"#####", "#....", "####.", "....#", "....#", "#...#", ".###."},
+    {".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."}, {"#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."},
+    {".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."}, {".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."}};
+const char* const kDigits3x5[10][5] = {
+    {"###", "#.#", "#.#", "#.#", "###"}, {".#.", "##.", ".#.", ".#.", "###"}, {"###", "..#", "###", "#..", "###"},
+    {"###", "..#", "###", "..#", "###"}, {"#.#", "#.#", "###", "..#", "..#"}, {"###", "#..", "###", "..#", "###"},
+    {"###", "#..", "###", "#.#", "###"}, {"###", "..#", "..#", "..#", "..#"}, {"###", "#.#", "###", "#.#", "###"},
+    {"###", "#.#", "###", "..#", "###"}};
+void digit(QImage& im, int d, int x0, int y0, int scale, bool big, const QColor& c) {
+    const int rows = big ? 7 : 5;
+    for (int r = 0; r < rows; ++r) {
+        const char* line = big ? kDigits5x7[d][r] : kDigits3x5[d][r];
+        for (int k = 0; line[k]; ++k)
+            if (line[k] == '#') rect(im, x0 + k * scale, y0 + r * scale, x0 + k * scale + scale - 1, y0 + r * scale + scale - 1, c);
+    }
+}
+
+// --- Iso boxes (2:1 edges) --------------------------------------------------------
+// Top (back) vertex at (u, v); a rows along the left-down edge, b rows along the
+// right-down edge, height l pixels.
+struct IsoBox {
+    int u, v, a, b, l;
+
+    QPoint left() const { return {u - 2 * a, v + a}; }
+    QPoint right() const { return {u + 2 * b, v + b}; }
+    QPoint front() const { return {u - 2 * a + 2 * b, v + a + b}; }
+    Pix topEdges() const {
+        const QPoint L = left(), R = right();
+        return unite({iso21(u, v, -1, 1, a), iso21(u, v, 1, 1, b), iso21(L.x(), L.y(), 1, 1, b), iso21(R.x(), R.y(), -1, 1, a)});
+    }
+    Pix visibleEdges() const {
+        const QPoint L = left(), R = right(), F = front();
+        Pix r = topEdges();
+        if (l > 0) {
+            r = unite({r, vline(L.x(), L.y(), L.y() + l), vline(R.x(), R.y(), R.y() + l), vline(F.x(), F.y(), F.y() + l),
+                       iso21(F.x(), F.y() + l, -1, -1, b), iso21(F.x(), F.y() + l, 1, -1, a)});
+        }
+        return r;
+    }
+    Pix hiddenEdges() const {
+        return unite({vline(u, v, v + l), iso21(u, v + l, -1, 1, a), iso21(u, v + l, 1, 1, b)});
+    }
+    Pix topFace() const { return flood(topEdges(), u, v + 2); }
+    Pix leftFace() const {
+        const QPoint L = left(), F = front();
+        return flood(visibleEdges(), (L.x() + F.x()) / 2, (L.y() + F.y()) / 2 + l / 2);
+    }
+    Pix rightFace() const {
+        const QPoint R = right(), F = front();
+        return flood(visibleEdges(), (R.x() + F.x()) / 2, (R.y() + F.y()) / 2 + l / 2);
+    }
+    void draw(QImage& im, const Tones& t, bool hidden = false) const {
+        put(im, topFace(), t.top);
+        if (l > 1) {
+            put(im, leftFace(), t.left);
+            put(im, rightFace(), t.right);
+        }
+        if (hidden) put(im, hiddenEdges(), kHiddenInk);
+        put(im, visibleEdges(), kInk);
+    }
+};
+
+// --- Ray casting (curved solids) ---------------------------------------------------
+// Same projection as the iso boxes: X to the right-up, Y to the left-up, Z up;
+// s pixels per unit horizontally (x - y), s / 2 vertically (x + y), 1.2 s for z.
+
+struct Solid {
+    std::function<double(double, double, double)> f;  // < 0 inside
+    QColor color;
+    std::function<bool(double, double, double)> special;  // plane faces of another color, where true
+    QColor specialColor;
+};
+
+void rayCast(QImage& im, const std::vector<Solid>& solids, double cu, double cv, double s, int only = -1) {
+    const double lz = 1.2 * s;
+    double light[3] = {-0.9, 0.25, 1.6};
+    const double ln = std::sqrt(light[0] * light[0] + light[1] * light[1] + light[2] * light[2]);
+    for (double& c : light) c /= ln;
+    struct Hit {
+        int id = -1;  // solid * 16 + facet
+        double depth = 0, x = 0, y = 0, z = 0, n[3] = {0, 0, 0};
+        QColor color;
+    };
+    std::vector<Hit> hits(N * N);
+    auto point = [&](double u, double v, double d, double& x, double& y, double& z) {
+        const double a = (u - cu) / s, sum = (cv - v + lz * d) / (s / 2 + lz);
+        x = (sum + a) / 2;
+        y = (sum - a) / 2;
+        z = sum - d;
+    };
+    for (int py = 0; py < N; ++py)
+        for (int pxl = 0; pxl < N; ++pxl) {
+            const double u = pxl + 0.5, v = py + 0.5;
+            for (double d = -4; d < 4; d += 0.004) {
+                double x, y, z;
+                point(u, v, d, x, y, z);
+                int found = -1;
+                for (size_t i = 0; i < solids.size(); ++i)
+                    if (solids[i].f(x, y, z) < 0) { found = int(i); break; }
+                if (found < 0) continue;
+                const auto& f = solids[found].f;
+                const double e = 1e-3;
+                double n[3] = {f(x + e, y, z) - f(x - e, y, z), f(x, y + e, z) - f(x, y - e, z), f(x, y, z + e) - f(x, y, z - e)};
+                const double nn = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                for (double& c : n) c /= nn > 0 ? nn : 1;
+                // A facet id for plane faces (the normal is the same a little
+                // further along the surface); curved surfaces are one smooth piece.
+                int facet = 15;
+                auto normalAt = [&](double qx, double qy, double qz, double* m) {
+                    m[0] = f(qx + e, qy, qz) - f(qx - e, qy, qz);
+                    m[1] = f(qx, qy + e, qz) - f(qx, qy - e, qz);
+                    m[2] = f(qx, qy, qz + e) - f(qx, qy, qz - e);
+                    const double mm = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+                    for (int k = 0; k < 3; ++k) m[k] /= mm > 0 ? mm : 1;
+                };
+                // A unit tangent: the normal crossed with the axis it is least along.
+                int least = 0;
+                for (int k = 1; k < 3; ++k)
+                    if (std::abs(n[k]) < std::abs(n[least])) least = k;
+                double ax[3] = {0, 0, 0};
+                ax[least] = 1;
+                double t1[3] = {n[1] * ax[2] - n[2] * ax[1], n[2] * ax[0] - n[0] * ax[2], n[0] * ax[1] - n[1] * ax[0]};
+                const double tn = std::sqrt(t1[0] * t1[0] + t1[1] * t1[1] + t1[2] * t1[2]);
+                for (double& c : t1) c /= tn;
+                const double t2[3] = {n[1] * t1[2] - n[2] * t1[1], n[2] * t1[0] - n[0] * t1[2], n[0] * t1[1] - n[1] * t1[0]};
+                double m1[3], m2[3];  // both directions: a cone or a cylinder is flat along its lines
+                normalAt(x + 0.04 * t1[0], y + 0.04 * t1[1], z + 0.04 * t1[2], m1);
+                normalAt(x + 0.04 * t2[0], y + 0.04 * t2[1], z + 0.04 * t2[2], m2);
+                if (m1[0] * n[0] + m1[1] * n[1] + m1[2] * n[2] > 0.9995 && m2[0] * n[0] + m2[1] * n[1] + m2[2] * n[2] > 0.9995) {
+                    facet = 6;
+                    for (int k = 0; k < 3; ++k)
+                        if (std::abs(n[k]) > 0.97) facet = k * 2 + (n[k] > 0);
+                }
+                const double lit = n[0] * light[0] + n[1] * light[1] + n[2] * light[2];
+                const bool special = facet != 15 && solids[found].special && solids[found].special(x, y, z);
+                const QColor base = special ? solids[found].specialColor : solids[found].color;
+                Hit& h = hits[py * N + pxl];
+                h.id = found * 16 + facet;
+                h.depth = d;
+                h.x = x;
+                h.y = y;
+                h.z = z;
+                for (int k = 0; k < 3; ++k) h.n[k] = n[k];
+                h.color = lit > 0.72 ? base.lighter(125) : lit > 0.3 ? base : base.darker(130);
+                break;
+            }
+        }
+    // Ink: the silhouettes (against the background or a surface far behind: drawn
+    // on the nearer pixel) and the creases between facets / solids (one side).
+    const double far = 4.0 / s;  // 3D gap meaning another surface (about 4 pixels)
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const Hit& h = hits[y * N + x];
+            if (h.id < 0) continue;
+            if (only >= 0) {  // only that solid, outlined against everything else
+                if (h.id / 16 != only) continue;
+                bool border = false;
+                const int around[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+                for (const auto& a : around) {
+                    const int qx = x + a[0], qy = y + a[1];
+                    border = border || qx < 0 || qy < 0 || qx >= N || qy >= N || hits[qy * N + qx].id / 16 != only ||
+                             hits[qy * N + qx].id < 0;
+                }
+                px(im, x, y, border ? kInk : h.color);
+                continue;
+            }
+            bool edge = false;
+            const int around[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+            for (int k = 0; k < 4 && !edge; ++k) {
+                const int qx = x + around[k][0], qy = y + around[k][1];
+                if (qx < 0 || qy < 0 || qx >= N || qy >= N) { edge = true; break; }
+                const Hit& q = hits[qy * N + qx];
+                if (q.id < 0) { edge = true; break; }
+                const double gap = std::sqrt((q.x - h.x) * (q.x - h.x) + (q.y - h.y) * (q.y - h.y) + (q.z - h.z) * (q.z - h.z));
+                // Another surface behind: the neighbour's ray goes clearly beyond
+                // this pixel's tangent plane (a steep continuous surface does not).
+                double ax, ay, az, bx, by, bz;
+                point(qx + 0.5, qy + 0.5, 0, ax, ay, az);
+                point(qx + 0.5, qy + 0.5, 1, bx, by, bz);
+                const double nb = (bx - ax) * h.n[0] + (by - ay) * h.n[1] + (bz - az) * h.n[2];
+                const double na = (h.x - ax) * h.n[0] + (h.y - ay) * h.n[1] + (h.z - az) * h.n[2];
+                const double onPlane = std::abs(nb) > 1e-3 ? na / nb : 1e9;  // depth where it meets the plane
+                if (q.depth > h.depth && gap > far && (q.depth > onPlane + 0.15 || gap > 2 * far)) edge = true;
+                else if (q.id != h.id && k < 2) edge = true;       // crease: one side only
+            }
+            px(im, x, y, edge ? kInk : h.color);
+        }
+}
+
+double boxF(double x, double y, double z, double cx, double cy, double cz, double hx, double hy, double hz) {
+    return std::max({std::abs(x - cx) - hx, std::abs(y - cy) - hy, std::abs(z - cz) - hz});
+}
+double torusF(double x, double y, double z, double big, double small) {
+    const double q = std::sqrt(x * x + y * y) - big;
+    return q * q + z * z - small * small;
+}
+
 }  // namespace
 
 namespace pixelicons {
@@ -432,6 +793,432 @@ QImage deflection() {
     }
     put(im, facets, kInk);
     for (auto [x, y] : std::vector<std::pair<int, int>>{{1, 17}, {11, 7}, {21, 17}}) put(im, dot(x, y, 3), kInk);
+    return im;
+}
+
+
+QImage channel(int number, const QColor& color) {
+    QImage im = blank();
+    rect(im, 1, 1, 22, 22, color);
+    frame(im, 1, 1, 22, 22, kInk);
+    for (auto [x, y] : std::vector<std::pair<int, int>>{{1, 1}, {22, 1}, {1, 22}, {22, 22}}) {  // rounded corners
+        px(im, x, y, Qt::transparent);
+        px(im, x + (x == 1 ? 1 : -1), y + (y == 1 ? 1 : -1), kInk);
+    }
+    digit(im, std::clamp(number, 0, 9), 7, 5, 2, true, color.lightness() > 150 ? kInk : QColor(Qt::white));
+    return im;
+}
+
+QImage icon(Icon which) {
+    QImage im = blank();
+    switch (which) {
+        // --- Selection -------------------------------------------------------------------
+        case Icon::SelectVertices:
+        case Icon::SelectEdges:
+        case Icon::SelectFaces:
+        case Icon::SelectSolids: {
+            const IsoBox box{11, 1, 5, 5, 11};
+            if (which == Icon::SelectSolids) box.draw(im, tones(kMagenta));
+            else box.draw(im, kGray);
+            if (which == Icon::SelectFaces) {
+                put(im, box.rightFace(), kMagenta);
+                put(im, box.visibleEdges(), kInk);
+            } else if (which == Icon::SelectEdges) {
+                const QPoint r = box.right();
+                put(im, unite({vline(r.x(), r.y(), r.y() + box.l), vline(r.x() - 1, r.y() + 1, r.y() + box.l)}), kMagenta);
+            } else if (which == Icon::SelectVertices) {
+                const QPoint l = box.left(), r = box.right(), f = box.front();
+                for (QPoint q : {QPoint(box.u, box.v), l, r, f, l + QPoint(0, box.l), r + QPoint(0, box.l), f + QPoint(0, box.l)})
+                    put(im, dot(q.x(), q.y(), 3), kMagenta);
+            }
+            break;
+        }
+        case Icon::SelectAdd:
+        case Icon::SelectRemove:
+            arrow(im, 1, 1);
+            sign(im, which == Icon::SelectAdd ? plusSign(18, 18, 4) : minusSign(18, 18, 4), which == Icon::SelectAdd ? kGreen : kRed);
+            break;
+        case Icon::SelectEmpty:
+            dashedFrame(im, 1, 1, 16, 16, kInk);
+            {
+                Pix cross;  // centered on pixel (17, 17): the same arms in all four directions
+                for (int dy = -5; dy <= 5; ++dy)
+                    for (int dx = -5; dx <= 5; ++dx)
+                        if (std::abs(dx - dy) <= 1 || std::abs(dx + dy) <= 1) cross.insert({17 + dx, 17 + dy});
+                sign(im, cross, kRed);
+            }
+            break;
+        case Icon::CircleSelection: {
+            put(im, outline(bigDisk(gBigCircle)), kInk);
+            for (auto [x, y] : std::vector<std::pair<int, int>>{{8, 9}, {14, 7}, {11, 14}, {16, 13}}) put(im, dot(x, y, 3), kOrange);
+            break;
+        }
+
+        // --- Create ----------------------------------------------------------------------
+        case Icon::Point:
+        case Icon::NewPoint:
+            put(im, roundDisk(12, 12, 8), kInk);
+            break;
+        case Icon::NewEdge:
+            put(im, diag(4, 19, 1, -1, 15, 2), kInk);
+            put(im, roundDot(4, 19, 5), kInk);
+            put(im, roundDot(20, 4, 5), kInk);
+            break;
+        case Icon::NewWire: {
+            // A polyline with 1:2 sides (two pixels down for one across).
+            const std::vector<QPoint> pts = {{2, 20}, {8, 8}, {14, 18}, {20, 6}};
+            Pix line;
+            for (size_t i = 0; i + 1 < pts.size(); ++i) {
+                const QPoint a = pts[i], b = pts[i + 1];
+                const int n = std::abs(b.y() - a.y()), sx = b.x() > a.x() ? 1 : -1, sy = b.y() > a.y() ? 1 : -1;
+                for (int k = 0; k <= n; ++k) {
+                    line.insert({a.x() + sx * (k / 2), a.y() + sy * k});
+                    line.insert({a.x() + sx * (k / 2) + 1, a.y() + sy * k});
+                }
+            }
+            put(im, line, kInk);
+            put(im, roundDot(2, 20, 5), kInk);
+            put(im, roundDot(21, 6, 5), kInk);
+            break;
+        }
+        case Icon::NewFace:
+            IsoBox{11, 6, 5, 5, 0}.draw(im, kGray);
+            break;
+        case Icon::NewShell:
+        case Icon::RemoveSubShapes:
+        case Icon::AddSubShapes: {
+            // A floor and a wall standing on its back-left side.
+            const IsoBox floor{13, 11, 5, 5, 0};
+            const QPoint l = floor.left();
+            Pix wall = unite({iso21(l.x(), l.y() - 10, 1, -1, 5), vline(l.x(), l.y() - 10, l.y()), vline(floor.u, floor.v - 10, floor.v),
+                              iso21(l.x(), l.y(), 1, -1, 5)});
+            const Pix wallFace = flood(wall, l.x() + 2, l.y() - 5);
+            floor.draw(im, kGray);
+            put(im, wallFace, kGrayRight);
+            put(im, wall, kInk);
+            if (which == Icon::RemoveSubShapes) sign(im, minusSign(18, 19, 4), kRed);
+            if (which == Icon::AddSubShapes) sign(im, plusSign(18, 18, 4), kGreen);
+            break;
+        }
+        case Icon::NewSolid:
+            IsoBox{11, 0, 5, 5, 12}.draw(im, kGray);
+            break;
+        case Icon::NewCompSolid:
+            IsoBox{11, 0, 5, 2, 12}.draw(im, kGray);
+            IsoBox{15, 2, 5, 3, 12}.draw(im, tones(kBlue));
+            break;
+        case Icon::NewCompound:
+            // The box drawn exactly (2:1 edges); the sphere ray cast against it, only
+            // where it is in front. Box: half 0.4 x 0.4 x 0.375 = a, b = 4 rows, 9 pixels high.
+            IsoBox{10, 3, 4, 4, 9}.draw(im, kGray);
+            rayCast(im,
+                    {{[](double x, double y, double z) { return std::hypot(x + 0.08, y + 0.5, z + 0.18) - 0.4; }, QColor("#9C9C9C")},
+                     {[](double x, double y, double z) { return boxF(x, y, z, 0, 0, 0, 0.4, 0.4, 0.375); }, QColor("#BEBEBE")}},
+                    10.5, 12, 10, 0);
+            break;
+        case Icon::NewFolder: {
+            const QColor body("#E8C46A"), tab("#D4A94A");
+            rect(im, 1, 5, 9, 7, tab);
+            frame(im, 1, 4, 9, 7, kInk);
+            rect(im, 1, 7, 20, 20, body);
+            frame(im, 1, 7, 20, 20, kInk);
+            sign(im, plusSign(18, 18, 4), kGreen);
+            break;
+        }
+
+        // --- Operations ------------------------------------------------------------------
+        case Icon::Duplicate:
+            rect(im, 1, 1, 14, 14, kGrayRight);
+            frame(im, 1, 1, 14, 14, kInk);
+            rect(im, 8, 8, 22, 22, kGrayTop);
+            frame(im, 8, 8, 22, 22, kInk);
+            put(im, plusSign(15, 15, 4), kGreen);
+            break;
+        case Icon::Projection: {
+            IsoBox{11, 13, 5, 5, 0}.draw(im, kGray);
+            for (int y = 4; y <= 16; y += 2) px(im, 11, y, kInk);  // dashed projection line
+            put(im, dot(11, 3, 3), kBlue);
+            put(im, dot(11, 18, 3), kRed);
+            break;
+        }
+        case Icon::Normal:
+            IsoBox{11, 13, 5, 5, 0}.draw(im, kGray);
+            put(im, unite({vline(11, 4, 18), vline(12, 4, 18)}), kBlue);
+            put(im, unite({headUp(11, 0, 5), headUp(12, 0, 5)}), kBlue);
+            break;
+        case Icon::ClosestPoints: {
+            const Pix disc = roundDisk(7, 7, 12);
+            put(im, disc, kGrayLeft);
+            put(im, outline(disc), kInk);
+            rect(im, 13, 13, 22, 22, kGrayLeft);
+            frame(im, 13, 13, 22, 22, kInk);
+            put(im, diag(11, 11, 1, 1, 2, 1), kRed);
+            put(im, dot(10, 10, 3), kRed);
+            put(im, dot(14, 14, 3), kRed);
+            break;
+        }
+
+        // --- Build -----------------------------------------------------------------------
+        case Icon::Circle: {
+            const Pix d = bigDisk(gBigCircle);
+            put(im, minus(d, erode(erode(d))), kInk);
+            break;
+        }
+        case Icon::Arc: {
+            const Pix d = roundDisk(12, 15, 20);
+            for (auto q : minus(d, erode(erode(d))))
+                if (q.second < 15) px(im, q.first, q.second, kInk);
+            put(im, dot(3, 13, 3), kInk);
+            put(im, dot(20, 13, 3), kInk);
+            break;
+        }
+        case Icon::Block: {
+            // Between a small top profile (half-width 6) and a big bottom one (10):
+            // sides with 1:3 steps, a vertical front edge.
+            const int cx = 11, yt = 1;
+            const IsoBox top{cx, yt, 3, 3, 0}, bottom{cx, yt + 10, 5, 5, 0};
+            auto steep = [](int x0, int y0, int dx, int n) {  // 1 across for 3 down
+                Pix r;
+                for (int k = 0; k <= 3 * n; ++k) r.insert({x0 + dx * ((k + 1) / 3), y0 + k});
+                return r;
+            };
+            const QPoint tl = top.left(), tr = top.right(), tf = top.front(), bl = bottom.left(), br = bottom.right(), bf = bottom.front();
+            const Pix edges = unite({top.topEdges(), steep(tl.x(), tl.y(), -1, 4), steep(tr.x(), tr.y(), 1, 4), vline(tf.x(), tf.y(), bf.y()),
+                                     iso21(bf.x(), bf.y(), -1, -1, 5), iso21(bf.x(), bf.y(), 1, -1, 5)});
+            put(im, flood(edges, tf.x() - 3, tf.y() + 6), kGrayLeft);
+            put(im, flood(edges, tf.x() + 3, tf.y() + 6), kGrayRight);
+            put(im, top.topFace(), kBlue.lighter(115));
+            put(im, edges, kInk);
+            (void)bl;
+            (void)br;
+            break;
+        }
+        case Icon::Filling: {
+            auto wave = [](int x, double y0) { return int(std::lround(y0 + 2.2 * std::sin((x - 1) * 2 * M_PI / 21))); };
+            for (int x = 1; x <= 22; ++x) {
+                const int top = wave(x, 5), bottom = wave(x, 18);
+                for (int y = top; y <= bottom; ++y) px(im, x, y, y < (top + bottom) / 2 ? kBlue.lighter(120) : kBlue);
+                for (int t : {0, 1}) {
+                    px(im, x, top + t, kInk);
+                    px(im, x, bottom - t, kInk);
+                }
+            }
+            break;
+        }
+
+        // --- Generate --------------------------------------------------------------------
+        case Icon::Extrusion: {
+            const IsoBox box{11, 9, 4, 4, 7};
+            box.draw(im, kGray);
+            put(im, box.topFace(), kBlue.lighter(115));
+            put(im, box.visibleEdges(), kInk);
+            put(im, rectPix(10, 5, 12, 13), kRed);
+            put(im, headUp(11, 0, 5), kRed);
+            break;
+        }
+        case Icon::Revolution:
+            rayCast(im,
+                    // half a torus behind the plane facing the viewer: both sections seen from
+                    // the front, the arrival one (on the right) blue
+                    {{[](double x, double y, double z) { return std::max(torusF(x, y, z, 0.5, 0.29), -(x + y)); }, QColor("#B4B4B4"),
+                      [](double x, double, double) { return x > 0; }, kBlue}},
+                    12.5, 16, 10);  // centered on pixel 12, the axis
+            // The two sections redrawn as exact pixel ellipses (9 x 7, symmetric
+            // about their center pixel), in the colors the ray casting gave them.
+            for (int cx : {5, 19}) {
+                const QColor inside = im.pixelColor(cx, 15);
+                const Pix e = ellipse(cx + 0.5, 15.5, 4.5, 3.5);
+                put(im, e, inside);
+                put(im, outline(e), kInk);
+            }
+            for (int y = 0; y < N; y += 1)  // the axis, dash-dot, over everything
+                if (y % 6 != 4) px(im, 12, y, kInk);
+            break;
+
+        // --- Transform -------------------------------------------------------------------
+        case Icon::Translation:
+            IsoBox{7, 10, 3, 3, 7}.draw(im, kGray);
+            put(im, diag(10, 13, 1, -1, 10, 2), kGreen);
+            put(im, headDiag(22, 1, 1, -1, 7), kGreen);
+            break;
+        case Icon::Rotation: {
+            IsoBox{12, 7, 3, 3, 7}.draw(im, kGray);
+            const int cx = 12, cy = 13, d = 22;
+            for (auto [x, y] : outline(roundDisk(cx, cy, d))) {
+                const double a = std::atan2(cy - (y + 0.5), (x + 0.5) - cx) * 180 / M_PI;
+                if (x >= cx && a > 40 && a <= 90) continue;
+                px(im, x, y, kGreen);
+            }
+            const int top = cy - d / 2;
+            for (int y = top - 3; y <= top + 3; ++y)
+                for (int k = 0; k <= std::min(y - (top - 3), top + 3 - y); ++k) px(im, cx + k, y, kGreen);
+            break;
+        }
+        case Icon::MoveTo: {
+            for (int k = 0; k <= 10; k += 2) {
+                px(im, 6 + k, 17 - k, kInk);
+                px(im, 7 + k, 17 - k, kInk);
+            }
+            put(im, roundDot(4, 19, 5), kInk);
+            put(im, roundDot(19, 4, 5), kRed);
+            break;
+        }
+
+        // --- Modify ----------------------------------------------------------------------
+        case Icon::Split:
+            rect(im, 1, 5, 22, 18, kGrayLeft);
+            frame(im, 1, 5, 22, 18, kInk);
+            put(im, rectPix(11, 1, 12, 22), kRed);
+            break;
+        case Icon::Scale:
+            rect(im, 1, 1, 22, 22, QColor("#C8D8F2"));
+            frame(im, 1, 1, 22, 22, kInk);
+            dashedFrame(im, 1, 12, 11, 22, kInk);
+            put(im, diag(11, 12, 1, -1, 6, 2), kRed);
+            put(im, headDiag(19, 4, 1, -1, 6), kRed);
+            break;
+        case Icon::Detach: {
+            const IsoBox floor{13, 14, 4, 4, 0};
+            const QPoint l = floor.left();
+            Pix wall = unite({iso21(l.x(), l.y() - 8, 1, -1, 4), vline(l.x(), l.y() - 8, l.y()), vline(floor.u, floor.v - 8, floor.v),
+                              iso21(l.x(), l.y(), 1, -1, 4)});
+            floor.draw(im, kGray);
+            put(im, flood(wall, l.x() + 2, l.y() - 4), kGrayRight);
+            put(im, wall, kInk);
+            const IsoBox face{17, 0, 3, 3, 0};
+            face.draw(im, tones(kOrange));
+            break;
+        }
+
+        // --- Measure ---------------------------------------------------------------------
+        case Icon::Distance:
+            put(im, unite({vline(1, 4, 21), vline(22, 4, 21)}), kInk);
+            put(im, rectPix(3, 14, 20, 14), kMeasure);
+            put(im, headLeft(2, 14, 4), kMeasure);
+            put(im, headRight(21, 14, 4), kMeasure);
+            digit(im, 1, 8, 5, 1, false, kMeasure);
+            digit(im, 2, 12, 5, 1, false, kMeasure);
+            break;
+        case Icon::Angle: {
+            put(im, unite({rectPix(2, 21, 22, 21), diag(2, 21, 1, -1, 19, 1)}), kInk);
+            const Pix d = roundDisk(2, 22, 28);
+            for (auto [x, y] : outline8(d)) {
+                const double a = std::atan2(22 - (y + 0.5), (x + 0.5) - 2) * 180 / M_PI;
+                if (a > 4 && a < 41) px(im, x, y, kMeasure);
+            }
+            break;
+        }
+        case Icon::Radius: {
+            const Pix d = bigDisk(gBigCircle);
+            put(im, outline(d), kInk);
+            put(im, roundDot(11, 11, 3), kInk);
+            put(im, unite({diag(12, 10, 1, -1, 6, 1), slenderHead(19.2, 3.8, 6.6, 2.4)}), kMeasure);
+            break;
+        }
+
+        // --- Boolean ---------------------------------------------------------------------
+        case Icon::Fuse:
+        case Icon::Common:
+        case Icon::Cut: {
+            const Pix a = roundDisk(9, 12, 16), b = roundDisk(15, 12, 16);
+            Pix fill;
+            if (which == Icon::Fuse) fill = unite({a, b});
+            else if (which == Icon::Common)
+                for (auto q : a) { if (b.count(q)) fill.insert(q); }
+            else fill = minus(a, b);
+            put(im, fill, QColor("#8FB0F4"));
+            put(im, unite({outline(a), outline(b)}), kInk);
+            break;
+        }
+
+        // --- Primitives ------------------------------------------------------------------
+        case Icon::Vector: {
+            // A 2-pixel shaft at 45 degrees and a slender head (longer than wide)
+            // in one piece: pixels within the triangle tip / base.
+            put(im, unite({diag(2, 21, 1, -1, 12, 2), slenderHead(23, 1, 11, 3.2)}), kInk);
+            break;
+        }
+        case Icon::Rectangle:
+            rect(im, 1, 5, 22, 18, kGrayLeft);
+            frame(im, 1, 5, 22, 18, kInk);
+            break;
+        case Icon::Disk: {
+            const Pix d = bigDisk(gBigCircle);
+            put(im, d, kGrayLeft);
+            put(im, outline(d), kInk);
+            break;
+        }
+        case Icon::Box:
+            IsoBox{11, 0, 5, 5, 12}.draw(im, tones(QColor("#F2C14E")));
+            break;
+        case Icon::Cylinder:
+            rayCast(im, {{[](double x, double y, double z) { return std::max(std::hypot(x, y) - 0.74, std::abs(z) - 0.48); }, QColor("#6E9FE0")}},
+                    12, 12, 10);
+            break;
+        case Icon::Sphere:
+            rayCast(im, {{[](double x, double y, double z) { return std::hypot(x, y, z) - 0.74; }, QColor("#6CBF6C")}}, 12, 12, 10);
+            break;
+        case Icon::Cone:
+            rayCast(im,
+                    {{[](double x, double y, double z) { return std::max(std::hypot(x, y) - 0.8 * (0.85 - z) / 1.7, -z - 0.85); },
+                      QColor("#EE8A5A")}},
+                    12, 12, 11);
+            break;
+        case Icon::Torus:
+            rayCast(im, {{[](double x, double y, double z) { return torusF(x, y, z, 0.52, 0.26); }, QColor("#A98BE0")}}, 12, 12, 10);
+            break;
+
+        // --- File ------------------------------------------------------------------------
+        case Icon::NewStudy: {
+            Pix page = unite({vline(4, 1, 22), vline(19, 7, 22), rectPix(4, 1, 13, 1), rectPix(4, 22, 19, 22), diag(13, 1, 1, 1, 6, 1)});
+            put(im, flood(page, 8, 10), Qt::white);
+            put(im, unite({vline(13, 1, 7), rectPix(13, 7, 19, 7)}), kInk);
+            put(im, page, kInk);
+            for (int y : {11, 14, 17}) put(im, rectPix(7, y, 16, y), kGrayRight);
+            break;
+        }
+        case Icon::OpenStudy: {
+            const QColor body("#E8C46A"), tab("#D4A94A");
+            rect(im, 1, 5, 9, 7, tab);
+            frame(im, 1, 4, 9, 7, kInk);
+            rect(im, 1, 7, 20, 20, tab);
+            frame(im, 1, 7, 20, 20, kInk);
+            // the open flap: a parallelogram with 2:1 sides
+            Pix flap = unite({rectPix(5, 11, 22, 11), rectPix(1, 20, 18, 20)});
+            for (int k = 0; k <= 9; ++k) { flap.insert({5 - k / 2, 11 + k}); flap.insert({22 - k / 2, 11 + k}); }
+            put(im, flood(flap, 10, 15), body);
+            put(im, flap, kInk);
+            break;
+        }
+        case Icon::Save: {
+            const QColor blue("#4F78C8");
+            rect(im, 2, 2, 21, 21, blue);
+            frame(im, 2, 2, 21, 21, kInk);
+            px(im, 21, 2, Qt::transparent);
+            px(im, 20, 3, kInk);
+            rect(im, 6, 3, 16, 9, QColor("#DDE4F0"));
+            rect(im, 13, 4, 15, 8, blue);
+            rect(im, 5, 13, 18, 21, Qt::white);
+            frame(im, 5, 13, 18, 21, kInk);
+            for (int y : {15, 17, 19}) put(im, rectPix(7, y, 16, y), kGrayLeft);
+            break;
+        }
+        case Icon::Import:
+        case Icon::Export: {
+            // An open tray, a wide arrow going into it (import) or out of it (export).
+            put(im, unite({rectPix(2, 21, 21, 22), rectPix(2, 14, 3, 22), rectPix(20, 14, 21, 22)}), kInk);
+            Pix arrowShape;
+            const bool in = which == Icon::Import;
+            const int tip = in ? 18 : 1, dir = in ? -1 : 1;  // dir: from the tip towards the shaft
+            for (int k = 0; k < 6; ++k)                         // head: 45-degree sides, even width
+                for (int x = 11 - k; x <= 12 + k; ++x) arrowShape.insert({x, tip + dir * k});
+            for (int y = tip + dir * 6; in ? y >= 1 : y <= 18; y += dir)
+                for (int x = 10; x <= 13; ++x) arrowShape.insert({x, y});
+            put(im, outline8(arrowShape), kInk);
+            put(im, erodeAll(arrowShape), kGreen);
+            break;
+        }
+    }
     return im;
 }
 

@@ -10,7 +10,16 @@ class QPainter;
 class QPointF;
 
 namespace icons {
+/// Toolbar / menu icon of a primitive or shape kind (pixel art, 24 x 24).
 QIcon primitive(PrimKind kind);
+/// Scene tree icon of a shape kind (drawn for small sizes).
+QIcon shapeType(PrimKind kind);
+/// Measure icons: 0 distance, 1 angle, 2 radius.
+QIcon measure(int type);
+QIcon newFolder();
+QIcon newStudy();
+QIcon openStudy();
+QIcon saveStudy();
 /// Crisp icons without anti-aliasing (default), or smooth ones; before any icon is made.
 void setPixelated(bool pixelated);
 QIcon pick();

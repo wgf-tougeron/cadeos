@@ -181,7 +181,7 @@ QIcon treeIcon(const Part& part) {
         }
     }
     auto it = cache.find(kind);
-    if (it == cache.end()) it = cache.emplace(kind, icons::primitive(kind)).first;
+    if (it == cache.end()) it = cache.emplace(kind, icons::shapeType(kind)).first;
     return it->second;
 }
 
@@ -891,14 +891,14 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
 void MainWindow::createActions() {
     // --- File ---
     QMenu* fileMenu = menuBar()->addMenu("&File");
-    QAction* newAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_FileIcon), "&New study",
+    QAction* newAct = fileMenu->addAction(icons::newStudy(), "&New study",
                                           this, &MainWindow::newStudy);
     newAct->setShortcut(QKeySequence::New);
-    QAction* openAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_DialogOpenButton),
+    QAction* openAct = fileMenu->addAction(icons::openStudy(),
                                            "&Open study...", this, &MainWindow::openStudy);
     openAct->setShortcut(QKeySequence::Open);
     fileMenu->addSeparator();
-    QAction* saveAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_DialogSaveButton),
+    QAction* saveAct = fileMenu->addAction(icons::saveStudy(),
                                            "&Save", this, &MainWindow::saveStudy);
     saveAct->setShortcut(QKeySequence::Save);
     QAction* saveAsAct = fileMenu->addAction("Save &as...", this, &MainWindow::saveStudyAs);
@@ -921,7 +921,7 @@ void MainWindow::createActions() {
     myRedoAct = editMenu->addAction("&Redo", this, &MainWindow::redo);
     myRedoAct->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
     editMenu->addSeparator();
-    editMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder), "New &folder",
+    editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
     editMenu->addAction(style()->standardIcon(QStyle::SP_DialogSaveButton), "&Copy", this,
                         &MainWindow::copySelection)->setShortcut(QKeySequence::Copy);
@@ -1088,7 +1088,7 @@ void MainWindow::createActions() {
                                                  this, [this, op] { startOp(op); }));
     }
     buildMenu->addSeparator();
-    QAction* newCollAct = buildMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder),
+    QAction* newCollAct = buildMenu->addAction(icons::newFolder(),
                                                "New folder", this,
                                                &MainWindow::groupIntoCollection);
     buildActs.push_back(newCollAct);
@@ -1156,9 +1156,10 @@ void MainWindow::createActions() {
         {Op::MeasureDistance, "Distance", "Distance between two points, or along X / Y / Z"},
         {Op::MeasureAngle, "Angle", "Angle between two straight edges"},
         {Op::MeasureRadius, "Radius", "Radius of an arc or a circle"}};
+    int measureType = 0;
     for (const auto& [op, label, tip] : measures) {
         const Op o = op;
-        QAction* a = measureMenu->addAction(icons::primitive(PrimKind::Measure), label, this,
+        QAction* a = measureMenu->addAction(icons::measure(measureType++), label, this,
                                             [this, o] { startOp(o); });
         measureActs.push_back(a);
     }
@@ -1681,7 +1682,7 @@ void MainWindow::createSidePanel() {
     });
     connect(myTree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu menu;
-        const QIcon folder = style()->standardIcon(QStyle::SP_FileDialogNewFolder);
+        const QIcon folder = icons::newFolder();
         QTreeWidgetItem* it = myTree->itemAt(pos);
         // On a folder: the new folder goes inside it.
         menu.addAction(folder, "New folder", this, [this, it] { newCollection(isCollection(it) ? it : nullptr); });
@@ -1762,7 +1763,7 @@ void MainWindow::createSidePanel() {
         w->addAction(del);
     }
 
-    auto* newColl = new QPushButton(style()->standardIcon(QStyle::SP_FileDialogNewFolder),
+    auto* newColl = new QPushButton(icons::newFolder(),
                                     "New folder");
     connect(newColl, &QPushButton::clicked, this, [this] { newCollection(); });
 
