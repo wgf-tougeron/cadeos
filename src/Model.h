@@ -10,6 +10,11 @@
 #include <QStringList>
 #include <QUuid>
 #include <array>
+#include <map>
+#include <set>
+#include <AIS_InteractiveObject.hxx>
+#include <gp_Pnt.hxx>
+#include <TopAbs_ShapeEnum.hxx>
 #include <vector>
 
 /// Object types. Point..Torus are parametric primitives; the others have a
@@ -17,12 +22,14 @@
 enum class PrimKind {
     Point, Vector, Box, Cylinder, Sphere, Cone, Torus,
     Edge, Wire, Face, Shell, Solid, Compound,
-    Imported
+    Imported,
+    Measure  // a dimension (distance, dX / dY / dZ, angle, radius) of the measured shapes
 };
 constexpr PrimKind kAllKinds[] = {
     PrimKind::Point, PrimKind::Vector, PrimKind::Box,   PrimKind::Cylinder, PrimKind::Sphere,
     PrimKind::Cone,  PrimKind::Torus,  PrimKind::Edge,  PrimKind::Wire,     PrimKind::Face,
-    PrimKind::Shell, PrimKind::Solid,  PrimKind::Compound, PrimKind::Imported};
+    PrimKind::Shell, PrimKind::Solid,  PrimKind::Compound, PrimKind::Imported,
+    PrimKind::Measure};
 
 /// How an object is drawn in the 3D view (as in Salome).
 enum class DisplayMode { ShadedWithEdges, Shaded, Wireframe };
@@ -53,7 +60,40 @@ struct Part {
     Quantity_Color color;
     bool visible = true;
     bool selectable = true;  // interactive in the 3D view (clicks, sub-shapes)
+    /// Faces not displayed (indices from 1 in the shape's face map); display
+    /// only: operations and export see the whole shape. Cleared with the geometry.
+    std::set<int> hiddenFaces;
+    std::set<int> hiddenSolids;  // same for solids (their faces not shared with a shown solid)
+    bool hasHiddenSubShapes() const { return !hiddenFaces.empty() || !hiddenSolids.empty(); }
+    /// Appearance of sub-shapes, key (type, index from 1 in the shape's map of
+    /// that type): colors (0xRRGGBB, sRGB; any sub-shape) and display modes
+    /// (faces and solids). Display only; cleared with the geometry, and when the
+    /// whole object's color / display mode changes.
+    using SubKey = std::pair<int, int>;
+    std::map<SubKey, quint32> subColors;
+    std::map<SubKey, DisplayMode> subDisplay;
+    /// Transparency (0-1) and display precision (deviation coefficient) of
+    /// faces and solids: a face's own wins over its solid's, which wins over the
+    /// object's. Cleared like the colors.
+    std::map<SubKey, double> subTransparency;
+    std::map<SubKey, double> subDeflection;
+    /// Faces with a display mode of their own (theirs, or their solid's).
+    std::map<int, DisplayMode> faceModes() const;
+    /// Faces with a value of their own in `values` (subTransparency...): theirs,
+    /// or their solid's.
+    std::map<int, double> faceValues(const std::map<SubKey, double>& values) const;
+    /// Color of a face: its own, its solid's, or the object's.
+    Quantity_Color faceColor(int faceIndex) const;
+    /// Measure: what is measured on its shape (two vertices, two edges, an arc)
+    /// and where its label is (when moved by the user).
+    enum class MeasureType { Distance, DX, DY, DZ, Angle, Radius };
+    MeasureType measureType = MeasureType::Distance;
+    bool hasTextPosition = false;
+    gp_Pnt textPosition;
+    Handle(AIS_InteractiveObject) dimension;  // the measure's presentation (PrsDim)
     DisplayMode display = DisplayMode::ShadedWithEdges;
+    double transparency = 0;  // 0: opaque, 1: invisible faces
+    double deflection = 0;    // display precision (deviation coefficient); 0: the default
     Handle(AIS_Shape) ais;    // shaded faces in the 3D view (selectable)
     Handle(AIS_Shape) edges;     // B-Rep edges drawn on top, always black (not selectable)
     // Wireframe, edges outside faces (wires): hollow circles where 2 edges or more
@@ -62,6 +102,10 @@ struct Part {
     Handle(AIS_Shape) wireEnds;
     Handle(AIS_Shape) vertices;  // all vertices as black points, shown when vertices are
                                  // selectable (not selectable themselves)
+    // Sub-shape display modes: edges of the faces wanting them when the object
+    // is shaded without edges, and shaded faces when the object is in wireframe.
+    Handle(AIS_Shape) subEdges;
+    Handle(AIS_Shape) subShaded;
 
     bool isParametric() const;
 
@@ -76,16 +120,27 @@ struct Part {
 
     /// Replaces the geometry (and marks it as new for the next save).
     /// All the presentations of the object (display, overlays).
-    std::vector<Handle(AIS_Shape)> presentations() const { return {ais, edges, vertices, junctions, wireEnds}; }
+    std::vector<Handle(AIS_Shape)> presentations() const {
+        return {ais, edges, vertices, junctions, wireEnds, subEdges, subShaded};
+    }
     void nullifyPresentations() {
+        subEdges.Nullify();
+        subShaded.Nullify();
         ais.Nullify();
         edges.Nullify();
         vertices.Nullify();
         junctions.Nullify();
         wireEnds.Nullify();
+        dimension.Nullify();
     }
 
     void setShape(const TopoDS_Shape& newGeometry) {
+        hiddenFaces.clear();  // the face indices belong to the old geometry
+        hiddenSolids.clear();
+        subColors.clear();  // indices of the old geometry
+        subDisplay.clear();
+        subTransparency.clear();
+        subDeflection.clear();
         geometry = newGeometry;
         geomKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
         updatePlacedShape();
@@ -105,6 +160,10 @@ struct Part {
 };
 
 namespace prim {
+/// Size of the default primitives and of the origin's vectors and planes: 1 in
+/// the model's length unit (1 m when working in meters, 1000 when in mm).
+double baseSize();
+void setBaseSize(double size);
 QString kindName(PrimKind k);
 /// Stable identifier used in study files ("box", "cylinder"...).
 QString kindId(PrimKind k);

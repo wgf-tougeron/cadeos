@@ -39,7 +39,12 @@ bool samePart(const Part& a, const Part& b) {
     return a.id == b.id && a.name == b.name && a.kind == b.kind && a.base == b.base &&
            a.params == b.params && a.geomKey == b.geomKey &&
            samePlacement(a.placement, b.placement) && a.color.IsEqual(b.color) &&
-           a.visible == b.visible && a.selectable == b.selectable && a.display == b.display && a.inputs == b.inputs &&
+           a.visible == b.visible && a.selectable == b.selectable &&
+           a.hiddenFaces == b.hiddenFaces && a.hiddenSolids == b.hiddenSolids &&
+           a.subColors == b.subColors && a.subDisplay == b.subDisplay &&
+           a.subTransparency == b.subTransparency && a.subDeflection == b.subDeflection &&
+           a.transparency == b.transparency && a.deflection == b.deflection && a.hasTextPosition == b.hasTextPosition &&
+           (!a.hasTextPosition || a.textPosition.IsEqual(b.textPosition, 1e-12)) && a.display == b.display && a.inputs == b.inputs &&
            a.sourceFile == b.sourceFile;
 }
 
@@ -58,6 +63,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
         SceneState::Entry entry;
         if (const Part* p = partOf(it)) {
             entry.parts.push_back(dataOf(*p));
+            for (int j = 0; j < it->childCount(); ++j) entry.children.push_back(entryOf(it->child(j)));  // groups
             return entry;
         }
         entry.isCollection = true;
@@ -71,6 +77,9 @@ MainWindow::SceneState MainWindow::captureScene() const {
     SceneState state;
     for (int i = 0; i < myTree->topLevelItemCount(); ++i)
         state.entries.push_back(entryOf(myTree->topLevelItem(i)));
+    for (int i = 0; i < kChannels; ++i) state.channels[i] = myChannels[i];
+    state.channels[myActiveChannel] = captureSelection();
+    state.activeChannel = myActiveChannel;
     return state;
 }
 
@@ -101,6 +110,7 @@ void MainWindow::restoreScene(const SceneState& state) {
                 coll->setFont(kColName, f);
             }
             for (const auto& child : entry.children) restore(child, coll);
+            return;
         }
         for (const Part& saved : entry.parts) {
             kept.insert(saved.id);
@@ -108,22 +118,34 @@ void MainWindow::restoreScene(const SceneState& state) {
             if (it == current.end()) {  // deleted since: recreate it
                 auto part = std::make_unique<Part>(saved);
                 part->updatePlacedShape();
-                insertPart(std::move(part), coll);
+                QTreeWidgetItem* item = insertPart(std::move(part), coll);
+                for (const auto& child : entry.children) restore(child, item);  // groups
                 continue;
             }
             Part* p = it->second;
-            const bool geometryChanged =
-                p->geomKey != saved.geomKey || !samePlacement(p->placement, saved.placement);
+            const bool geometryChanged = p->geomKey != saved.geomKey ||
+                                         !samePlacement(p->placement, saved.placement) ||
+                                         p->hiddenFaces != saved.hiddenFaces || p->hiddenSolids != saved.hiddenSolids ||  // display shape
+                                         p->subColors != saved.subColors || p->subDisplay != saved.subDisplay ||
+                                         p->subTransparency != saved.subTransparency || p->subDeflection != saved.subDeflection ||
+                                         p->transparency != saved.transparency || p->deflection != saved.deflection ||
+                                         p->hasTextPosition != saved.hasTextPosition ||
+                                         !p->textPosition.IsEqual(saved.textPosition, 1e-12);
             const bool colorChanged = !p->color.IsEqual(saved.color);
             auto apply = [p, &saved] {
                 const Handle(AIS_Shape) ais = p->ais, edges = p->edges, vertices = p->vertices,
-                                        junctions = p->junctions, wireEnds = p->wireEnds;
+                                        junctions = p->junctions, wireEnds = p->wireEnds,
+                                        subEdges = p->subEdges, subShaded = p->subShaded;
+                const Handle(AIS_InteractiveObject) dimension = p->dimension;
                 *p = saved;
                 p->ais = ais;
                 p->edges = edges;
                 p->vertices = vertices;
                 p->junctions = junctions;
                 p->wireEnds = wireEnds;
+                p->subEdges = subEdges;
+                p->subShaded = subShaded;
+                p->dimension = dimension;
                 p->updatePlacedShape();
             };
             if (geometryChanged) {
@@ -132,7 +154,8 @@ void MainWindow::restoreScene(const SceneState& state) {
                 apply();
                 if (colorChanged) recolor(p);
             }
-            createPartItem(p, coll);
+            QTreeWidgetItem* item = createPartItem(p, coll);
+            for (const auto& child : entry.children) restore(child, item);  // groups
         }
     };
     for (const auto& entry : state.entries) restore(entry, nullptr);
@@ -149,11 +172,20 @@ void MainWindow::restoreScene(const SceneState& state) {
         ctx->Remove((*it)->vertices, Standard_False);
         ctx->Remove((*it)->junctions, Standard_False);
         ctx->Remove((*it)->wireEnds, Standard_False);
+        if (!(*it)->dimension.IsNull()) ctx->Remove((*it)->dimension, Standard_False);
         it = myParts.erase(it);
     }
 
     updateVisibility();
+    // The selection of that time (every channel).
+    for (int i = 0; i < kChannels; ++i) myChannels[i] = state.channels[i];
+    myActiveChannel = state.activeChannel;
+    if (myChannelActs[myActiveChannel]) myChannelActs[myActiveChannel]->setChecked(true);
+    applyTheme();
+    restoreSelection(myChannels[myActiveChannel]);
+    myChannels[myActiveChannel] = Channel();
     myLoading = false;
+    updateCutMarks();  // items may have been recreated
     refreshProperties();
     ctx->UpdateCurrentViewer();
 }
@@ -167,14 +199,13 @@ void MainWindow::noteChange() {
     });
 }
 
-void MainWindow::commitUndoStep() {
-    SceneState now = captureScene();
+bool MainWindow::sameSceneContent(const SceneState& a, const SceneState& b) {
     std::function<bool(const std::vector<SceneState::Entry>&, const std::vector<SceneState::Entry>&)>
-        sameEntries = [&](const auto& a, const auto& b) {
-            if (a.size() != b.size()) return false;
-            for (size_t i = 0; i < a.size(); ++i) {
-                const auto& ea = a[i];
-                const auto& eb = b[i];
+        sameEntries = [&](const auto& x, const auto& y) {
+            if (x.size() != y.size()) return false;
+            for (size_t i = 0; i < x.size(); ++i) {
+                const auto& ea = x[i];
+                const auto& eb = y[i];
                 if (ea.isCollection != eb.isCollection || ea.name != eb.name ||
                     ea.active != eb.active || ea.visible != eb.visible ||
                     ea.selectable != eb.selectable || ea.parts.size() != eb.parts.size())
@@ -185,8 +216,16 @@ void MainWindow::commitUndoStep() {
             }
             return true;
         };
+    return sameEntries(a.entries, b.entries);
+}
+
+void MainWindow::commitUndoStep() {
+    SceneState now = captureScene();
     const auto sameScene = [&](const SceneState& a, const SceneState& b) {
-        return sameEntries(a.entries, b.entries);
+        if (!sameSceneContent(a, b) || a.activeChannel != b.activeChannel) return false;
+        for (int i = 0; i < kChannels; ++i)
+            if (!sameChannel(a.channels[i], b.channels[i])) return false;
+        return true;
     };
     if (sameScene(now, myUndoBase)) {
         myMergeKey.clear();
@@ -250,12 +289,13 @@ void MainWindow::undo() {
         statusBar()->showMessage("Nothing to undo.", 3000);
         return;
     }
+    const bool contentChanges = !sameSceneContent(myUndoBase, myUndoSteps.back());
     myRedoSteps.push_back(std::move(myUndoBase));
     myUndoBase = std::move(myUndoSteps.back());
     myUndoSteps.pop_back();
     restoreScene(myUndoBase);
     myLastMergeKey.clear();
-    setModified(true);
+    if (contentChanges) setModified(true);  // a selection alone does not modify the study
     updateUndoActions();
 }
 
@@ -266,12 +306,13 @@ void MainWindow::redo() {
         statusBar()->showMessage("Nothing to redo.", 3000);
         return;
     }
+    const bool contentChanges = !sameSceneContent(myUndoBase, myRedoSteps.back());
     myUndoSteps.push_back(std::move(myUndoBase));
     myUndoBase = std::move(myRedoSteps.back());
     myRedoSteps.pop_back();
     restoreScene(myUndoBase);
     myLastMergeKey.clear();
-    setModified(true);
+    if (contentChanges) setModified(true);
     updateUndoActions();
 }
 

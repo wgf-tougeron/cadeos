@@ -1,4 +1,8 @@
+#include <map>
 #include "Model.h"
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopExp.hxx>
 
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
@@ -69,7 +73,91 @@ TopoDS_Shape Part::buildShape() const {
     return TopoDS_Shape();
 }
 
+std::map<int, DisplayMode> Part::faceModes() const {
+    std::map<int, DisplayMode> modes;
+    if (subDisplay.empty() || shape.IsNull()) return modes;
+    TopTools_IndexedMapOfShape faces, solids;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    TopExp::MapShapes(shape, TopAbs_SOLID, solids);
+    for (const auto& [key, mode] : subDisplay)  // solids first: a face's own mode wins
+        if (key.first == TopAbs_SOLID && key.second >= 1 && key.second <= solids.Extent())
+            for (TopExp_Explorer ex(solids(key.second), TopAbs_FACE); ex.More(); ex.Next())
+                if (const int f = faces.FindIndex(ex.Current())) modes[f] = mode;
+    for (const auto& [key, mode] : subDisplay)
+        if (key.first == TopAbs_FACE && key.second >= 1 && key.second <= faces.Extent())
+            modes[key.second] = mode;
+    return modes;
+}
+
+std::map<int, double> Part::faceValues(const std::map<SubKey, double>& values) const {
+    std::map<int, double> result;
+    if (values.empty() || shape.IsNull()) return result;
+    TopTools_IndexedMapOfShape faces, solids;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    TopExp::MapShapes(shape, TopAbs_SOLID, solids);
+    for (const auto& [key, value] : values)  // solids first: a face's own value wins
+        if (key.first == TopAbs_SOLID && key.second >= 1 && key.second <= solids.Extent())
+            for (TopExp_Explorer ex(solids(key.second), TopAbs_FACE); ex.More(); ex.Next())
+                if (const int f = faces.FindIndex(ex.Current())) result[f] = value;
+    for (const auto& [key, value] : values)
+        if (key.first == TopAbs_FACE && key.second >= 1 && key.second <= faces.Extent()) result[key.second] = value;
+    return result;
+}
+
+Quantity_Color Part::faceColor(int faceIndex) const {
+    auto rgb = [](quint32 c) {
+        return Quantity_Color(((c >> 16) & 0xFF) / 255.0, ((c >> 8) & 0xFF) / 255.0, (c & 0xFF) / 255.0,
+                              Quantity_TOC_sRGB);
+    };
+    if (auto it = subColors.find({TopAbs_FACE, faceIndex}); it != subColors.end()) return rgb(it->second);
+    TopTools_IndexedMapOfShape faces, solids;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    TopExp::MapShapes(shape, TopAbs_SOLID, solids);
+    for (const auto& [key, c] : subColors)
+        if (key.first == TopAbs_SOLID && key.second >= 1 && key.second <= solids.Extent() &&
+            faceIndex >= 1 && faceIndex <= faces.Extent())
+            for (TopExp_Explorer ex(solids(key.second), TopAbs_FACE); ex.More(); ex.Next())
+                if (ex.Current().IsSame(faces(faceIndex))) return rgb(c);
+    return color;
+}
+
 TopoDS_Shape Part::displayShape() const {
+    if (hasHiddenSubShapes() && !shape.IsNull()) {
+        // The shape without its hidden faces: the visible faces, and the edges
+        // and vertices outside faces. A face is hidden too when all the solids
+        // holding it are hidden.
+        TopTools_IndexedMapOfShape faces, faceEdges, edgeVertices, solids;
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        std::set<int> hiddenFaces = this->hiddenFaces;
+        if (!hiddenSolids.empty()) {
+            TopExp::MapShapes(shape, TopAbs_SOLID, solids);
+            std::map<int, bool> allHidden;  // face index -> held by hidden solids only
+            for (int s = 1; s <= solids.Extent(); ++s) {
+                const bool hidden = hiddenSolids.count(s) > 0;
+                for (TopExp_Explorer ex(solids(s), TopAbs_FACE); ex.More(); ex.Next()) {
+                    const int f = faces.FindIndex(ex.Current());
+                    auto it = allHidden.find(f);
+                    allHidden[f] = (it == allHidden.end() ? true : it->second) && hidden;
+                }
+            }
+            for (const auto& [f, hidden] : allHidden)
+                if (hidden && f) hiddenFaces.insert(f);
+        }
+        TopoDS_Compound compound;
+        BRep_Builder builder;
+        builder.MakeCompound(compound);
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            TopExp::MapShapes(faces(i), TopAbs_EDGE, faceEdges);
+            if (!hiddenFaces.count(i)) builder.Add(compound, faces(i));
+        }
+        for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) {
+            TopExp::MapShapes(ex.Current(), TopAbs_VERTEX, edgeVertices);
+            if (!faceEdges.Contains(ex.Current())) builder.Add(compound, ex.Current());
+        }
+        for (TopExp_Explorer ex(shape, TopAbs_VERTEX); ex.More(); ex.Next())
+            if (!edgeVertices.Contains(ex.Current())) builder.Add(compound, ex.Current());
+        return compound;
+    }
     if (kind != PrimKind::Vector || geometry.IsNull()) return shape;
 
     // Wireframe arrow head at the tip: lines from the tip spreading backwards,
@@ -120,6 +208,7 @@ QString kindName(PrimKind k) {
         case PrimKind::Solid: return "Solid";
         case PrimKind::Compound: return "Compound";
         case PrimKind::Imported: return "Imported shape";
+        case PrimKind::Measure: return "Measure";
     }
     return {};
 }
@@ -140,11 +229,16 @@ QString kindId(PrimKind k) {
         case PrimKind::Solid: return "solid";
         case PrimKind::Compound: return "compound";
         case PrimKind::Imported: return "imported";
+        case PrimKind::Measure: return "measure";
     }
     return {};
 }
 
 bool kindFromId(const QString& id, PrimKind& kind) {
+    if (id == "group") {  // older studies: groups are kept as plain shapes
+        kind = PrimKind::Compound;
+        return true;
+    }
     for (PrimKind k : kAllKinds) {
         if (kindId(k) == id) {
             kind = k;
@@ -177,15 +271,29 @@ QString baseLabel(PrimKind k) {
     }
 }
 
+namespace {
+double gBaseSize = 1.0;  // 1 in the length unit of the model (1 m, or 1000 mm)
+}  // namespace
+
+double baseSize() {
+    return gBaseSize;
+}
+
+void setBaseSize(double size) {
+    gBaseSize = size;
+}
+
 std::vector<ParamDef> params(PrimKind k) {
+    const double b = gBaseSize;
     switch (k) {
         case PrimKind::Point: return {};
-        case PrimKind::Vector: return {{"DX", 100, -1e6}, {"DY", 0, -1e6}, {"DZ", 0, -1e6}};
-        case PrimKind::Box: return {{"DX", 100, 1e-6}, {"DY", 100, 1e-6}, {"DZ", 100, 1e-6}};
-        case PrimKind::Cylinder: return {{"Radius", 50, 1e-6}, {"Height", 150, 1e-6}};
-        case PrimKind::Sphere: return {{"Radius", 75, 1e-6}};
-        case PrimKind::Cone: return {{"Bottom radius", 60, 0}, {"Top radius", 20, 0}, {"Height", 120, 1e-6}};
-        case PrimKind::Torus: return {{"Major radius", 80, 1e-6}, {"Minor radius", 20, 1e-6}};
+        // Defaults: about the base size across (1 m).
+        case PrimKind::Vector: return {{"DX", b, -1e6}, {"DY", 0, -1e6}, {"DZ", 0, -1e6}};
+        case PrimKind::Box: return {{"DX", b, 1e-9}, {"DY", b, 1e-9}, {"DZ", b, 1e-9}};
+        case PrimKind::Cylinder: return {{"Radius", b / 2, 1e-9}, {"Height", b, 1e-9}};
+        case PrimKind::Sphere: return {{"Radius", b / 2, 1e-9}};
+        case PrimKind::Cone: return {{"Bottom radius", b / 2, 0}, {"Top radius", b / 5, 0}, {"Height", b, 1e-9}};
+        case PrimKind::Torus: return {{"Major radius", b * 0.4, 1e-9}, {"Minor radius", b / 10, 1e-9}};
         default: return {};
     }
 }

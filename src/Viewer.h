@@ -2,7 +2,9 @@
 #pragma once
 
 #include <AIS_InteractiveContext.hxx>
+#include <AIS_ColoredShape.hxx>
 #include <AIS_Shape.hxx>
+#include <PrsDim_Dimension.hxx>
 #include <Bnd_Box.hxx>
 #include <V3d_View.hxx>
 #include <V3d_Viewer.hxx>
@@ -14,12 +16,14 @@
 /// highlighting, the wireframe with every edge solid (the wireframe display
 /// dashes the edges shared by several faces; a dashed highlight over the black
 /// edges of a shaded object would look broken).
-class PartPresentation : public AIS_Shape {
+/// The selectable presentation of an object: colors per sub-shape
+/// (AIS_ColoredShape), plus a highlight mode.
+class PartPresentation : public AIS_ColoredShape {
 public:
     static constexpr int kHighlightMode = 3;
-    using AIS_Shape::AIS_Shape;
+    using AIS_ColoredShape::AIS_ColoredShape;
     Standard_Boolean AcceptDisplayMode(const Standard_Integer mode) const override {
-        return mode == kHighlightMode || AIS_Shape::AcceptDisplayMode(mode);
+        return mode == kHighlightMode || AIS_ColoredShape::AcceptDisplayMode(mode);
     }
 
 protected:
@@ -57,6 +61,25 @@ public:
     /// radius (half side) ratio * (w + h) / 2 around the view center.
     bool inScreenPlaneRotationZone(const QPoint& position) const;
     void setRotationZoneRatio(double ratio);
+    /// Mouse rotation: around OpenCascade's gravity point (its own algorithm),
+    /// or step by step around the center of the visible objects' bounding box
+    /// (horizontal moves: around the screen's vertical axis; vertical moves:
+    /// around its horizontal axis). The screen-plane zone works with both.
+    enum class RotationStyle { GravityPoint, SceneCenter };
+    void setRotationStyle(RotationStyle style) { myRotationStyle = style; }
+    /// Rotation center chosen by the user: the next left click casts a ray,
+    /// the first visible object hit gives the point (a marker shows it). It is
+    /// used by both styles (step-by-step rotation around it) until reset.
+    void startPickingRotationCenter();
+    void resetRotationCenter();
+    bool hasUserRotationCenter() const { return myUserCenter.has_value(); }
+    /// Preference: a thin black "+" at the user's rotation center (off by default).
+    void setRotationCenterShown(bool shown) {
+        myShowCenter = shown;
+        showCenterMarker();
+    }
+    bool rotationCenterShown() const { return myShowCenter; }
+    RotationStyle rotationStyle() const { return myRotationStyle; }
     double rotationZoneRatio() const { return myRotationZoneRatio; }
     /// Gray circle showing that zone, displayed during rotations (unless the
     /// preference turns it off).
@@ -71,8 +94,15 @@ public:
     /// a mouse rotation / pan / zoom in progress is stopped.
     void setCameraLocked(bool locked);
     void setStandardView(V3d_TypeOfOrientation orientation);
+    /// Highlight colors: hover, selected objects, selected sub-shapes.
+    void setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
+                            const Quantity_Color& subSelected);
     /// Enables/disables highlighting of the object under the cursor.
     void setHoverEnabled(bool enabled);
+    /// What clicks, boxes and polygons do to the selection: Replace (Shift:
+    /// toggle), Add or Remove.
+    void setSelectionScheme(AIS_SelectionScheme scheme) { myScheme = scheme; }
+    AIS_SelectionScheme selectionScheme() const { return myScheme; }
 
     /// Camera position/orientation/zoom, for saving in a study.
     QJsonObject cameraState() const;
@@ -82,11 +112,17 @@ public:
     QPaintEngine* paintEngine() const override { return nullptr; }
 
 signals:
+    /// The user's rotation center was set, reset, or the picking was abandoned.
+    void rotationCenterChanged();
+    /// Right click (no drag) at that screen position, after selecting what is there.
+    void contextMenuRequested(const QPoint& globalPos);
     /// Emitted when the selection changes after a click (or a box / polygon) in
     /// the 3D view.
     void selectionChanged();
     /// A short message for the status bar.
     void message(const QString& text);
+    /// The label of a dimension (measure) was dragged to a new position.
+    void labelMoved(const Handle(AIS_InteractiveObject)& dimension, const gp_Pnt& position);
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -98,7 +134,9 @@ protected:
     void keyReleaseEvent(QKeyEvent*) override;
 
 private:
-    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect };
+    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel };
+    Handle(PrsDim_Dimension) myDraggedDimension;  // a press on a dimension's label: drag it
+    bool labelPosition(const QPoint& pixel, gp_Pnt& position) const;
 
     // Box selection (right drag): what is entirely inside, hidden or not.
     // Polygon selection (Shift + right button held; left click: next vertex;
@@ -126,8 +164,24 @@ private:
     QPoint myLastPos;   // last known cursor position
     bool myShiftAtPress = false;
     bool myHoverEnabled = true;
+    AIS_SelectionScheme myScheme = AIS_SelectionScheme_Replace;
+    AIS_SelectionScheme clickScheme() const {
+        if (myScheme != AIS_SelectionScheme_Replace) return myScheme;
+        return myShiftAtPress ? AIS_SelectionScheme_XOR : AIS_SelectionScheme_Replace;
+    }
     bool myCameraLocked = false;
     double myRotationZoneRatio = 0.45;
+    RotationStyle myRotationStyle = RotationStyle::GravityPoint;
+    std::optional<gp_Pnt> myUserCenter;
+    bool myPickingCenter = false;
+    bool myShowCenter = false;
+    Handle(AIS_InteractiveObject) myCenterMarker;
+    void showCenterMarker();
+    gp_Pnt myRotCenter;      // SceneCenter: the point the camera turns around
+    bool myRotInPlane = false;
+    QPoint myRotLast;        // last cursor position (physical pixels)
+    void beginRotation(const QPoint& pixels, bool inPlane);
+    void rotateTo(const QPoint& pixels);
     bool myShowRotationZone = true;
     bool myRotationZoneSquare = false;  // circle by default
     Handle(AIS_Shape) myZoneCircle;

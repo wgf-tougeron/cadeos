@@ -102,13 +102,62 @@ QJsonObject recipeOf(const Part& p) {
         r["base"] = QJsonArray{p.base[0], p.base[1], p.base[2]};
         r["params"] = QJsonArray{p.params[0], p.params[1], p.params[2]};
     } else {
+        if (p.kind == PrimKind::Measure) {
+            r["measureType"] = int(p.measureType);
+            if (p.hasTextPosition)
+                r["textPosition"] = QJsonArray{p.textPosition.X(), p.textPosition.Y(), p.textPosition.Z()};
+        }
         if (!p.sourceFile.isEmpty()) r["sourceFile"] = p.sourceFile;
         if (!p.inputs.isEmpty()) {
             r["operation"] = prim::kindId(p.kind);
             r["inputs"] = QJsonArray::fromStringList(p.inputs);
         }
     }
+    if (p.transparency != 0) r["transparency"] = p.transparency;
+    if (p.deflection != 0) r["deflection"] = p.deflection;
+    // Appearance of sub-shapes: [type, index, "#rrggbb"] and [type, index, display id].
+    if (!p.subColors.empty()) {
+        QJsonArray colors;
+        for (const auto& [key, rgb] : p.subColors)
+            colors.append(QJsonArray{key.first, key.second, QColor(QRgb(rgb)).name()});
+        r["subColors"] = colors;
+    }
+    if (!p.subDisplay.empty()) {
+        QJsonArray modes;
+        for (const auto& [key, mode] : p.subDisplay)
+            modes.append(QJsonArray{key.first, key.second, display::id(mode)});
+        r["subDisplay"] = modes;
+    }
+    // [type, index, value]
+    for (const auto& [field, values] : {std::make_pair("subTransparency", &p.subTransparency),
+                                        std::make_pair("subDeflection", &p.subDeflection)}) {
+        if (values->empty()) continue;
+        QJsonArray list;
+        for (const auto& [key, value] : *values) list.append(QJsonArray{key.first, key.second, value});
+        r[field] = list;
+    }
     return r;
+}
+
+/// After the geometry (setShape clears them).
+void applySubAppearance(Part& p, const QJsonObject& r) {
+    for (const QJsonValue& v : r["subColors"].toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() == 3) p.subColors[{a[0].toInt(), a[1].toInt()}] = QColor(a[2].toString()).rgb() & 0xFFFFFF;
+    }
+    for (const QJsonValue& v : r["subDisplay"].toArray()) {
+        const QJsonArray a = v.toArray();
+        DisplayMode mode;
+        if (a.size() == 3 && display::fromId(a[2].toString(), mode)) p.subDisplay[{a[0].toInt(), a[1].toInt()}] = mode;
+    }
+    for (const QJsonValue& v : r["subTransparency"].toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() == 3) p.subTransparency[{a[0].toInt(), a[1].toInt()}] = a[2].toDouble();
+    }
+    for (const QJsonValue& v : r["subDeflection"].toArray()) {
+        const QJsonArray a = v.toArray();
+        if (a.size() == 3) p.subDeflection[{a[0].toInt(), a[1].toInt()}] = a[2].toDouble();
+    }
 }
 
 void applyRecipe(Part& p, const QJsonObject& r) {
@@ -119,6 +168,14 @@ void applyRecipe(Part& p, const QJsonObject& r) {
         if (i < params.size()) p.params[i] = params[i].toDouble();
     }
     p.sourceFile = r["sourceFile"].toString();
+    p.transparency = r["transparency"].toDouble(0);
+    p.deflection = r["deflection"].toDouble(0);
+    if (r.contains("measureType")) p.measureType = Part::MeasureType(r["measureType"].toInt());
+    const QJsonArray text = r["textPosition"].toArray();
+    if (text.size() == 3) {
+        p.hasTextPosition = true;
+        p.textPosition.SetCoord(text[0].toDouble(), text[1].toDouble(), text[2].toDouble());
+    }
     for (const QJsonValue& v : r["inputs"].toArray()) p.inputs << v.toString();
 }
 
@@ -213,6 +270,12 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
         if (!hasColumn(db, table, "selectable") &&
             !exec(db, QString("ALTER TABLE %1 ADD COLUMN selectable INTEGER").arg(table), error))
             return false;
+    if (!hasColumn(db, "objects", "parent_object_id") &&  // groups, under their object
+        !exec(db, "ALTER TABLE objects ADD COLUMN parent_object_id INTEGER", error))
+        return false;
+    if (!hasColumn(db, "objects", "hidden_faces") &&
+        !exec(db, "ALTER TABLE objects ADD COLUMN hidden_faces TEXT", error))
+        return false;
     if (!hasColumn(db, "collections", "parent_id") &&  // nested collections
         !exec(db, "ALTER TABLE collections ADD COLUMN parent_id INTEGER", error))
         return false;
@@ -254,21 +317,23 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
     }
 
     // Writes one object (and its geometry if not already in the file).
-    auto writeObject = [&](const Part* p, const QVariant& collId, int position) {
+    // Returns the object's row id (-1 on failure).
+    auto writeObject = [&](const Part* p, const QVariant& collId, int position,
+                           const QVariant& parentObject) -> qlonglong {
         if (!p->geomKey.isEmpty() && !storedShapes.contains(p->geomKey) && !p->geometry.IsNull()) {
             QSqlQuery qs(db);
             qs.prepare("INSERT INTO shapes (key, format, data) VALUES (?, ?, ?)");
             qs.addBindValue(p->geomKey);
             qs.addBindValue(kShapeFormat);
             qs.addBindValue(shapeToBytes(p->geometry));
-            if (!exec(qs, error)) return false;
+            if (!exec(qs, error)) return -1;
             storedShapes.insert(p->geomKey);
         }
         QSqlQuery qo(db);
         qo.prepare(
             "INSERT INTO objects (collection_id, position, name, type, visible, color,"
-            " recipe, geometry, display, placement, selectable)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            " recipe, geometry, display, placement, selectable, hidden_faces, parent_object_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         qo.addBindValue(collId);
         qo.addBindValue(position);
         qo.addBindValue(p->name);
@@ -280,14 +345,22 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
         qo.addBindValue(display::id(p->display));
         qo.addBindValue(placementToJson(p->placement));
         qo.addBindValue(p->selectable ? 1 : 0);
-        return exec(qo, error);
+        QStringList hidden;
+        for (int i : p->hiddenFaces) hidden << QString::number(i);
+        for (int i : p->hiddenSolids) hidden << "s" + QString::number(i);
+        qo.addBindValue(hidden.join(","));
+        qo.addBindValue(parentObject);
+        if (!exec(qo, error)) return -1;
+        return qo.lastInsertId().toLongLong();
     };
 
     // Objects and collections share one position numbering per level; the
     // root level has no parent (NULL).
     std::function<bool(const EntryToSave&, const QVariant&, int)> writeEntry =
         [&](const EntryToSave& entry, const QVariant& parentId, int entryPos) {
-            if (entry.part) return writeObject(entry.part, parentId, entryPos);
+            if (entry.part)
+                return writeObject(entry.part, parentId, entryPos,
+                                   QVariant(QMetaType::fromType<qlonglong>())) >= 0;
             QSqlQuery qc(db);
             qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable)"
                        " VALUES (?, ?, ?, ?, ?)");
@@ -353,7 +426,11 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
     const QString select =
         "SELECT o.name, o.type, o.visible, o.color, o.recipe, o.geometry, s.data, " +
         displayColumn + ", o.position, " + placementColumn + ", " + selectableColumn +
-        ", o.collection_id FROM objects o LEFT JOIN shapes s ON s.key = o.geometry ";
+        ", o.collection_id, " +
+        (hasColumn(db, "objects", "hidden_faces") ? QString("o.hidden_faces") : QString("NULL")) +
+        ", o.id, " +
+        (hasColumn(db, "objects", "parent_object_id") ? QString("o.parent_object_id") : QString("NULL")) +
+        " FROM objects o LEFT JOIN shapes s ON s.key = o.geometry ";
 
     // Reads the current row of an object query; null if the object is unusable.
     auto readObject = [](const QSqlQuery& q) -> std::unique_ptr<Part> {
@@ -375,6 +452,12 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
             part->setShape(part->buildShape());  // geometry missing: rebuild from the recipe
         }
         if (part->shape.IsNull()) return nullptr;
+        for (const QString& i : q.value(12).toString().split(',', Qt::SkipEmptyParts)) {
+            // after the geometry (setShape clears them); "s3": solid 3
+            if (i.startsWith('s')) part->hiddenSolids.insert(i.mid(1).toInt());
+            else part->hiddenFaces.insert(i.toInt());
+        }
+        applySubAppearance(*part, fromJson(q.value(4).toString()));
         return part;
     };
 
@@ -385,12 +468,23 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
     QSqlQuery qr(db);
     qr.prepare(select);
     if (!exec(qr, error)) return false;
+    std::map<qlonglong, std::vector<std::pair<int, LoadedEntry>>> groupsOf;  // object id -> groups
+    std::map<const Part*, qlonglong> objectIds;
     while (qr.next()) {
         LoadedEntry entry;
         entry.part = readObject(qr);
+        if (!entry.part) continue;
+        objectIds[entry.part.get()] = qr.value(13).toLongLong();
+        if (!qr.value(14).isNull()) {  // an old group, under its object (or group)
+            groupsOf[qr.value(14).toLongLong()].emplace_back(qr.value(8).toInt(), std::move(entry));
+            continue;
+        }
         const qlonglong parent = qr.value(11).isNull() ? -1 : qr.value(11).toLongLong();
-        if (entry.part) byParent[parent].emplace_back(qr.value(8).toInt(), std::move(entry));
+        byParent[parent].emplace_back(qr.value(8).toInt(), std::move(entry));
     }
+    for (auto& [object, groups] : groupsOf)
+        std::stable_sort(groups.begin(), groups.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
 
     const bool nested = hasColumn(db, "collections", "parent_id");
     QSqlQuery qc(db);
@@ -424,7 +518,15 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         std::stable_sort(sorted.begin(), sorted.end(),
                          [](const auto& a, const auto& b) { return a.first < b.first; });
         std::vector<LoadedEntry> result;
-        for (auto& [pos, entry] : sorted) result.push_back(std::move(entry));
+        // Older studies: the groups of an object (and theirs) come right after
+        // it, as plain objects.
+        std::function<void(LoadedEntry&)> addWithGroups = [&](LoadedEntry& entry) {
+            const auto id = entry.part ? objectIds.find(entry.part.get()) : objectIds.end();
+            result.push_back(std::move(entry));
+            if (id == objectIds.end()) return;
+            for (auto& [gpos, group] : groupsOf[id->second]) addWithGroups(group);
+        };
+        for (auto& [pos, entry] : sorted) addWithGroups(entry);
         return result;
     };
     entries = level(-1);

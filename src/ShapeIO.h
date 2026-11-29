@@ -24,6 +24,10 @@ Format formatOfFilter(const QString& filter);
 /// Extension used when the user typed a file name without one.
 QString defaultSuffix(Format format);
 
+/// Length unit of the shapes in memory (meters or millimeters); STEP / IGES
+/// files are converted from / to it.
+void setModelUnitMeters(bool meters);
+
 /// Reads a whole file as one shape (a compound when it holds several).
 bool read(const QString& path, TopoDS_Shape& shape, QString* error);
 

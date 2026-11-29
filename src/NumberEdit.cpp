@@ -1,0 +1,113 @@
+#include "NumberEdit.h"
+
+#include <QWheelEvent>
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
+
+NumberEdit::NumberEdit(double value, QWidget* parent) : QLineEdit(parent) {
+    setValue(value);
+    connect(this, &QLineEdit::textChanged, this, [this] {
+        showValidity();
+        emit edited();
+    });
+}
+
+bool NumberEdit::parse(const QString& text, double& value, QString* error) {
+    QString t;
+    for (const QChar c : text) {
+        const char16_t u = c.unicode();
+        if (c.isSpace() || u == 0x00A0 || u == 0x2007 || u == 0x2009 || u == 0x202F || u == 0x200B)
+            continue;  // spaces, including non-breaking and thin ones
+        if ((u >= 0x2010 && u <= 0x2015) || u == 0x2212 || u == 0xFE63 || u == 0xFF0D) {
+            t += '-';  // hyphens, dashes, minus signs
+            continue;
+        }
+        if (u == 0xFF0B) {
+            t += '+';
+            continue;
+        }
+        t += c;
+    }
+    if (t.contains('.')) t.remove(',');  // 1,234.5: thousands separators
+    else if (t.count(',') == 1) t.replace(',', '.');  // 1,5: decimal comma
+    if (t.isEmpty()) {
+        if (error) *error = "Empty";
+        return false;
+    }
+    const QByteArray bytes = t.toLatin1();
+    if (QString::fromLatin1(bytes) != t) {
+        if (error) *error = "Not a number";
+        return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    const double v = std::strtod(bytes.constData(), &end);  // "C" locale (main.cpp)
+    if (end == bytes.constData() || *end != '\0' || !std::isfinite(v)) {
+        if (error) *error = "Not a number";
+        return false;
+    }
+    if (errno == ERANGE && v != 0) {
+        if (error) *error = "Out of range";
+        return false;
+    }
+    value = v;
+    return true;
+}
+
+QString NumberEdit::format(double value) {
+    for (int digits = 1; digits <= 17; ++digits) {
+        const QString text = QString::number(value, 'g', digits);
+        if (text.toDouble() == value) return text;
+    }
+    return QString::number(value, 'g', 17);
+}
+
+double NumberEdit::value(bool* ok) const {
+    double v = 0;
+    const bool valid = isValid() && parse(text(), v);
+    if (ok) *ok = valid;
+    return valid ? v : 0;
+}
+
+bool NumberEdit::isValid() const {
+    double v = 0;
+    if (!parse(text(), v)) return false;
+    return !myIntegerOnly || v == std::floor(v);
+}
+
+void NumberEdit::setValue(double value) {
+    setText(format(value));
+}
+
+void NumberEdit::setIntegerOnly(bool integer) {
+    myIntegerOnly = integer;
+    showValidity();
+}
+
+void NumberEdit::showValidity() {
+    double v = 0;
+    QString error;
+    bool valid = parse(text(), v, &error);
+    if (valid && myIntegerOnly && v != std::floor(v)) {
+        valid = false;
+        error = "Not a whole number";
+    }
+    setStyleSheet(valid ? QString() : "background-color: #ffc0c0");
+    setToolTip(valid ? QString() : error);
+}
+
+void NumberEdit::wheelEvent(QWheelEvent* event) {
+    double v = 0;
+    if (myStep == 0 || !parse(text(), v)) {
+        QLineEdit::wheelEvent(event);
+        return;
+    }
+    const int notches = event->angleDelta().y() / 120;
+    if (notches == 0) return;
+    const double step = myStep * ((event->modifiers() & Qt::ControlModifier) ? 10 : 1);
+    double next = v + notches * step;
+    if (std::abs(next) < std::abs(step) * 1e-9) next = 0;  // no -1e-17 after a few steps
+    setText(QString::number(next, 'g', 15));  // 0.3, not 0.30000000000000004
+    event->accept();
+}

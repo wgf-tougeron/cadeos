@@ -4,7 +4,20 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <Precision.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <TopoDS_Wire.hxx>
+#include <map>
+#include <functional>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <GC_MakeArcOfCircle.hxx>
+#include <GC_MakeCircle.hxx>
+#include <gp_Circ.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepLProp_SLProps.hxx>
+#include <BRepOffsetAPI_NormalProjection.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -98,6 +111,42 @@ TopoDS_Shell sewIntoShell(const TopTools_IndexedMapOfShape& faces, int* pieces) 
     // Faces left outside any shell also count as separate pieces.
     for (TopExp_Explorer ex(sewn, TopAbs_FACE, TopAbs_SHELL); ex.More(); ex.Next()) ++*pieces;
     return *pieces == 1 ? shell : TopoDS_Shell();
+}
+
+/// Faces sewn into shells (a lone face: a shell of one face).
+std::vector<TopoDS_Shape> shellsOf(const TopTools_IndexedMapOfShape& faces) {
+    TopoDS_Shape sewn = faces.Extent() == 1 ? faces(1) : TopoDS_Shape();
+    if (faces.Extent() > 1) {
+        BRepBuilderAPI_Sewing sewing(kTolerance);
+        for (int i = 1; i <= faces.Extent(); ++i) sewing.Add(faces(i));
+        sewing.Perform();
+        sewn = sewing.SewedShape();
+    }
+    std::vector<TopoDS_Shape> shells;
+    TopTools_IndexedMapOfShape inShells;
+    for (TopExp_Explorer ex(sewn, TopAbs_SHELL); ex.More(); ex.Next()) {
+        shells.push_back(ex.Current());
+        TopExp::MapShapes(ex.Current(), TopAbs_FACE, inShells);
+    }
+    for (TopExp_Explorer ex(sewn, TopAbs_FACE); ex.More(); ex.Next()) {
+        if (inShells.Contains(ex.Current())) continue;
+        TopoDS_Shell shell;
+        BRep_Builder builder;
+        builder.MakeShell(shell);
+        builder.Add(shell, ex.Current());
+        shells.push_back(shell);
+    }
+    return shells;
+}
+
+/// One piece, or several in a compound.
+TopoDS_Shape piecesOf(const std::vector<TopoDS_Shape>& pieces) {
+    if (pieces.size() == 1) return pieces.front();
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    for (const TopoDS_Shape& p : pieces) builder.Add(compound, p);
+    return compound;
 }
 
 TopoDS_Shape fail(QString* error, const QString& message) {
@@ -543,6 +592,24 @@ TopoDS_Shape assemble(const Cells& cells, TopAbs_ShapeEnum original, QString* er
 
 }  // namespace
 
+TopoDS_Shape detached(const std::vector<TopoDS_Shape>& subShapes, TopAbs_ShapeEnum original,
+                      QString* error) {
+    if (subShapes.empty()) return fail(error, "Select the sub-shapes to detach.");
+    try {
+        // One compound of copies (the new object shares nothing with the old one).
+        TopoDS_Compound all;
+        BRep_Builder builder;
+        builder.MakeCompound(all);
+        for (const TopoDS_Shape& s : subShapes) builder.Add(all, s);
+        const TopoDS_Shape copied = copy(all);
+        Cells cells = cellsOf(copied);
+        // A lone face of a shell (or solid) stays a shell, a lone edge of a wire a wire.
+        return assemble(cells, original, error);
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
 TopoDS_Shape removeSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& removed,
                              QString* error) {
     if (removed.empty()) return fail(error, "Select the sub-shapes to remove.");
@@ -610,6 +677,191 @@ TopoDS_Shape simplest(const TopoDS_Shape& shape) {
         s = only;
     }
     return s;
+}
+
+bool closestPoints(const TopoDS_Shape& a, const TopoDS_Shape& b, gp_Pnt& onA, gp_Pnt& onB,
+                   double& distance, QString* error) {
+    try {
+        BRepExtrema_DistShapeShape extrema(a, b);
+        if (!extrema.IsDone() || extrema.NbSolution() < 1) {
+            if (error) *error = "The closest points cannot be computed.";
+            return false;
+        }
+        onA = extrema.PointOnShape1(1);
+        onB = extrema.PointOnShape2(1);
+        distance = extrema.Value();
+        return true;
+    } catch (const Standard_Failure& e) {
+        if (error) *error = QString("OpenCascade error: %1").arg(e.GetMessageString());
+        return false;
+    }
+}
+
+TopoDS_Shape projection(const TopoDS_Shape& shape, const TopoDS_Shape& target, QString* error) {
+    try {
+        if (shape.ShapeType() == TopAbs_VERTEX) {
+            gp_Pnt onShape, onTarget;
+            double distance = 0;
+            if (!closestPoints(shape, target, onShape, onTarget, distance, error)) return TopoDS_Shape();
+            return BRepBuilderAPI_MakeVertex(onTarget).Shape();
+        }
+        if (target.ShapeType() != TopAbs_FACE)
+            return fail(error, "Edges and wires are projected onto a face.");
+        BRepOffsetAPI_NormalProjection projector(target);
+        projector.Add(shape);
+        projector.Build();
+        if (!projector.IsDone()) return fail(error, "The projection failed.");
+        const TopoDS_Shape result = simplest(projector.Shape());
+        if (result.IsNull() || !TopExp_Explorer(result, TopAbs_EDGE).More())
+            return fail(error, "Nothing of the shape projects onto the face.");
+        return result;
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+bool faceNormal(const TopoDS_Shape& face, const gp_Pnt* near, gp_Pnt& origin, gp_Dir& normal,
+                QString* error) {
+    if (face.IsNull() || face.ShapeType() != TopAbs_FACE) {
+        if (error) *error = "Select a face.";
+        return false;
+    }
+    try {
+        const TopoDS_Face& f = TopoDS::Face(face);
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(f, u0, u1, v0, v1);
+        double u = (u0 + u1) / 2, v = (v0 + v1) / 2;
+        if (near) {  // the point of the face's surface closest to it
+            GeomAPI_ProjectPointOnSurf projector(*near, BRep_Tool::Surface(f));
+            if (projector.NbPoints() > 0) projector.LowerDistanceParameters(u, v);
+        }
+        BRepAdaptor_Surface surface(f);
+        BRepLProp_SLProps props(surface, u, v, 1, Precision::Confusion());
+        if (!props.IsNormalDefined()) {
+            if (error) *error = "The normal is not defined there.";
+            return false;
+        }
+        origin = props.Value();
+        normal = props.Normal();
+        if (f.Orientation() == TopAbs_REVERSED) normal.Reverse();
+        return true;
+    } catch (const Standard_Failure& e) {
+        if (error) *error = QString("OpenCascade error: %1").arg(e.GetMessageString());
+        return false;
+    }
+}
+
+TopoDS_Shape circle(const gp_Pnt& center, const gp_Dir& normal, double radius, QString* error) {
+    if (radius <= 0) return fail(error, "The radius must be positive.");
+    return BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(center, normal), radius)).Shape();
+}
+
+TopoDS_Shape circle3(const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c, QString* error) {
+    try {
+        GC_MakeCircle maker(a, b, c);
+        if (!maker.IsDone()) return fail(error, "The three points are aligned or coincident.");
+        return BRepBuilderAPI_MakeEdge(maker.Value()).Shape();
+    } catch (const Standard_Failure&) {
+        return fail(error, "The three points are aligned or coincident.");
+    }
+}
+
+TopoDS_Shape arc3(const gp_Pnt& start, const gp_Pnt& middle, const gp_Pnt& end, QString* error) {
+    try {
+        GC_MakeArcOfCircle maker(start, middle, end);
+        if (!maker.IsDone()) return fail(error, "The three points are aligned or coincident.");
+        return BRepBuilderAPI_MakeEdge(maker.Value()).Shape();
+    } catch (const Standard_Failure&) {
+        return fail(error, "The three points are aligned or coincident.");
+    }
+}
+
+TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& end, QString* error) {
+    const gp_Vec u(center, start), v(center, end);
+    if (u.Magnitude() < kTolerance || v.Magnitude() < kTolerance)
+        return fail(error, "The points must differ from the center.");
+    const gp_Vec n = u.Crossed(v);
+    if (n.Magnitude() < kTolerance * u.Magnitude()) return fail(error, "The three points are aligned.");
+    try {
+        const gp_Circ c(gp_Ax2(center, gp_Dir(n), gp_Dir(u)), u.Magnitude());
+        const double angle = u.Angle(v);  // from the start, towards the end point
+        return BRepBuilderAPI_MakeEdge(c, 0.0, angle).Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error) {
+    try {
+        TopoDS_Wire wire = closedCurve.ShapeType() == TopAbs_WIRE
+                               ? TopoDS::Wire(closedCurve)
+                               : BRepBuilderAPI_MakeWire(TopoDS::Edge(closedCurve)).Wire();
+        BRepBuilderAPI_MakeFace maker(wire, Standard_True);
+        if (!maker.IsDone()) return fail(error, "The contour is not closed and planar.");
+        return maker.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape rectangle(const gp_Pnt& at, int plane, double width, double height, bool centered,
+                       QString* error) {
+    if (width <= 0 || height <= 0) return fail(error, "The sizes must be positive.");
+    const gp_Vec axes[3][2] = {{gp_Vec(1, 0, 0), gp_Vec(0, 1, 0)},
+                               {gp_Vec(0, 1, 0), gp_Vec(0, 0, 1)},
+                               {gp_Vec(0, 0, 1), gp_Vec(1, 0, 0)}};
+    const gp_Vec du = axes[plane][0] * width, dv = axes[plane][1] * height;
+    const gp_Pnt p0 = centered ? at.Translated(-(du + dv) / 2) : at;
+    BRepBuilderAPI_MakePolygon poly(p0, p0.Translated(du), p0.Translated(du + dv), p0.Translated(dv),
+                                    Standard_True);
+    return BRepBuilderAPI_MakeFace(poly.Wire(), Standard_True).Shape();
+}
+
+TopoDS_Shape connected(const std::vector<TopoDS_Shape>& shapes) {
+    BRep_Builder builder;
+    TopoDS_Compound compound;
+    builder.MakeCompound(compound);
+    if (shapes.empty()) return compound;
+    const TopAbs_ShapeEnum type = shapes.front().ShapeType();
+    const bool faces = type == TopAbs_FACE, edges = type == TopAbs_EDGE;
+    if (!faces && !edges) {
+        if (shapes.size() == 1) return shapes.front();
+        for (const TopoDS_Shape& s : shapes) builder.Add(compound, s);
+        return compound;
+    }
+    // Union-find on the shared boundaries (edges of faces, vertices of edges).
+    const TopAbs_ShapeEnum link = faces ? TopAbs_EDGE : TopAbs_VERTEX;
+    std::vector<size_t> root(shapes.size());
+    for (size_t i = 0; i < root.size(); ++i) root[i] = i;
+    std::function<size_t(size_t)> find = [&](size_t i) { return root[i] == i ? i : root[i] = find(root[i]); };
+    TopTools_IndexedDataMapOfShapeListOfShape unused;
+    std::map<int, size_t> firstOwner;  // boundary index -> first shape holding it
+    TopTools_IndexedMapOfShape boundaries;
+    for (size_t i = 0; i < shapes.size(); ++i)
+        for (TopExp_Explorer ex(shapes[i], link); ex.More(); ex.Next()) {
+            const int b = boundaries.Add(ex.Current());
+            auto [it, fresh] = firstOwner.emplace(b, i);
+            if (!fresh) root[find(i)] = find(it->second);
+        }
+    std::map<size_t, std::vector<size_t>> groups;
+    for (size_t i = 0; i < shapes.size(); ++i) groups[find(i)].push_back(i);
+    std::vector<TopoDS_Shape> pieces;
+    for (const auto& [r, members] : groups) {
+        if (faces) {
+            TopoDS_Shell shell;
+            builder.MakeShell(shell);
+            for (size_t i : members) builder.Add(shell, shapes[i]);
+            pieces.push_back(shell);
+        } else {
+            TopoDS_Wire wire;
+            builder.MakeWire(wire);
+            for (size_t i : members) builder.Add(wire, shapes[i]);
+            pieces.push_back(wire);
+        }
+    }
+    if (pieces.size() == 1) return pieces.front();
+    for (const TopoDS_Shape& s : pieces) builder.Add(compound, s);
+    return compound;
 }
 
 TopoDS_Shape copy(const TopoDS_Shape& shape) {
@@ -730,12 +982,12 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
             case PrimKind::Wire: {
                 if (!allOfTypes(inputs, {TopAbs_EDGE, TopAbs_WIRE}))
                     return fail(error, "Select edges (or wires) only.");
+                // Several separate wires: all of them, in a compound (the caller
+                // shows them as separate objects).
                 const auto wires = connectEdges(collect(inputs, TopAbs_EDGE));
-                if (wires->Length() != 1)
-                    return fail(error, QString("The edges do not form a single connected wire "
-                                               "(%1 separate pieces).")
-                                           .arg(wires->Length()));
-                return wires->Value(1);
+                std::vector<TopoDS_Shape> pieces;
+                for (int i = 1; i <= wires->Length(); ++i) pieces.push_back(wires->Value(i));
+                return piecesOf(pieces);
             }
             case PrimKind::Face: {
                 if (allOfTypes(inputs, {TopAbs_VERTEX})) {  // closed polyline through the points
@@ -749,46 +1001,39 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                 }
                 if (!allOfTypes(inputs, {TopAbs_EDGE, TopAbs_WIRE}))
                     return fail(error, "Select edges (or a wire), or three points or more.");
+                // One face per closed contour (several: all of them).
                 const auto wires = connectEdges(collect(inputs, TopAbs_EDGE));
-                if (wires->Length() != 1)
-                    return fail(error, QString("The edges do not form a single contour "
-                                               "(%1 separate pieces).")
-                                           .arg(wires->Length()));
-                const TopoDS_Wire wire = TopoDS::Wire(wires->Value(1));
-                if (!BRep_Tool::IsClosed(wire)) return fail(error, "The contour is not closed.");
-                BRepBuilderAPI_MakeFace maker(wire, Standard_True);  // planar faces only
-                if (!maker.IsDone())
-                    return fail(error, "The contour is not planar (only planar faces for now).");
-                return maker.Shape();
+                std::vector<TopoDS_Shape> pieces;
+                for (int i = 1; i <= wires->Length(); ++i) {
+                    const TopoDS_Wire wire = TopoDS::Wire(wires->Value(i));
+                    if (!BRep_Tool::IsClosed(wire)) return fail(error, "A contour is not closed.");
+                    BRepBuilderAPI_MakeFace maker(wire, Standard_True);  // planar faces only
+                    if (!maker.IsDone())
+                        return fail(error, "A contour is not planar (only planar faces for now).");
+                    pieces.push_back(maker.Shape());
+                }
+                return piecesOf(pieces);
             }
             case PrimKind::Shell: {
                 if (!allOfTypes(inputs, {TopAbs_FACE, TopAbs_SHELL}))
                     return fail(error, "Select faces (or shells) only.");
-                int pieces = 0;
-                const TopoDS_Shell shell = sewIntoShell(collect(inputs, TopAbs_FACE), &pieces);
-                if (shell.IsNull())
-                    return fail(error, QString("The faces do not form a single shell "
-                                               "(%1 separate pieces).")
-                                           .arg(pieces));
-                return shell;
+                // Faces not all joined: several shells.
+                return piecesOf(shellsOf(collect(inputs, TopAbs_FACE)));
             }
             case PrimKind::Solid: {
                 if (!allOfTypes(inputs, {TopAbs_FACE, TopAbs_SHELL}))
                     return fail(error, "Select a closed shell, or faces enclosing a volume.");
-                TopoDS_Shell shell;
-                if (inputs.size() == 1 && inputs[0].ShapeType() == TopAbs_SHELL) {
-                    shell = TopoDS::Shell(inputs[0]);
-                } else {
-                    int pieces = 0;
-                    shell = sewIntoShell(collect(inputs, TopAbs_FACE), &pieces);
-                    if (shell.IsNull())
-                        return fail(error, QString("The faces do not form a single shell "
-                                                   "(%1 separate pieces).")
-                                               .arg(pieces));
+                // One solid per closed shell (several: all of them).
+                std::vector<TopoDS_Shape> shells;
+                if (inputs.size() == 1 && inputs[0].ShapeType() == TopAbs_SHELL) shells = {inputs[0]};
+                else shells = shellsOf(collect(inputs, TopAbs_FACE));
+                std::vector<TopoDS_Shape> solids;
+                for (const TopoDS_Shape& s : shells) {
+                    if (!BRep_Tool::IsClosed(TopoDS::Shell(s)))
+                        return fail(error, "A shell is not closed: it does not enclose a volume.");
+                    solids.push_back(ShapeFix_Solid().SolidFromShell(TopoDS::Shell(s)));
                 }
-                if (!BRep_Tool::IsClosed(shell))
-                    return fail(error, "The shell is not closed: it does not enclose a volume.");
-                return ShapeFix_Solid().SolidFromShell(shell);
+                return piecesOf(solids);
             }
             case PrimKind::Compound: {
                 TopoDS_Compound compound;

@@ -1,4 +1,7 @@
 #include "Viewer.h"
+#include <Prs3d_PointAspect.hxx>
+#include <Geom_CartesianPoint.hxx>
+#include <AIS_Point.hxx>
 
 #include <Aspect_DisplayConnection.hxx>
 #include <Aspect_Window.hxx>
@@ -106,7 +109,7 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
 void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager,
                                const Handle(Prs3d_Presentation)& prs, const Standard_Integer mode) {
     if (mode != kHighlightMode) {
-        AIS_Shape::Compute(manager, prs, mode);
+        AIS_ColoredShape::Compute(manager, prs, mode);
         return;
     }
     // The wireframe, with shared edges drawn solid like the others.
@@ -121,7 +124,18 @@ QPoint Viewer::toPixels(const QPointF& p) const {
     return QPoint(int(p.x() * r), int(p.y() * r));
 }
 
+void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
+                                const Quantity_Color& subSelected) {
+    myContext->HighlightStyle(Prs3d_TypeOfHighlight_Dynamic)->SetColor(hover);
+    myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalDynamic)->SetColor(hover);
+    myContext->HighlightStyle(Prs3d_TypeOfHighlight_Selected)->SetColor(selected);
+    myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalSelected)->SetColor(subSelected);
+    myView->Redraw();
+}
+
 void Viewer::fitAll() {
+    // Twice: screen-size texts (measures) take their size from the current zoom.
+    myView->FitAll(0.1, false);
     myView->FitAll(0.1, false);
     // Empty scene: show a default area around the origin.
     if (myView->View()->MinMaxValues().IsVoid()) myView->SetSize(400.0);
@@ -194,6 +208,46 @@ void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle
     myView->Redraw();
 }
 
+void Viewer::beginRotation(const QPoint& pixels, bool inPlane) {
+    myRotInPlane = inPlane;
+    myRotLast = pixels;
+    if (myRotationStyle == RotationStyle::GravityPoint && !myUserCenter) {
+        myView->StartRotation(pixels.x(), pixels.y(), inPlane ? kAlwaysInPlane : 0.0);
+        return;
+    }
+    myRotCenter = rotationCenter();
+}
+
+void Viewer::rotateTo(const QPoint& pixels) {
+    if (myRotationStyle == RotationStyle::GravityPoint && !myUserCenter) {
+        myView->Rotation(pixels.x(), pixels.y());
+        return;
+    }
+    const QPoint last = myRotLast;
+    myRotLast = pixels;
+    if (pixels == last) return;
+    if (myRotInPlane) {
+        // The scene turns in the screen plane by the angle the cursor turns
+        // around the view's center (the zone is centered there too).
+        Standard_Integer w = 0, h = 0;
+        myView->Window()->Size(w, h);
+        const double cx = w / 2.0, cy = h / 2.0;
+        const double a0 = std::atan2(last.y() - cy, last.x() - cx);
+        const double a1 = std::atan2(pixels.y() - cy, pixels.x() - cx);
+        double da = a1 - a0;
+        if (da > M_PI) da -= 2 * M_PI;
+        if (da < -M_PI) da += 2 * M_PI;
+        moveCamera(0, 1.0, 0, 0, -da, myRotCenter, std::nullopt);  // the scene follows the cursor
+        return;
+    }
+    // 200 degrees for a move across the whole view (like VTK's trackball camera).
+    Standard_Integer w = 0, h = 0;
+    myView->Window()->Size(w, h);
+    const double yaw = -(pixels.x() - last.x()) * (200.0 * M_PI / 180.0) / std::max(1, w);
+    const double pitch = (pixels.y() - last.y()) * (200.0 * M_PI / 180.0) / std::max(1, h);
+    moveCamera(0, 1.0, yaw, pitch, 0, myRotCenter, std::nullopt);
+}
+
 double Viewer::rotationZoneRadius() const {
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
@@ -240,8 +294,49 @@ void Viewer::setRotationZoneVisible(bool visible) {
     myView->Redraw();
 }
 
+void Viewer::startPickingRotationCenter() {
+    myPickingCenter = true;
+    setCursor(Qt::CrossCursor);
+    emit message("Click where the rotation center goes.");
+}
+
+void Viewer::resetRotationCenter() {
+    myPickingCenter = false;
+    unsetCursor();
+    myUserCenter.reset();
+    showCenterMarker();
+    emit rotationCenterChanged();
+}
+
+/// A thin black "+" at the user's rotation center, always on top (if wanted).
+void Viewer::showCenterMarker() {
+    if (!myCenterMarker.IsNull()) {
+        myContext->Remove(myCenterMarker, Standard_False);
+        myCenterMarker.Nullify();
+    }
+    if (myUserCenter && myShowCenter) {
+        Handle(AIS_Point) marker = new AIS_Point(new Geom_CartesianPoint(*myUserCenter));
+        marker->SetMarker(Aspect_TOM_PLUS);
+        marker->SetColor(Quantity_NOC_BLACK);
+        marker->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_PLUS, Quantity_NOC_BLACK, 5.0));
+        marker->SetInfiniteState(true);  // not part of "fit all" nor of the scene's center
+        myContext->Display(marker, 0, -1, Standard_False);  // not selectable
+        myContext->SetZLayer(marker, Graphic3d_ZLayerId_Topmost);
+        myCenterMarker = marker;
+    }
+    myView->Redraw();
+}
+
 gp_Pnt Viewer::rotationCenter() const {
-    return myView->GravityPoint();
+    if (myUserCenter) return *myUserCenter;
+    if (myRotationStyle == RotationStyle::GravityPoint) return myView->GravityPoint();
+    // The center of what is displayed (infinite objects, like the origin axes,
+    // left out): stable, whatever the camera does.
+    const Bnd_Box box = myView->View()->MinMaxValues();
+    if (box.IsVoid()) return myView->Camera()->Center();
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    return gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
 }
 
 void Viewer::setCameraLocked(bool locked) {
@@ -337,6 +432,25 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
         return;
     }
     if (myMode == Mode::BoxSelect) return;
+    if (myPickingCenter) {
+        myPickingCenter = false;
+        unsetCursor();
+        if (e->button() == Qt::LeftButton) {
+            // A ray from the cursor: the nearest visible object hit.
+            const Handle(StdSelect_ViewerSelector3d)& selector = myContext->MainSelector();
+            selector->Pick(p.x(), p.y(), myView);
+            if (selector->NbPicked() > 0) {
+                myUserCenter = selector->PickedPoint(1);
+                showCenterMarker();
+                emit message("Rotation center set.");
+            } else {
+                emit message("Nothing there: the rotation center is unchanged.");
+            }
+        }
+        emit rotationCenterChanged();
+        myMode = Mode::None;
+        return;
+    }
     // Right button (no Ctrl): box, or polygon with Shift. Also during keyboard
     // navigation (it does not move the camera).
     if (e->button() == Qt::RightButton && !ctrl) {
@@ -353,6 +467,15 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
     switch (e->button()) {
         case Qt::LeftButton:
             myMode = ctrl ? Mode::Zoom : Mode::PendingClick;
+            // On a dimension: a drag moves its label (a click still selects it).
+            myDraggedDimension.Nullify();
+            if (!ctrl) {
+                myContext->MoveTo(p.x(), p.y(), myView, Standard_False);
+                if (myContext->HasDetected())
+                    myDraggedDimension = Handle(PrsDim_Dimension)::DownCast(myContext->DetectedInteractive());
+                // That detection must not show a pre-selection when hover is off.
+                if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
+            }
             break;
         case Qt::MiddleButton:
             myMode = Mode::Pan;
@@ -360,8 +483,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
         case Qt::RightButton:
             if (ctrl) {
                 myMode = Mode::Rotate;
-                myView->StartRotation(p.x(), p.y(),
-                                      inScreenPlaneRotationZone(e->position().toPoint()) ? kAlwaysInPlane : 0.0);
+                beginRotation(p, inScreenPlaneRotationZone(e->position().toPoint()));
                 setRotationZoneVisible(true);
             }
             break;
@@ -377,14 +499,25 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         return;
     }
 
+    if (myMode == Mode::PendingClick && !myDraggedDimension.IsNull() &&
+        (p - myPressPos).manhattanLength() > kDragThreshold)
+        myMode = Mode::DragLabel;
+    if (myMode == Mode::DragLabel) {
+        gp_Pnt position;
+        if (labelPosition(p, position)) {
+            myDraggedDimension->SetTextPosition(position);
+            myContext->Redisplay(myDraggedDimension, Standard_True);
+        }
+        myLastPos = p;
+        return;
+    }
     if (myMode == Mode::PendingClick &&
         (p - myPressPos).manhattanLength() > kDragThreshold) {
         // The press becomes a rotation, started at the press position.
         myMode = Mode::Rotate;
         const double r = devicePixelRatioF();
         const QPoint pressWidget(int(myPressPos.x() / r), int(myPressPos.y() / r));
-        myView->StartRotation(myPressPos.x(), myPressPos.y(),
-                              inScreenPlaneRotationZone(pressWidget) ? kAlwaysInPlane : 0.0);
+        beginRotation(myPressPos, inScreenPlaneRotationZone(pressWidget));
         setRotationZoneVisible(true);
     }
 
@@ -399,7 +532,7 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
                 updateSelectionOverlay();
             return;
         case Mode::Rotate:
-            myView->Rotation(p.x(), p.y());
+            rotateTo(p);
             break;
         case Mode::Pan:
             myView->Pan(p.x() - myLastPos.x(), myLastPos.y() - p.y());
@@ -418,6 +551,15 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void Viewer::mouseReleaseEvent(QMouseEvent* e) {
+    if (myMode == Mode::DragLabel && e->button() == Qt::LeftButton) {
+        gp_Pnt position;
+        if (labelPosition(toPixels(e->position()), position)) emit labelMoved(myDraggedDimension, position);
+        myDraggedDimension.Nullify();
+        myContext->ClearDetected(Standard_False);  // no stale hover highlight at the old place
+        myContext->UpdateCurrentViewer();
+        myMode = Mode::None;
+        return;
+    }
     if (e->button() == Qt::RightButton && myMode == Mode::BoxSelect) {
         myLastPos = toPixels(e->position());
         finishBoxSelection();
@@ -431,8 +573,7 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
     if (myMode == Mode::BoxSelect || myMode == Mode::PolygonSelect) return;  // left click in a polygon
     if (myMode == Mode::PendingClick && e->button() == Qt::LeftButton) {
         myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
-        myContext->SelectDetected(myShiftAtPress ? AIS_SelectionScheme_XOR
-                                                 : AIS_SelectionScheme_Replace);
+        myContext->SelectDetected(clickScheme());
         // Without hover, do not leave the clicked object pre-highlighted.
         if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
         myContext->UpdateCurrentViewer();
@@ -573,6 +714,22 @@ void Viewer::finishBoxSelection() {
     clearOverlay();
     const QPoint a = myPolygon.front(), c = myLastPos;
     myPolygon.clear();
+    if ((a - c).manhattanLength() < 4) {  // a right click: the context menu
+        myView->Redraw();
+        // On something not selected: it becomes the selection (like in the tree).
+        myContext->MoveTo(a.x(), a.y(), myView, Standard_False);
+        if (myContext->HasDetected() && !myContext->DetectedOwner()->IsSelected()) {
+            myContext->SelectDetected(AIS_SelectionScheme_Replace);
+            if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
+            myContext->UpdateCurrentViewer();
+            emit selectionChanged();
+        } else if (!myHoverEnabled) {
+            myContext->ClearDetected(Standard_True);
+        }
+        const double r = devicePixelRatioF();
+        emit contextMenuRequested(mapToGlobal(QPoint(int(a.x() / r), int(a.y() / r))));
+        return;
+    }
     if (std::abs(a.x() - c.x()) < 3 || std::abs(a.y() - c.y()) < 3) {  // no box drawn
         myView->Redraw();
         return;
@@ -580,7 +737,7 @@ void Viewer::finishBoxSelection() {
     myContext->MainSelector()->AllowOverlapDetection(Standard_False);  // entirely inside
     myContext->SelectRectangle(Graphic3d_Vec2i(std::min(a.x(), c.x()), std::min(a.y(), c.y())),
                                Graphic3d_Vec2i(std::max(a.x(), c.x()), std::max(a.y(), c.y())),
-                               myView, AIS_SelectionScheme_Replace);
+                               myView, clickScheme());
     myContext->UpdateCurrentViewer();
     emit selectionChanged();
 }
@@ -607,8 +764,25 @@ void Viewer::finishPolygonSelection() {
     for (size_t i = 0; i < polygon.size(); ++i)
         points.SetValue(int(i) + 1, gp_Pnt2d(polygon[i].x(), polygon[i].y()));
     myContext->MainSelector()->AllowOverlapDetection(Standard_True);  // touching counts
-    myContext->SelectPolygon(points, myView, AIS_SelectionScheme_Replace);
+    myContext->SelectPolygon(points, myView, myScheme);  // Shift draws the polygon: no toggle
     myContext->MainSelector()->AllowOverlapDetection(Standard_False);
     myContext->UpdateCurrentViewer();
     emit selectionChanged();
+}
+
+/// Where the cursor points, at the depth of the dragged dimension's label.
+bool Viewer::labelPosition(const QPoint& pixel, gp_Pnt& position) const {
+    if (myDraggedDimension.IsNull()) return false;
+    Standard_Real x, y, z, vx, vy, vz;
+    myView->ConvertWithProj(pixel.x(), pixel.y(), x, y, z, vx, vy, vz);
+    // On the plane facing the camera through the label (works from any view).
+    const gp_Pln plane(myDraggedDimension->GetTextPosition(), myView->Camera()->Direction());
+    const gp_Vec ray(vx, vy, vz);
+    const gp_Vec normal(plane.Axis().Direction());
+    const double denom = ray.Dot(normal);
+    if (std::abs(denom) < 1e-12) return false;  // plane seen edge-on
+    const gp_Pnt origin(x, y, z);
+    const double t = gp_Vec(origin, plane.Location()).Dot(normal) / denom;
+    position = origin.Translated(ray * t);
+    return true;
 }

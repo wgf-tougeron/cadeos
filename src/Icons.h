@@ -9,6 +9,24 @@
 
 namespace icons {
 QIcon primitive(PrimKind kind);
+/// Crisp icons without anti-aliasing (default), or smooth ones; before any icon is made.
+void setPixelated(bool pixelated);
+QIcon pick();
+QIcon transparency();
+QIcon deflection();
+QIcon connections();
+QIcon detach();
+QIcon channel(int number, const QColor& color);  // selection channel button
+QIcon rotationCenter(bool reset);
+QIcon selectionAdd();
+QIcon selectionRemove();
+QIcon selectionEmpty();
+QIcon changeColor();
+QIcon circle();
+QIcon disk();
+QIcon arc();
+QIcon rectangle();
+QIcon restingShapes();  // mouse pointer: a field receiving the next click  // the type inside a broken frame
 /// Isometric cube with the face seen from the given standard view highlighted.
 QIcon view(V3d_TypeOfOrientation orientation);
 QIcon fitAll();
@@ -27,6 +45,7 @@ enum class EyeState {
     Visible,          // black
     HiddenByParent,   // dark gray: visible itself, but its collection is hidden
     Hidden,           // light gray: hidden itself
+    PartlyHidden,     // half black, half light gray: some of its faces are hidden
 };
 QIcon eye(EyeState state);
 /// "Selectable" check mark of the scene tree (same three shades as the eye).
@@ -40,6 +59,9 @@ QIcon extrusion();
 QIcon revolution();
 QIcon duplicate();
 QIcon scale();
+QIcon projection();
+QIcon normal();
+QIcon closestPoints();
 QIcon split();
 QIcon removeSubShapes();
 QIcon addSubShapes();

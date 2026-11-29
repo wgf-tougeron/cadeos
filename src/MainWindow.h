@@ -9,6 +9,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QSet>
+#include <array>
 #include <functional>
 #include <map>
 #include <set>
@@ -28,6 +29,22 @@ class QTreeWidgetItem;
 class QVBoxLayout;
 class QWidget;
 class Viewer;
+
+/// The scene tree: internal drag and drop, checked by a rule (objects go into
+/// collections or to the root, never under an object).
+class SceneTree : public QTreeWidget {
+public:
+    using DropRule = std::function<bool(const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent)>;
+    explicit SceneTree(DropRule rule, QWidget* parent = nullptr);
+
+protected:
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
+
+private:
+    QTreeWidgetItem* dropParent(QDropEvent* e) const;
+    DropRule myRule;
+};
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -67,6 +84,7 @@ private:
     QTreeWidgetItem* targetCollection() const { return myActiveCollection; }
     void setActiveCollection(QTreeWidgetItem* collection);
     std::vector<QTreeWidgetItem*> partItems() const;
+    bool canDrop(const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent) const;
     QTreeWidgetItem* insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* collection);
     QTreeWidgetItem* createPartItem(Part* part, QTreeWidgetItem* collection);
     void addPart(std::unique_ptr<Part> part);
@@ -85,6 +103,11 @@ private:
     QElapsedTimer myLastClickTime;
     void selectableOnlySelection();    // Shift+C: only the selection stays selectable
     void deleteSelection();
+    // Ctrl+C / Ctrl+X / Ctrl+V on the objects and folders selected in the tree.
+    void copySelection();
+    void cutSelection();
+    void pasteClipboard();
+    void updateCutMarks();  // names of cut items in gray
     void removePartItem(QTreeWidgetItem* item);  // deletes an object and its tree item
     void groupIntoCollection();                  // New collection (from the selection)
     void compoundToCollection();
@@ -101,7 +124,18 @@ private:
     void restoreLayout();
     void showPreferences();
     void setIconSize(int pixels);
-    void setIsoLines(int count);  // preference: isolines per direction in wireframe  // all toolbars (preference)
+    void setIsoLines(int count);  // preference: isolines per direction in wireframe
+    void setUnitMeters(bool meters);  // preference: model length unit (base size 1 m / 1000 mm)
+    void loadTheme();
+    void saveTheme();
+    void applyTheme();  // preference: colors (highlights, edges, new objects)
+    bool myUnitMeters = true;
+    bool myOpSeveral = false;  // the operation processes several shapes (results: a collection)
+    void setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable);
+    bool hideSelectedFaces();  // the selected sub-faces stop being displayed
+    void setPartVisible(Part* p, bool visible);  // shown again: all its faces
+    void showAllFaces();       // of the selected objects
+    void ungroupCollection(QTreeWidgetItem* collection);  // all toolbars (preference)
     int myIconSize = 20;
     void saveLayout();
     void scheduleLayoutSave();
@@ -113,10 +147,53 @@ private:
         TopoDS_Shape shape;
         QString name;  // e.g. "Box_1:edge_5" (index among the object's edges, from 1)
     };
+    /// Sub-shapes that stay selected while hidden (H): used as inputs like the
+    /// others, highlighted again when shown. Kept by object id (deleted objects
+    /// and changed geometry drop them).
+    struct KeptSubShape {
+        int partId;
+        TopoDS_Shape shape;
+        QString name;
+    };
+    std::vector<KeptSubShape> myKeptSubShapes;
+    void keepSubShapes(const std::vector<SubShape>& subs);
+    void reviveKeptSelection();  // the shown ones: selected in the 3D view again
+    /// Clicks, boxes and polygons replace (default), add to or remove from the selection.
+    enum class SelectMode { Replace, Add, Remove };
+    void setSelectMode(SelectMode mode);
+    void emptySelection();
+    QAction* myAddSelectionAct = nullptr;
+    QAction* myRemoveSelectionAct = nullptr;
+    /// Selection channels: four independent selections. The active one is the
+    /// selection (3D view, tree, kept hidden sub-shapes), highlighted in its own
+    /// color; the others are stored here. At the start of an operation, when
+    /// channels other than the active one hold something, channel i fills the
+    /// panel's field i (then the channels used are emptied). Not saved.
+    struct Channel {
+        std::vector<int> parts;                     // object ids
+        std::vector<std::vector<int>> collections;  // paths of indices from the root
+        std::vector<KeptSubShape> subShapes;
+        bool empty() const { return parts.empty() && collections.empty() && subShapes.empty(); }
+    };
+    static constexpr int kChannels = 4;
+    std::array<Channel, kChannels> myChannels;
+    int myActiveChannel = 0;
+    std::array<QAction*, kChannels> myChannelActs{};
+    Channel captureSelection() const;
+    std::vector<int> itemPath(QTreeWidgetItem* item) const;
+    QTreeWidgetItem* itemAtPath(const std::vector<int>& path) const;
+    static bool sameChannel(const Channel& a, const Channel& b);
+    void restoreSelection(const Channel& channel);
+    void setActiveChannel(int channel);
+    /// The shapes of a channel, as inputs (objects of collections included).
+    std::vector<std::pair<TopoDS_Shape, QString>> channelInputs(const Channel& channel) const;
+    /// Fills the operation's fields from the channels (see above); false if
+    /// only the active channel (or none) holds something.
+    bool fillFieldsFromChannels(OperationPanel* panel);
     void setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable);
     void setSubShapeTypes(const std::set<TopAbs_ShapeEnum>& types);  // presses the buttons
     void applySelectionModes(Part* part);
-    void resyncSelection();
+    void resyncSelection(bool redraw = true);
     std::vector<SubShape> selectedSubShapes() const;
     /// Selected sub-shapes and objects in the order they were selected in the
     /// 3D view, then the other selected objects (tree, collections).
@@ -127,7 +204,36 @@ private:
     // of the objects) whenever an input or a value changes.
     enum class Op { Point, Edge, Wire, Face, Shell, Solid, Compound, Block, Filling, Revolution,
                     Extrusion, Translation, Rotation, Duplicate, Scale, Split, Fuse, Common,
-                    Cut, RemoveSubShapes, AddSubShapes };
+                    Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
+                    MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
+                    Rectangle, ChangeColor, Detach, Transparency, Deflection };
+    /// Transparency / display precision operations: the values before (Cancel).
+    struct Look {
+        double transparency = 0, deflection = 0;
+        std::map<Part::SubKey, double> subTransparency, subDeflection;
+    };
+    std::map<Part*, Look> myLookOriginals;
+    void updateLookOp();
+    void restoreLooks();
+    std::vector<Part*> lookTargets() const;  // objects of the selection (owners of sub-shapes too)
+    /// Transparency (0-1) or deflection coefficient (0: default) of the first
+    /// selected object or face / solid (its own, its solid's or its object's).
+    double selectedLook(bool precision);
+    void changeTransparency(double delta);
+    void setShowConnections(bool on);  // View > Connections
+    QAction* myConnectionsAct = nullptr;   // shortcuts: +/- 10 %
+    /// Change color: the colors before the operation (restored by Cancel).
+    std::map<Part*, std::pair<Quantity_Color, std::map<Part::SubKey, quint32>>> myColorOriginals;
+    void updateColorOp();
+    void restoreColors();
+    /// The object holding a sub-shape (displayed, in its maps), and its index.
+    Part* subShapeOwner(const TopoDS_Shape& sub, int& index) const;
+    void showContextMenu(const QPoint& globalPos);
+    /// Context menu entries acting on the selection (3D view and tree).
+    void addSelectionActions(QMenu& menu);
+    PrimKind myPrimKind = PrimKind::Box;  // Op::Primitive: which one
+    void moveMeasureLabel(const Handle(AIS_InteractiveObject)& dimension, const gp_Pnt& position);
+    void okAndContinue();
     /// Modify operations (scale, split) change the objects themselves: the new
     /// shape of each, written on OK (the preview shows them meanwhile).
     std::vector<std::pair<Part*, TopoDS_Shape>> myInPlace;
@@ -179,6 +285,7 @@ private:
     void updateInputMarker();          // the panel's inputs drawn in white
     Handle(AIS_Shape) myInputMarker;
     void onUserSelectionChanged();     // feeds the panel, or ends the operation
+    void updateOwnerHighlight();       // tree: objects owning the selected sub-shapes
     std::set<TopAbs_ShapeEnum> mySubShapeTypesBefore;  // restored when the panel closes
 
     // Interactive translation (Blender-like "grab"): T, then the mouse moves the
@@ -196,6 +303,9 @@ private:
     bool myGrabbing = false;
     int myGrabAxis = -1;      // -1: free (camera plane), 0 / 1 / 2: X / Y / Z
     bool myGrabRotation = false;  // R (rotation) rather than T (translation)
+    bool myGrabExtrude = false;   // E (extrusion): the vector follows the mouse
+    gp_Dir myGrabNormal;          // E: normal of the first face (N constraint, axis 3)
+    void startExtrudeGrab();
     double myGrabAngle = 0;       // R: accumulated screen angle (radians, counterclockwise)
     double myGrabLastAngle = 0;   // R: screen angle of the cursor at the last update
     void startRotateGrab();
@@ -217,7 +327,11 @@ private:
             std::vector<Entry> children;  // a collection: its content, any depth
         };
         std::vector<Entry> entries;
+        // The selection (all channels) is undone too, like in Blender.
+        std::array<Channel, 4> channels;
+        int activeChannel = 0;
     };
+    static bool sameSceneContent(const SceneState& a, const SceneState& b);
     SceneState captureScene() const;
     void restoreScene(const SceneState& state);
     void noteChange();
@@ -284,12 +398,24 @@ private:
     QVBoxLayout* myParamsLayout = nullptr;
     QScrollArea* myPropsScroll = nullptr;
     OperationPanel* myPanel = nullptr;                     // open operation panel (any)
+    QAction* myExportAct = nullptr;
     std::set<Part*> myTinted;  // moved objects shown in the preview color
     void setTinted(Part* part, bool tinted);
     std::vector<std::pair<Part*, gp_Trsf>> myTransformed;  // objects and their placement
                                                            // when the panel was opened
     QAction* myHoverAct = nullptr;
     QTimer* myLayoutTimer = nullptr;
+    /// Copied objects and folders (a snapshot taken by Ctrl+C), or what Ctrl+X
+    /// will move (object ids and folder paths, looked up again on Ctrl+V).
+    struct ClipNode {
+        std::unique_ptr<Part> part;  // null: a folder
+        QString name;
+        bool visible = true, selectable = true;
+        std::vector<ClipNode> children;
+    };
+    std::vector<ClipNode> myClipboard;
+    std::vector<int> myCutParts;
+    std::vector<std::vector<int>> myCutFolders;
     QTreeWidgetItem* myActiveCollection = nullptr;  // receives new objects; null = tree root
 
     // Numeric keypad view shortcuts, handled in eventFilter(): Qt on Linux does
@@ -298,8 +424,23 @@ private:
     // layout: A / D pan left / right, W / S zoom in / out, Shift: faster.
     bool handleNavigationKey(QEvent* event);
     void navigationTick();
-    void updateNavigationShortcuts();  // removes shortcuts on the letters of those keys
-    QSet<int> myNavHeld;               // physical keys held down (X11 key codes)
+    QSet<int> myNavHeld;               // navigation roles whose key is held down
+    std::map<int, QKeySequence> myNavKeys;  // navigation role -> key (none by default)
+    QKeySequence myClickKey;                // key acting as the left mouse button
+    /// Keyboard shortcuts: every menu entry, plus keys without menu entries.
+    struct ShortcutEntry {
+        QString id;        // stable key in the preferences
+        QString category;  // menu path ("View", "View/Display mode"...)
+        QString label;
+        QKeySequence defaultKey;
+        QAction* action = nullptr;  // null: a key of its own (navigation, click)
+        int role = -1;              // navigation role, or -2 for the click key
+    };
+    std::vector<ShortcutEntry> myShortcuts;
+    void buildShortcutRegistry();
+    void applyShortcuts();
+    void showShortcuts();
+    void refreshTooltips();
     QTimer* myNavTimer = nullptr;
     QElapsedTimer myNavClock;
     gp_Pnt myNavOrbitCenter;           // computed when an orbit starts
@@ -319,6 +460,13 @@ private:
     std::map<DisplayMode, QAction*> myDisplayActions;
     std::vector<QAction*> mySelectionActions;  // enabled only when objects are selected
     QAction* myFitSelectionAct = nullptr;
+    QAction* myChangeColorAct = nullptr;
+    QAction* myTransparencyAct = nullptr;
+    QAction* myDeflectionAct = nullptr;
+    QAction* myHideAct = nullptr;
+    QAction* myShowOnlyAct = nullptr;
+    QAction* myActivateOnlyAct = nullptr;
+    QAction* myRenameAct = nullptr;
     void fitSelection();
     std::set<TopAbs_ShapeEnum> mySubShapeTypes;  // empty: whole objects are selected
     std::map<TopAbs_ShapeEnum, QAction*> mySubShapeActions;

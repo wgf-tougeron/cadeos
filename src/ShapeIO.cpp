@@ -1,11 +1,15 @@
 #include "ShapeIO.h"
+#include <BRepBuilderAPI_Transform.hxx>
 
 #include <TDF_Tool.hxx>
 
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <IGESControl_Reader.hxx>
+#include <IGESControl_Controller.hxx>
 #include <IGESControl_Writer.hxx>
+#include <Interface_Static.hxx>
+#include <STEPControl_Controller.hxx>
 #include <STEPCAFControl_Reader.hxx>
 #include <STEPControl_Reader.hxx>
 #include <TDF_LabelSequence.hxx>
@@ -41,6 +45,24 @@ bool colorOf(const Handle(XCAFDoc_ColorTool)& colors, const TDF_Label& label,
     for (XCAFDoc_ColorType type : {XCAFDoc_ColorSurf, XCAFDoc_ColorGen, XCAFDoc_ColorCurv})
         if (colors->GetColor(label, type, color)) return true;
     return false;
+}
+
+/// Model units per file millimeter (1 in mm, 0.001 in meters). OpenCascade
+/// itself always works in mm: its conversion to meters during the transfer is
+/// about 5 times slower; the shapes are scaled once instead.
+double gScale = 1.0;
+
+TopoDS_Shape scaled(const TopoDS_Shape& shape, double factor) {
+    if (shape.IsNull() || factor == 1.0) return shape;
+    gp_Trsf t;
+    t.SetScale(gp::Origin(), factor);
+    return BRepBuilderAPI_Transform(shape, t, Standard_True).Shape();
+}
+TopoDS_Shape fromFile(const TopoDS_Shape& shape) {
+    return scaled(shape, gScale);
+}
+TopoDS_Shape toFile(const TopoDS_Shape& shape) {
+    return scaled(shape, 1.0 / gScale);
 }
 
 /// STEP through XDE: assembly structure, names and colors.
@@ -95,6 +117,7 @@ bool readStepAssembly(const QByteArray& file, std::vector<Item>& items, bool& is
             item.shape = XCAFDoc_ShapeTool::GetShape(shapeLabel);
             if (item.shape.IsNull()) return;
             if (!location.IsIdentity()) item.shape = item.shape.Moved(location);
+            item.shape = fromFile(item.shape);
             item.name = nameOf(shapeLabel);  // the part (product) name
             if (item.name.isEmpty()) item.name = nameOf(label);
             item.hasColor = hasColor;
@@ -136,14 +159,26 @@ Format formatOf(const QString& path) {
     return Format::Unknown;
 }
 
+void setModelUnitMeters(bool meters) {
+    // The unit of the shapes in memory: files (in their own unit) are converted
+    // on reading and writing.
+    STEPControl_Controller::Init();
+    IGESControl_Controller::Init();
+    Interface_Static::SetCVal("xstep.cascade.unit", "MM");
+    gScale = meters ? 0.001 : 1.0;
+}
+
 QString importFilter() {
-    return "All supported files (*.step *.stp *.iges *.igs *.brep *.brp);;"
-           "STEP files (*.step *.stp);;IGES files (*.iges *.igs);;BREP files (*.brep *.brp);;"
+    return "All supported files (*.step *.stp *.STEP *.STP *.iges *.igs *.IGES *.IGS *.brep *.brp "
+           "*.BREP *.BRP);;"
+           "STEP files (*.step *.stp *.STEP *.STP);;IGES files (*.iges *.igs *.IGES *.IGS);;"
+           "BREP files (*.brep *.brp *.BREP *.BRP);;"
            "All files (*)";
 }
 
 QString exportFilter() {
-    return "STEP files (*.step *.stp);;IGES files (*.iges *.igs);;BREP files (*.brep *.brp)";
+    return "STEP files (*.step *.stp *.STEP *.STP);;IGES files (*.iges *.igs *.IGES *.IGS);;"
+           "BREP files (*.brep *.brp *.BREP *.BRP)";
 }
 
 Format formatOfFilter(const QString& filter) {
@@ -179,7 +214,7 @@ bool read(const QString& path, TopoDS_Shape& shape, QString* error) {
                 if (reader.ReadFile(file.constData()) != IFSelect_RetDone)
                     return fail("Unreadable STEP file.");
                 reader.TransferRoots();
-                shape = reader.OneShape();
+                shape = fromFile(reader.OneShape());
                 break;
             }
             case Format::Iges: {
@@ -187,7 +222,7 @@ bool read(const QString& path, TopoDS_Shape& shape, QString* error) {
                 if (reader.ReadFile(file.constData()) != IFSelect_RetDone)
                     return fail("Unreadable IGES file.");
                 reader.TransferRoots();
-                shape = reader.OneShape();
+                shape = fromFile(reader.OneShape());
                 break;
             }
             case Format::Unknown:
@@ -200,7 +235,16 @@ bool read(const QString& path, TopoDS_Shape& shape, QString* error) {
     return true;
 }
 
-bool writeStepAssembly(const QString& path, const AssemblyNode& root, QString* error) {
+bool writeStepAssembly(const QString& path, const AssemblyNode& modelRoot, QString* error) {
+    // In file units (mm).
+    std::function<AssemblyNode(const AssemblyNode&)> inFileUnits = [&](const AssemblyNode& n) {
+        AssemblyNode copy = n;
+        copy.shape = toFile(n.shape);
+        copy.children.clear();
+        for (const AssemblyNode& c : n.children) copy.children.push_back(inFileUnits(c));
+        return copy;
+    };
+    const AssemblyNode root = inFileUnits(modelRoot);
     auto fail = [error](const QString& message) {
         if (error) *error = message;
         return false;
@@ -265,7 +309,7 @@ bool write(const QString& path, const TopoDS_Shape& shape, QString* error) {
                 return true;
             case Format::Step: {
                 STEPControl_Writer writer;
-                if (writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone)
+                if (writer.Transfer(toFile(shape), STEPControl_AsIs) != IFSelect_RetDone)
                     return fail("The shape cannot be converted to STEP.");
                 if (writer.Write(file.constData()) != IFSelect_RetDone)
                     return fail("Cannot write the file.");
@@ -273,7 +317,7 @@ bool write(const QString& path, const TopoDS_Shape& shape, QString* error) {
             }
             case Format::Iges: {
                 IGESControl_Writer writer("MM", 1);  // 1: B-Rep (solids, faces) mode
-                if (!writer.AddShape(shape)) return fail("The shape cannot be converted to IGES.");
+                if (!writer.AddShape(toFile(shape))) return fail("The shape cannot be converted to IGES.");
                 writer.ComputeModel();
                 if (!writer.Write(file.constData())) return fail("Cannot write the file.");
                 return true;

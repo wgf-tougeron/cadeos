@@ -5,6 +5,19 @@
 #include "ShapeIO.h"
 #include "Study.h"
 #include "OpPanel.h"
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <Prs3d.hxx>
+#include <TopTools_MapOfShape.hxx>
+#include <AIS_DataMapOfShapeDrawer.hxx>
+#include <GeomAbs_CurveType.hxx>
+#include <Prs3d_TextAspect.hxx>
+#include <Prs3d_ArrowAspect.hxx>
+#include <Prs3d_DimensionAspect.hxx>
+#include <PrsDim_RadiusDimension.hxx>
+#include <PrsDim_AngleDimension.hxx>
+#include <PrsDim_LengthDimension.hxx>
+#include <gp_Pln.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
@@ -71,6 +84,9 @@
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QActionGroup>
+#include "NumberEdit.h"
+#include <QKeySequenceEdit>
 #include <QPointer>
 
 namespace {
@@ -81,13 +97,14 @@ constexpr int kRoleCollSelectable = Qt::UserRole + 3;  // collection: its own se
 
 // Physical keys used for keyboard navigation (X11 / evdev key codes): the keys
 // labelled W, A, S, D on a QWERTY keyboard (Z, Q, S, D on AZERTY).
-constexpr int kKeyForward = 25;   // W: zoom in
-constexpr int kKeyLeft = 38;      // A: pan left
-constexpr int kKeyBackward = 39;  // S: zoom out
-constexpr int kKeyRight = 40;     // D: pan right
-constexpr int kKeySpace = 65;     // held: A / D orbit instead of panning
-constexpr int kNavigationKeys[] = {kKeyForward, kKeyLeft, kKeyBackward, kKeyRight, kKeySpace};
-constexpr int kKeyClick = 57;  // X11 key code of the key labelled N (QWERTY and AZERTY): left click
+// Keyboard navigation roles (keys: Edit > Keyboard shortcuts, none by default).
+constexpr int kKeyForward = 0;   // zoom in
+constexpr int kKeyLeft = 1;      // pan left
+constexpr int kKeyBackward = 2;  // zoom out
+constexpr int kKeyRight = 3;     // pan right
+constexpr int kKeySpace = 4;     // held: left / right orbit instead of panning
+// M ("mouse"): the left click, by the letter it types (its place differs between
+// QWERTY and AZERTY). N is the normal constraint of the E extrusion.
 constexpr double kNavPanSpeed = 700.0;        // pixels per second
 constexpr double kNavZoomSpeed = 2.5;         // zoom factor per second
 constexpr double kNavOrbitSpeed = M_PI / 2;   // radians per second
@@ -99,13 +116,47 @@ constexpr int kColSel = 2;   // "selectable" check mark, right of the eye
 
 /// Default colors: pure blue for points and lines (vectors, edges, wires, like OZ),
 /// light gray otherwise.
+/// The color theme (Edit > Preferences > Colors), saved in the preferences.
+struct Theme {
+    QColor object{"#88878b"};       // new objects (faces, solids...)
+    QColor lines{"#0000ff"};        // new points, vectors, edges, wires
+    QColor edges{"#000000"};        // edges drawn over shaded objects
+    QColor hover{"#00ffff"};        // pre-selection
+    // Selection channels 1 to 4 (objects and sub-shapes).
+    QColor channels[4] = {QColor("#dd6625"), QColor("#1f9e3a"), QColor("#2f6fe0"), QColor("#c9a400")};
+    QColor preview{"#ff00ff"};      // what an operation is making; inputs picked in lists
+};
+Theme gTheme;
+
+/// Tree icon: the shape's type (a box is a solid, a vector an edge); measures
+/// keep their own.
+QIcon treeIcon(const Part& part) {
+    static std::map<PrimKind, QIcon> cache;
+    PrimKind kind = part.kind;
+    if (kind != PrimKind::Measure && !part.shape.IsNull()) {
+        switch (part.shape.ShapeType()) {
+            case TopAbs_VERTEX: kind = PrimKind::Point; break;
+            case TopAbs_EDGE: kind = PrimKind::Edge; break;
+            case TopAbs_WIRE: kind = PrimKind::Wire; break;
+            case TopAbs_FACE: kind = PrimKind::Face; break;
+            case TopAbs_SHELL: kind = PrimKind::Shell; break;
+            case TopAbs_SOLID: kind = PrimKind::Solid; break;
+            default: kind = PrimKind::Compound; break;
+        }
+    }
+    auto it = cache.find(kind);
+    if (it == cache.end()) it = cache.emplace(kind, icons::primitive(kind)).first;
+    return it->second;
+}
+
+Quantity_Color occColor(const QColor& c) {
+    return Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB);
+}
+
 Quantity_Color defaultColor(PrimKind kind) {
     const bool pointOrLine = kind == PrimKind::Point || kind == PrimKind::Vector ||
                              kind == PrimKind::Edge || kind == PrimKind::Wire;
-    const char* hex = pointOrLine ? "#0000ff" : "#c0bfbc";
-    Quantity_Color color;
-    Quantity_Color::ColorFromHex(hex, color);
-    return color;
+    return occColor(pointOrLine ? gTheme.lines : gTheme.object);
 }
 
 TopoDS_Shape emptyCompound() {
@@ -175,6 +226,10 @@ Handle(Prs3d_PointAspect) diamondAspect(const Quantity_Color& color) {
 }
 
 int gIsoLines = 1;  // isolines per face direction in wireframe (preference)
+/// View > Connections: edges shared by faces dashed, wire vertices drawn by
+/// type (junction: hollow circle, free end: diamond) wherever edges / vertices
+/// are drawn. Only the style changes, never what is shown.
+bool gShowConnections = false;
 
 /// Color of the edges in wireframe: a dark shade of the object's color, so that
 /// they stand out on the light background; edge-only objects with a color of
@@ -188,6 +243,100 @@ Quantity_Color edgeColor(const Part& part) {
     return Quantity_Color(r * 0.3, g * 0.3, b * 0.3, Quantity_TOC_RGB);
 }
 
+Quantity_Color fromRgb(quint32 c) {
+    return Quantity_Color(((c >> 16) & 0xFF) / 255.0, ((c >> 8) & 0xFF) / 255.0, (c & 0xFF) / 255.0,
+                          Quantity_TOC_sRGB);
+}
+
+/// Colors of sub-shapes (faces, edges, vertices, solids) on the object's
+/// presentation; faces in wireframe while the object is shaded: invisible
+/// (fully transparent: still selectable), their edges come from `subEdges`.
+void applySubAppearance(Part& part) {
+    auto colored = Handle(AIS_ColoredShape)::DownCast(part.ais);
+    if (colored.IsNull()) return;
+    colored->ClearCustomAspects();
+    if (part.subColors.empty() && part.subDisplay.empty() && part.subTransparency.empty()) return;
+    std::map<int, TopTools_IndexedMapOfShape> maps;
+    auto sub = [&](int type, int index) -> TopoDS_Shape {
+        auto& m = maps[type];
+        if (m.IsEmpty()) TopExp::MapShapes(part.shape, TopAbs_ShapeEnum(type), m);
+        return index >= 1 && index <= m.Extent() ? m(index) : TopoDS_Shape();
+    };
+    // Solids first: their faces' own colors then win.
+    for (int pass : {0, 1})
+        for (const auto& [key, rgb] : part.subColors) {
+            if ((key.first == TopAbs_SOLID) != (pass == 0)) continue;
+            const TopoDS_Shape s = sub(key.first, key.second);
+            if (!s.IsNull()) colored->SetCustomColor(s, fromRgb(rgb));
+        }
+    // Transparency: solids, then faces (theirs or their solid's); every other
+    // face / solid with an aspect of its own keeps the object's.
+    TopTools_MapOfShape done;
+    for (const auto& [key, value] : part.subTransparency)
+        if (key.first == TopAbs_SOLID)
+            if (const TopoDS_Shape s = sub(key.first, key.second); !s.IsNull()) {
+                colored->SetCustomTransparency(s, value);
+                done.Add(s);
+            }
+    for (const auto& [face, value] : part.faceValues(part.subTransparency))
+        if (const TopoDS_Shape s = sub(TopAbs_FACE, face); !s.IsNull()) {
+            colored->SetCustomTransparency(s, value);
+            done.Add(s);
+        }
+    if (part.transparency > 0) {
+        std::vector<TopoDS_Shape> others;
+        for (AIS_DataMapOfShapeDrawer::Iterator it(colored->CustomAspectsMap()); it.More(); it.Next()) {
+            const TopAbs_ShapeEnum t = it.Key().ShapeType();
+            if ((t == TopAbs_FACE || t == TopAbs_SOLID) && !done.Contains(it.Key())) others.push_back(it.Key());
+        }
+        for (const TopoDS_Shape& s : others) colored->SetCustomTransparency(s, part.transparency);
+    }
+    if (part.display != DisplayMode::Wireframe)
+        for (const auto& [face, mode] : part.faceModes())
+            if (mode == DisplayMode::Wireframe) {
+                const TopoDS_Shape s = sub(TopAbs_FACE, face);
+                if (!s.IsNull()) colored->SetCustomTransparency(s, 1.0);
+            }
+}
+
+/// Edges shared by faces of a shell (connectivity check): "---- - ----", a
+/// long dash and a dot (16 pixels: 12 on, 1 off, 2 on, 1 off).
+constexpr uint16_t kSharedEdgePattern = 0xFFF6;
+
+/// Deviation angle following the coefficient (20° at the default 0.001), so
+/// that a coarse precision is coarse on curved faces too.
+double deviationAngle(double coefficient) {
+    return std::clamp(20.0 * std::sqrt(coefficient / 0.001), 1.0, 60.0) * M_PI / 180;
+}
+
+/// Faces with a display precision of their own (Part::subDeflection): the
+/// shape is meshed here (the presentations do not mesh it then), the coarsest
+/// faces first, so that the edges they share with finer ones end up fine.
+/// Already meshed finely enough: nothing is done (BRepTools::Clean first to
+/// mesh again).
+void meshSubDeflection(Part& part) {
+    if (part.subDeflection.empty() || part.shape.IsNull()) return;
+    const auto own = part.faceValues(part.subDeflection);
+    const double objectCoef = part.deflection > 0 ? part.deflection : 0.001;
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(part.shape, TopAbs_FACE, faces);
+    std::map<double, TopoDS_Compound, std::greater<double>> groups;  // coarse first
+    BRep_Builder builder;
+    for (int f = 1; f <= faces.Extent(); ++f) {
+        const auto it = own.find(f);
+        const double coef = it != own.end() && it->second > 0 ? it->second : objectCoef;
+        auto [group, isNew] = groups.try_emplace(coef);
+        if (isNew) builder.MakeCompound(group->second);
+        builder.Add(group->second, faces(f));
+    }
+    Bnd_Box box;
+    BRepBndLib::Add(part.shape, box);
+    const double chord = part.ais.IsNull() ? 0.1 : part.ais->Attributes()->MaximalChordialDeviation();
+    for (const auto& [coef, compound] : groups)
+        BRepMesh_IncrementalMesh(compound, Prs3d::GetDeflection(box, coef, chord), Standard_False,
+                                 deviationAngle(coef), Standard_False);
+}
+
 /// Color, line width, isolines and point marker of a part.
 void applyAppearance(Part& part) {
     part.ais->SetColor(part.color);
@@ -199,8 +348,10 @@ void applyAppearance(Part& part) {
     const Quantity_Color edges = edgeColor(part);
     drawer->SetWireAspect(new Prs3d_LineAspect(edges, Aspect_TOL_SOLID, 1.5));
     drawer->SetFreeBoundaryAspect(new Prs3d_LineAspect(edges, Aspect_TOL_SOLID, 1.5));
-    Handle(Prs3d_LineAspect) shared = new Prs3d_LineAspect(edges, Aspect_TOL_DASH, 1.5);
-    shared->Aspect()->SetLinePattern(0xFFF0);  // 12 pixels on, 4 off
+    // Dashed with "Connections" on.
+    Handle(Prs3d_LineAspect) shared =
+        new Prs3d_LineAspect(edges, gShowConnections ? Aspect_TOL_DASH : Aspect_TOL_SOLID, 1.5);
+    if (gShowConnections) shared->Aspect()->SetLinePattern(kSharedEdgePattern);
     drawer->SetUnFreeBoundaryAspect(shared);
     drawer->SetFreeBoundaryDraw(Standard_True);
     drawer->SetUnFreeBoundaryDraw(Standard_True);
@@ -210,25 +361,198 @@ void applyAppearance(Part& part) {
     drawer->SetVIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, 1.0, gIsoLines));
     drawer->SetIsoOnPlane(gIsoLines > 0);
     drawer->SetPointAspect(pointAspect(part.color));
+    part.ais->SetPolygonOffsets(Aspect_POM_Fill, 3.0f, 6.0f);  // faces behind their edges
+    if (part.transparency > 0) part.ais->SetTransparency(part.transparency);
+    else part.ais->UnsetTransparency();
+    applySubAppearance(part);  // after: faces with a transparency of their own
+    for (const Handle(AIS_Shape)& o : {part.ais, part.edges, part.subEdges, part.subShaded}) {
+        if (o.IsNull()) continue;
+        if (part.deflection > 0) {
+            o->SetOwnDeviationCoefficient(part.deflection);
+            // The angle tolerance follows (20° at the default 0.001), so that a
+            // coarse precision is coarse on curved faces too.
+            o->SetOwnDeviationAngle(deviationAngle(part.deflection));
+        } else {
+            o->SetOwnDeviationCoefficient();  // back to the defaults
+            o->SetOwnDeviationAngle();
+        }
+    }
+    // Faces / solids with a precision of their own: meshed here, face by face.
+    meshSubDeflection(part);
+    for (const Handle(AIS_Shape)& o : {part.ais, part.subShaded})
+        if (!o.IsNull()) o->Attributes()->SetAutoTriangulation(part.subDeflection.empty());
 }
 
 /// Color of what an operation is making (preview, moved objects) and of the
 /// inputs selected in the panel's lists.
-const Quantity_NameOfColor kPreviewColor = Quantity_NOC_MAGENTA;
+Quantity_Color previewColor() {
+    return occColor(gTheme.preview);
+}
 
 void tint(Part& part, bool preview) {
     if (!preview) {
         applyAppearance(part);
         return;
     }
-    part.ais->SetColor(kPreviewColor);
-    part.ais->Attributes()->SetPointAspect(pointAspect(kPreviewColor));
+    const Quantity_Color c = previewColor();
+    if (auto colored = Handle(AIS_ColoredShape)::DownCast(part.ais)) colored->ClearCustomAspects();
+    part.ais->SetColor(c);
+    part.ais->Attributes()->SetPointAspect(pointAspect(c));
 }
 
 /// Builds the two presentations of a part from its geometry.
 /// The edges are a separate, non-selectable object: selection and hover
 /// highlighting recolor the faces only, so the edges always stay black
 /// (OCCT highlighting would otherwise recolor the edges as well).
+/// Straight edge as a line (start, direction); false if not straight.
+bool lineOf(const TopoDS_Shape& edge, gp_Pnt& start, gp_Pnt& end) {
+    if (edge.IsNull() || edge.ShapeType() != TopAbs_EDGE) return false;
+    BRepAdaptor_Curve c(TopoDS::Edge(edge));
+    if (c.GetType() != GeomAbs_Line) return false;
+    start = c.Value(c.FirstParameter());
+    end = c.Value(c.LastParameter());
+    return start.Distance(end) > 1e-12;
+}
+
+/// The three points of an angle between two straight edges: on the first one,
+/// the corner (where their lines meet, or come closest), on the second one.
+bool anglePoints(const TopoDS_Shape& e1, const TopoDS_Shape& e2, gp_Pnt& first, gp_Pnt& corner,
+                 gp_Pnt& second) {
+    gp_Pnt a0, a1, b0, b1;
+    if (!lineOf(e1, a0, a1) || !lineOf(e2, b0, b1)) return false;
+    const gp_Vec u(a0, a1), v(b0, b1), w(b0, a0);
+    const double a = u.Dot(u), b = u.Dot(v), c = v.Dot(v), d = u.Dot(w), e = v.Dot(w);
+    const double den = a * c - b * b;
+    if (std::abs(den) < 1e-12 * a * c) return false;  // parallel
+    const double s = (b * e - c * d) / den, t = (a * e - b * d) / den;
+    const gp_Pnt pa = a0.Translated(u * s), pb = b0.Translated(v * t);
+    corner = gp_Pnt((pa.XYZ() + pb.XYZ()) / 2);
+    // Each side points from the corner towards its edge (its farther end).
+    const gp_Pnt fa = corner.Distance(a0) > corner.Distance(a1) ? a0 : a1;
+    const gp_Pnt fb = corner.Distance(b0) > corner.Distance(b1) ? b0 : b1;
+    first = fa;
+    second = fb;
+    return corner.Distance(first) > 1e-12 && corner.Distance(second) > 1e-12;
+}
+
+/// The value a measure shows (length, angle in degrees, radius); false if its
+/// shape does not fit.
+bool measureValue(const Part& part, double& value) {
+    std::vector<TopoDS_Shape> items;
+    for (TopoDS_Iterator it(part.shape); it.More(); it.Next()) items.push_back(it.Value());
+    using T = Part::MeasureType;
+    switch (part.measureType) {
+        case T::Distance:
+        case T::DX:
+        case T::DY:
+        case T::DZ: {
+            if (items.size() != 2 || items[0].ShapeType() != TopAbs_VERTEX ||
+                items[1].ShapeType() != TopAbs_VERTEX)
+                return false;
+            const gp_Pnt p1 = BRep_Tool::Pnt(TopoDS::Vertex(items[0]));
+            const gp_Pnt p2 = BRep_Tool::Pnt(TopoDS::Vertex(items[1]));
+            value = part.measureType == T::Distance ? p1.Distance(p2)
+                    : part.measureType == T::DX   ? std::abs(p2.X() - p1.X())
+                    : part.measureType == T::DY   ? std::abs(p2.Y() - p1.Y())
+                                                  : std::abs(p2.Z() - p1.Z());
+            return true;
+        }
+        case T::Angle: {
+            gp_Pnt first, corner, second;
+            if (items.size() != 2 || !anglePoints(items[0], items[1], first, corner, second)) return false;
+            value = gp_Vec(corner, first).Angle(gp_Vec(corner, second)) * 180.0 / M_PI;
+            return true;
+        }
+        case T::Radius: {
+            if (items.size() != 1 || items[0].ShapeType() != TopAbs_EDGE) return false;
+            BRepAdaptor_Curve c(TopoDS::Edge(items[0]));
+            if (c.GetType() != GeomAbs_Circle) return false;
+            value = c.Circle().Radius();
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The dimension (PrsDim) showing a measure: lines and arrows in the model,
+/// its value as 2D text on the screen (constant size), at the position the
+/// user dragged it to if any.
+void updateDimension(Part& part, const Quantity_Color& color) {
+    std::vector<TopoDS_Shape> items;
+    for (TopoDS_Iterator it(part.shape); it.More(); it.Next()) items.push_back(it.Value());
+    using T = Part::MeasureType;
+    Handle(PrsDim_Dimension) dim = Handle(PrsDim_Dimension)::DownCast(part.dimension);
+    try {
+        switch (part.measureType) {
+            case T::Distance:
+            case T::DX:
+            case T::DY:
+            case T::DZ: {
+                if (items.size() != 2) return;
+                const gp_Pnt p1 = BRep_Tool::Pnt(TopoDS::Vertex(items[0]));
+                const gp_Pnt p2 = BRep_Tool::Pnt(TopoDS::Vertex(items[1]));
+                gp_Vec along(p1, p2);
+                if (part.measureType == T::DX) along = gp_Vec(gp::DX());
+                if (part.measureType == T::DY) along = gp_Vec(gp::DY());
+                if (part.measureType == T::DZ) along = gp_Vec(gp::DZ());
+                if (along.Magnitude() < 1e-12) along = gp_Vec(gp::DX());
+                // The plane holding the dimension: as horizontal as possible
+                // (its normal: Z without its component along the measure).
+                const gp_Vec dir = along.Normalized();
+                gp_Vec normal = gp_Vec(gp::DZ()) - dir * dir.Dot(gp_Vec(gp::DZ()));
+                if (normal.Magnitude() < 1e-9) normal = dir.Crossed(gp_Vec(gp::DY()));
+                const gp_Pln plane(p1, gp_Dir(normal));
+                Handle(PrsDim_LengthDimension) length = Handle(PrsDim_LengthDimension)::DownCast(dim);
+                if (length.IsNull()) length = new PrsDim_LengthDimension(p1, p2, plane);
+                else length->SetMeasuredGeometry(p1, p2, plane);
+                if (part.measureType != T::Distance) length->SetDirection(gp_Dir(along));
+                dim = length;
+                break;
+            }
+            case T::Angle: {
+                gp_Pnt first, corner, second;
+                if (items.size() != 2 || !anglePoints(items[0], items[1], first, corner, second)) return;
+                Handle(PrsDim_AngleDimension) angle = Handle(PrsDim_AngleDimension)::DownCast(dim);
+                if (angle.IsNull()) angle = new PrsDim_AngleDimension(first, corner, second);
+                else angle->SetMeasuredGeometry(first, corner, second);
+                dim = angle;
+                break;
+            }
+            case T::Radius: {
+                if (items.size() != 1) return;
+                BRepAdaptor_Curve c(TopoDS::Edge(items[0]));
+                if (c.GetType() != GeomAbs_Circle) return;
+                Handle(PrsDim_RadiusDimension) radius = Handle(PrsDim_RadiusDimension)::DownCast(dim);
+                if (radius.IsNull()) radius = new PrsDim_RadiusDimension(c.Circle());
+                else radius->SetMeasuredGeometry(c.Circle());
+                dim = radius;
+                break;
+            }
+        }
+    } catch (const Standard_Failure&) {
+        return;
+    }
+    if (dim.IsNull()) return;
+    Handle(Prs3d_DimensionAspect) aspect = new Prs3d_DimensionAspect();
+    aspect->MakeText3d(false);  // screen text: same size at any zoom
+    aspect->MakeUnitsDisplayed(false);
+    aspect->SetValueStringFormat("%.6g");
+    aspect->TextAspect()->SetHeight(16);
+    aspect->SetCommonColor(color);
+    aspect->ArrowAspect()->SetLength(prim::baseSize() * 0.05);
+    aspect->SetTextHorizontalPosition(Prs3d_DTHP_Center);  // the value between the arrows
+    aspect->SetArrowOrientation(Prs3d_DAO_Internal);
+    dim->SetDimensionAspect(aspect);
+    // A short offset from the measured points (lengths only).
+    double value = 0;
+    if (part.measureType != Part::MeasureType::Angle && part.measureType != Part::MeasureType::Radius &&
+        measureValue(part, value))
+        dim->SetFlyout(std::max(value * 0.15, prim::baseSize() * 0.02));
+    if (part.hasTextPosition) dim->SetTextPosition(part.textPosition);
+    dim->SetInfiniteState(true);  // its screen text would spoil "fit all" (like the origin axes)
+    part.dimension = dim;
+}
+
 void updatePresentation(Part& part) {
     const TopoDS_Shape shown = part.displayShape();
     // Vertices of the geometry itself (not of display decorations); a point
@@ -258,7 +582,21 @@ void updatePresentation(Part& part) {
         if (ends >= 2) jb.Add(junctionShape, edgesOfVertex.FindKey(i));
         else if (ends == 1) jb.Add(endShape, edgesOfVertex.FindKey(i));
     }
-    const Quantity_Color markColor = edgeColor(part);
+    // Connections: the vertices overlay leaves the junctions and free ends to
+    // their own markers.
+    TopoDS_Shape plainVertices = vertices;
+    if (gShowConnections && !vertices.IsNull() &&
+        (TopoDS_Iterator(junctionShape).More() || TopoDS_Iterator(endShape).More())) {
+        TopTools_IndexedMapOfShape typed;
+        TopExp::MapShapes(junctionShape, TopAbs_VERTEX, typed);
+        TopExp::MapShapes(endShape, TopAbs_VERTEX, typed);
+        TopoDS_Compound plain;
+        jb.MakeCompound(plain);
+        for (TopExp_Explorer ex(vertices, TopAbs_VERTEX); ex.More(); ex.Next())
+            if (!typed.Contains(ex.Current())) jb.Add(plain, ex.Current());
+        plainVertices = plain;
+    }
+    const Quantity_Color markColor = occColor(gTheme.edges);
     if (part.junctions.IsNull()) {
         part.junctions = new AIS_Shape(junctionShape);
         part.wireEnds = new AIS_Shape(endShape);
@@ -268,20 +606,111 @@ void updatePresentation(Part& part) {
     }
     part.junctions->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O, markColor, 2.0));
     part.wireEnds->Attributes()->SetPointAspect(diamondAspect(markColor));
+    // Display modes of faces (their own, or their solid's): the edges drawn
+    // over the shaded object leave out those of faces explicitly "shaded"
+    // (without edges); faces wanting edges while the object is shaded without
+    // them get theirs from `subEdges`; faces wanting shading while the object is
+    // in wireframe get it from `subShaded`.
+    TopoDS_Shape overEdges = edgesOf(shown);
+    TopoDS_Compound wantEdges, wantShading;
+    BRep_Builder sb;
+    sb.MakeCompound(wantEdges);
+    sb.MakeCompound(wantShading);
+    const std::map<int, DisplayMode> faceModes = part.faceModes();
+    if (!faceModes.empty()) {
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(part.shape, TopAbs_FACE, faces);
+        TopTools_IndexedDataMapOfShapeListOfShape facesOfEdge;
+        TopExp::MapShapesAndAncestors(shown, TopAbs_EDGE, TopAbs_FACE, facesOfEdge);
+        auto modeOf = [&](const TopoDS_Shape& face) {
+            auto it = faceModes.find(faces.FindIndex(face));
+            return it == faceModes.end() ? std::optional<DisplayMode>() : std::optional(it->second);
+        };
+        TopoDS_Compound kept;
+        sb.MakeCompound(kept);
+        TopTools_IndexedMapOfShape edgesWanted;
+        for (int i = 1; i <= facesOfEdge.Extent(); ++i) {
+            bool allShaded = !facesOfEdge(i).IsEmpty(), anyWants = false;
+            for (const TopoDS_Shape& f : facesOfEdge(i)) {
+                const auto m = modeOf(f);
+                if (m != DisplayMode::Shaded) allShaded = false;
+                if (m == DisplayMode::ShadedWithEdges || m == DisplayMode::Wireframe) anyWants = true;
+            }
+            if (!allShaded) sb.Add(kept, facesOfEdge.FindKey(i));
+            if (anyWants) sb.Add(wantEdges, facesOfEdge.FindKey(i));
+        }
+        for (TopExp_Explorer ex(edgesOf(shown), TopAbs_EDGE); ex.More(); ex.Next())
+            if (!facesOfEdge.Contains(ex.Current())) sb.Add(kept, ex.Current());  // free edges
+        overEdges = kept;
+        for (TopExp_Explorer ex(shown, TopAbs_FACE); ex.More(); ex.Next()) {
+            const auto m = modeOf(ex.Current());
+            if (m == DisplayMode::Shaded || m == DisplayMode::ShadedWithEdges) sb.Add(wantShading, ex.Current());
+        }
+    }
     if (part.ais.IsNull()) {
         part.ais = new PartPresentation(shown);
-        part.edges = new AIS_Shape(edgesOf(shown));
-        part.vertices = new AIS_Shape(vertices.IsNull() ? emptyCompound() : vertices);
+        part.edges = new AIS_ColoredShape(overEdges);
+        part.vertices = new AIS_ColoredShape(plainVertices.IsNull() ? emptyCompound() : plainVertices);
+        part.subEdges = new AIS_ColoredShape(wantEdges);
+        part.subShaded = new AIS_ColoredShape(wantShading);
     } else {
         part.ais->SetShape(shown);
-        part.edges->SetShape(edgesOf(shown));
-        part.vertices->SetShape(vertices.IsNull() ? emptyCompound() : vertices);
+        part.edges->SetShape(overEdges);
+        part.vertices->SetShape(plainVertices.IsNull() ? emptyCompound() : plainVertices);
+        if (part.subEdges.IsNull()) part.subEdges = new AIS_ColoredShape(wantEdges);
+        else part.subEdges->SetShape(wantEdges);
+        if (part.subShaded.IsNull()) part.subShaded = new AIS_ColoredShape(wantShading);
+        else part.subShaded->SetShape(wantShading);
     }
     applyAppearance(part);
-    part.edges->SetColor(Quantity_NOC_BLACK);
+    part.edges->SetColor(occColor(gTheme.edges));
     part.edges->SetWidth(1.5);
-    part.vertices->SetColor(Quantity_NOC_BLACK);
-    part.vertices->Attributes()->SetPointAspect(pointAspect(Quantity_NOC_BLACK));
+    part.vertices->SetColor(occColor(gTheme.edges));
+    part.vertices->Attributes()->SetPointAspect(pointAspect(occColor(gTheme.edges)));
+    part.subEdges->SetColor(occColor(gTheme.edges));
+    part.subEdges->SetWidth(1.5);
+    part.subShaded->SetColor(part.color);
+    part.subShaded->SetPolygonOffsets(Aspect_POM_Fill, 3.0f, 6.0f);
+    // Colors of edges and vertices on the overlays; of faces on the shaded ones.
+    for (const Handle(AIS_Shape)& overlay : {part.edges, part.vertices, part.subEdges, part.subShaded})
+        Handle(AIS_ColoredShape)::DownCast(overlay)->ClearCustomAspects();
+    if (!part.subColors.empty()) {
+        TopTools_IndexedMapOfShape edgeMap, vertexMap, faceMap;
+        TopExp::MapShapes(part.shape, TopAbs_EDGE, edgeMap);
+        TopExp::MapShapes(part.shape, TopAbs_VERTEX, vertexMap);
+        TopExp::MapShapes(part.shape, TopAbs_FACE, faceMap);
+        for (const auto& [key, rgb] : part.subColors) {
+            if (key.first == TopAbs_EDGE && key.second <= edgeMap.Extent())
+                for (const Handle(AIS_Shape)& o : {part.edges, part.subEdges})
+                    Handle(AIS_ColoredShape)::DownCast(o)->SetCustomColor(edgeMap(key.second), fromRgb(rgb));
+            if (key.first == TopAbs_VERTEX && key.second <= vertexMap.Extent())
+                Handle(AIS_ColoredShape)::DownCast(part.vertices)->SetCustomColor(vertexMap(key.second), fromRgb(rgb));
+        }
+        for (TopExp_Explorer ex(wantShading, TopAbs_FACE); ex.More(); ex.Next())
+            Handle(AIS_ColoredShape)::DownCast(part.subShaded)
+                ->SetCustomColor(ex.Current(), part.faceColor(faceMap.FindIndex(ex.Current())));
+    }
+    // Connections: the edges drawn over the shading are dashed where faces
+    // meet, like in wireframe.
+    if (gShowConnections && TopExp_Explorer(part.shape, TopAbs_FACE).More()) {
+        TopTools_IndexedDataMapOfShapeListOfShape facesOfEdge;
+        TopExp::MapShapesAndUniqueAncestors(part.shape, TopAbs_EDGE, TopAbs_FACE, facesOfEdge);
+        TopTools_IndexedMapOfShape edgeMap;
+        TopExp::MapShapes(part.shape, TopAbs_EDGE, edgeMap);
+        for (const Handle(AIS_Shape)& o : {part.edges, part.subEdges}) {
+            auto colored = Handle(AIS_ColoredShape)::DownCast(o);
+            for (TopExp_Explorer ex(o->Shape(), TopAbs_EDGE); ex.More(); ex.Next()) {
+                const int i = facesOfEdge.FindIndex(ex.Current());
+                if (i == 0 || facesOfEdge(i).Extent() < 2) continue;
+                const auto rgb = part.subColors.find({TopAbs_EDGE, edgeMap.FindIndex(ex.Current())});
+                const Quantity_Color color = rgb != part.subColors.end() ? fromRgb(rgb->second) : occColor(gTheme.edges);
+                Handle(Prs3d_LineAspect) dashed = new Prs3d_LineAspect(color, Aspect_TOL_DASH, 1.5);
+                dashed->Aspect()->SetLinePattern(kSharedEdgePattern);
+                colored->CustomAspects(ex.Current())->SetWireAspect(dashed);
+            }
+        }
+    }
+    if (part.kind == PrimKind::Measure) updateDimension(part, part.color);
 }
 
 QColor toQColor(const Quantity_Color& c) {
@@ -322,10 +751,14 @@ std::unique_ptr<QSettings> openSettings() {
                                        "cadeos");
 }
 /// Increase when toolbars/docks change so much that an old layout must be ignored.
-constexpr int kLayoutVersion = 2;  // 2: separate Scene and Parameters docks
+constexpr int kLayoutVersion = 3;  // 2: separate Scene and Parameters docks; 3: menus regrouped
 }  // namespace
 
 MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPath) {
+    // The length unit first: it sizes the origin of a new study; the colors too.
+    setUnitMeters(openSettings()->value("model/unitMeters", true).toBool());
+    loadTheme();
+    icons::setPixelated(openSettings()->value("ui/pixelIcons", true).toBool());
 
 
     setWindowTitle("Cadeos[*]");  // the [*] placeholder must exist before setWindowModified()
@@ -334,18 +767,22 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     myViewer = new Viewer(this);
     setCentralWidget(myViewer);
     connect(myViewer, &Viewer::selectionChanged, this, &MainWindow::onViewerSelectionChanged);
+    connect(myViewer, &Viewer::labelMoved, this, &MainWindow::moveMeasureLabel);
+    connect(myViewer, &Viewer::contextMenuRequested, this, &MainWindow::showContextMenu);
     connect(myViewer, &Viewer::message, this, [this](const QString& text) { statusBar()->showMessage(text, 3000); });
 
     createSidePanel();
     createActions();
     restoreLayout();
+    applyTheme();
     watchLayoutChanges();
     qApp->installEventFilter(this);  // keypad views, keyboard navigation...
     myNavTimer = new QTimer(this);
     myNavTimer->setTimerType(Qt::PreciseTimer);
     myNavTimer->setInterval(10);
     connect(myNavTimer, &QTimer::timeout, this, &MainWindow::navigationTick);
-    updateNavigationShortcuts();
+    buildShortcutRegistry();
+    applyShortcuts();
 
     statusBar()->showMessage(
         "Left drag: rotate (in screen plane when started far from center)  |  "
@@ -385,27 +822,22 @@ void MainWindow::createActions() {
     QAction* newAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_FileIcon), "&New study",
                                           this, &MainWindow::newStudy);
     newAct->setShortcut(QKeySequence::New);
-    newAct->setToolTip("New study (Ctrl+N)");
     QAction* openAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_DialogOpenButton),
                                            "&Open study...", this, &MainWindow::openStudy);
     openAct->setShortcut(QKeySequence::Open);
-    openAct->setToolTip("Open a study (Ctrl+O)");
     fileMenu->addSeparator();
     QAction* saveAct = fileMenu->addAction(style()->standardIcon(QStyle::SP_DialogSaveButton),
                                            "&Save", this, &MainWindow::saveStudy);
     saveAct->setShortcut(QKeySequence::Save);
-    saveAct->setToolTip("Save the study (Ctrl+S)");
     QAction* saveAsAct = fileMenu->addAction("Save &as...", this, &MainWindow::saveStudyAs);
     saveAsAct->setShortcut(QKeySequence("Ctrl+Shift+S"));
     fileMenu->addSeparator();
     QAction* importAct = fileMenu->addAction(icons::importShape(), "&Import...", this,
                                              &MainWindow::importShapes);
     importAct->setShortcut(QKeySequence("Ctrl+I"));
-    importAct->setToolTip("Import STEP, IGES or BREP file(s) (Ctrl+I)");
     QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export...", this,
                                              &MainWindow::exportShapes);
     exportAct->setShortcut(QKeySequence("Ctrl+E"));
-    exportAct->setToolTip("Export the selected objects to STEP, IGES or BREP (Ctrl+E)");
     fileMenu->addSeparator();
     QAction* quitAct = fileMenu->addAction("&Quit", qApp, &QApplication::closeAllWindows);
     quitAct->setShortcut(QKeySequence::Quit);
@@ -417,13 +849,19 @@ void MainWindow::createActions() {
     myRedoAct = editMenu->addAction("&Redo", this, &MainWindow::redo);
     myRedoAct->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
     editMenu->addSeparator();
-    editMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder), "New &collection",
+    editMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder), "New &folder",
                         this, &MainWindow::newCollection);
+    editMenu->addAction(style()->standardIcon(QStyle::SP_DialogSaveButton), "&Copy", this,
+                        &MainWindow::copySelection)->setShortcut(QKeySequence::Copy);
+    editMenu->addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Cu&t", this,
+                        &MainWindow::cutSelection)->setShortcut(QKeySequence::Cut);
+    editMenu->addAction(style()->standardIcon(QStyle::SP_DialogApplyButton), "&Paste", this,
+                        &MainWindow::pasteClipboard)->setShortcut(QKeySequence::Paste);
     // The Delete key itself is bound to the tree and the 3D view only (see
     // createSidePanel), so that it keeps working normally in text fields.
     editMenu->addAction("&Delete selection\tDel", this, &MainWindow::deleteSelection);
     // F2 everywhere (not only in the tree): renames the item selected in the tree.
-    QAction* renameAct = editMenu->addAction("&Rename", this, [this] {
+    QAction* renameAct = myRenameAct = editMenu->addAction("&Rename", this, [this] {
         QTreeWidgetItem* item = myTree->currentItem();
         if (!item || !item->isSelected()) {
             const auto selected = myTree->selectedItems();
@@ -441,11 +879,9 @@ void MainWindow::createActions() {
     QMenu* viewMenu = menuBar()->addMenu("&View");
     QAction* fitAct = viewMenu->addAction(icons::fitAll(), "&Fit all", myViewer, &Viewer::fitAll);
     fitAct->setShortcut(Qt::Key_F);
-    fitAct->setToolTip("Fit all (F)");
     myFitSelectionAct = viewMenu->addAction(icons::fitSelected(), "Fit &selected", this,
                                             &MainWindow::fitSelection);
     myFitSelectionAct->setShortcut(QKeySequence("Shift+F"));
-    myFitSelectionAct->setToolTip("Fit the selected objects (Shift+F)");
     viewMenu->addSeparator();
     std::vector<QAction*> viewActs;
     for (const auto& v : kStandardViews) {
@@ -456,131 +892,153 @@ void MainWindow::createActions() {
         const QString keyText =
             QString("%1Num %2").arg(v.ctrl ? "Ctrl+" : "", QKeySequence(v.key).toString());
         a->setText(a->text() + "\t" + keyText);
-        a->setToolTip(QString("%1 view (%2)").arg(v.label, keyText));
         myKeypadViews.push_back({v.key, v.keyNoLock, v.ctrl, a});
         if (v.inToolbar) viewActs.push_back(a);
     }
     viewMenu->addSeparator();
     // Toggle button: stays pressed while hover highlighting is active.
+    // Rotation center: picked by a click (a ray to the first visible object),
+    // or chosen by Cadeos again.
+    QAction* pickCenterAct = viewMenu->addAction(icons::rotationCenter(false), "Set rotation center");
+    pickCenterAct->setCheckable(true);  // pressed while a center of the user's is in use
+    QAction* resetCenterAct = viewMenu->addAction(icons::rotationCenter(true), "Reset rotation center");
+    resetCenterAct->setEnabled(false);
+    connect(pickCenterAct, &QAction::triggered, this, [this, pickCenterAct] {
+        pickCenterAct->setChecked(true);
+        myViewer->startPickingRotationCenter();
+    });
+    connect(resetCenterAct, &QAction::triggered, myViewer, &Viewer::resetRotationCenter);
+    connect(myViewer, &Viewer::rotationCenterChanged, this, [this, pickCenterAct, resetCenterAct] {
+        pickCenterAct->setChecked(myViewer->hasUserRotationCenter());
+        resetCenterAct->setEnabled(myViewer->hasUserRotationCenter());
+    });
     QAction* hoverAct = viewMenu->addAction(icons::hover(), "&Highlight under cursor");
     hoverAct->setCheckable(true);
     hoverAct->setChecked(true);
-    hoverAct->setToolTip("Highlight the object under the cursor (pre-selection)");
     connect(hoverAct, &QAction::toggled, myViewer, &Viewer::setHoverEnabled);
     myHoverAct = hoverAct;
-    QAction* hideAct = viewMenu->addAction("Show / &hide selection", this,
+    QAction* hideAct = myHideAct = viewMenu->addAction("Show / &hide selection", this,
                                            &MainWindow::toggleSelectionVisibility);
     hideAct->setShortcut(Qt::Key_H);
-    QAction* showOnlyAct = viewMenu->addAction("Show &only selection", this,
+    viewMenu->addAction("Show all sub-shapes", this, &MainWindow::showAllFaces);
+    QAction* showOnlyAct = myShowOnlyAct = viewMenu->addAction("Show &only selection", this,
                                                &MainWindow::showOnlySelection);
     showOnlyAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_H));
-    showOnlyAct->setToolTip("Show the selected objects (or collections) and hide everything else");
     viewMenu->addSeparator();
     QAction* activateAct = viewMenu->addAction("&Activate / deactivate selection", this,
                                                &MainWindow::toggleSelectionSelectable);
     activateAct->setShortcut(Qt::Key_C);
-    activateAct->setToolTip("Make the selected objects (or collections) selectable in the 3D view "
-                            "or not (check marks of the tree)");
-    QAction* activateOnlyAct = viewMenu->addAction("Activate o&nly selection", this,
+    QAction* activateOnlyAct = myActivateOnlyAct = viewMenu->addAction("Activate o&nly selection", this,
                                                    &MainWindow::selectableOnlySelection);
     activateOnlyAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_C));
-    activateOnlyAct->setToolTip("Only the selected objects (or collections) stay selectable in the "
-                                "3D view");
     viewMenu->addSeparator();
     // Display mode of the selected objects: the pressed buttons show the modes
     // of the selection; clicking one applies it to all selected objects.
     QMenu* displayMenu = viewMenu->addMenu("&Display mode");
-    for (DisplayMode m : kDisplayModes) {
+    for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges}) {
         QAction* a = displayMenu->addAction(icons::displayMode(m), display::name(m), this,
                                             [this, m] { setDisplayMode(m); });
         a->setCheckable(true);
-        const QKeySequence key(m == DisplayMode::ShadedWithEdges ? Qt::Key_E
-                               : m == DisplayMode::Shaded        ? Qt::Key_S
-                                                                 : Qt::Key_W);
+        const QKeySequence key(m == DisplayMode::ShadedWithEdges ? QKeySequence(Qt::SHIFT | Qt::Key_E)
+                               : m == DisplayMode::Shaded        ? QKeySequence(Qt::Key_S)
+                                                                 : QKeySequence(Qt::Key_W));
         a->setShortcut(key);
-        a->setToolTip(QString("%1 of the selected objects (%2)")
-                          .arg(display::name(m), key.toString()));
         myDisplayActions[m] = a;
     }
+    myConnectionsAct = viewMenu->addAction(icons::connections(), "Connections");
+    myConnectionsAct->setCheckable(true);
+    myConnectionsAct->setChecked(gShowConnections);
+    connect(myConnectionsAct, &QAction::toggled, this, &MainWindow::setShowConnections);
+    viewMenu->addSeparator();
+    myChangeColorAct = viewMenu->addAction(icons::changeColor(), "Change &color", this,
+                                           [this] { startOp(Op::ChangeColor); });
+    myTransparencyAct = viewMenu->addAction(icons::transparency(), "Transparency", this,
+                                            [this] { startOp(Op::Transparency); });
+    myDeflectionAct = viewMenu->addAction(icons::deflection(), "Display precision", this,
+                                          [this] { startOp(Op::Deflection); });
+    QAction* moreTransparent = viewMenu->addAction("More transparent", this, [this] { changeTransparency(0.1); });
+    moreTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Up));
+    QAction* lessTransparent = viewMenu->addAction("Less transparent", this, [this] { changeTransparency(-0.1); });
+    lessTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Down));
     viewMenu->addSeparator();
     viewMenu->addAction(myDock->toggleViewAction());
     viewMenu->addAction(myParamsDock->toggleViewAction());
 
-    // --- Create ---
+    // --- Primitives: parametric shapes, by dimension (1D, 2D, 3D) ---
     QMenu* createMenu = menuBar()->addMenu("&Primitives");
     std::vector<QAction*> primActs;
-    for (PrimKind k : kPrimitives) {
-        QAction* a = createMenu->addAction(icons::primitive(k), prim::kindName(k), this,
-                                           [this, k] { addPrimitive(k); });
+    auto addPrimitive = [&](PrimKind k) {
+        QAction* a = createMenu->addAction(icons::primitive(k), prim::kindName(k), this, [this, k] {
+            if (k == PrimKind::Point) {
+                startOp(Op::Point);
+                return;
+            }
+            myPrimKind = k;  // previewed, created on OK, like every operation
+            startOp(Op::Primitive);
+        });
         primActs.push_back(a);
-    }
+    };
+    addPrimitive(PrimKind::Point);
+    addPrimitive(PrimKind::Vector);
+    primActs.push_back(createMenu->addAction(icons::rectangle(), "Rectangle", this,
+                                             [this] { startOp(Op::Rectangle); }));
+    primActs.push_back(createMenu->addAction(icons::disk(), "Disk", this, [this] { startOp(Op::Disk); }));
+    for (PrimKind k : kPrimitives)
+        if (k != PrimKind::Point && k != PrimKind::Vector) addPrimitive(k);
 
-    // --- Build: new shapes from the selection ---
-    QMenu* buildMenu = menuBar()->addMenu("&Create");
+    // --- Create: the basic shape types from other shapes ---
+    QMenu* buildMenu = menuBar()->addMenu("C&reate");  // Alt+C: OK & Continue of the panels
     std::vector<QAction*> buildActs;
-    QAction* newPointAct = buildMenu->addAction(icons::primitive(PrimKind::Point), "New point", this,
-                                                [this] { startOp(Op::Point); });
-    newPointAct->setToolTip("New point: by coordinates, on an edge or on a face (the selection "
-                            "chooses the tab)");
-    buildActs.push_back(newPointAct);
-    for (PrimKind k : {PrimKind::Edge, PrimKind::Wire, PrimKind::Face, PrimKind::Shell,
-                       PrimKind::Solid, PrimKind::Compound}) {
-        QAction* a = buildMenu->addAction(icons::primitive(k), "New " + prim::kindName(k).toLower(),
-                                          this, [this, k] {
-                                              static const std::map<PrimKind, Op> ops = {
-                                                  {PrimKind::Edge, Op::Edge},
-                                                  {PrimKind::Wire, Op::Wire},
-                                                  {PrimKind::Face, Op::Face},
-                                                  {PrimKind::Shell, Op::Shell},
-                                                  {PrimKind::Solid, Op::Solid},
-                                                  {PrimKind::Compound, Op::Compound}};
-                                              startOp(ops.at(k));
-                                          });
-        a->setToolTip(QString("New %1 from the selection: %2")
-                          .arg(prim::kindName(k).toLower(), build::inputHint(k)));
-        buildActs.push_back(a);
+    buildActs.push_back(buildMenu->addAction(icons::primitive(PrimKind::Point), "New point", this,
+                                             [this] { startOp(Op::Point); }));
+    for (const auto& [k, o] : std::initializer_list<std::pair<PrimKind, Op>>{
+             {PrimKind::Edge, Op::Edge}, {PrimKind::Wire, Op::Wire}, {PrimKind::Face, Op::Face},
+             {PrimKind::Shell, Op::Shell}, {PrimKind::Solid, Op::Solid}, {PrimKind::Compound, Op::Compound}}) {
+        const Op op = o;
+        buildActs.push_back(buildMenu->addAction(icons::primitive(k), "New " + prim::kindName(k).toLower(),
+                                                 this, [this, op] { startOp(op); }));
     }
-    QAction* duplicateAct = buildMenu->addAction(icons::duplicate(), "Duplicate", this,
-                                                 [this] { startOp(Op::Duplicate); });
-    duplicateAct->setShortcut(QKeySequence("Ctrl+D"));
-    duplicateAct->setToolTip("Copy each selected object or sub-shape into a new object (Ctrl+D)");
-    buildActs.push_back(duplicateAct);
-    editMenu->insertAction(editMenu->actions().value(3), duplicateAct);  // after Undo / Redo
-    QAction* newCollAct = buildMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder),
-                                               "New collection", this,
-                                               &MainWindow::groupIntoCollection);
-    newCollAct->setToolTip("New collection holding the selected objects");
-    buildActs.push_back(newCollAct);
     buildMenu->addSeparator();
-    buildMenu->addAction("Compound → collection", this, &MainWindow::compoundToCollection)
-        ->setToolTip("Turn the selected compounds into collections of their elements");
-    buildMenu->addAction("Collection → compound", this, &MainWindow::collectionToCompound)
-        ->setToolTip("Turn the selected collections into compounds");
+    QAction* newCollAct = buildMenu->addAction(style()->standardIcon(QStyle::SP_FileDialogNewFolder),
+                                               "New folder", this,
+                                               &MainWindow::groupIntoCollection);
+    buildActs.push_back(newCollAct);
+    buildMenu->addAction("To folder", this, &MainWindow::compoundToCollection);
+    buildMenu->addAction("To compound", this, &MainWindow::collectionToCompound);
 
-    // --- Advanced: more complex shapes ---
-    QMenu* advancedMenu = menuBar()->addMenu("&Advanced");
+    // --- Build: shapes that are not a basic type (circle, arc, block...) ---
+    QMenu* advancedMenu = menuBar()->addMenu("Bui&ld");
     std::vector<QAction*> advancedActs;
-    QAction* blockAct = advancedMenu->addAction(icons::block(), "New block", this,
-                                                [this] { startOp(Op::Block); });
-    blockAct->setToolTip("New block (6 faces, 8 vertices) between two quadrangular faces: facing "
-                         "vertices are matched automatically");
-    advancedActs.push_back(blockAct);
-    QAction* fillingAct = advancedMenu->addAction(icons::filling(), "New filling", this,
-                                                  [this] { startOp(Op::Filling); });
-    fillingAct->setToolTip("New filling through profiles (edges, or wires with the same number of "
-                           "edges)");
-    advancedActs.push_back(fillingAct);
+    for (const auto& [o, icon, label] : std::initializer_list<std::tuple<Op, QIcon, const char*>>{
+             {Op::Circle, icons::circle(), "New circle"}, {Op::Arc, icons::arc(), "New arc"},
+             {Op::Block, icons::block(), "New block"}, {Op::Filling, icons::filling(), "New filling"}}) {
+        const Op op = o;
+        advancedActs.push_back(advancedMenu->addAction(icon, label, this, [this, op] { startOp(op); }));
+    }
+
+    // --- Operations: new shapes from others ---
+    QMenu* operationsMenu = menuBar()->addMenu("Operat&ions");
+    std::vector<QAction*> operationActs;
+    QAction* duplicateAct = operationsMenu->addAction(icons::duplicate(), "Duplicate", this,
+                                                      [this] { startOp(Op::Duplicate); });
+    duplicateAct->setShortcut(QKeySequence("Ctrl+D"));
+    operationActs.push_back(duplicateAct);
+    editMenu->insertAction(editMenu->actions().value(3), duplicateAct);  // after Undo / Redo
+    for (const auto& [o, icon, label] : std::initializer_list<std::tuple<Op, QIcon, const char*>>{
+             {Op::Projection, icons::projection(), "Projection"}, {Op::Normal, icons::normal(), "Normal"},
+             {Op::ClosestPoints, icons::closestPoints(), "Closest points"}}) {
+        const Op op = o;
+        operationActs.push_back(operationsMenu->addAction(icon, label, this, [this, op] { startOp(op); }));
+    }
 
     // --- Generate: shapes swept from other shapes ---
     QMenu* generateMenu = menuBar()->addMenu("&Generate");
     std::vector<QAction*> generateActs;
     QAction* extrusionAct = generateMenu->addAction(icons::extrusion(), "Extrusion", this,
                                                     [this] { startOp(Op::Extrusion); });
-    extrusionAct->setToolTip("Extrude shapes along a vector (components, a vector or two points)");
     generateActs.push_back(extrusionAct);
     QAction* revolutionAct = generateMenu->addAction(icons::revolution(), "Revolution", this,
                                                      [this] { startOp(Op::Revolution); });
-    revolutionAct->setToolTip("Revolve shapes around an axis (a straight edge)");
     generateActs.push_back(revolutionAct);
 
     // --- Modify: the objects themselves change (in place) ---
@@ -588,27 +1046,36 @@ void MainWindow::createActions() {
     std::vector<QAction*> modifyActs;
     QAction* splitAct = modifyMenu->addAction(icons::split(), "Split", this,
                                               [this] { startOp(Op::Split); });
-    splitAct->setToolTip("Cut objects with tools, like with a knife: nothing is removed, the "
-                         "objects are made of the pieces");
     modifyActs.push_back(splitAct);
     QAction* scaleAct = modifyMenu->addAction(icons::scale(), "Scale", this,
                                               [this] { startOp(Op::Scale); });
-    scaleAct->setToolTip("Scale objects from a center point: one factor, three factors (X, Y, Z) "
-                         "or a factor along an axis");
     modifyActs.push_back(scaleAct);
     modifyMenu->addSeparator();
     QAction* removeSubAct = modifyMenu->addAction(icons::removeSubShapes(), "Remove sub-shapes", this,
                                                   [this] { startOp(Op::RemoveSubShapes); });
-    removeSubAct->setToolTip("Remove vertices, edges, faces... from their object, with what depends "
-                             "on them (the object is rebuilt in place)");
     modifyActs.push_back(removeSubAct);
+    modifyActs.push_back(modifyMenu->addAction(icons::detach(), "Detach", this,
+                                               [this] { startOp(Op::Detach); }));
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
                                                [this] { startOp(Op::AddSubShapes); });
-    addSubAct->setToolTip("Add shapes to an object (sewn to it where they touch; in place)");
     modifyActs.push_back(addSubAct);
 
+    // --- Measure: dimensions (objects of the tree; drag a label to move it) ---
+    QMenu* measureMenu = menuBar()->addMenu("Mea&sure");
+    std::vector<QAction*> measureActs;
+    const std::tuple<Op, const char*, const char*> measures[] = {
+        {Op::MeasureDistance, "Distance", "Distance between two points, or along X / Y / Z"},
+        {Op::MeasureAngle, "Angle", "Angle between two straight edges"},
+        {Op::MeasureRadius, "Radius", "Radius of an arc or a circle"}};
+    for (const auto& [op, label, tip] : measures) {
+        const Op o = op;
+        QAction* a = measureMenu->addAction(icons::primitive(PrimKind::Measure), label, this,
+                                            [this, o] { startOp(o); });
+        measureActs.push_back(a);
+    }
+
     // --- Boolean: new objects from others ---
-    QMenu* booleanMenu = menuBar()->addMenu("B&oolean");
+    QMenu* booleanMenu = menuBar()->addMenu("&Boolean");  // Alt+O: OK of the panels
     std::vector<QAction*> booleanActs;
     const std::tuple<Op, QIcon, const char*, const char*> booleans[] = {
         {Op::Fuse, icons::fuse(), "Fuse", "Union of the shapes (a new object)"},
@@ -617,7 +1084,6 @@ void MainWindow::createActions() {
     for (const auto& [op, icon, label, tip] : booleans) {
         const Op o = op;
         QAction* a = booleanMenu->addAction(icon, label, this, [this, o] { startOp(o); });
-        a->setToolTip(tip);
         booleanActs.push_back(a);
     }
 
@@ -625,22 +1091,21 @@ void MainWindow::createActions() {
     QMenu* transformMenu = menuBar()->addMenu("&Transform");
     QAction* translateAct = transformMenu->addAction(icons::translation(), "&Translation", this,
                                                      [this] { startOp(Op::Translation); });
-    translateAct->setToolTip("Move the selected objects");
     QAction* rotateAct = transformMenu->addAction(icons::rotation(), "&Rotation", this,
                                                   [this] { startOp(Op::Rotation); });
-    rotateAct->setToolTip("Rotate the selected objects");
     transformMenu->addSeparator();
     QAction* grabAct = transformMenu->addAction("Move with the mouse", this, &MainWindow::startGrab);
     grabAct->setShortcut(Qt::Key_T);
-    grabAct->setToolTip("T, then move the mouse; X / Y / Z: axis; Return, Esc or a click: stop");
     QAction* rotateGrabAct =
         transformMenu->addAction("Rotate with the mouse", this, &MainWindow::startRotateGrab);
     rotateGrabAct->setShortcut(Qt::Key_R);
-    rotateGrabAct->setToolTip("R, then turn the mouse around the selection; X / Y / Z: axis; "
-                              "Return, Esc or a click: stop");
+    QAction* extrudeGrabAct =
+        transformMenu->addAction("Extrude with the mouse", this, &MainWindow::startExtrudeGrab);
+    extrudeGrabAct->setShortcut(Qt::Key_E);
     // Translation / rotation also work without a selection (objects are then
     // clicked in the panel); T / R move what is selected.
-    mySelectionActions = {grabAct, rotateGrabAct, exportAct};
+    mySelectionActions = {grabAct, rotateGrabAct, extrudeGrabAct, exportAct};
+    myExportAct = exportAct;
 
     // --- Selectable sub-shapes (Edit menu) ---
     QMenu* selectMenu = editMenu->addMenu("Select &sub-shapes");
@@ -652,15 +1117,49 @@ void MainWindow::createActions() {
         const TopAbs_ShapeEnum t = type;
         QAction* a = selectMenu->addAction(icons::subShapeType(t), label);
         a->setCheckable(true);
-        a->setToolTip(QString("Select the %1 of the visible objects (release all these buttons "
-                              "to select whole objects)")
-                          .arg(QString(label).toLower()));
         connect(a, &QAction::toggled, this, [this, t](bool on) { setSubShapeSelectable(t, on); });
         selectActs.push_back(a);
         mySubShapeActions[t] = a;
     }
+    // Selection channels: four independent selections.
+    editMenu->addSeparator();
+    selectActs.push_back(nullptr);
+    auto* channelGroup = new QActionGroup(this);
+    for (int i = 0; i < kChannels; ++i) {
+        QAction* a = editMenu->addAction(icons::channel(i + 1, gTheme.channels[i]),
+                                         QString("Selection channel %1").arg(i + 1));
+        a->setCheckable(true);
+        a->setChecked(i == 0);
+        channelGroup->addAction(a);
+        connect(a, &QAction::triggered, this, [this, i] { setActiveChannel(i); });
+        myChannelActs[i] = a;
+        selectActs.push_back(a);
+    }
+    // Cumulative selection: clicks add to / remove from it (none pressed: replace).
+    editMenu->addSeparator();
+    myAddSelectionAct = editMenu->addAction(icons::selectionAdd(), "Add to selection");
+    myRemoveSelectionAct = editMenu->addAction(icons::selectionRemove(), "Remove from selection");
+    for (QAction* a : {myAddSelectionAct, myRemoveSelectionAct}) {
+        a->setCheckable(true);
+        connect(a, &QAction::toggled, this, [this, a](bool on) {
+            QAction* other = a == myAddSelectionAct ? myRemoveSelectionAct : myAddSelectionAct;
+            if (on) {
+                QSignalBlocker block(other);
+                other->setChecked(false);
+            }
+            setSelectMode(!on ? SelectMode::Replace
+                              : a == myAddSelectionAct ? SelectMode::Add : SelectMode::Remove);
+        });
+    }
+    QAction* emptySelectionAct =
+        editMenu->addAction(icons::selectionEmpty(), "Empty selection", this, &MainWindow::emptySelection);
+    selectActs.push_back(nullptr);  // separator in the toolbar
+    selectActs.push_back(myAddSelectionAct);
+    selectActs.push_back(myRemoveSelectionAct);
+    selectActs.push_back(emptySelectionAct);
 
     editMenu->addSeparator();
+    editMenu->addAction("&Keyboard shortcuts...", this, &MainWindow::showShortcuts);
     editMenu->addAction("&Preferences...", this, &MainWindow::showPreferences);
 
     // --- Help ---
@@ -691,24 +1190,42 @@ void MainWindow::createActions() {
     for (QAction* a : viewActs) viewBar->addAction(a);
     viewBar->addSeparator();
     viewBar->addAction(hoverAct);
+    viewBar->addSeparator();
+    viewBar->addAction(pickCenterAct);
+    viewBar->addAction(resetCenterAct);
 
     QToolBar* displayBar = addToolBar("Display");
     displayBar->setObjectName("DisplayToolbar");
     displayBar->setIconSize(iconSize);
-    for (DisplayMode m : kDisplayModes) displayBar->addAction(myDisplayActions[m]);
+    for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges})
+        displayBar->addAction(myDisplayActions[m]);
+    displayBar->addAction(myConnectionsAct);
+    displayBar->addSeparator();
+    displayBar->addAction(myChangeColorAct);
+    displayBar->addAction(myTransparencyAct);
+    displayBar->addAction(myDeflectionAct);
     updateDisplayActions();
 
     QToolBar* selectBar = addToolBar("Selection");
     selectBar->setObjectName("SelectionToolbar");
     selectBar->setIconSize(iconSize);
-    for (QAction* a : selectActs) selectBar->addAction(a);
+    for (QAction* a : selectActs) {
+        if (a) selectBar->addAction(a);
+        else selectBar->addSeparator();
+    }
 
     QToolBar* buildBar = addToolBar("Create");
     buildBar->setObjectName("BuildToolbar");
     buildBar->setIconSize(iconSize);
     for (QAction* a : buildActs) buildBar->addAction(a);
 
-    QToolBar* advancedBar = addToolBar("Advanced");
+    QToolBar* operationsBar = addToolBar("Operations");
+    operationsBar->setObjectName("OperationsToolbar");
+    operationsBar->setIconSize(iconSize);
+    for (QAction* a : operationActs) operationsBar->addAction(a);
+
+
+    QToolBar* advancedBar = addToolBar("Build");
     advancedBar->setObjectName("AdvancedToolbar");
     advancedBar->setIconSize(iconSize);
     for (QAction* a : advancedActs) advancedBar->addAction(a);
@@ -728,6 +1245,10 @@ void MainWindow::createActions() {
     modifyBar->setObjectName("ModifyToolbar");
     modifyBar->setIconSize(iconSize);
     for (QAction* a : modifyActs) modifyBar->addAction(a);
+    QToolBar* measureBar = addToolBar("Measure");
+    measureBar->setObjectName("MeasureToolbar");
+    measureBar->setIconSize(iconSize);
+    for (QAction* a : measureActs) measureBar->addAction(a);
     QToolBar* booleanBar = addToolBar("Boolean");
     booleanBar->setObjectName("BooleanToolbar");
     booleanBar->setIconSize(iconSize);
@@ -739,14 +1260,215 @@ void MainWindow::createActions() {
     for (QAction* a : primActs) primBar->addAction(a);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
-    for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, buildBar, advancedBar, generateBar,
-                          modifyBar, booleanBar, transformBar, primBar})
+    for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, buildBar, advancedBar, operationsBar,
+                          generateBar,
+                          modifyBar, booleanBar, measureBar, transformBar, primBar})
         toolbarsMenu->addAction(bar->toggleViewAction());
+
+}
+
+namespace {
+QString cleanText(const QString& text) {
+    return QString(text).remove('&').section('\t', 0, 0).trimmed();
+}
+}  // namespace
+
+/// Every menu entry (with the menu it is in), plus the keys without a menu
+/// entry: the click key and keyboard navigation (no key by default).
+void MainWindow::buildShortcutRegistry() {
+    myShortcuts.clear();
+    std::function<void(QMenu*, const QString&)> walk = [&](QMenu* menu, const QString& path) {
+        for (QAction* a : menu->actions()) {
+            if (a->isSeparator()) continue;
+            const QString text = cleanText(a->text());
+            if (text.isEmpty()) continue;
+            if (a->menu()) {
+                walk(a->menu(), path + "/" + text);
+                continue;
+            }
+            // The same action in two menus (Duplicate): one entry.
+            if (std::any_of(myShortcuts.begin(), myShortcuts.end(),
+                            [a](const ShortcutEntry& e) { return e.action == a; }))
+                continue;
+            myShortcuts.push_back({"menu/" + path + "/" + text, path, text, a->shortcut(), a, -1});
+        }
+    };
+    for (QAction* top : menuBar()->actions())
+        if (top->menu()) walk(top->menu(), cleanText(top->text()));
+    const QString keys = "Keys";
+    myShortcuts.push_back({"key/click", keys, "Left mouse button", QKeySequence(Qt::Key_M), nullptr, -2});
+    const std::pair<int, const char*> nav[] = {{kKeyForward, "Navigation: zoom in"},
+                                               {kKeyBackward, "Navigation: zoom out"},
+                                               {kKeyLeft, "Navigation: left"},
+                                               {kKeyRight, "Navigation: right"},
+                                               {kKeySpace, "Navigation: orbit (held)"}};
+    for (const auto& [role, label] : nav)
+        myShortcuts.push_back({QString("key/nav%1").arg(role), keys, label, QKeySequence(), nullptr, role});
+}
+
+/// The keys saved in the preferences (or the defaults) on the actions.
+void MainWindow::applyShortcuts() {
+    const auto settings = openSettings();
+    settings->beginGroup("shortcuts");
+    myNavKeys.clear();
+    for (const ShortcutEntry& e : myShortcuts) {
+        const QKeySequence key = settings->contains(e.id)
+                                     ? QKeySequence(settings->value(e.id).toString(), QKeySequence::PortableText)
+                                     : e.defaultKey;
+        if (e.action) e.action->setShortcut(key);
+        else if (e.role == -2) myClickKey = key;
+        else myNavKeys[e.role] = key;
+    }
+    refreshTooltips();
+}
+
+/// Tooltips: the name, and the shortcut if any (nothing more).
+void MainWindow::refreshTooltips() {
+    for (QAction* a : findChildren<QAction*>()) {
+        QString tip = cleanText(a->text());
+        if (!a->shortcut().isEmpty()) tip += " (" + a->shortcut().toString(QKeySequence::NativeText) + ")";
+        a->setToolTip(tip);
+    }
+}
+
+/// Edit > Keyboard shortcuts: one row per menu entry and key, grouped by menu;
+/// conflicts are shown in red and must be solved before OK.
+void MainWindow::showShortcuts() {
+    QDialog dialog(this);
+    dialog.setWindowTitle("Keyboard shortcuts");
+    dialog.resize(560, 640);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* filter = new QLineEdit;
+    filter->setPlaceholderText("Search");
+    filter->setClearButtonEnabled(true);
+    layout->addWidget(filter);
+    auto* tree = new QTreeWidget;
+    tree->setColumnCount(2);
+    tree->setHeaderLabels({"Command", "Shortcut"});
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->header()->setSectionResizeMode(1, QHeaderView::Fixed);
+    tree->header()->resizeSection(1, 190);
+    tree->header()->setStretchLastSection(false);
+    layout->addWidget(tree, 1);
+    auto* status = new QLabel;
+    status->setStyleSheet("color: #c01c28");
+    layout->addWidget(status);
+    auto* buttons = new QHBoxLayout;
+    auto* resetAll = new QPushButton("Reset all");
+    buttons->addWidget(resetAll);
+    buttons->addStretch();
+    auto* cancel = new QPushButton("Cancel");
+    auto* ok = new QPushButton("&OK");
+    ok->setDefault(true);
+    buttons->addWidget(cancel);
+    buttons->addWidget(ok);
+    layout->addLayout(buttons);
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
+
+    // Current keys.
+    std::vector<QKeySequence> keys;
+    for (const ShortcutEntry& e : myShortcuts)
+        keys.push_back(e.action ? e.action->shortcut()
+                                : e.role == -2 ? myClickKey : myNavKeys[e.role]);
+    std::vector<QKeySequenceEdit*> edits;
+    std::vector<QTreeWidgetItem*> rows;
+    std::map<QString, QTreeWidgetItem*> categories;
+    // Keys used by Cadeos itself, never available.
+    const QList<QKeySequence> reserved = {QKeySequence(Qt::Key_Escape), QKeySequence(Qt::Key_Delete),
+                                          QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)};
+    auto check = [&] {
+        std::map<QString, std::vector<size_t>> byKey;
+        for (size_t i = 0; i < edits.size(); ++i) {
+            const QKeySequence k = edits[i]->keySequence();
+            if (!k.isEmpty()) byKey[k.toString(QKeySequence::PortableText)].push_back(i);
+        }
+        QStringList problems;
+        for (size_t i = 0; i < rows.size(); ++i) rows[i]->setBackground(0, QBrush());
+        for (const auto& [key, users] : byKey) {
+            const bool isReserved = reserved.contains(QKeySequence(key, QKeySequence::PortableText));
+            if (users.size() < 2 && !isReserved) continue;
+            QStringList names;
+            for (size_t i : users) {
+                rows[i]->setBackground(0, QColor(255, 200, 200));
+                names << myShortcuts[i].label;
+            }
+            problems << (isReserved ? QString("%1 is reserved (%2)").arg(key, names.join(", "))
+                                    : QString("%1: %2").arg(key, names.join(", ")));
+        }
+        status->setText(problems.isEmpty() ? QString() : "Conflicts: " + problems.join("; "));
+        ok->setEnabled(problems.isEmpty());
+    };
+    for (size_t i = 0; i < myShortcuts.size(); ++i) {
+        const ShortcutEntry& e = myShortcuts[i];
+        QTreeWidgetItem*& cat = categories[e.category];
+        if (!cat) {
+            cat = new QTreeWidgetItem(tree, {e.category});
+            cat->setFirstColumnSpanned(true);
+            QFont bold = cat->font(0);
+            bold.setBold(true);
+            cat->setFont(0, bold);
+            cat->setExpanded(true);
+        }
+        auto* row = new QTreeWidgetItem(cat, {e.label});
+        if (e.action) row->setIcon(0, e.action->icon());
+        auto* edit = new QKeySequenceEdit(keys[i]);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 4, 0)
+        edit->setClearButtonEnabled(true);
+#endif
+        connect(edit, &QKeySequenceEdit::keySequenceChanged, &dialog, [edit, &check](const QKeySequence& k) {
+            if (k.count() > 1) {  // one key combination only
+                QSignalBlocker block(edit);
+                edit->setKeySequence(QKeySequence(k[0]));
+            }
+            check();
+        });
+        tree->setItemWidget(row, 1, edit);
+        edits.push_back(edit);
+        rows.push_back(row);
+    }
+    connect(filter, &QLineEdit::textChanged, &dialog, [&](const QString& text) {
+        for (auto& [name, cat] : categories) {
+            bool any = false;
+            for (int i = 0; i < cat->childCount(); ++i) {
+                QTreeWidgetItem* row = cat->child(i);
+                const auto idx = size_t(std::find(rows.begin(), rows.end(), row) - rows.begin());
+                const bool match = text.isEmpty() || row->text(0).contains(text, Qt::CaseInsensitive) ||
+                                   name.contains(text, Qt::CaseInsensitive) ||
+                                   edits[idx]->keySequence().toString().contains(text, Qt::CaseInsensitive);
+                row->setHidden(!match);
+                any = any || match;
+            }
+            cat->setHidden(!any);
+        }
+    });
+    connect(resetAll, &QPushButton::clicked, &dialog, [&] {
+        for (size_t i = 0; i < edits.size(); ++i) {
+            QSignalBlocker block(edits[i]);
+            edits[i]->setKeySequence(myShortcuts[i].defaultKey);
+        }
+        check();
+    });
+    check();
+    if (dialog.exec() != QDialog::Accepted) return;
+    // Only what differs from the defaults is saved.
+    const auto settings = openSettings();
+    settings->beginGroup("shortcuts");
+    for (size_t i = 0; i < edits.size(); ++i) {
+        const QKeySequence k = edits[i]->keySequence();
+        if (k == myShortcuts[i].defaultKey) settings->remove(myShortcuts[i].id);
+        else settings->setValue(myShortcuts[i].id, k.toString(QKeySequence::PortableText));
+    }
+    settings->endGroup();
+    settings->sync();
+    applyShortcuts();
 }
 
 void MainWindow::createSidePanel() {
     // --- Object tree (collections / objects, Blender-like) ---
-    myTree = new QTreeWidget;
+    myTree = new SceneTree([this](const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent) {
+        return canDrop(moved, parent);
+    });
     myTree->setColumnCount(3);
     myTree->setHeaderHidden(true);
     myTree->header()->setStretchLastSection(false);
@@ -772,6 +1494,11 @@ void MainWindow::createSidePanel() {
             });
 
     connect(myTree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onTreeSelectionChanged);
+    connect(myTree, &QTreeWidget::itemPressed, this, [this] {
+        if (myTree->selectionMode() == QAbstractItemView::ExtendedSelection &&
+            !(QApplication::keyboardModifiers() & (Qt::ControlModifier | Qt::ShiftModifier)))
+            myKeptSubShapes.clear();  // a new selection
+    });
     connect(myTree, &QTreeWidget::itemChanged, this, &MainWindow::onItemChanged);
     // Click on the eye: show / hide the object.
     connect(myTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
@@ -794,7 +1521,7 @@ void MainWindow::createSidePanel() {
         }
         Part* p = partOf(item);
         if (!p) return;
-        p->visible = !p->visible;
+        setPartVisible(p, !p->visible);
         updateVisibility();
         onTreeSelectionChanged();  // a shown object may need its selection highlight
         setModified(true);
@@ -806,37 +1533,74 @@ void MainWindow::createSidePanel() {
     });
     connect(myTree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu menu;
-        menu.addAction("New collection", this, &MainWindow::newCollection);
+        const QIcon folder = style()->standardIcon(QStyle::SP_FileDialogNewFolder);
+        menu.addAction(folder, "New folder", this, &MainWindow::newCollection);
         QTreeWidgetItem* it = myTree->itemAt(pos);
+        if (it && !it->isSelected()) {  // a right click outside the selection: that item
+            myTree->clearSelection();
+            it->setSelected(true);
+        }
         if (Part* p = partOf(it); p && p->shape.ShapeType() == TopAbs_COMPOUND)
-            menu.addAction("Compound → collection", this, &MainWindow::compoundToCollection);
+            menu.addAction(style()->standardIcon(QStyle::SP_DirIcon), "To folder", this,
+                           &MainWindow::compoundToCollection);
         if (isCollection(it) && it->childCount() > 0)
-            menu.addAction("Collection → compound", this, &MainWindow::collectionToCompound);
+            menu.addAction(icons::primitive(PrimKind::Compound), "To compound", this,
+                           &MainWindow::collectionToCompound);
         if (isCollection(it)) {
             menu.addSeparator();
             if (it == myActiveCollection)
-                menu.addAction("Unset target", this, [this] { setActiveCollection(nullptr); });
+                menu.addAction(style()->standardIcon(QStyle::SP_DialogCancelButton), "Unset target", this, [this] { setActiveCollection(nullptr); });
             else
-                menu.addAction("Set as target", this, [this, it] { setActiveCollection(it); });
+                menu.addAction(style()->standardIcon(QStyle::SP_ArrowForward), "Set as target", this, [this, it] { setActiveCollection(it); });
         }
+        if (isCollection(it))
+            menu.addAction(style()->standardIcon(QStyle::SP_DirOpenIcon), "Ungroup", this, [this, it] { ungroupCollection(it); });
         if (it) {
+            // On the selection; a right-click outside it: that item only.
+            auto apply = [this, it](auto change) {
+                return [this, it, change] {
+                    if (!it->isSelected()) {
+                        myTree->clearSelection();
+                        it->setSelected(true);
+                    }
+                    change();
+                };
+            };
             menu.addSeparator();
-            menu.addAction("Show only", this, [this, it] {
+            using ES = icons::EyeState;
+            menu.addAction(icons::eye(ES::Visible), "Show", this, apply([this] { setSelectionFlags(true, true, false, false); }));
+            if (Part* p = partOf(it); p && p->hasHiddenSubShapes())
+                menu.addAction(icons::eye(icons::EyeState::Visible), "Show all sub-shapes", this,
+                               apply([this] { showAllFaces(); }));
+            menu.addAction(icons::eye(ES::Hidden), "Hide", this, apply([this] { setSelectionFlags(true, false, false, false); }));
+            menu.addAction(icons::check(ES::Visible), "Activate", this, apply([this] { setSelectionFlags(false, false, true, true); }));
+            menu.addAction(icons::check(ES::Hidden), "Deactivate", this, apply([this] { setSelectionFlags(false, false, true, false); }));
+            menu.addAction(icons::eye(ES::Visible), "Show only", this, [this, it] {
                 if (!it->isSelected()) {  // right-click outside the selection: that item only
                     myTree->clearSelection();
                     it->setSelected(true);
                 }
                 showOnlySelection();
-            })->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_H));
-            menu.addAction("Activate only", this, [this, it] {
+            })->setShortcut(myShowOnlyAct->shortcut());
+            menu.addAction(icons::check(ES::Visible), "Activate only", this, [this, it] {
                 if (!it->isSelected()) {
                     myTree->clearSelection();
                     it->setSelected(true);
                 }
                 selectableOnlySelection();
-            })->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_C));
-            menu.addAction("Rename", this, [this, it] { myTree->editItem(it, kColName); });
-            menu.addAction("Delete", this, &MainWindow::deleteSelection);
+            })->setShortcut(myActivateOnlyAct->shortcut());
+            menu.addSeparator();
+            QMenu* modes = menu.addMenu("Display mode");
+            for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges})
+                modes->addAction(myDisplayActions[m]);
+            menu.addAction(myChangeColorAct);
+            menu.addAction(myTransparencyAct);
+            menu.addAction(myDeflectionAct);
+            menu.addSeparator();
+            menu.addAction(style()->standardIcon(QStyle::SP_FileDialogDetailedView), "Rename", this,
+                           [this, it] { myTree->editItem(it, kColName); })->setShortcut(myRenameAct->shortcut());
+            menu.addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Delete", this,
+                           &MainWindow::deleteSelection)->setShortcut(QKeySequence::Delete);
         }
         menu.exec(myTree->viewport()->mapToGlobal(pos));
     });
@@ -851,14 +1615,14 @@ void MainWindow::createSidePanel() {
     }
 
     auto* newColl = new QPushButton(style()->standardIcon(QStyle::SP_FileDialogNewFolder),
-                                    "New collection");
+                                    "New folder");
     connect(newColl, &QPushButton::clicked, this, &MainWindow::newCollection);
 
     auto* treeBox = new QWidget;
     auto* treeLayout = new QVBoxLayout(treeBox);
     treeLayout->setContentsMargins(0, 0, 0, 0);
-    treeLayout->addWidget(myTree);
     treeLayout->addWidget(newColl);
+    treeLayout->addWidget(myTree);
 
     // --- Properties of the selected object ---
     myProps = new QWidget;
@@ -917,6 +1681,12 @@ void walk(QTreeWidgetItem* item, const std::function<void(QTreeWidgetItem*)>& vi
 }
 }  // namespace
 
+/// Drag and drop rules in the tree: objects go to the root or into
+/// collections, never under an object.
+bool MainWindow::canDrop(const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent) const {
+    return !moved.isEmpty() && (!parent || isCollection(parent));
+}
+
 std::vector<QTreeWidgetItem*> MainWindow::partItems() const {
     std::vector<QTreeWidgetItem*> items;
     for (int i = 0; i < myTree->topLevelItemCount(); ++i)
@@ -945,19 +1715,19 @@ std::vector<Part*> MainWindow::partsBelow(QTreeWidgetItem* item) const {
 
 bool MainWindow::ancestorsVisible(QTreeWidgetItem* item) {
     for (QTreeWidgetItem* c = item->parent(); c; c = c->parent())
-        if (!isCollectionVisible(c)) return false;
+        if (isCollection(c) && !isCollectionVisible(c)) return false;
     return true;
 }
 
 bool MainWindow::ancestorsSelectable(QTreeWidgetItem* item) {
     for (QTreeWidgetItem* c = item->parent(); c; c = c->parent())
-        if (!isCollectionSelectable(c)) return false;
+        if (isCollection(c) && !isCollectionSelectable(c)) return false;
     return true;
 }
 
 bool MainWindow::ancestorSelected(QTreeWidgetItem* item) {
     for (QTreeWidgetItem* c = item->parent(); c; c = c->parent())
-        if (c->isSelected()) return true;
+        if (isCollection(c) && c->isSelected()) return true;
     return false;
 }
 
@@ -974,7 +1744,7 @@ void MainWindow::removeCollectionItem(QTreeWidgetItem* collection) {
 
 QTreeWidgetItem* MainWindow::itemOf(const Handle(AIS_InteractiveObject)& obj) const {
     for (QTreeWidgetItem* it : partItems())
-        if (partOf(it)->ais == obj) return it;
+        if (partOf(it)->ais == obj || (!obj.IsNull() && partOf(it)->dimension == obj)) return it;
     return nullptr;
 }
 
@@ -1005,10 +1775,8 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bo
     item->setData(kColName, kRoleCollSelectable, selectable);
     item->setIcon(kColEye, icons::eye(visible ? icons::EyeState::Visible : icons::EyeState::Hidden));
     item->setIcon(kColSel, icons::check(selectable ? icons::EyeState::Visible : icons::EyeState::Hidden));
-    item->setToolTip(kColEye, "Show / hide the collection");
-    item->setToolTip(kColSel, "Selectable in the 3D view or not (the collection's objects)");
-    item->setToolTip(kColName, "Double-click to set it as the target: new objects are added to "
-                               "the target collection");
+    item->setToolTip(kColEye, "Show / hide");
+    item->setToolTip(kColSel, "Selectable");
     // A collection is a folder: it holds objects and collections (any depth)
     // and can be dropped into another one. Hiding it hides its content. It is
     // not the target when created.
@@ -1019,7 +1787,7 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bo
 }
 
 QTreeWidgetItem* MainWindow::newCollection() {
-    QTreeWidgetItem* c = addCollection(QString("Collection %1").arg(myCollectionCounter + 1));
+    QTreeWidgetItem* c = addCollection(QString("Folder %1").arg(myCollectionCounter + 1));
     myTree->setCurrentItem(c);
     return c;
 }
@@ -1035,7 +1803,7 @@ void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
         c->setFont(kColName, f);
     }
     myActiveCollection = collection;
-    statusBar()->showMessage(collection ? "Target collection: new objects go to " +
+    statusBar()->showMessage(collection ? "Target folder: new objects go to " +
                                               collection->text(kColName)
                                         : QString("New objects go to the root of the tree"),
                              4000);
@@ -1057,11 +1825,10 @@ QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
     QSignalBlocker block(myTree);
     auto* item = coll ? new QTreeWidgetItem(coll) : new QTreeWidgetItem(myTree);
     item->setText(kColName, part->name);
-    item->setIcon(kColName, icons::primitive(part->kind));
+    item->setIcon(kColName, treeIcon(*part));
     item->setData(kColName, kRolePart, quintptr(part));
     item->setToolTip(kColEye, "Show / hide");
-    item->setToolTip(kColSel, "Selectable in the 3D view or not: an unselectable object is shown "
-                              "but cannot be clicked, nor its sub-shapes");
+    item->setToolTip(kColSel, "Selectable");
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDragEnabled);
     if (coll) coll->setExpanded(true);
@@ -1102,7 +1869,7 @@ void MainWindow::deleteSelection() {
         QStringList names;
         for (QTreeWidgetItem* it : selectedItems) names << it->text(kColName);
         const QString what = names.size() <= 5 ? names.join(", ")
-                                               : QString("%1 objects / collections").arg(names.size());
+                                               : QString("%1 objects / folders").arg(names.size());
         QMessageBox box(QMessageBox::Question, "Delete", "Delete " + what + "?",
                         QMessageBox::Yes | QMessageBox::No, this);
         box.setDefaultButton(QMessageBox::Yes);  // Return confirms
@@ -1129,15 +1896,187 @@ void MainWindow::deleteSelection() {
     if (!objects.empty() || !collections.empty()) setModified(true);
 }
 
+/// The tree items selected, without those inside a selected folder.
+static std::vector<QTreeWidgetItem*> topSelected(QTreeWidget* tree) {
+    std::vector<QTreeWidgetItem*> items;
+    std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+        if (it->isSelected()) {
+            items.push_back(it);  // in tree order; its content goes with it
+            return;
+        }
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+    };
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) walk(tree->topLevelItem(i));
+    return items;
+}
+
+void MainWindow::copySelection() {
+    finishOperation();
+    const auto items = topSelected(myTree);
+    if (items.empty()) return;
+    std::function<ClipNode(QTreeWidgetItem*)> snapshot = [&](QTreeWidgetItem* it) {
+        ClipNode node;
+        if (Part* p = partOf(it)) {
+            node.part = std::make_unique<Part>(*p);
+            node.part->nullifyPresentations();
+            node.part->id = 0;
+            return node;
+        }
+        node.name = it->text(kColName);
+        node.visible = it->data(kColName, kRoleCollVisible).toBool();
+        node.selectable = it->data(kColName, kRoleCollSelectable).toBool();
+        for (int i = 0; i < it->childCount(); ++i)
+            if (isCollection(it->child(i)) || partOf(it->child(i))) node.children.push_back(snapshot(it->child(i)));
+        return node;
+    };
+    myClipboard.clear();
+    myCutParts.clear();
+    myCutFolders.clear();
+    for (QTreeWidgetItem* it : items) myClipboard.push_back(snapshot(it));
+    updateCutMarks();
+    statusBar()->showMessage(QString("Copied: %1").arg(items.size()), 3000);
+}
+
+void MainWindow::cutSelection() {
+    finishOperation();
+    const auto items = topSelected(myTree);
+    if (items.empty()) return;
+    myClipboard.clear();
+    myCutParts.clear();
+    myCutFolders.clear();
+    for (QTreeWidgetItem* it : items) {
+        if (Part* p = partOf(it)) myCutParts.push_back(p->id);
+        else if (isCollection(it)) myCutFolders.push_back(itemPath(it));
+    }
+    updateCutMarks();
+    statusBar()->showMessage(QString("Cut: %1").arg(items.size()), 3000);
+}
+
+/// The names of the objects and folders waiting to be moved by Ctrl+V (and of
+/// what is inside such folders) are gray.
+void MainWindow::updateCutMarks() {
+    std::set<QTreeWidgetItem*> cutFolders;
+    for (const auto& path : myCutFolders)
+        if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it)) cutFolders.insert(it);
+    const QBrush gray = myTree->palette().brush(QPalette::Disabled, QPalette::Text);
+    std::function<void(QTreeWidgetItem*, bool)> walk = [&](QTreeWidgetItem* it, bool inCut) {
+        const Part* p = partOf(it);
+        const bool cut = inCut || cutFolders.count(it) ||
+                         (p && std::find(myCutParts.begin(), myCutParts.end(), p->id) != myCutParts.end());
+        if (cut) it->setForeground(kColName, gray);
+        else it->setData(kColName, Qt::ForegroundRole, QVariant());
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i), cut);
+    };
+    QSignalBlocker block(myTree);
+    for (int i = 0; i < myTree->topLevelItemCount(); ++i) walk(myTree->topLevelItem(i), false);
+}
+
+/// Pasted below the item selected in the tree (same folder), or at the end
+/// of the selected folder; nothing selected: at the end of the tree.
+void MainWindow::pasteClipboard() {
+    finishOperation();
+    if (myClipboard.empty() && myCutParts.empty() && myCutFolders.empty()) return;
+    QTreeWidgetItem* at = myTree->currentItem();
+    if (!at || !at->isSelected()) {
+        const auto selected = myTree->selectedItems();
+        at = selected.isEmpty() ? nullptr : selected.last();
+    }
+    QTreeWidgetItem* parent = nullptr;
+    int index = myTree->topLevelItemCount();
+    if (at && isCollection(at)) {
+        parent = at;
+        index = at->childCount();
+    } else if (at) {
+        parent = at->parent();
+        index = (parent ? parent->indexOfChild(at) : myTree->indexOfTopLevelItem(at)) + 1;
+    }
+    auto place = [&](QTreeWidgetItem* item) {  // at (parent, index), then index + 1
+        std::vector<std::pair<QTreeWidgetItem*, bool>> expanded;  // lost when taken out
+        std::function<void(QTreeWidgetItem*)> note = [&](QTreeWidgetItem* it) {
+            expanded.emplace_back(it, it->isExpanded());
+            for (int i = 0; i < it->childCount(); ++i) note(it->child(i));
+        };
+        note(item);
+        if (QTreeWidgetItem* old = item->parent()) {
+            if (old == parent && old->indexOfChild(item) < index) --index;
+            old->takeChild(old->indexOfChild(item));
+        } else if (const int i = myTree->indexOfTopLevelItem(item); i >= 0) {
+            if (!parent && i < index) --index;
+            myTree->takeTopLevelItem(i);
+        }
+        if (parent) parent->insertChild(index++, item);
+        else myTree->insertTopLevelItem(index++, item);
+        for (const auto& [it, open] : expanded) it->setExpanded(open);
+    };
+    std::vector<QTreeWidgetItem*> pasted;
+    {
+        QSignalBlocker block(myTree);
+        if (!myClipboard.empty()) {
+            std::function<QTreeWidgetItem*(const ClipNode&, QTreeWidgetItem*)> make =
+                [&](const ClipNode& node, QTreeWidgetItem* into) -> QTreeWidgetItem* {
+                if (node.part) {
+                    auto part = std::make_unique<Part>(*node.part);
+                    const auto subColors = part->subColors;
+                    const auto subDisplay = part->subDisplay;
+                    const auto hiddenFaces = part->hiddenFaces;
+                    const auto hiddenSolids = part->hiddenSolids;
+                    part->setShape(build::copy(part->geometry));  // independent sub-shapes
+                    part->subColors = subColors;  // same numbering in the copy
+                    part->subDisplay = subDisplay;
+                    part->hiddenFaces = hiddenFaces;
+                    part->hiddenSolids = hiddenSolids;
+                    return insertPart(std::move(part), into);
+                }
+                QTreeWidgetItem* folder = addCollection(node.name, node.visible, node.selectable, into);
+                for (const ClipNode& child : node.children) make(child, folder);
+                return folder;
+            };
+            for (const ClipNode& node : myClipboard) {
+                QTreeWidgetItem* item = make(node, parent);
+                place(item);
+                pasted.push_back(item);
+            }
+        } else {
+            std::vector<QTreeWidgetItem*> moving;
+            for (const auto& path : myCutFolders)
+                if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it)) moving.push_back(it);
+            for (QTreeWidgetItem* it : partItems())
+                if (std::find(myCutParts.begin(), myCutParts.end(), partOf(it)->id) != myCutParts.end())
+                    moving.push_back(it);
+            for (QTreeWidgetItem* it : moving) {
+                bool inside = false;  // a folder never goes into itself
+                for (QTreeWidgetItem* p = parent; p; p = p->parent())
+                    if (p == it) inside = true;
+                if (inside) continue;
+                place(it);
+                pasted.push_back(it);
+            }
+            myCutParts.clear();  // moved once
+            myCutFolders.clear();
+            updateCutMarks();
+        }
+        if (parent) parent->setExpanded(true);
+        myTree->clearSelection();
+        for (QTreeWidgetItem* it : pasted) it->setSelected(true);
+        if (!pasted.empty()) myTree->setCurrentItem(pasted.back(), kColName, QItemSelectionModel::NoUpdate);
+    }
+    if (pasted.empty()) return;
+    updateVisibility();
+    onTreeSelectionChanged();
+    setModified(true);
+}
+
 void MainWindow::removePartItem(QTreeWidgetItem* it) {
     Part* p = partOf(it);
     if (!p) return;
+    while (it->childCount() > 0) removePartItem(it->child(0));  // its groups
     const auto& ctx = myViewer->context();
     ctx->Remove(p->ais, Standard_False);
     ctx->Remove(p->edges, Standard_False);
     ctx->Remove(p->vertices, Standard_False);
     ctx->Remove(p->junctions, Standard_False);
     ctx->Remove(p->wireEnds, Standard_False);
+    if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
     {
         QSignalBlocker block(myTree);
         delete it;
@@ -1160,7 +2099,7 @@ void MainWindow::groupIntoCollection() {
         return myTree->indexFromItem(a) < myTree->indexFromItem(b);
     });
     QTreeWidgetItem* place = objects.empty() ? nullptr : objects.front()->parent();
-    QTreeWidgetItem* coll = addCollection(QString("Collection %1").arg(myCollectionCounter + 1),
+    QTreeWidgetItem* coll = addCollection(QString("Folder %1").arg(myCollectionCounter + 1),
                                           true, true, place);
     if (!objects.empty()) {  // at the position of the first selected item
         QTreeWidgetItem* first = objects.front();
@@ -1237,7 +2176,7 @@ void MainWindow::collectionToCompound() {
         if (isCollection(it) && it->childCount() > 0 && !ancestorSelected(it))
             collections.push_back(it);
     if (collections.empty()) {
-        statusBar()->showMessage("Select one or more non-empty collections.", 4000);
+        statusBar()->showMessage("Select one or more non-empty folders.", 4000);
         return;
     }
     // A sub-collection becomes a sub-compound (any depth).
@@ -1288,7 +2227,7 @@ void MainWindow::clearScene() {
         ctx->Remove(p->vertices, Standard_False);
         ctx->Remove(p->junctions, Standard_False);
         ctx->Remove(p->wireEnds, Standard_False);
-    ctx->Remove(p->wireEnds, Standard_False);
+        if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
     }
     {
         QSignalBlocker block(myTree);
@@ -1317,9 +2256,10 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
 
     // The selection entries of the old geometry become invalid when it is
     // recomputed (their highlight would stay stuck): deselect them first, and
-    // reselect the object afterwards. Its sub-shapes are not reselected (they
-    // no longer exist).
+    // reselect the object afterwards. Its sub-shapes are reselected if they
+    // still exist (appearance changes: same geometry).
     std::vector<Handle(SelectMgr_EntityOwner)> others;
+    std::vector<TopoDS_Shape> subs;
     bool wasSelected = false;
     for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
         const Handle(SelectMgr_EntityOwner) owner = ctx->SelectedOwner();
@@ -1327,6 +2267,8 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
             others.push_back(owner);
         else if (!owner->ComesFromDecomposition())
             wasSelected = true;
+        else if (const auto brep = Handle(StdSelect_BRepOwner)::DownCast(owner); !brep.IsNull() && brep->HasShape())
+            subs.push_back(brep->Shape());
     }
     ctx->ClearSelected(Standard_False);
 
@@ -1337,12 +2279,27 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
     ctx->Redisplay(part->vertices, Standard_False);
     ctx->Redisplay(part->junctions, Standard_False);
     ctx->Redisplay(part->wireEnds, Standard_False);
+    ctx->Redisplay(part->subEdges, Standard_False);
+    ctx->Redisplay(part->subShaded, Standard_False);
+    if (!part->dimension.IsNull() && ctx->IsDisplayed(part->dimension))
+        ctx->Redisplay(part->dimension, Standard_False);
     ctx->RecomputeSelectionOnly(part->ais);
 
     for (const auto& owner : others) ctx->AddOrRemoveSelected(owner, Standard_False);
     if (wasSelected) ctx->AddOrRemoveSelected(part->ais, Standard_False);
+    for (const TopoDS_Shape& sub : subs) {
+        const int mode = AIS_Shape::SelectionMode(sub.ShapeType());
+        if (!part->ais->HasSelection(mode)) continue;
+        for (const Handle(SelectMgr_SensitiveEntity)& entity : part->ais->Selection(mode)->Entities()) {
+            const auto owner = Handle(StdSelect_BRepOwner)::DownCast(entity->BaseSensitive()->OwnerId());
+            if (owner.IsNull() || !owner->Shape().IsSame(sub)) continue;
+            if (!owner->IsSelected()) ctx->AddOrRemoveSelected(owner, Standard_False);
+            break;
+        }
+    }
     if (updateView) ctx->UpdateCurrentViewer();
 }
+
 
 // ---------------------------------------------------------------------------
 // Translation / rotation
@@ -1366,20 +2323,38 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidget(panel);
     boxLayout->addWidget(scroll, 1);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setObjectName("ok");
-    buttons->button(QDialogButtonBox::Cancel)->setObjectName("cancel");
-    buttons->button(QDialogButtonBox::Ok)->setToolTip("Create / apply (also: a click elsewhere)");
-    buttons->button(QDialogButtonBox::Cancel)->setToolTip("Drop the operation (also: Esc)");
-    connect(buttons, &QDialogButtonBox::accepted, this, [this] { finishOperation(true); });
-    connect(buttons, &QDialogButtonBox::rejected, this, [this] { finishOperation(false); });
-    boxLayout->addWidget(buttons);
+    // Cancel, OK & Continue (Alt+C), OK (Alt+O).
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    auto* cancel = new QPushButton(style()->standardIcon(QStyle::SP_DialogCancelButton), "Cancel");
+    cancel->setObjectName("cancel");
+    cancel->setToolTip("Esc");
+    connect(cancel, &QPushButton::clicked, this, [this] { finishOperation(false); });
+    buttons->addWidget(cancel);
+    if (qobject_cast<OpPanel*>(panel)) {
+        auto* again = new QPushButton(style()->standardIcon(QStyle::SP_BrowserReload), "OK && &Continue");
+        again->setObjectName("okContinue");
+        connect(again, &QPushButton::clicked, this, &MainWindow::okAndContinue);
+        buttons->addWidget(again);
+    }
+    auto* ok = new QPushButton(style()->standardIcon(QStyle::SP_DialogOkButton), "&OK");
+    ok->setObjectName("ok");
+    connect(ok, &QPushButton::clicked, this, [this] { finishOperation(true); });
+    buttons->addWidget(ok);
+    boxLayout->addLayout(buttons);
     myParamsLayout->addWidget(myPanelBox);
     myParamsDock->show();  // the panel must be visible (it may have been closed)
     beginUndoGroup();
     mySubShapeTypesBefore = mySubShapeTypes;
     panel->selectTabFor(selectedType);  // takes the selected input if it changes the tab
     applyPanelSelectionMode();
+    // Several selection channels used: channel i fills field i.
+    if (fillFieldsFromChannels(panel)) {
+        panel->initialSelectionTaken();
+        clearSelectionQuietly();  // the active channel was used too (or is empty)
+        updateInputMarker();
+        return;
+    }
     // An input may already be selected (several, in order, for a list of inputs).
     const OperationPanel::Pick initial = panel->takeSelection();
     if (initial != OperationPanel::Pick::None) {
@@ -1449,13 +2424,477 @@ void MainWindow::bakeTransform() {
     ctx->UpdateCurrentViewer();
 }
 
+/// OK & Continue: what the operation makes is created (one undo step), and the
+/// panel stays with its inputs and values for another one (a transformation
+/// starts again from where the objects now are; New group: its list is emptied).
+/// The name goes back to automatic.
+void MainWindow::okAndContinue() {
+    OpPanel* p = myOpPanel;
+    if (!p) return;
+    if (!myInPlace.empty()) {  // the objects themselves change: their inputs would be stale
+        finishOperation(true);
+        return;
+    }
+    // Moved objects: their shape in "Shapes" changes with their placement.
+    std::vector<std::pair<TopoDS_Shape, Part*>> moved;
+    for (const auto& [part, start] : myTransformed) moved.emplace_back(part->shape, part);
+    bakeTransform();
+    commitOpResult();
+    endUndoGroup();
+    beginUndoGroup();
+    for (const auto& [old, part] : moved) {
+        p->removeFromField("shapes", {old});
+        p->addToField("shapes", {{part->shape, part->name}});
+    }
+    p->setResultName(QString());
+    myColorOriginals.clear();  // the new colors stay
+    myLookOriginals.clear();
+    updateOp();
+    updateInputMarker();
+}
+
+std::vector<int> MainWindow::itemPath(QTreeWidgetItem* item) const {
+    std::vector<int> path;
+    for (QTreeWidgetItem* it = item; it; it = it->parent())
+        path.insert(path.begin(), it->parent() ? it->parent()->indexOfChild(it) : myTree->indexOfTopLevelItem(it));
+    return path;
+}
+
+QTreeWidgetItem* MainWindow::itemAtPath(const std::vector<int>& path) const {
+    QTreeWidgetItem* it = nullptr;
+    for (size_t i = 0; i < path.size(); ++i) {
+        it = i == 0 ? myTree->topLevelItem(path[0]) : (it ? it->child(path[i]) : nullptr);
+        if (!it) return nullptr;
+    }
+    return it;
+}
+
+bool MainWindow::sameChannel(const Channel& a, const Channel& b) {
+    if (a.parts != b.parts || a.collections != b.collections || a.subShapes.size() != b.subShapes.size())
+        return false;
+    for (size_t i = 0; i < a.subShapes.size(); ++i)
+        if (a.subShapes[i].partId != b.subShapes[i].partId || !a.subShapes[i].shape.IsSame(b.subShapes[i].shape))
+            return false;
+    return true;
+}
+
+MainWindow::Channel MainWindow::captureSelection() const {
+    Channel c;
+    for (QTreeWidgetItem* it : myTree->selectedItems()) {
+        if (const Part* p = partOf(it)) c.parts.push_back(p->id);
+        else if (isCollection(it)) c.collections.push_back(itemPath(it));
+    }
+    for (const SubShape& s : selectedSubShapes())
+        if (s.part) c.subShapes.push_back({s.part->id, s.shape, s.name});
+    return c;
+}
+
+void MainWindow::restoreSelection(const Channel& c) {
+    const auto& ctx = myViewer->context();
+    mySyncing = true;
+    {
+        QSignalBlocker block(myTree);
+        myTree->clearSelection();
+        for (QTreeWidgetItem* it : partItems())
+            if (std::find(c.parts.begin(), c.parts.end(), partOf(it)->id) != c.parts.end()) it->setSelected(true);
+        for (const auto& path : c.collections)
+            if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it)) it->setSelected(true);
+    }
+    ctx->ClearSelected(Standard_False);
+    myKeptSubShapes = c.subShapes;  // shown again in the view below, hidden ones kept
+    mySyncing = false;
+    resyncSelection(false);  // one redraw at the end: no flicker
+    reviveKeptSelection();
+    ctx->UpdateCurrentViewer();
+    refreshProperties();
+    updateOwnerHighlight();
+}
+
+/// Another channel: the current selection goes into the channel left, the
+/// channel chosen becomes the selection, in its color. Visibility and display
+/// modes do not change.
+void MainWindow::setActiveChannel(int channel) {
+    if (channel == myActiveChannel || channel < 0 || channel >= kChannels) return;
+    if (myPanel) {  // during an operation, clicks belong to it
+        myChannelActs[myActiveChannel]->setChecked(true);
+        statusBar()->showMessage("Finish the operation first.", 3000);
+        return;
+    }
+    myChannels[myActiveChannel] = captureSelection();
+    myActiveChannel = channel;
+    applyTheme();  // its highlight color
+    restoreSelection(myChannels[channel]);
+    myChannels[channel] = Channel();  // it lives in the view and the tree now
+    myChannelActs[channel]->setChecked(true);
+    noteChange();
+}
+
+std::vector<std::pair<TopoDS_Shape, QString>> MainWindow::channelInputs(const Channel& c) const {
+    std::vector<std::pair<TopoDS_Shape, QString>> inputs;
+    std::set<int> seen;
+    auto addPart = [&](const Part* p) {
+        if (p && seen.insert(p->id).second) inputs.emplace_back(p->shape, p->name);
+    };
+    for (QTreeWidgetItem* it : partItems())
+        if (std::find(c.parts.begin(), c.parts.end(), partOf(it)->id) != c.parts.end()) addPart(partOf(it));
+    for (const auto& path : c.collections)
+        if (QTreeWidgetItem* coll = itemAtPath(path); isCollection(coll))
+            walk(coll, [&](QTreeWidgetItem* it) { addPart(partOf(it)); });
+    for (const KeptSubShape& k : c.subShapes) {
+        Part* part = nullptr;
+        for (const auto& up : myParts)
+            if (up->id == k.partId) part = up.get();
+        if (!part) continue;
+        TopTools_IndexedMapOfShape own;
+        TopExp::MapShapes(part->shape, k.shape.ShapeType(), own);
+        if (own.Contains(k.shape)) inputs.emplace_back(k.shape, k.name);
+    }
+    return inputs;
+}
+
+bool MainWindow::fillFieldsFromChannels(OperationPanel* panel) {
+    auto* op = qobject_cast<OpPanel*>(panel);
+    if (!op) return false;
+    std::array<Channel, kChannels> all = myChannels;
+    all[myActiveChannel] = captureSelection();
+    std::vector<int> used;
+    for (int i = 0; i < kChannels; ++i)
+        if (!all[i].empty()) used.push_back(i);
+    if (used.empty() || (used.size() == 1 && used.front() == myActiveChannel)) return false;
+    for (int i : used) op->fillField(i, channelInputs(all[i]));  // channel i -> field i
+    for (int i : used)
+        if (i != myActiveChannel) myChannels[i] = Channel();  // used: emptied
+    return true;
+}
+
+void MainWindow::setSelectMode(SelectMode mode) {
+    myViewer->setSelectionScheme(mode == SelectMode::Add      ? AIS_SelectionScheme_Add
+                                 : mode == SelectMode::Remove ? AIS_SelectionScheme_Remove
+                                                              : AIS_SelectionScheme_Replace);
+    // In the tree too: a click toggles an item instead of replacing the selection.
+    myTree->setSelectionMode(mode == SelectMode::Replace ? QAbstractItemView::ExtendedSelection
+                                                         : QAbstractItemView::MultiSelection);
+}
+
+/// Nothing selected any more (hidden things included).
+void MainWindow::emptySelection() {
+    myKeptSubShapes.clear();
+    clearSelectionNow();
+    noteChange();
+    refreshProperties();
+    updateOwnerHighlight();
+}
+
+void MainWindow::keepSubShapes(const std::vector<SubShape>& subs) {
+    for (const SubShape& s : subs) {
+        if (!s.part) continue;
+        const bool known = std::any_of(myKeptSubShapes.begin(), myKeptSubShapes.end(), [&](const KeptSubShape& k) {
+            return k.partId == s.part->id && k.shape.IsSame(s.shape);
+        });
+        if (!known) myKeptSubShapes.push_back({s.part->id, s.shape, s.name});
+    }
+}
+
+void MainWindow::reviveKeptSelection() {
+    if (myKeptSubShapes.empty()) return;
+    const auto& ctx = myViewer->context();
+    bool changed = false;
+    for (auto it = myKeptSubShapes.begin(); it != myKeptSubShapes.end();) {
+        Part* part = nullptr;
+        for (const auto& up : myParts)
+            if (up->id == it->partId) part = up.get();
+        if (!part) {  // deleted
+            it = myKeptSubShapes.erase(it);
+            continue;
+        }
+        bool found = false;
+        const int mode = AIS_Shape::SelectionMode(it->shape.ShapeType());
+        if (part->visible && ctx->IsDisplayed(part->ais) && part->ais->HasSelection(mode)) {
+            for (const Handle(SelectMgr_SensitiveEntity)& entity : part->ais->Selection(mode)->Entities()) {
+                const auto owner = Handle(StdSelect_BRepOwner)::DownCast(entity->BaseSensitive()->OwnerId());
+                if (owner.IsNull() || !owner->Shape().IsSame(it->shape)) continue;
+                if (!owner->IsSelected()) ctx->AddOrRemoveSelected(owner, Standard_False);
+                found = changed = true;
+                break;
+            }
+        }
+        it = found ? myKeptSubShapes.erase(it) : it + 1;
+    }
+    if (changed) ctx->UpdateCurrentViewer();
+}
+
+/// Right click in the 3D view (what was under the cursor is selected).
+void MainWindow::showContextMenu(const QPoint& globalPos) {
+    if (myPanel || myGrabbing) return;  // during an operation, clicks belong to it
+    QMenu menu;
+    addSelectionActions(menu);
+    if (menu.isEmpty()) return;
+    menu.exec(globalPos);
+}
+
+/// Hide, show only, display mode, color, delete: for the objects and the
+/// sub-shapes selected.
+void MainWindow::addSelectionActions(QMenu& menu) {
+    const auto parts = selectedObjects();
+    const auto subs = selectedSubShapes();
+    if (parts.empty() && subs.empty()) return;
+    bool facesOrSolids = false, ownerHasHidden = false;
+    for (const SubShape& s : subs) {
+        const TopAbs_ShapeEnum t = s.shape.ShapeType();
+        if (t == TopAbs_FACE || t == TopAbs_SOLID) facesOrSolids = true;
+        if (s.part && s.part->hasHiddenSubShapes()) ownerHasHidden = true;
+    }
+    for (Part* p : parts)
+        if (p->hasHiddenSubShapes()) ownerHasHidden = true;
+    using ES = icons::EyeState;
+    if (!parts.empty() || facesOrSolids)
+        menu.addAction(icons::eye(ES::Hidden), "Hide", this, &MainWindow::toggleSelectionVisibility)
+            ->setShortcut(myHideAct->shortcut());
+    if (!parts.empty())
+        menu.addAction(icons::eye(ES::Visible), "Show only", this, &MainWindow::showOnlySelection)
+            ->setShortcut(myShowOnlyAct->shortcut());
+    if (ownerHasHidden)
+        menu.addAction(icons::eye(ES::Visible), "Show all sub-shapes", this, [this] {
+            // The objects of the selected sub-shapes too.
+            std::set<Part*> owners;
+            for (const SubShape& s : selectedSubShapes())
+                if (s.part) owners.insert(s.part);
+            for (Part* p : owners)
+                if (p->hasHiddenSubShapes())
+                    refreshGeometry(p, [p] { p->hiddenFaces.clear(); p->hiddenSolids.clear(); });
+            showAllFaces();
+            updateVisibility();
+            setModified(true);
+        });
+    menu.addSeparator();
+    if (!parts.empty() || facesOrSolids) {
+        QMenu* modes = menu.addMenu("Display mode");
+        for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges})
+            modes->addAction(myDisplayActions[m]);
+    }
+    menu.addAction(myChangeColorAct);
+    menu.addAction(myTransparencyAct);
+    menu.addAction(myDeflectionAct);
+    if (!parts.empty()) {
+        menu.addSeparator();
+        menu.addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Delete", this,
+                       &MainWindow::deleteSelection)->setShortcut(QKeySequence::Delete);
+    }
+}
+
+/// The object holding a sub-shape (displayed, in its maps), and its index.
+Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
+    index = 0;
+    if (sub.IsNull()) return nullptr;
+    for (const auto& up : myParts) {
+        if (up->kind == PrimKind::Measure || up->shape.IsNull()) continue;
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(up->shape, sub.ShapeType(), map);
+        if (const int i = map.FindIndex(sub)) {
+            index = i;
+            return up.get();
+        }
+    }
+    return nullptr;
+}
+
+/// Change color: whole objects take the color (their sub-shapes' colors are
+/// dropped: they take the object's look), sub-shapes get their own. Live.
+void MainWindow::updateColorOp() {
+    OpPanel* p = myOpPanel;
+    restoreColors();  // from the colors before the operation
+    const QColor qc = p->color("color");
+    const Quantity_Color color(qc.redF(), qc.greenF(), qc.blueF(), Quantity_TOC_sRGB);
+    const quint32 rgb = qc.rgb() & 0xFFFFFF;
+    std::set<Part*> changed;
+    auto remember = [this](Part* part) {
+        if (!myColorOriginals.count(part)) myColorOriginals[part] = {part->color, part->subColors};
+    };
+    for (const TopoDS_Shape& s : p->shapes("shapes")) {
+        if (Part* whole = wholePartOf(s)) {
+            remember(whole);
+            whole->color = color;
+            whole->subColors.clear();
+            changed.insert(whole);
+            continue;
+        }
+        int index = 0;
+        if (Part* owner = subShapeOwner(s, index)) {
+            remember(owner);
+            owner->subColors[{s.ShapeType(), index}] = rgb;
+            changed.insert(owner);
+        }
+    }
+    for (Part* part : changed) refreshGeometry(part, [] {}, false);
+    updateVisibility();
+    p->setStatus(p->shapes("shapes").empty() ? "Click objects or sub-shapes." : QString(), false);
+    if (!changed.empty()) setModified(true);
+}
+
+/// The objects of the selection, and those owning its sub-shapes.
+std::vector<Part*> MainWindow::lookTargets() const {
+    std::vector<Part*> parts = selectedObjects();
+    for (const SubShape& s : selectedSubShapes())
+        if (s.part && std::find(parts.begin(), parts.end(), s.part) == parts.end()) parts.push_back(s.part);
+    return parts;
+}
+
+/// Value of a face / solid (key) or of the whole object (key type 0).
+static double lookOf(const Part& part, Part::SubKey key, bool precision) {
+    const auto& values = precision ? part.subDeflection : part.subTransparency;
+    const double whole = precision ? part.deflection : part.transparency;
+    if (key.first == TopAbs_SOLID) {
+        const auto it = values.find(key);
+        return it != values.end() ? it->second : whole;
+    }
+    if (key.first == TopAbs_FACE) {
+        const auto faces = part.faceValues(values);
+        const auto it = faces.find(key.second);
+        return it != faces.end() ? it->second : whole;
+    }
+    return whole;
+}
+
+double MainWindow::selectedLook(bool precision) {
+    for (const SubShape& s : selectedSubShapes()) {
+        const TopAbs_ShapeEnum t = s.shape.ShapeType();
+        if (t != TopAbs_FACE && t != TopAbs_SOLID) continue;
+        int index = 0;
+        if (Part* owner = subShapeOwner(s.shape, index)) return lookOf(*owner, {t, index}, precision);
+    }
+    const auto parts = lookTargets();
+    return parts.empty() ? 0 : (precision ? parts.front()->deflection : parts.front()->transparency);
+}
+
+/// Transparency / display precision: live on the objects, faces and solids of
+/// Shapes (a whole object's value drops those of its faces / solids).
+void MainWindow::updateLookOp() {
+    OpPanel* p = myOpPanel;
+    restoreLooks();
+    const bool precision = myOp == Op::Deflection;
+    const double value = p->number("value");
+    if (!precision && (value < 0 || value > 100)) {
+        p->setStatus("Transparency: from 0 to 100 %.", true);
+        return;
+    }
+    if (precision && value <= 0) {
+        p->setStatus("The deflection coefficient must be positive.", true);
+        return;
+    }
+    const double v = precision ? value : value / 100.0;
+    std::set<Part*> changed;
+    auto remember = [this](Part* part) {
+        if (!myLookOriginals.count(part))
+            myLookOriginals[part] = {part->transparency, part->deflection, part->subTransparency,
+                                     part->subDeflection};
+    };
+    for (const TopoDS_Shape& s : p->shapes("shapes")) {
+        if (Part* whole = wholePartOf(s)) {
+            remember(whole);
+            (precision ? whole->deflection : whole->transparency) = v;
+            (precision ? whole->subDeflection : whole->subTransparency).clear();
+            changed.insert(whole);
+            continue;
+        }
+        const TopAbs_ShapeEnum t = s.ShapeType();
+        if (t != TopAbs_FACE && t != TopAbs_SOLID) continue;  // no faces: nothing to show
+        int index = 0;
+        if (Part* owner = subShapeOwner(s, index)) {
+            remember(owner);
+            (precision ? owner->subDeflection : owner->subTransparency)[{t, index}] = v;
+            changed.insert(owner);
+        }
+    }
+    if (changed.empty()) {
+        p->setStatus(p->shapes("shapes").empty() ? "Click objects, faces or solids." : "Faces or solids only.", false);
+        return;
+    }
+    p->setStatus(QString(), false);
+    for (Part* part : changed) {
+        Part* t = part;
+        refreshGeometry(t, [t, precision] {
+            if (precision) BRepTools::Clean(t->shape);  // tessellated again with the new precision
+        }, false);
+    }
+    updateVisibility();
+    setModified(true);
+}
+
+void MainWindow::restoreLooks() {
+    if (myLookOriginals.empty()) return;
+    const auto originals = std::move(myLookOriginals);
+    myLookOriginals.clear();
+    for (const auto& [part, saved] : originals) {
+        Part* p = part;
+        const Look look = saved;
+        const bool precision = p->deflection != look.deflection || p->subDeflection != look.subDeflection;
+        refreshGeometry(p, [p, look, precision] {
+            p->transparency = look.transparency;
+            p->deflection = look.deflection;
+            p->subTransparency = look.subTransparency;
+            p->subDeflection = look.subDeflection;
+            if (precision) BRepTools::Clean(p->shape);
+        }, false);
+    }
+    updateVisibility();
+}
+
+/// Alt+Up / Alt+Down: the selected objects, faces and solids 10 % more / less
+/// transparent.
+void MainWindow::changeTransparency(double delta) {
+    std::set<Part*> changed;
+    auto step = [delta](double t) { return std::round(std::clamp(t + delta, 0.0, 1.0) * 10) / 10; };
+    for (Part* p : selectedObjects()) {
+        p->transparency = step(p->transparency);
+        p->subTransparency.clear();
+        changed.insert(p);
+    }
+    const std::set<Part*> wholes = changed;
+    for (const SubShape& s : selectedSubShapes()) {
+        const TopAbs_ShapeEnum t = s.shape.ShapeType();
+        if (t != TopAbs_FACE && t != TopAbs_SOLID) continue;
+        int index = 0;
+        Part* owner = subShapeOwner(s.shape, index);
+        if (!owner || wholes.count(owner)) continue;  // the whole object is done
+        owner->subTransparency[{t, index}] = step(lookOf(*owner, {t, index}, false));
+        changed.insert(owner);
+    }
+    if (changed.empty()) return;
+    for (Part* part : changed) refreshGeometry(part, [] {}, false);
+    updateVisibility();
+    setModified(true);
+}
+
+/// The colors before the Change color operation.
+void MainWindow::restoreColors() {
+    if (myColorOriginals.empty()) return;
+    const auto originals = std::move(myColorOriginals);
+    myColorOriginals.clear();
+    for (const auto& [part, saved] : originals) {
+        Part* p = part;
+        const auto colors = saved;
+        refreshGeometry(p, [p, colors] {
+            p->color = colors.first;
+            p->subColors = colors.second;
+        }, false);
+    }
+    updateVisibility();
+}
+
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 void MainWindow::finishOperation(bool accept) {
     if (!myPanel) return;
+    if (myOp == Op::ChangeColor && !accept) restoreColors();
+    myColorOriginals.clear();
+    if ((myOp == Op::Transparency || myOp == Op::Deflection) && !accept) restoreLooks();
+    myLookOriginals.clear();
     if (!accept) previewTransform(gp_Trsf());  // the objects go back to the start
     bakeTransform();
     if (!accept) myInPlaceDeleted.clear();
-    if (accept && !myInPlace.empty())
+    if (accept && myOp == Op::Detach && !myInPlace.empty()) {
+        commitOpResult();  // the new object first (applyInPlace drops the preview)
+        applyInPlace();
+    } else if (accept && !myInPlace.empty())
         applyInPlace();
     else if (accept)
         commitOpResult();
@@ -1497,7 +2936,7 @@ void MainWindow::updateInputMarker() {
         ctx->Remove(myHighlightMarker, Standard_False);
         myHighlightMarker.Nullify();
     }
-    auto marker = [&](const TopoDS_Shape& shape, Quantity_NameOfColor color) {
+    auto marker = [&](const TopoDS_Shape& shape, const Quantity_Color& color) {
         Handle(AIS_Shape) m = new AIS_Shape(shape);
         m->SetColor(color);
         m->SetWidth(3.0);
@@ -1506,11 +2945,13 @@ void MainWindow::updateInputMarker() {
         ctx->SetZLayer(m, Graphic3d_ZLayerId_Top);
         return m;
     };
-    const TopoDS_Shape inputs = myPanel ? myPanel->inputsShape() : TopoDS_Shape();
-    if (!inputs.IsNull()) myInputMarker = marker(inputs, Quantity_NOC_WHITE);
+    // Change color: the colors themselves are the feedback (no white over them).
+    const TopoDS_Shape inputs =
+        myPanel && myOp != Op::ChangeColor ? myPanel->inputsShape() : TopoDS_Shape();
+    if (!inputs.IsNull()) myInputMarker = marker(inputs, Quantity_Color(Quantity_NOC_WHITE));
     // Inputs selected in the panel's lists, on top of the white ones.
     const TopoDS_Shape picked = myPanel ? myPanel->highlightedShape() : TopoDS_Shape();
-    if (!picked.IsNull()) myHighlightMarker = marker(picked, kPreviewColor);
+    if (!picked.IsNull()) myHighlightMarker = marker(picked, previewColor());
     ctx->UpdateCurrentViewer();
 }
 
@@ -1571,6 +3012,7 @@ void MainWindow::startGrab() {
     myGrabStartPixel = QPoint(int(local.x() * r), int(local.y() * r));
     myGrabAxis = -1;
     myGrabRotation = false;
+    myGrabExtrude = false;
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
     statusBar()->showMessage(
@@ -1593,6 +3035,7 @@ void MainWindow::startRotateGrab() {
     myGrabStartPixel = cursorPixel();
     myGrabAxis = -1;
     myGrabRotation = true;
+    myGrabExtrude = false;
     myGrabAngle = 0;
     myGrabLastAngle = screenAngle(myGrabStartPixel);
     myGrabbing = true;
@@ -1600,6 +3043,36 @@ void MainWindow::startRotateGrab() {
     updateRotateGrab(myGrabStartPixel, false);  // shows the center and the axis in the panel
     statusBar()->showMessage(
         "Turn the mouse around the selection  |  X / Y / Z: axis  |  Ctrl: snap (5°)  |  "
+        "Return or a click: validate  |  Esc: cancel");
+}
+
+/// E: an extrusion of the selection whose vector follows the mouse like T (on
+/// the plane facing the camera; X / Y / Z: along an axis; N: along the normal
+/// of the first face).
+void MainWindow::startExtrudeGrab() {
+    if (selectionInOrder().empty()) return;
+    startOp(Op::Extrusion);
+    if (!myOpPanel) return;
+    Bnd_Box box;
+    for (const TopoDS_Shape& s : myOpPanel->shapes("shapes")) BRepBndLib::Add(s, box);
+    if (box.IsVoid()) return;
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    myGrabCenter = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    myGrabNormal = gp::DZ();
+    for (const TopoDS_Shape& s : myOpPanel->shapes("shapes")) {
+        gp_Pnt origin;
+        if (s.ShapeType() == TopAbs_FACE && build::faceNormal(s, nullptr, origin, myGrabNormal, nullptr))
+            break;
+    }
+    myGrabStartPixel = cursorPixel();
+    myGrabAxis = -1;
+    myGrabRotation = false;
+    myGrabExtrude = true;
+    myGrabbing = true;
+    myViewer->context()->ClearDetected(Standard_True);
+    statusBar()->showMessage(
+        "Move the mouse  |  X / Y / Z: axis  |  N: the face's normal  |  Ctrl: snap  |  "
         "Return or a click: validate  |  Esc: cancel");
 }
 
@@ -1678,7 +3151,9 @@ bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position) const {
         position = gp_Vec(myGrabCenter, o.Translated(gp_Vec(d) * t));
         return true;
     }
-    const gp_Vec u(myGrabAxis == 0 ? 1 : 0, myGrabAxis == 1 ? 1 : 0, myGrabAxis == 2 ? 1 : 0);
+    const gp_Vec u = myGrabAxis == 3 ? gp_Vec(myGrabNormal)
+                                     : gp_Vec(myGrabAxis == 0 ? 1 : 0, myGrabAxis == 1 ? 1 : 0,
+                                              myGrabAxis == 2 ? 1 : 0);
     const gp_Vec v(d);
     const gp_Vec w0(o, myGrabCenter);
     const double b = u.Dot(v), c = v.Dot(v), dd = u.Dot(w0), e = v.Dot(w0);
@@ -1720,7 +3195,7 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
         auto round = [step](double v) { return std::round(v / step) * step; };
         if (myGrabAxis < 0) {
             delta.SetCoord(round(delta.X()), round(delta.Y()), round(delta.Z()));
-        } else {  // along the axis: round the distance
+        } else if (myGrabAxis < 3) {  // along the axis: round the distance
             const double d = delta.Coord(myGrabAxis + 1);
             delta = gp_Vec(0, 0, 0);
             delta.SetCoord(myGrabAxis + 1, round(d));
@@ -1728,6 +3203,14 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
         message = QString("Snapping to multiples of %1  |  ").arg(step) + message;
     }
     statusBar()->showMessage(message);
+    if (myGrabExtrude && myGrabAxis == 3) {  // along the normal: the "Normal" tab
+        double distance = delta.Dot(gp_Vec(myGrabNormal));
+        if (snap) distance = std::round(distance / snapStep()) * snapStep();
+        myOpPanel->setCurrentTab(3);
+        myOpPanel->setNumber("normalDistance", distance);
+        updateOp();
+        return;
+    }
     myOpPanel->setCurrentTab(0);  // components
     myOpPanel->setNumber("dx", delta.X());
     myOpPanel->setNumber("dy", delta.Y());
@@ -1758,6 +3241,11 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
                 return true;
             }
+            case Qt::Key_N:  // E: along the face's normal
+                if (!myGrabExtrude) return false;
+                myGrabAxis = myGrabAxis == 3 ? -1 : 3;
+                updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
+                return true;
             case Qt::Key_Control:  // snapping on, at once
                 updateGrab(cursorPixel(), true);
                 return true;
@@ -1799,8 +3287,8 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
 
 /// Applies a new color (the geometry is unchanged).
 void MainWindow::recolor(Part* part) {
-    applyAppearance(*part);
-    myViewer->context()->Redisplay(part->ais, Standard_True);
+    refreshGeometry(part, [] {});  // the overlays follow the colors too
+    updateVisibility();
     setModified(true);
 }
 
@@ -1821,14 +3309,91 @@ void MainWindow::createBaseObjects() {
         insertPart(std::move(part), coll);
     };
     make(PrimKind::Point, "O", {0, 0, 0}, "#77767b");
-    make(PrimKind::Vector, "OX", {100, 0, 0}, "#ff0000");
-    make(PrimKind::Vector, "OY", {0, 100, 0}, "#00ff00");
-    make(PrimKind::Vector, "OZ", {0, 0, 100}, "#0000ff");
+    const double b = prim::baseSize();
+    make(PrimKind::Vector, "OX", {b, 0, 0}, "#ff0000");
+    make(PrimKind::Vector, "OY", {0, b, 0}, "#00ff00");
+    make(PrimKind::Vector, "OZ", {0, 0, b}, "#0000ff");
+    // The three base planes, 1 x 1 centered on O, hidden (shown with H), in wireframe.
+    const std::tuple<const char*, gp_Dir> planes[] = {
+        {"OXY", gp::DZ()}, {"OYZ", gp::DX()}, {"OZX", gp::DY()}};
+    for (const auto& [name, normal] : planes) {
+        auto part = std::make_unique<Part>();
+        part->kind = PrimKind::Face;
+        part->name = name;
+        part->color = defaultColor(PrimKind::Face);
+        part->display = DisplayMode::Wireframe;
+        part->visible = false;
+        part->inputs = QStringList{"base plane"};
+        part->setShape(BRepBuilderAPI_MakeFace(gp_Pln(gp::Origin(), normal), -b / 2, b / 2, -b / 2, b / 2).Shape());
+        insertPart(std::move(part), coll);
+    }
     updateVisibility();
 }
 
 /// H: hides the selected objects, or shows them if they are all hidden.
+/// Shown again after being hidden: with all its faces (hidden faces reset).
+void MainWindow::setPartVisible(Part* p, bool visible) {
+    if (visible && !p->visible && p->hasHiddenSubShapes())
+        refreshGeometry(p, [p] { p->hiddenFaces.clear(); p->hiddenSolids.clear(); });
+    p->visible = visible;
+}
+
+/// Hides the selected sub-faces (display only); false if none is selected.
+bool MainWindow::hideSelectedFaces() {
+    std::map<Part*, std::pair<std::set<int>, std::set<int>>> byPart;  // faces, solids
+    for (const SubShape& s : selectedSubShapes()) {
+        if (!s.part) continue;
+        const TopAbs_ShapeEnum type = s.shape.ShapeType();
+        if (type != TopAbs_FACE && type != TopAbs_SOLID) continue;
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(s.part->shape, type, map);
+        if (const int index = map.FindIndex(s.shape))
+            (type == TopAbs_FACE ? byPart[s.part].first : byPart[s.part].second).insert(index);
+    }
+    if (byPart.empty()) return false;
+    // Like objects: all of them already hidden (kept selected) = shown again.
+    bool allHidden = true;
+    for (const auto& [part, indices] : byPart) {
+        for (int f : indices.first)
+            if (!part->hiddenFaces.count(f)) allHidden = false;
+        for (int s : indices.second)
+            if (!part->hiddenSolids.count(s)) allHidden = false;
+    }
+    keepSubShapes(selectedSubShapes());  // hidden, they stay selected
+    myViewer->context()->ClearSelected(Standard_False);
+    for (auto& [part, indices] : byPart) {
+        Part* p = part;
+        const auto more = indices;
+        refreshGeometry(p, [p, more, allHidden] {
+            if (allHidden) {
+                for (int f : more.first) p->hiddenFaces.erase(f);
+                for (int s : more.second) p->hiddenSolids.erase(s);
+            } else {
+                p->hiddenFaces.insert(more.first.begin(), more.first.end());
+                p->hiddenSolids.insert(more.second.begin(), more.second.end());
+            }
+        });
+    }
+    updateVisibility();  // the ones still shown are selected in the view again
+    setModified(true);
+    return true;
+}
+
+/// The hidden faces of the selected objects are shown again.
+void MainWindow::showAllFaces() {
+    bool any = false;
+    for (Part* p : selectedObjects()) {
+        if (!p->hasHiddenSubShapes()) continue;
+        refreshGeometry(p, [p] { p->hiddenFaces.clear(); p->hiddenSolids.clear(); });
+        any = true;
+    }
+    if (!any) return;
+    updateVisibility();
+    setModified(true);
+}
+
 void MainWindow::toggleSelectionVisibility() {
+    if (hideSelectedFaces()) return;  // H on sub-faces: hides them
     const auto parts = selectedParts();
     std::vector<QTreeWidgetItem*> collections;
     for (QTreeWidgetItem* it : myTree->selectedItems())
@@ -1837,7 +3402,7 @@ void MainWindow::toggleSelectionVisibility() {
     const bool anyVisible =
         std::any_of(parts.begin(), parts.end(), [](const Part* p) { return p->visible; }) ||
         std::any_of(collections.begin(), collections.end(), isCollectionVisible);
-    for (Part* p : parts) p->visible = !anyVisible;
+    for (Part* p : parts) setPartVisible(p, !anyVisible);
     for (QTreeWidgetItem* c : collections) c->setData(kColName, kRoleCollVisible, !anyVisible);
     updateVisibility();
     onTreeSelectionChanged();  // shown objects get their selection highlight back
@@ -1852,7 +3417,7 @@ void MainWindow::showOnlySelection() {
     if (shown.empty()) return;
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
-        p->visible = std::find(shown.begin(), shown.end(), p) != shown.end();
+        setPartVisible(p, std::find(shown.begin(), shown.end(), p) != shown.end());
     }
     for (QTreeWidgetItem* c : collectionItems()) {
         const auto below = partsBelow(c);
@@ -1861,6 +3426,43 @@ void MainWindow::showOnlySelection() {
     }
     updateVisibility();
     onTreeSelectionChanged();  // shown objects get their selection highlight
+    setModified(true);
+}
+
+/// Context menu Show / Hide / Activate / Deactivate: on the selected objects and
+/// collections (setVisible: visibility; setSelectable: the check mark).
+void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable) {
+    for (QTreeWidgetItem* it : myTree->selectedItems()) {
+        if (isCollection(it)) {
+            if (setVisible) it->setData(kColName, kRoleCollVisible, visible);
+            if (setSelectable) it->setData(kColName, kRoleCollSelectable, selectable);
+        } else if (Part* p = partOf(it)) {
+            if (setVisible) setPartVisible(p, visible);
+            if (setSelectable) p->selectable = selectable;
+        }
+    }
+    updateVisibility();
+    resyncSelection();
+    onTreeSelectionChanged();
+    setModified(true);
+}
+
+/// The content of a collection goes next to it (same level, same place); the
+/// collection is removed.
+void MainWindow::ungroupCollection(QTreeWidgetItem* collection) {
+    finishOperation();
+    QTreeWidgetItem* parent = collection->parent();
+    int index = parent ? parent->indexOfChild(collection) : myTree->indexOfTopLevelItem(collection);
+    {
+        QSignalBlocker block(myTree);
+        while (collection->childCount() > 0) {
+            QTreeWidgetItem* child = collection->takeChild(0);
+            if (parent) parent->insertChild(++index, child);
+            else myTree->insertTopLevelItem(++index, child);
+        }
+    }
+    removeCollectionItem(collection);
+    updateVisibility();
     setModified(true);
 }
 
@@ -1906,6 +3508,7 @@ void MainWindow::selectableOnlySelection() {
 /// updates the eyes in the tree.
 void MainWindow::updateVisibility() {
     const auto& ctx = myViewer->context();
+    const std::vector<SubShape> selectedSubs = selectedSubShapes();  // before anything is erased
     QSignalBlocker block(myTree);
     // Eyes and check marks: black (itself and every collection above it),
     // dark gray (itself, but a collection above it is not), light gray (not itself).
@@ -1923,14 +3526,26 @@ void MainWindow::updateVisibility() {
         const bool parentVisible = ancestorsVisible(it);
         const bool shown = p->visible && parentVisible;
         it->setIcon(kColEye, icons::eye(!p->visible     ? icons::EyeState::Hidden
-                                        : parentVisible ? icons::EyeState::Visible
-                                                        : icons::EyeState::HiddenByParent));
+                                        : !parentVisible ? icons::EyeState::HiddenByParent
+                                        : !p->hasHiddenSubShapes() ? icons::EyeState::Visible
+                                                                 : icons::EyeState::PartlyHidden));
         // Check mark: black = selectable, dark gray = selectable itself but not
         // its collection (or being built), light gray = not selectable itself.
         it->setIcon(kColSel, icons::check(!p->selectable ? icons::EyeState::Hidden
                                           : isSelectableInView(p) ? icons::EyeState::Visible
                                                                   : icons::EyeState::HiddenByParent));
+        it->setIcon(kColName, treeIcon(*p));
         const bool interactive = isSelectableInView(p);
+        if (p->kind == PrimKind::Measure) {  // only its dimension is shown
+            if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
+            if (p->dimension.IsNull()) continue;
+            if (!shown) {
+                if (ctx->IsDisplayed(p->dimension)) ctx->Erase(p->dimension, Standard_False);
+            } else if (!ctx->IsDisplayed(p->dimension)) {
+                ctx->Display(p->dimension, 0, interactive ? 0 : -1, Standard_False);
+            }
+            continue;
+        }
         const int mode = p->display == DisplayMode::Wireframe ? AIS_WireFrame : AIS_Shaded;
         // Black edges: in "shading with edges", and in "shading" while edges are
         // selectable (so that they can be seen and clicked).
@@ -1940,7 +3555,14 @@ void MainWindow::updateVisibility() {
         const bool showVertices = shown && interactive && mySubShapeTypes.count(TopAbs_VERTEX) > 0;
 
         if (!shown) {
-            if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
+            if (ctx->IsDisplayed(p->ais)) {
+                // Its selected sub-shapes stay selected, hidden.
+                std::vector<SubShape> own;
+                for (const SubShape& sub : selectedSubs)
+                    if (sub.part == p) own.push_back(sub);
+                keepSubShapes(own);
+                ctx->Erase(p->ais, Standard_False);
+            }
         } else if (!ctx->IsDisplayed(p->ais)) {
             ctx->Display(p->ais, mode, 0, Standard_False);
         } else if (p->ais->DisplayMode() != mode) {
@@ -1951,21 +3573,35 @@ void MainWindow::updateVisibility() {
             ctx->Display(p->edges, AIS_WireFrame, -1, Standard_False);
         else if (!showEdges && ctx->IsDisplayed(p->edges))
             ctx->Erase(p->edges, Standard_False);
-        // Wire junctions and free ends: in wireframe, the connectivity check mode.
+        // Wire junctions and free ends: with Connections on, where vertices are
+        // drawn (the vertices overlay leaves them out then).
         for (const Handle(AIS_Shape)& marks : {p->junctions, p->wireEnds}) {
-            const bool show = shown && p->display == DisplayMode::Wireframe &&
-                              TopoDS_Iterator(marks->Shape()).More();
+            const bool show = showVertices && gShowConnections && TopoDS_Iterator(marks->Shape()).More();
             if (show && !ctx->IsDisplayed(marks))
                 ctx->Display(marks, AIS_WireFrame, -1, Standard_False);
             else if (!show && ctx->IsDisplayed(marks))
                 ctx->Erase(marks, Standard_False);
         }
+        // Sub-shapes with a display mode of their own (see updatePresentation).
+        const bool showSubEdges = shown && p->display == DisplayMode::Shaded && !showEdges &&
+                                  TopoDS_Iterator(p->subEdges->Shape()).More();
+        const bool showSubShaded = shown && p->display == DisplayMode::Wireframe &&
+                                   TopoDS_Iterator(p->subShaded->Shape()).More();
+        if (showSubEdges && !ctx->IsDisplayed(p->subEdges))
+            ctx->Display(p->subEdges, AIS_WireFrame, -1, Standard_False);
+        else if (!showSubEdges && ctx->IsDisplayed(p->subEdges))
+            ctx->Erase(p->subEdges, Standard_False);
+        if (showSubShaded && !ctx->IsDisplayed(p->subShaded))
+            ctx->Display(p->subShaded, AIS_Shaded, -1, Standard_False);
+        else if (!showSubShaded && ctx->IsDisplayed(p->subShaded))
+            ctx->Erase(p->subShaded, Standard_False);
         if (showVertices && !ctx->IsDisplayed(p->vertices))
             ctx->Display(p->vertices, AIS_WireFrame, -1, Standard_False);
         else if (!showVertices && ctx->IsDisplayed(p->vertices))
             ctx->Erase(p->vertices, Standard_False);
         applySelectionModes(p);
     }
+    reviveKeptSelection();
     ctx->UpdateCurrentViewer();
 }
 
@@ -2008,7 +3644,7 @@ void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
 
 /// Rebuilds the 3D selection: objects selected in the tree, plus the selected
 /// sub-shapes whose type is still selectable.
-void MainWindow::resyncSelection() {
+void MainWindow::resyncSelection(bool redraw) {
     const auto& ctx = myViewer->context();
     std::vector<Handle(SelectMgr_EntityOwner)> kept;
     for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
@@ -2024,7 +3660,9 @@ void MainWindow::resyncSelection() {
     // A selected collection highlights all its objects.
     for (Part* p : selectedObjects())
         if (ctx->IsDisplayed(p->ais)) ctx->AddOrRemoveSelected(p->ais, Standard_False);
-    ctx->UpdateCurrentViewer();
+        else if (!p->dimension.IsNull() && ctx->IsDisplayed(p->dimension))
+            ctx->AddOrRemoveSelected(p->dimension, Standard_False);
+    if (redraw) ctx->UpdateCurrentViewer();
 }
 
 /// Sub-shapes selected in the 3D view (display decorations such as arrow heads
@@ -2066,6 +3704,18 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
                               .arg(p->name, type != typeNames.end() ? type->second : "shape")
                               .arg(index)});
     }
+    // Selected, then hidden: still selected (if still part of their object).
+    for (const KeptSubShape& k : myKeptSubShapes) {
+        Part* part = nullptr;
+        for (const auto& up : myParts)
+            if (up->id == k.partId) part = up.get();
+        if (!part) continue;
+        TopTools_IndexedMapOfShape own;
+        TopExp::MapShapes(part->shape, k.shape.ShapeType(), own);
+        if (!own.Contains(k.shape)) continue;
+        if (std::none_of(result.begin(), result.end(), [&](const SubShape& r) { return r.shape.IsSame(k.shape); }))
+            result.push_back({part, k.shape, k.name});
+    }
     return result;
 }
 
@@ -2097,6 +3747,17 @@ std::vector<MainWindow::SubShape> MainWindow::selectionInOrder() const {
         if (std::find(wholeParts.begin(), wholeParts.end(), p) == wholeParts.end())
             result.push_back({p, p->shape, p->name});
     return result;
+}
+
+/// A measure's label dragged in the view: its new position is kept (undoable).
+void MainWindow::moveMeasureLabel(const Handle(AIS_InteractiveObject)& dimension, const gp_Pnt& position) {
+    for (const auto& up : myParts)
+        if (up->dimension == dimension) {
+            up->hasTextPosition = true;
+            up->textPosition = position;
+            setModified(true);
+            return;
+        }
 }
 
 Part* MainWindow::wholePartOf(const TopoDS_Shape& shape) const {
@@ -2135,6 +3796,7 @@ void MainWindow::clearOpResult() {
     const auto& ctx = myViewer->context();
     for (const Handle(AIS_Shape)& obj : myOpResult->presentations())
         if (!obj.IsNull()) ctx->Remove(obj, Standard_False);
+    if (!myOpResult->dimension.IsNull()) ctx->Remove(myOpResult->dimension, Standard_False);
     myOpResult.reset();
     ctx->UpdateCurrentViewer();
 }
@@ -2165,12 +3827,24 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
         part->vertices = myOpResult->vertices;
         part->junctions = myOpResult->junctions;
         part->wireEnds = myOpResult->wireEnds;
+        part->dimension = myOpResult->dimension;
         myOpResult.reset();
     }
     myOpResult = std::move(part);
     myOpBaseName = baseName;
     updatePresentation(*myOpResult);
     tint(*myOpResult, true);  // in the preview color until the operation is validated
+    if (myOpResult->kind == PrimKind::Measure) {
+        updateDimension(*myOpResult, previewColor());
+        if (!myOpResult->dimension.IsNull()) {
+            if (ctx->IsDisplayed(myOpResult->dimension))
+                ctx->Redisplay(myOpResult->dimension, Standard_False);
+            else
+                ctx->Display(myOpResult->dimension, 0, -1, Standard_False);
+        }
+        ctx->UpdateCurrentViewer();
+        return;
+    }
     if (ctx->IsDisplayed(myOpResult->ais))
         ctx->Redisplay(myOpResult->ais, Standard_False);
     else
@@ -2187,16 +3861,80 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
 
 void MainWindow::commitOpResult() {
     if (!myOpResult) return;
+    // A wire / face / shell / solid asked for, but several came out: a
+    // collection holding them side by side (not one compound).
+    // Same for an operation on several shapes (one result each).
+    const bool typed = myOp == Op::Wire || myOp == Op::Face || myOp == Op::Shell || myOp == Op::Solid;
+    if ((typed || myOpSeveral) && myOpResult->shape.ShapeType() == TopAbs_COMPOUND) {
+        const TopoDS_Shape pieces = myOpResult->shape;
+        const QStringList inputs = myOpResult->inputs;
+        clearOpResult();
+        const PrimKind kind = !typed              ? kindFor(TopoDS_Iterator(pieces).Value())
+                              : myOp == Op::Wire    ? PrimKind::Wire
+                              : myOp == Op::Face  ? PrimKind::Face
+                              : myOp == Op::Shell ? PrimKind::Shell
+                                                  : PrimKind::Solid;
+        const QString base = myOpSeveral && !myOpBaseName.isEmpty() ? myOpBaseName : prim::kindName(kind);
+        const QString given = myOpPanel ? myOpPanel->resultName() : QString();
+        QTreeWidgetItem* coll = addCollection(given.isEmpty() ? nextName(base + "s") : given, true, true,
+                                              targetCollection());
+        for (TopoDS_Iterator it(pieces); it.More(); it.Next()) {
+            auto part = std::make_unique<Part>();
+            part->kind = kindFor(it.Value());
+            part->color = defaultColor(part->kind);
+            part->inputs = inputs;
+            part->setShape(it.Value());
+            part->name = myOpSeveral && !myOpBaseName.isEmpty()
+                             ? nextName(myOpBaseName)
+                             : QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind]);
+            insertPart(std::move(part), coll);
+        }
+        coll->setExpanded(true);
+        updateVisibility();
+        setModified(true);
+        return;
+    }
+    if (myOp == Op::ClosestPoints && myOpResult->shape.ShapeType() == TopAbs_COMPOUND) {
+        // Two point objects.
+        const TopoDS_Shape both = myOpResult->shape;
+        const QStringList inputs = myOpResult->inputs;
+        // Named after the shape each point lies on.
+        QStringList onShapes;
+        for (const char* field : {"shape1", "shape2"}) {
+            const QStringList n = myOpPanel ? myOpPanel->names(field) : QStringList();
+            onShapes << (n.isEmpty() ? QString() : n.first());
+        }
+        const QString given = myOpPanel ? myOpPanel->resultName() : QString();
+        clearOpResult();
+        int index = 0;
+        for (TopoDS_Iterator it(both); it.More(); it.Next(), ++index) {
+            auto point = std::make_unique<Part>();
+            point->kind = PrimKind::Point;
+            point->color = defaultColor(PrimKind::Point);
+            const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(it.Value()));
+            point->base = {at.X(), at.Y(), at.Z()};
+            point->inputs = inputs;
+            point->setShape(point->buildShape());
+            const QString on = index < onShapes.size() ? onShapes[index] : QString();
+            point->name = !given.isEmpty() ? QString("%1_%2").arg(given).arg(index + 1)
+                          : on.isEmpty()    ? QString("Point_%1").arg(++myCounters[PrimKind::Point])
+                                            : "Closest on " + on;
+            insertPart(std::move(point), targetCollection());
+        }
+        updateVisibility();
+        setModified(true);
+        return;
+    }
     const auto& ctx = myViewer->context();
     for (const Handle(AIS_Shape)& obj : myOpResult->presentations())
         if (!obj.IsNull()) ctx->Remove(obj, Standard_False);
+    if (!myOpResult->dimension.IsNull()) ctx->Remove(myOpResult->dimension, Standard_False);
     std::unique_ptr<Part> part = std::move(myOpResult);
-    part->ais.Nullify();  // new, selectable presentations
-    part->edges.Nullify();
-    part->vertices.Nullify();
-    part->name = myOpBaseName.isEmpty()
-                     ? QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind])
-                     : nextName(myOpBaseName);
+    part->nullifyPresentations();  // new, selectable presentations
+    const QString given = myOpPanel ? myOpPanel->resultName() : QString();
+    part->name = !given.isEmpty()           ? given
+                 : myOpBaseName.isEmpty() ? QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind])
+                                          : nextName(myOpBaseName);
     insertPart(std::move(part), targetCollection());
     updateVisibility();
     setModified(true);
@@ -2205,6 +3943,33 @@ void MainWindow::commitOpResult() {
 // ---------------------------------------------------------------------------
 // Operations: one OpPanel each (fields, tabs, values), result computed live
 // ---------------------------------------------------------------------------
+
+SceneTree::SceneTree(DropRule rule, QWidget* parent) : QTreeWidget(parent), myRule(std::move(rule)) {}
+
+/// The item the dragged ones would go under (null: the root), from the drop indicator.
+QTreeWidgetItem* SceneTree::dropParent(QDropEvent* e) const {
+    QTreeWidgetItem* at = itemAt(e->position().toPoint());
+    if (!at) return nullptr;
+    switch (dropIndicatorPosition()) {
+        case OnItem: return at;
+        case AboveItem:
+        case BelowItem: return at->parent();
+        default: return nullptr;
+    }
+}
+
+void SceneTree::dragMoveEvent(QDragMoveEvent* e) {
+    QTreeWidget::dragMoveEvent(e);  // updates the drop indicator
+    if (e->isAccepted() && !myRule(selectedItems(), dropParent(e))) e->ignore();
+}
+
+void SceneTree::dropEvent(QDropEvent* e) {
+    if (!myRule(selectedItems(), dropParent(e))) {
+        e->ignore();
+        return;
+    }
+    QTreeWidget::dropEvent(e);
+}
 
 namespace {
 gp_Pnt pointOf(const TopoDS_Shape& vertex) {
@@ -2272,9 +4037,15 @@ void MainWindow::startOp(Op op) {
         {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
         {Op::Rotation, "Rotation"},     {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"},
         {Op::Split, "Split"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
-        {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"},
-        {Op::AddSubShapes, "Add sub-shapes"}};
-    auto* p = new OpPanel(titles.at(op), [this] {
+        {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"},
+        {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
+        {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
+        {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
+        {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::ChangeColor, "Change color"},
+        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}};
+    const QString title = op == Op::Primitive ? "New " + prim::kindName(myPrimKind).toLower() : titles.at(op);
+    auto* p = new OpPanel(title, [this] {
         std::vector<std::pair<TopoDS_Shape, QString>> inputs;
         for (const SubShape& s : selectionInOrder()) inputs.emplace_back(s.shape, s.name);
         return inputs;
@@ -2344,14 +4115,96 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, shapesField("click the shapes to extrude"));
             p->addOption(-1, "bothSides", "Both sides");
             vectorTabs(p);
+            {  // each face along its own normal (no vector to pick)
+                const int normal = p->addTab("Normal");
+                p->addNumber(normal, "normalDistance", "Distance", 0, -1e6, 1e6, 3, 1);
+            }
             break;
         case Op::Split:
             p->addField(-1, {"shapes", "Shapes", "click the objects to split", K::Set, {},
                              TopAbs_SHAPE, true});
             p->addField(-1, {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
             break;
-        case Op::RemoveSubShapes: {
-            F removed{"subShapes", "Sub-shapes", "click the sub-shapes to remove (keys 1-4)", K::Set,
+        case Op::Projection: {
+            p->addField(-1, {"shapes", "Shapes", "click the vertices / edges to project", K::Set,
+                             {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE}, userMode, true});
+            const int onFace = p->addTab("On a face");
+            p->addField(onFace, single("face", "Face", "click the face", TopAbs_FACE));
+            const int onEdge = p->addTab("On an edge");
+            p->addField(onEdge, single("edge", "Edge", "click the edge (vertices only)", TopAbs_EDGE));
+            break;
+        }
+        case Op::Normal: {
+            p->addField(-1, single("face", "Face", "click a face", TopAbs_FACE));
+            p->addTab("At the center");
+            const int at = p->addTab("At a point");
+            p->addField(at, single("point", "Point", "click a point",
+                                   TopAbs_VERTEX));
+            break;
+        }
+        case Op::Primitive: {
+            const double b = prim::baseSize();
+            p->addField(-1, {"at", prim::baseLabel(myPrimKind), "click a point",
+                             K::Single, {TopAbs_VERTEX}, TopAbs_VERTEX});
+            p->addNumber(-1, "x", "X", 0, -1e9, 1e9, 4, b / 10);
+            p->addNumber(-1, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
+            p->addNumber(-1, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
+            const auto defs = prim::params(myPrimKind);
+            for (size_t i = 0; i < defs.size(); ++i)
+                p->addNumber(-1, QString("p%1").arg(i), defs[i].label, defs[i].defaultValue,
+                             defs[i].minValue, 1e9, 4, b / 10);
+            break;
+        }
+        case Op::Circle:
+        case Op::Disk: {
+            const int c = p->addTab("Center + radius");
+            p->addField(c, single("center", "Center", "origin", TopAbs_VERTEX));
+            p->addField(c, single("axis", "Normal", "Z", TopAbs_EDGE));
+            p->addNumber(c, "radius", "Radius", prim::baseSize() / 2, 1e-9, 1e9, 4, prim::baseSize() / 10);
+            const int t = p->addTab("Three points");
+            p->addField(t, single("p1", "Point 1", "click a point", TopAbs_VERTEX));
+            p->addField(t, single("p2", "Point 2", "click a point", TopAbs_VERTEX));
+            p->addField(t, single("p3", "Point 3", "click a point", TopAbs_VERTEX));
+            break;
+        }
+        case Op::Arc: {
+            const int t = p->addTab("Three points");
+            p->addField(t, single("start", "Start", "click a point", TopAbs_VERTEX));
+            p->addField(t, single("middle", "Through", "click a point on the arc", TopAbs_VERTEX));
+            p->addField(t, single("end", "End", "click a point", TopAbs_VERTEX));
+            const int c = p->addTab("Center + two points");
+            p->addField(c, single("center", "Center", "click the center", TopAbs_VERTEX));
+            p->addField(c, single("from", "Start", "click the start point", TopAbs_VERTEX));
+            p->addField(c, single("to", "Towards", "click a point giving the end direction", TopAbs_VERTEX));
+            break;
+        }
+        case Op::Rectangle: {
+            p->addField(-1, single("at", "Corner", "origin", TopAbs_VERTEX));
+            p->addChoice(-1, "plane", "Plane", {"XY", "YZ", "ZX"});
+            p->addNumber(-1, "width", "Width", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
+            p->addNumber(-1, "height", "Height", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
+            p->addOption(-1, "centered", "Centered on the point");
+            break;
+        }
+        case Op::MeasureDistance:
+            p->addField(-1, single("from", "From", "click a point", TopAbs_VERTEX));
+            p->addField(-1, single("to", "To", "click a point", TopAbs_VERTEX));
+            p->addChoice(-1, "what", "Measure", {"Distance", "DX", "DY", "DZ"});
+            break;
+        case Op::MeasureAngle:
+            p->addField(-1, single("edge1", "Edge 1", "click a straight edge", TopAbs_EDGE));
+            p->addField(-1, single("edge2", "Edge 2", "click another straight edge", TopAbs_EDGE));
+            break;
+        case Op::MeasureRadius:
+            p->addField(-1, single("arc", "Arc", "click an arc or a circle", TopAbs_EDGE));
+            break;
+        case Op::ClosestPoints:
+            p->addField(-1, {"shape1", "Shape 1", "click a shape", K::Single, {}, userMode});
+            p->addField(-1, {"shape2", "Shape 2", "click another shape", K::Single, {}, userMode});
+            break;
+        case Op::RemoveSubShapes:
+        case Op::Detach: {
+            F removed{"subShapes", "Sub-shapes", "click the sub-shapes", K::Set,
                       {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID},
                       userMode};
             removed.explode = false;
@@ -2412,9 +4265,52 @@ void MainWindow::startOp(Op op) {
         case Op::Duplicate:
             p->addField(-1, shapesField("click the shapes to duplicate"));
             break;
+        case Op::Transparency:
+        case Op::Deflection: {
+            F shapes{"shapes", "Shapes", "click objects", K::Set, {}, TopAbs_SHAPE, true};
+            shapes.explode = false;
+            p->addField(-1, shapes);
+            const bool any = !lookTargets().empty();
+            if (op == Op::Transparency) {  // in percent
+                p->addNumber(-1, "value", "Transparency (%)", any ? selectedLook(false) * 100 : 50, 0, 100, 1, 10);
+            } else {  // the deviation coefficient: smaller is finer
+                const double coef = selectedLook(true);
+                p->addNumber(-1, "value", "Deflection coefficient", coef > 0 ? coef : 0.001, 0, 1, 6, 0.0005);
+            }
+            myLookOriginals.clear();
+            break;
+        }
+        case Op::ChangeColor: {
+            F shapes = shapesField("click objects or sub-shapes");
+            shapes.explode = false;  // an object is colored as a whole
+            p->addField(-1, shapes);
+            // Starts from the color of what is selected.
+            QColor start = toQColor(defaultColor(PrimKind::Solid));
+            const auto subs = selectedSubShapes();
+            if (!subs.empty() && subs.front().part) {
+                int index = 0;
+                Part* owner = subShapeOwner(subs.front().shape, index);
+                const Part::SubKey key{subs.front().shape.ShapeType(), index};
+                start = owner && owner->subColors.count(key)
+                            ? toQColor(fromRgb(owner->subColors.at(key)))
+                            : toQColor(subs.front().part->color);
+            } else if (const auto parts = selectedObjects(); !parts.empty()) {
+                start = toQColor(parts.front()->color);
+            }
+            p->addColor(-1, "color", "Color", start);
+            myColorOriginals.clear();
+            break;
+        }
     }
     p->finish();
     myOp = op;
+    // Every operation that can make a new object (or folder): its name can be
+    // given (translation / rotation: copies of sub-shapes; Detach: the detached
+    // object). Only those changing objects in place have none.
+    const bool onlyChangesObjects = op == Op::Scale || op == Op::Split || op == Op::RemoveSubShapes ||
+                                    op == Op::AddSubShapes || op == Op::ChangeColor ||
+                                    op == Op::Transparency || op == Op::Deflection;
+    if (!onlyChangesObjects) p->addNameField();
     myOpPanel = p;
     myTransformDelta = gp_Trsf();
     myTransformed.clear();
@@ -2427,10 +4323,29 @@ void MainWindow::startOp(Op op) {
 void MainWindow::updateOp() {
     OpPanel* p = myOpPanel;
     if (!p) return;
+    // Several shapes processed one by one: one result each (into a collection).
+    myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate ||
+                   myOp == Op::Projection || myOp == Op::Translation || myOp == Op::Rotation) &&
+                  p->shapes("shapes").size() > 1;
     myInPlace.clear();
     myInPlaceDeleted.clear();
+    // A number field that is not a number: nothing until it is corrected.
+    if (QString which; p->invalidNumber(&which)) {
+        p->setStatus(which + ": not a number.", true);
+        clearOpResult();
+        if (myOp == Op::Translation || myOp == Op::Rotation) previewTransform(gp_Trsf());
+        return;
+    }
     if (myOp == Op::Translation || myOp == Op::Rotation) {
         updateTransformOp();
+        return;
+    }
+    if (myOp == Op::ChangeColor) {
+        updateColorOp();
+        return;
+    }
+    if (myOp == Op::Transparency || myOp == Op::Deflection) {
+        updateLookOp();
         return;
     }
     const int tab = p->currentTab();
@@ -2547,7 +4462,7 @@ void MainWindow::updateOp() {
             extra << QString("(%1°)").arg(angle);
             if (p->shapes("shapes").empty()) need = "Click the shapes to revolve.";
             else if (p->shape("axis").IsNull()) need = "Click the axis (a straight edge).";
-            else if (std::abs(angle) < 1e-9) need = "Set the angle.";
+            else if (std::abs(angle) < 1e-9) error = "A revolution of 0° makes no shape.";
             else
                 shape = eachSource([&](const TopoDS_Shape& src) {
                     return build::revolution(src, p->shape("axis"), angle, &error,
@@ -2562,7 +4477,7 @@ void MainWindow::updateOp() {
             gp_Vec vector(0, 0, 0);
             if (tab == 0) {
                 vector.SetCoord(p->number("dx"), p->number("dy"), p->number("dz"));
-                if (vector.Magnitude() < 1e-9) need = "Set the components.";
+                if (vector.Magnitude() < 1e-9) error = "An extrusion of length 0 makes no shape.";
             } else if (tab == 1) {
                 gp_Pnt start;
                 if (p->shape("vector").IsNull()) need = "Click the vector (a straight edge).";
@@ -2574,6 +4489,24 @@ void MainWindow::updateOp() {
                 if (p->shape("from").IsNull()) need = "Click the start point.";
                 else if (p->shape("to").IsNull()) need = "Click the end point.";
                 else vector = gp_Vec(pointOf(p->shape("from")), pointOf(p->shape("to")));
+            }
+            if (tab == 3) {  // along each face's normal
+                const double distance = p->number("normalDistance");
+                extra << QString("(normal, %1)").arg(distance);
+                if (p->shapes("shapes").empty()) need = "Click the faces to extrude.";
+                else if (distance == 0) need = "Set the distance.";
+                else shape = eachSource([&](const TopoDS_Shape& src) {
+                    gp_Pnt origin;
+                    gp_Dir normal;
+                    if (src.ShapeType() != TopAbs_FACE) {
+                        error = "Along the normal: faces only.";
+                        return TopoDS_Shape();
+                    }
+                    if (!build::faceNormal(src, nullptr, origin, normal, &error)) return TopoDS_Shape();
+                    return build::extrusion(src, gp_Vec(normal) * distance, &error, p->option("bothSides"));
+                });
+                if (!shape.IsNull()) kind = kindFor(shape);
+                break;
             }
             if (p->shapes("shapes").empty()) need = "Click the shapes to extrude.";
             if (need.isEmpty() && error.isEmpty()) {
@@ -2595,15 +4528,13 @@ void MainWindow::updateOp() {
             if (tab == 0) {
                 const double f = p->number("factor");
                 extra << QString("(factor %1)").arg(f);
-                if (f == 1) need = "Set the factor.";
-                else shape = eachSource([&](const TopoDS_Shape& src) {
+                shape = eachSource([&](const TopoDS_Shape& src) {
                     return build::scale(src, center, f, f, f, &error);
                 });
             } else if (tab == 1) {
                 const double fx = p->number("fx"), fy = p->number("fy"), fz = p->number("fz");
                 extra << QString("(factors %1, %2, %3)").arg(fx).arg(fy).arg(fz);
-                if (fx == 1 && fy == 1 && fz == 1) need = "Set the factors.";
-                else shape = eachSource([&](const TopoDS_Shape& src) {
+                shape = eachSource([&](const TopoDS_Shape& src) {
                     return build::scale(src, center, fx, fy, fz, &error);
                 });
             } else {
@@ -2614,7 +4545,6 @@ void MainWindow::updateOp() {
                 if (p->shape("axis").IsNull()) need = "Click the axis (a straight edge).";
                 else if (!edgeVector(p->shape("axis"), start, direction))
                     error = "The axis must be a straight edge.";
-                else if (f == 1) need = "Set the factor.";
                 else shape = eachSource([&](const TopoDS_Shape& src) {
                     return build::scaleAlong(src, center, gp_Dir(direction), f, &error);
                 });
@@ -2622,11 +4552,164 @@ void MainWindow::updateOp() {
             if (!shape.IsNull()) kind = kindFor(shape);
             break;
         }
-        case Op::RemoveSubShapes: {
+        case Op::Projection: {
+            baseName = "Projection";
+            const TopoDS_Shape target = p->shape(tab == 0 ? "face" : "edge");
+            if (p->shapes("shapes").empty()) need = "Click the vertices or edges to project.";
+            else if (target.IsNull()) need = tab == 0 ? "Click the face." : "Click the edge.";
+            else shape = eachSource([&](const TopoDS_Shape& src) {
+                return build::projection(src, target, &error);
+            });
+            if (!shape.IsNull()) kind = kindFor(shape);
+            break;
+        }
+        case Op::Normal: {
+            gp_Pnt origin, at;
+            gp_Dir normal;
+            const bool atPoint = tab == 1;
+            if (p->shape("face").IsNull()) need = "Click a face.";
+            else if (atPoint && p->shape("point").IsNull()) need = "Click the point.";
+            else {
+                if (atPoint) at = pointOf(p->shape("point"));
+                if (build::faceNormal(p->shape("face"), atPoint ? &at : nullptr, origin, normal, &error)) {
+                    custom = std::make_unique<Part>();  // a unit vector object
+                    custom->kind = PrimKind::Vector;
+                    custom->color = defaultColor(PrimKind::Vector);
+                    custom->base = {origin.X(), origin.Y(), origin.Z()};
+                    custom->params = {normal.X(), normal.Y(), normal.Z()};
+                    custom->setShape(custom->buildShape());
+                    baseName = "Normal";
+                }
+            }
+            break;
+        }
+        case Op::Primitive: {
+            custom = std::make_unique<Part>();
+            custom->kind = myPrimKind;
+            custom->color = defaultColor(myPrimKind);
+            gp_Pnt at(p->number("x"), p->number("y"), p->number("z"));
+            if (!p->shape("at").IsNull()) at = pointOf(p->shape("at"));
+            custom->base = {at.X(), at.Y(), at.Z()};
+            for (size_t i = 0; i < prim::params(myPrimKind).size(); ++i)
+                custom->params[i] = p->number(QString("p%1").arg(i));
+            try {
+                custom->setShape(custom->buildShape());
+            } catch (const Standard_Failure&) {
+                custom.reset();
+            }
+            if (!custom || custom->shape.IsNull()) {
+                custom.reset();
+                error = "These values do not make a valid shape.";
+            }
+            break;
+        }
+        case Op::Circle:
+        case Op::Disk: {
+            kind = myOp == Op::Circle ? PrimKind::Edge : PrimKind::Face;
+            TopoDS_Shape curve;
+            if (tab == 0) {
+                const gp_Pnt center = p->shape("center").IsNull() ? gp::Origin() : pointOf(p->shape("center"));
+                gp_Dir normal = gp::DZ();
+                gp_Pnt start;
+                gp_Vec along;
+                if (!p->shape("axis").IsNull()) {
+                    if (edgeVector(p->shape("axis"), start, along)) normal = gp_Dir(along);
+                    else error = "The normal must be a straight edge.";
+                }
+                if (error.isEmpty()) curve = build::circle(center, normal, p->number("radius"), &error);
+            } else if (p->shape("p1").IsNull() || p->shape("p2").IsNull() || p->shape("p3").IsNull()) {
+                need = "Click three points.";
+            } else {
+                curve = build::circle3(pointOf(p->shape("p1")), pointOf(p->shape("p2")),
+                                       pointOf(p->shape("p3")), &error);
+            }
+            if (!curve.IsNull()) shape = myOp == Op::Circle ? curve : build::faceOf(curve, &error);
+            baseName = myOp == Op::Circle ? "Circle" : "Disk";
+            break;
+        }
+        case Op::Arc: {
+            kind = PrimKind::Edge;
+            baseName = "Arc";
+            const char* names[2][3] = {{"start", "middle", "end"}, {"center", "from", "to"}};
+            std::vector<gp_Pnt> pts;
+            for (const char* n : names[tab == 1 ? 1 : 0])
+                if (!p->shape(n).IsNull()) pts.push_back(pointOf(p->shape(n)));
+            if (pts.size() < 3) need = "Click the three points.";
+            else shape = tab == 0 ? build::arc3(pts[0], pts[1], pts[2], &error)
+                                  : build::arcCenter(pts[0], pts[1], pts[2], &error);
+            break;
+        }
+        case Op::Rectangle: {
+            kind = PrimKind::Face;
+            baseName = "Rectangle";
+            const gp_Pnt at = p->shape("at").IsNull() ? gp::Origin() : pointOf(p->shape("at"));
+            shape = build::rectangle(at, p->choice("plane"), p->number("width"), p->number("height"),
+                                     p->option("centered"), &error);
+            break;
+        }
+        case Op::MeasureDistance:
+        case Op::MeasureAngle:
+        case Op::MeasureRadius: {
+            using T = Part::MeasureType;
+            std::vector<TopoDS_Shape> measured;
+            T type = T::Radius;
+            if (myOp == Op::MeasureDistance) {
+                type = T(p->choice("what"));  // Distance, DX, DY, DZ
+                if (p->shape("from").IsNull()) need = "Click the first point.";
+                else if (p->shape("to").IsNull()) need = "Click the second point.";
+                else measured = {p->shape("from"), p->shape("to")};
+            } else if (myOp == Op::MeasureAngle) {
+                type = T::Angle;
+                if (p->shape("edge1").IsNull()) need = "Click the first edge.";
+                else if (p->shape("edge2").IsNull()) need = "Click the second edge.";
+                else measured = {p->shape("edge1"), p->shape("edge2")};
+            } else if (p->shape("arc").IsNull()) {
+                need = "Click an arc or a circle.";
+            } else {
+                measured = {p->shape("arc")};
+            }
+            if (measured.empty()) break;
+            custom = std::make_unique<Part>();
+            custom->kind = PrimKind::Measure;
+            Quantity_Color::ColorFromHex("#1a3a8f", custom->color);
+            custom->measureType = type;
+            TopoDS_Compound compound;
+            BRep_Builder builder;
+            builder.MakeCompound(compound);
+            for (const TopoDS_Shape& m : measured) builder.Add(compound, m);
+            custom->setShape(compound);
+            double value = 0;
+            if (!measureValue(*custom, value)) {
+                error = type == T::Angle ? "Two straight, non-parallel edges are needed."
+                                         : "An arc or a circle is needed.";
+                custom.reset();
+                break;
+            }
+            static const char* names[] = {"Distance", "DX", "DY", "DZ", "Angle", "Radius"};
+            baseName = names[int(type)];
+            need = QString("%1: %2%3").arg(baseName).arg(value, 0, 'g', 8).arg(type == T::Angle ? "°" : "");
+            break;
+        }
+        case Op::ClosestPoints: {
+            gp_Pnt a, b;
+            double distance = 0;
+            if (p->shape("shape1").IsNull()) need = "Click the first shape.";
+            else if (p->shape("shape2").IsNull()) need = "Click the second shape.";
+            else if (build::closestPoints(p->shape("shape1"), p->shape("shape2"), a, b, distance, &error)) {
+                // Two points (split into two objects on OK).
+                shape = oneOrCompound({BRepBuilderAPI_MakeVertex(a).Shape(),
+                                       BRepBuilderAPI_MakeVertex(b).Shape()});
+                kind = PrimKind::Compound;
+                need = QString("Distance: %1").arg(distance);
+            }
+            break;
+        }
+        case Op::RemoveSubShapes:
+        case Op::Detach: {
             // Grouped by object: each object loses its own sub-shapes.
             const auto removed = p->shapes("subShapes");
             if (removed.empty()) {
-                need = "Click the sub-shapes to remove (keys 1-4: vertices, edges, faces, solids).";
+                need = "Click the sub-shapes.";
                 break;
             }
             std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byPart;
@@ -2657,6 +4740,15 @@ void MainWindow::updateOp() {
             if (!results.empty()) {
                 shape = oneOrCompound(results);  // the preview
                 kind = kindFor(shape);
+            }
+            if (myOp == Op::Detach && !myInPlace.empty()) {
+                // The preview is what goes into the new object (the objects
+                // lose it on OK, like Remove sub-shapes).
+                const TopAbs_ShapeEnum original = byPart.front().first->shape.ShapeType();
+                shape = build::detached(removed, original, &error);
+                if (shape.IsNull()) myInPlace.clear();
+                else kind = kindFor(shape);
+                baseName = "Detached";
             }
             break;
         }
@@ -2750,7 +4842,7 @@ void MainWindow::updateOp() {
             break;
     }
     // Modify operations: each object gets its own new shape (on OK).
-    if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes) myInPlace.clear();
+    if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach) myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();
         myInPlaceDeleted.clear();
@@ -2773,9 +4865,12 @@ void MainWindow::updateOp() {
         if (shape.IsNull()) myInPlace.clear();
     }
     if (custom) {
-        p->setStatus(QString(), false);
+        const bool report = myOp == Op::MeasureDistance || myOp == Op::MeasureAngle ||
+                            myOp == Op::MeasureRadius;
+        p->setStatus(report ? need : QString(), false);
         custom->inputs = p->inputNames() + extra;
-        setOpResult(std::move(custom), QString());
+        if (custom->kind == PrimKind::Measure) custom->inputs << need;  // with its value
+        setOpResult(std::move(custom), baseName);
         return;
     }
     if (shape.IsNull()) {
@@ -2783,8 +4878,8 @@ void MainWindow::updateOp() {
         clearOpResult();
         return;
     }
-    p->setStatus(QString(), false);
-    if (myOp != Op::Compound) {  // the simplest type (an explicit New compound stays one)
+    p->setStatus(myOp == Op::ClosestPoints ? need : QString(), false);
+    if (myOp != Op::Compound && myOp != Op::ClosestPoints) {  // the simplest type (an explicit New compound stays one)
         const TopoDS_Shape simple = build::simplest(shape);
         if (!simple.IsSame(shape)) kind = kindFor(simple);
         shape = simple;
@@ -2804,7 +4899,6 @@ void MainWindow::updateTransformOp() {
         gp_Vec vector(0, 0, 0);
         if (tab == 0) {
             vector.SetCoord(p->number("dx"), p->number("dy"), p->number("dz"));
-            if (vector.Magnitude() < 1e-12) need = "Set the components.";
         } else if (tab == 1) {
             gp_Pnt start;
             if (p->shape("vector").IsNull()) need = "Click the vector (a straight edge).";
@@ -2834,7 +4928,6 @@ void MainWindow::updateTransformOp() {
             else origin = pointOf(p->shape("point"));
             if (direction.Magnitude() < 1e-12) error = "The direction is null.";
         }
-        if (need.isEmpty() && error.isEmpty() && std::abs(angle) < 1e-12) need = "Set the angle.";
         if (need.isEmpty() && error.isEmpty())
             trsf.SetRotation(gp_Ax1(origin, gp_Dir(direction)), angle * M_PI / 180.0);
     }
@@ -2904,6 +4997,8 @@ void MainWindow::clearSelectionQuietly() {
 }
 
 void MainWindow::clearSelectionNow() {
+    myKeptSubShapes.clear();
+    QTimer::singleShot(0, this, &MainWindow::updateOwnerHighlight);
     mySyncing = true;
     {
         QSignalBlocker block(myTree);
@@ -2932,8 +5027,33 @@ std::vector<Part*> MainWindow::selectedParts() const {
 }
 
 void MainWindow::setDisplayMode(DisplayMode mode) {
+    // Selected faces / solids: their own display mode.
+    std::map<Part*, std::vector<Part::SubKey>> subs;
+    for (const SubShape& s : selectedSubShapes()) {
+        const TopAbs_ShapeEnum type = s.shape.ShapeType();
+        if (type != TopAbs_FACE && type != TopAbs_SOLID) continue;
+        int index = 0;
+        if (Part* owner = subShapeOwner(s.shape, index)) subs[owner].push_back({type, index});
+    }
+    if (!subs.empty()) {
+        for (const auto& [part, keys] : subs) {
+            Part* p = part;
+            const auto k = keys;
+            refreshGeometry(p, [p, k, mode] {
+                for (const Part::SubKey& key : k) p->subDisplay[key] = mode;
+            }, false);
+        }
+        updateVisibility();
+        setModified(true);
+        updateDisplayActions();
+        return;
+    }
+    // Whole objects: their sub-shapes take the object's look again.
     const auto parts = selectedObjects();
-    for (Part* p : parts) p->display = mode;
+    for (Part* p : parts) {
+        p->display = mode;
+        if (!p->subDisplay.empty()) refreshGeometry(p, [p] { p->subDisplay.clear(); }, false);
+    }
     if (!parts.empty()) {
         updateVisibility();
         setModified(true);
@@ -2954,12 +5074,17 @@ void MainWindow::fitSelection() {
 /// the selected objects are disabled when nothing is selected.
 void MainWindow::updateDisplayActions() {
     const auto parts = selectedObjects();
-    for (QAction* a : mySelectionActions) a->setEnabled(!parts.empty());
+    // T / R / E also take selected sub-shapes (they go into the Shapes field).
+    const bool anything = !parts.empty() || !selectedSubShapes().empty();
+    for (QAction* a : mySelectionActions) a->setEnabled(a == myExportAct ? !parts.empty() : anything);
     if (myFitSelectionAct)  // objects or sub-shapes (edges, faces...)
         myFitSelectionAct->setEnabled(!parts.empty() || !selectedSubShapes().empty());
+    bool facesOrSolids = false;  // display modes also apply to them
+    for (const SubShape& s : selectedSubShapes())
+        if (s.shape.ShapeType() == TopAbs_FACE || s.shape.ShapeType() == TopAbs_SOLID) facesOrSolids = true;
     for (auto& [mode, action] : myDisplayActions) {
         const DisplayMode m = mode;
-        action->setEnabled(!parts.empty());
+        action->setEnabled(!parts.empty() || facesOrSolids);
         action->setChecked(std::any_of(parts.begin(), parts.end(),
                                        [m](const Part* p) { return p->display == m; }));
     }
@@ -3063,6 +5188,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
         study::EntryToSave e;
         if (const Part* p = partOf(it)) {
             e.part = p;
+            for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));  // groups
             return e;
         }
         e.collection = it->text(kColName);
@@ -3106,7 +5232,8 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     std::function<void(study::LoadedEntry&, QTreeWidgetItem*)> add = [&](study::LoadedEntry& entry,
                                                                          QTreeWidgetItem* parent) {
         if (entry.part) {
-            insertPart(std::move(entry.part), parent);
+            QTreeWidgetItem* item = insertPart(std::move(entry.part), parent);
+            for (auto& child : entry.children) add(child, item);  // its groups
             return;
         }
         QTreeWidgetItem* item = addCollection(entry.collection, entry.collectionVisible,
@@ -3162,7 +5289,72 @@ void MainWindow::restoreLayout() {
     myViewer->setRotationZoneRatio(s->value("view/rotationZone", 0.45).toDouble());
     myViewer->setRotationZoneShown(s->value("view/showRotationZone", true).toBool());
     myViewer->setRotationZoneSquare(s->value("view/rotationZoneSquare", false).toBool());
+    myViewer->setRotationCenterShown(s->value("view/showRotationCenter", false).toBool());
+    myViewer->setRotationStyle(s->value("view/rotationStyle", "gravity").toString() == "sceneCenter"
+                                   ? Viewer::RotationStyle::SceneCenter
+                                   : Viewer::RotationStyle::GravityPoint);
     setIsoLines(s->value("view/isoLines", 1).toInt());
+    gShowConnections = s->value("view/connections", false).toBool();
+    if (myConnectionsAct) {
+        QSignalBlocker block(myConnectionsAct);
+        myConnectionsAct->setChecked(gShowConnections);
+    }
+}
+
+void MainWindow::loadTheme() {
+    const auto s = openSettings();
+    const std::pair<QColor*, const char*> colors[] = {
+        {&gTheme.object, "object"}, {&gTheme.lines, "lines"}, {&gTheme.edges, "edges"},
+        {&gTheme.hover, "hover"}, {&gTheme.channels[0], "channel1"}, {&gTheme.channels[1], "channel2"},
+        {&gTheme.channels[2], "channel3"}, {&gTheme.channels[3], "channel4"}, {&gTheme.preview, "preview"}};
+    for (const auto& [color, key] : colors) {
+        const QColor saved(s->value(QString("theme/") + key).toString());
+        if (saved.isValid()) *color = saved;
+    }
+}
+
+void MainWindow::saveTheme() {
+    const auto s = openSettings();
+    s->setValue("theme/object", gTheme.object.name());
+    s->setValue("theme/lines", gTheme.lines.name());
+    s->setValue("theme/edges", gTheme.edges.name());
+    s->setValue("theme/hover", gTheme.hover.name());
+    for (int i = 0; i < 4; ++i) s->setValue(QString("theme/channel%1").arg(i + 1), gTheme.channels[i].name());
+    s->setValue("theme/preview", gTheme.preview.name());
+}
+
+/// The theme's colors on the view (highlights, edges); objects keep their own
+/// color (the theme gives new objects theirs).
+void MainWindow::applyTheme() {
+    const QColor channel = gTheme.channels[myActiveChannel];
+    myViewer->setHighlightColors(occColor(gTheme.hover), occColor(channel), occColor(channel));
+    for (int i = 0; i < kChannels; ++i)
+        if (myChannelActs[i]) myChannelActs[i]->setIcon(icons::channel(i + 1, gTheme.channels[i]));
+    const auto& ctx = myViewer->context();
+    for (const auto& up : myParts) {
+        if (up->edges.IsNull()) continue;
+        up->edges->SetColor(occColor(gTheme.edges));
+        up->vertices->SetColor(occColor(gTheme.edges));
+        up->vertices->Attributes()->SetPointAspect(pointAspect(occColor(gTheme.edges)));
+        if (ctx->IsDisplayed(up->edges)) ctx->Redisplay(up->edges, Standard_False);
+        if (ctx->IsDisplayed(up->vertices)) ctx->Redisplay(up->vertices, Standard_False);
+    }
+    ctx->UpdateCurrentViewer();
+}
+
+void MainWindow::setUnitMeters(bool meters) {
+    myUnitMeters = meters;
+    prim::setBaseSize(meters ? 1.0 : 1000.0);
+    shapeio::setModelUnitMeters(meters);
+}
+
+void MainWindow::setShowConnections(bool on) {
+    if (on == gShowConnections) return;
+    gShowConnections = on;
+    openSettings()->setValue("view/connections", on);
+    for (const auto& up : myParts)
+        if (up->kind != PrimKind::Measure && !up->ais.IsNull()) refreshGeometry(up.get(), [] {}, false);
+    updateVisibility();
 }
 
 void MainWindow::setIsoLines(int count) {
@@ -3176,7 +5368,7 @@ void MainWindow::setIsoLines(int count) {
 }
 
 void MainWindow::setIconSize(int pixels) {
-    myIconSize = std::clamp(pixels, 12, 64);
+    myIconSize = std::clamp(pixels, 1, 512);
     for (QToolBar* bar : findChildren<QToolBar*>()) bar->setIconSize(QSize(myIconSize, myIconSize));
     scheduleLayoutSave();
 }
@@ -3186,21 +5378,45 @@ void MainWindow::showPreferences() {
     QDialog dialog(this);
     dialog.setWindowTitle("Preferences");
     auto* form = new QFormLayout(&dialog);
-    auto* iconSize = new QSpinBox;
-    iconSize->setRange(12, 64);
-    iconSize->setSingleStep(2);
-    iconSize->setSuffix(" px");
-    iconSize->setValue(myIconSize);
-    connect(iconSize, &QSpinBox::valueChanged, this, &MainWindow::setIconSize);
-    form->addRow("Toolbar icon size", iconSize);
-    auto* zone = new QDoubleSpinBox;
-    zone->setRange(0.05, 2.0);
-    zone->setSingleStep(0.05);
-    zone->setDecimals(2);
-    zone->setValue(myViewer->rotationZoneRatio());
-    zone->setToolTip("Radius of the circle beyond which rotations turn in the screen plane, as a "
-                     "fraction of the half view size (default 0.45)");
-    connect(zone, &QDoubleSpinBox::valueChanged, this, [this](double ratio) {
+    // Number fields take any text; a value that cannot be used turns them red.
+    auto refuse = [](NumberEdit* edit, const QString& why) {
+        edit->setStyleSheet("background-color: #ffc0c0");
+        edit->setToolTip(why);
+    };
+    auto* iconSize = new NumberEdit(myIconSize);
+    iconSize->setIntegerOnly(true);
+    iconSize->setStep(2);
+    connect(iconSize, &NumberEdit::edited, this, [this, iconSize, refuse] {
+        bool ok = false;
+        const double v = iconSize->value(&ok);
+        if (!ok) return;
+        if (v < 1 || v > 512) return refuse(iconSize, "From 1 to 512 pixels");
+        setIconSize(int(v));
+    });
+    form->addRow("Toolbar icon size (px)", iconSize);
+    auto* style = new QComboBox;
+    style->addItems({"Around the gravity point", "Around the center of the scene"});
+    style->setCurrentIndex(myViewer->rotationStyle() == Viewer::RotationStyle::SceneCenter ? 1 : 0);
+    connect(style, &QComboBox::currentIndexChanged, this, [this](int index) {
+        myViewer->setRotationStyle(index == 1 ? Viewer::RotationStyle::SceneCenter
+                                              : Viewer::RotationStyle::GravityPoint);
+        scheduleLayoutSave();
+    });
+    form->addRow("Mouse rotation", style);
+    auto* showCenter = new QCheckBox("Show the rotation center (when set by a click)");
+    showCenter->setChecked(myViewer->rotationCenterShown());
+    connect(showCenter, &QCheckBox::toggled, this, [this](bool on) {
+        myViewer->setRotationCenterShown(on);
+        scheduleLayoutSave();
+    });
+    form->addRow(QString(), showCenter);
+    auto* zone = new NumberEdit(myViewer->rotationZoneRatio());
+    zone->setStep(0.05);
+    connect(zone, &NumberEdit::edited, this, [this, zone, refuse] {
+        bool ok = false;
+        const double ratio = zone->value(&ok);
+        if (!ok) return;
+        if (ratio <= 0) return refuse(zone, "Must be positive");
         myViewer->setRotationZoneRatio(ratio);
         scheduleLayoutSave();
     });
@@ -3220,15 +5436,58 @@ void MainWindow::showPreferences() {
         scheduleLayoutSave();
     });
     form->addRow(QString(), showZone);
-    auto* isos = new QSpinBox;
-    isos->setRange(0, 20);
-    isos->setValue(gIsoLines);
-    isos->setToolTip("Isolines drawn on faces in wireframe, in each direction (0: none)");
-    connect(isos, &QSpinBox::valueChanged, this, [this](int n) {
-        setIsoLines(n);
+    auto* isos = new NumberEdit(gIsoLines);
+    isos->setIntegerOnly(true);
+    connect(isos, &NumberEdit::edited, this, [this, isos, refuse] {
+        bool ok = false;
+        const double n = isos->value(&ok);
+        if (!ok) return;
+        if (n < 0 || n > 1000) return refuse(isos, "From 0 to 1000");
+        setIsoLines(int(n));
         scheduleLayoutSave();
     });
     form->addRow("Isolines (wireframe)", isos);
+    auto* unit = new QComboBox;
+    unit->addItems({"Meters", "Millimeters"});
+    unit->setCurrentIndex(myUnitMeters ? 0 : 1);
+    connect(unit, &QComboBox::currentIndexChanged, this, [this](int index) {
+        setUnitMeters(index == 0);
+        openSettings()->setValue("model/unitMeters", myUnitMeters);
+    });
+    form->addRow("Length unit", unit);
+    auto* shortcutsButton = new QPushButton("Keyboard shortcuts...");
+    connect(shortcutsButton, &QPushButton::clicked, this, &MainWindow::showShortcuts);
+    form->addRow("Keys", shortcutsButton);
+    auto* pixel = new QCheckBox("Crisp (takes effect at the next start)");
+    pixel->setChecked(openSettings()->value("ui/pixelIcons", true).toBool());
+    connect(pixel, &QCheckBox::toggled, this, [](bool on) { openSettings()->setValue("ui/pixelIcons", on); });
+    form->addRow("Icons", pixel);
+    // Colors: a button per theme color.
+    form->addRow(new QLabel("<b>Colors</b>"));
+    const std::pair<QColor*, const char*> colors[] = {
+        {&gTheme.object, "New objects"},           {&gTheme.lines, "New points, edges, wires"},
+        {&gTheme.edges, "Edges over shaded objects"}, {&gTheme.hover, "Pre-selection (hover)"},
+        {&gTheme.channels[0], "Selection channel 1"}, {&gTheme.channels[1], "Selection channel 2"},
+        {&gTheme.channels[2], "Selection channel 3"}, {&gTheme.channels[3], "Selection channel 4"},
+        {&gTheme.preview, "Preview of operations"}};
+    for (const auto& [color, label] : colors) {
+        auto* button = new QPushButton(color->name());
+        auto paint = [button, color = color] {
+            button->setText(color->name());
+            button->setStyleSheet(QString("background-color: %1; color: %2").arg(color->name(),
+                                  color->lightness() > 128 ? "black" : "white"));
+        };
+        paint();
+        connect(button, &QPushButton::clicked, this, [this, color = color, paint, &dialog] {
+            const QColor chosen = QColorDialog::getColor(*color, &dialog, "Color");
+            if (!chosen.isValid()) return;
+            *color = chosen;
+            paint();
+            applyTheme();
+            saveTheme();
+        });
+        form->addRow(label, button);
+    }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
     form->addRow(buttons);
@@ -3244,6 +5503,9 @@ void MainWindow::saveLayout() {
     s->setValue("view/rotationZone", myViewer->rotationZoneRatio());
     s->setValue("view/showRotationZone", myViewer->rotationZoneShown());
     s->setValue("view/rotationZoneSquare", myViewer->rotationZoneSquare());
+    s->setValue("view/showRotationCenter", myViewer->rotationCenterShown());
+    s->setValue("view/rotationStyle", myViewer->rotationStyle() == Viewer::RotationStyle::SceneCenter
+                                          ? "sceneCenter" : "gravity");
     s->setValue("view/isoLines", gIsoLines);
     s->sync();
 }
@@ -3282,10 +5544,12 @@ bool MainWindow::handleNavigationKey(QEvent* event) {
     if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress && type != QEvent::KeyRelease)
         return false;
     auto* key = static_cast<QKeyEvent*>(event);
-    const int code = int(key->nativeScanCode());
-    if (std::find(std::begin(kNavigationKeys), std::end(kNavigationKeys), code) ==
-        std::end(kNavigationKeys))
-        return false;
+    int code = -1;  // the navigation role of the key (Shift: faster, ignored here)
+    for (const auto& [role, seq] : myNavKeys)
+        if (!seq.isEmpty() && seq[0].key() == Qt::Key(key->key()) &&
+            seq[0].keyboardModifiers() == Qt::NoModifier)
+            code = role;
+    if (code < 0) return false;
     if (type == QEvent::KeyRelease) {  // always, so that no key stays "held"
         if (key->isAutoRepeat()) return true;
         if (!myNavHeld.remove(code)) return false;
@@ -3378,31 +5642,12 @@ void MainWindow::navigationTick() {
                                                            : std::nullopt);
 }
 
-/// The navigation keys win over shortcuts on the letters they type in the
-/// current layout: those shortcuts are removed from the actions (so that the
-/// menus do not show unusable keys), and restored if the layout changes.
-void MainWindow::updateNavigationShortcuts() {
-    std::vector<int> codes(std::begin(kNavigationKeys), std::end(kNavigationKeys));
-    codes.push_back(kKeyClick);
-    const QSet<int> navLetters = keyboard::lettersOf(codes);  // letters typed by these keys
-    for (QAction* action : findChildren<QAction*>()) {
-        auto saved = myOriginalShortcuts.find(action);
-        const QKeySequence original =
-            saved != myOriginalShortcuts.end() ? saved->second : action->shortcut();
-        if (original.count() != 1) continue;
-        const QKeyCombination combo = original[0];
-        if (combo.keyboardModifiers() != Qt::NoModifier) continue;
-        if (saved == myOriginalShortcuts.end()) myOriginalShortcuts[action] = original;
-        action->setShortcut(navLetters.contains(combo.key()) ? QKeySequence() : original);
-    }
-}
-
 bool MainWindow::handleClickKey(QEvent* event) {
     const QEvent::Type type = event->type();
     if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress && type != QEvent::KeyRelease)
         return false;
     auto* key = static_cast<QKeyEvent*>(event);
-    if (int(key->nativeScanCode()) != kKeyClick) return false;
+    if (myClickKey.isEmpty() || key->key() != myClickKey[0].key()) return false;
     const QPoint global = QCursor::pos();
     if (type == QEvent::KeyRelease) {
         if (!myClickTarget) return false;  // not pressed as a click (typed, or target gone)
@@ -3510,12 +5755,14 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         if ((k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Escape) && line &&
             !line->isReadOnly() && !qobject_cast<QAbstractSpinBox*>(line->parentWidget()) &&
             line->window() == this)
-            QTimer::singleShot(0, this, [this] { myViewer->setFocus(Qt::OtherFocusReason); });
+        {
+            // A rename in the tree: back to the tree (arrows browse it again).
+            QWidget* back = myTree->isAncestorOf(line) ? static_cast<QWidget*>(myTree) : myViewer;
+            QTimer::singleShot(0, this, [back] { back->setFocus(Qt::OtherFocusReason); });
+        }
     }
     if (handleClickKey(event)) return true;
     if (handleNavigationKey(event)) return true;
-    if (event->type() == QEvent::WindowActivate && watched == this)
-        updateNavigationShortcuts();  // the keyboard layout may have changed meanwhile
     if (event->type() == QEvent::WindowDeactivate && watched == this) {
         myNavHeld.clear();  // keys released elsewhere would stay "held"
         myNavTimer->stop();
@@ -3769,9 +6016,9 @@ void MainWindow::showMouseControls() {
         "move the camera meanwhile. Shortcuts on these keys are disabled.</td></tr>"
         "<tr><td><b>H</b></td><td>Show / hide the selection</td></tr>"
         "<tr><td><b>Shift+H</b></td><td>Show only the selection</td></tr>"
-        "<tr><td><b>N</b> (key)</td><td>Left mouse button at the cursor, everywhere (held: "
-        "button held, for drags; Shift+N: Shift+click). In text fields where letters are typed, "
-        "it types N.</td></tr>"
+        "<tr><td><b>M</b></td><td>Left mouse button at the cursor, everywhere (held: "
+        "button held, for drags; Shift+M: Shift+click). In text fields where letters are typed, "
+        "it types M.</td></tr>"
         "<tr><td><b>C</b></td><td>Activate / deactivate the selection (selectable in the 3D view "
         "or not)</td></tr>"
         "<tr><td><b>Shift+C</b></td><td>Activate only the selection</td></tr>"
@@ -3808,13 +6055,30 @@ void MainWindow::showAbout() {
 // Selection
 // ---------------------------------------------------------------------------
 
+/// In the tree, the objects owning the selected sub-shapes get a light amber
+/// background (the selection itself keeps the usual highlight).
+void MainWindow::updateOwnerHighlight() {
+    std::set<const Part*> owners;
+    for (const SubShape& s : selectedSubShapes())
+        if (s.part) owners.insert(s.part);
+    QSignalBlocker block(myTree);
+    for (QTreeWidgetItem* it : partItems()) {
+        const bool owner = owners.count(partOf(it)) > 0;
+        for (int column = 0; column < myTree->columnCount(); ++column)
+            it->setBackground(column, owner ? QBrush(QColor(255, 222, 150)) : QBrush());
+        if (owner && !it->isSelected()) myTree->scrollToItem(it);
+    }
+}
+
 void MainWindow::onTreeSelectionChanged() {
+    if (!mySyncing && !myLoading) noteChange();  // an undo step
     if (!mySyncing) {
         mySyncing = true;
         resyncSelection();
         mySyncing = false;
     }
     refreshProperties();
+    updateOwnerHighlight();
     onUserSelectionChanged();
 }
 
@@ -3829,6 +6093,17 @@ void MainWindow::onViewerSelectionChanged() {
         if (ctx->SelectedOwner()->ComesFromDecomposition()) continue;  // sub-shape
         if (QTreeWidgetItem* it = itemOf(ctx->SelectedInteractive())) items.push_back(it);
     }
+    if (myViewer->selectionScheme() == AIS_SelectionScheme_Replace) {
+        myKeptSubShapes.clear();  // a new selection
+    } else {
+        // Adding / removing in the view: what it does not show stays selected
+        // (collections, hidden objects).
+        for (QTreeWidgetItem* it : myTree->selectedItems()) {
+            const Part* p = partOf(it);
+            if (!p || !ctx->IsDisplayed(p->ais))
+                if (std::find(items.begin(), items.end(), it) == items.end()) items.push_back(it);
+        }
+    }
     QTreeWidgetItem* first = items.empty() ? nullptr : items.front();
     {
         QSignalBlocker block(myTree);
@@ -3841,145 +6116,22 @@ void MainWindow::onViewerSelectionChanged() {
     }
     mySyncing = false;
     refreshProperties();
+    updateOwnerHighlight();
     onUserSelectionChanged();
+    noteChange();  // an undo step (the study is not modified)
 }
 
 // ---------------------------------------------------------------------------
 // Properties
 // ---------------------------------------------------------------------------
 
+/// The side panel shows only operations: nothing for a mere selection (names
+/// are in the tree; colors and display modes: context menus and operations;
+/// a primitive, once created, is a plain shape for the user).
 void MainWindow::refreshProperties() {
     updateDisplayActions();
-    // Clear the panel.
     while (QLayoutItem* li = myPropsLayout->takeAt(0)) {
         if (li->widget()) li->widget()->deleteLater();
         delete li;
     }
-
-    const auto selected = myTree->selectedItems();
-
-    // Sub-shapes selected in the 3D view: summary only.
-    const auto subs = selectedSubShapes();
-    if (!subs.empty()) {
-        std::map<TopAbs_ShapeEnum, int> counts;
-        for (const SubShape& s : subs) ++counts[s.shape.ShapeType()];
-        struct Label {
-            TopAbs_ShapeEnum type;
-            const char* one;
-            const char* many;
-        };
-        const Label labels[] = {{TopAbs_VERTEX, "vertex", "vertices"},
-                                {TopAbs_EDGE, "edge", "edges"},
-                                {TopAbs_FACE, "face", "faces"},
-                                {TopAbs_SOLID, "solid", "solids"}};
-        QStringList parts;
-        for (const Label& l : labels)
-            if (counts[l.type])
-                parts << QString("%1 %2").arg(counts[l.type]).arg(counts[l.type] > 1 ? l.many : l.one);
-        QString text = "<b>Selected sub-shapes</b><br>" + parts.join(", ");
-        if (!selected.isEmpty())
-            text += QString("<br>+ %1 object(s) selected in the tree").arg(selected.size());
-        auto* summary = new QLabel(text);
-        summary->setWordWrap(true);
-        myPropsLayout->addWidget(summary);
-        return;
-    }
-
-    Part* part = selected.size() == 1 ? partOf(selected.first()) : nullptr;
-    if (!part) {
-        auto* hint = new QLabel(selected.size() > 1
-                                    ? QString("%1 items selected").arg(selected.size())
-                                    : "No object selected");
-        hint->setEnabled(false);
-        myPropsLayout->addWidget(hint);
-        return;
-    }
-
-    auto* box = new QWidget;
-    auto* form = new QFormLayout(box);
-    form->setContentsMargins(0, 0, 0, 0);
-
-    form->addRow(new QLabel("<b>" + prim::kindName(part->kind) + "</b>"));
-
-    auto* name = new QLineEdit(part->name);
-    connect(name, &QLineEdit::editingFinished, this, [this, part, name] {
-        if (name->text() == part->name) return;
-        part->name = name->text();
-        setModified(true);
-        if (QTreeWidgetItem* it = itemOf(part->ais)) {
-            QSignalBlocker block(myTree);
-            it->setText(kColName, part->name);
-        }
-    });
-    form->addRow("Name", name);
-
-    auto makeSpin = [&](double value, double min, auto onChange) {
-        auto* s = new QDoubleSpinBox;
-        s->setRange(min, 1e6);
-        s->setDecimals(3);
-        s->setSingleStep(1.0);
-        s->setValue(value);
-        connect(s, &QDoubleSpinBox::valueChanged, this, onChange);
-        return s;
-    };
-
-    if (part->isParametric()) {
-        form->addRow(new QLabel("<i>" + prim::baseLabel(part->kind) + "</i>"));
-        // The base point where the object is (its placement applied); an edit
-        // goes back through the placement into the object's own parameters.
-        const char* axes[] = {"X", "Y", "Z"};
-        auto placedBase = [](const Part* p) {
-            return gp_Pnt(p->base[0], p->base[1], p->base[2]).Transformed(p->placement);
-        };
-        const gp_Pnt placed = placedBase(part);
-        for (int i = 0; i < 3; ++i) {
-            form->addRow(axes[i], makeSpin(placed.Coord(i + 1), -1e6,
-                                           [this, part, i, placedBase](double v) {
-                             myMergeKey = QString("base:%1:%2").arg(part->id).arg(i);
-                             gp_Pnt world = placedBase(part);
-                             world.SetCoord(i + 1, v);
-                             const gp_Pnt local = world.Transformed(part->placement.Inverted());
-                             part->base = {local.X(), local.Y(), local.Z()};
-                             rebuild(part);
-                         }));
-        }
-
-        const auto defs = prim::params(part->kind);
-        if (!defs.empty())
-            form->addRow(new QLabel(part->kind == PrimKind::Vector ? "<i>Components</i>"
-                                                                   : "<i>Dimensions</i>"));
-        for (size_t i = 0; i < defs.size(); ++i) {
-            form->addRow(defs[i].label, makeSpin(part->params[i], defs[i].minValue,
-                                                 [this, part, i](double v) {
-                                                     myMergeKey = QString("param:%1:%2")
-                                                                      .arg(part->id).arg(i);
-                                                     part->params[i] = v;
-                                                     rebuild(part);
-                                                 }));
-        }
-    } else {
-        if (!part->sourceFile.isEmpty()) {
-            auto* src = new QLabel(QFileInfo(part->sourceFile).fileName());
-            src->setToolTip(part->sourceFile);
-            form->addRow("Source", src);
-        }
-        if (!part->inputs.isEmpty()) {
-            auto* from = new QLabel(part->inputs.join(", "));
-            from->setWordWrap(true);
-            form->addRow("Built from", from);
-        }
-    }
-
-    auto* colorBtn = new QPushButton;
-    colorBtn->setStyleSheet(QString("background-color: %1").arg(toQColor(part->color).name()));
-    connect(colorBtn, &QPushButton::clicked, this, [this, part, colorBtn] {
-        QColor c = QColorDialog::getColor(toQColor(part->color), this, "Color");
-        if (!c.isValid()) return;
-        part->color = Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB);
-        colorBtn->setStyleSheet(QString("background-color: %1").arg(c.name()));
-        recolor(part);
-    });
-    form->addRow("Color", colorBtn);
-
-    myPropsLayout->addWidget(box);
 }

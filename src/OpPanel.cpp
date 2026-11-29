@@ -1,4 +1,8 @@
 #include "OpPanel.h"
+#include "Icons.h"
+#include "NumberEdit.h"
+
+#include <QColorDialog>
 
 #include <BRep_Builder.hxx>
 #include <TopExp.hxx>
@@ -7,13 +11,13 @@
 #include <map>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPushButton>
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
@@ -46,19 +50,32 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
     myStatus->setWordWrap(true);
     myLayout->addWidget(myStatus);
 
-    auto* hint = new QLabel(
-        "◀: the next click fills that field. Click a shape again to remove it from a list; or "
-        "select it in the list and press Del. The result is previewed: OK (or a click "
-        "elsewhere) creates it, Cancel (or Esc) drops it.");
-    hint->setWordWrap(true);
-    hint->setEnabled(false);
-    myLayout->addWidget(hint);
     myLayout->addStretch();
 }
 
 // ---------------------------------------------------------------------------
 // Building
 // ---------------------------------------------------------------------------
+
+void OpPanel::addNameField() {
+    if (myName) return;
+    auto* row = new QWidget;
+    auto* f = new QFormLayout(row);
+    f->setContentsMargins(0, 0, 0, 0);
+    myName = new QLineEdit;
+    myName->setObjectName("resultName");
+    myName->setPlaceholderText("automatic");
+    f->addRow("Name", myName);
+    myLayout->insertWidget(1, row);  // under the title
+}
+
+void OpPanel::setResultName(const QString& name) {
+    if (myName) myName->setText(name);
+}
+
+QString OpPanel::resultName() const {
+    return myName ? myName->text().trimmed() : QString();
+}
 
 int OpPanel::addTab(const QString& label) {
     auto* page = new QWidget;
@@ -84,10 +101,10 @@ void OpPanel::addField(int tab, const FieldSpec& spec) {
     f->tab = tab;
     auto* row = new QHBoxLayout;
     f->button = new QToolButton;
-    f->button->setText("◀");
+    f->button->setIcon(icons::pick());
     f->button->setCheckable(true);
     f->button->setObjectName("pick_" + spec.name);
-    f->button->setToolTip("The next click fills this field");
+    f->button->setToolTip("Pick");
     connect(f->button, &QToolButton::clicked, this, [this, raw] { activate(raw); });
     if (spec.kind == FieldKind::Single) {
         f->line = new QLineEdit;
@@ -101,9 +118,7 @@ void OpPanel::addField(int tab, const FieldSpec& spec) {
         f->list->setObjectName(spec.name);
         f->list->setSelectionMode(QAbstractItemView::ExtendedSelection);
         f->list->setMaximumHeight(110);
-        f->list->setToolTip(spec.kind == FieldKind::List
-                                ? "In order; drag to reorder. Del removes the selected items."
-                                : "Del removes the selected items.");
+        f->list;
         if (spec.kind == FieldKind::List) {
             f->list->setDragDropMode(QAbstractItemView::InternalMove);
             f->list->setDefaultDropAction(Qt::MoveAction);
@@ -123,17 +138,34 @@ void OpPanel::addField(int tab, const FieldSpec& spec) {
     myFields.push_back(std::move(f));
 }
 
+/// A number: any text can be typed or pasted (no range, no precision limit);
+/// read when needed, red if it is not a number. min, max and decimals are not
+/// enforced (the operation says what is wrong); step: the mouse wheel.
 void OpPanel::addNumber(int tab, const QString& name, const QString& label, double value,
-                        double min, double max, int decimals, double step) {
-    auto* spin = new QDoubleSpinBox;
-    spin->setObjectName(name);
-    spin->setRange(min, max);
-    spin->setDecimals(decimals);
-    spin->setSingleStep(step);  // wheel: one step; Ctrl + wheel: ten steps
-    spin->setValue(value);
-    connect(spin, &QDoubleSpinBox::valueChanged, this, &OpPanel::changed);
-    form(tab)->addRow(label, spin);
-    myValues.push_back({name, tab, spin, value});
+                        double /*min*/, double /*max*/, int /*decimals*/, double step) {
+    auto* edit = new NumberEdit(value);
+    edit->setObjectName(name);
+    edit->setStep(step);  // wheel: one step; Ctrl + wheel: ten steps
+    connect(edit, &NumberEdit::edited, this, &OpPanel::changed);
+    form(tab)->addRow(label, edit);
+    myValues.push_back({name, tab, edit, value});
+}
+
+/// The first visible number that is not one (its label in `which`); false if all are.
+bool OpPanel::invalidNumber(QString* which) const {
+    const int tab = currentTab();
+    for (const Value& v : myValues) {
+        if (v.tab >= 0 && v.tab != tab) continue;
+        auto* edit = qobject_cast<NumberEdit*>(v.widget);
+        if (!edit || edit->isValid()) continue;
+        if (which) {
+            *which = v.name;
+            if (auto* f = qobject_cast<QFormLayout*>(edit->parentWidget() ? edit->parentWidget()->layout() : nullptr))
+                if (auto* label = qobject_cast<QLabel*>(f->labelForField(edit))) *which = label->text();
+        }
+        return true;
+    }
+    return false;
 }
 
 void OpPanel::addChoice(int tab, const QString& name, const QString& label,
@@ -153,6 +185,94 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
     connect(box, &QCheckBox::toggled, this, &OpPanel::changed);
     form(tab)->addRow(box);
     myValues.push_back({name, tab, box, 0});
+}
+
+void OpPanel::addColor(int tab, const QString& name, const QString& label, const QColor& value) {
+    auto* button = new QPushButton;
+    button->setObjectName(name);
+    button->setProperty("color", value);
+    auto paint = [button] {
+        const QColor c = button->property("color").value<QColor>();
+        button->setText(c.name());
+        button->setStyleSheet(QString("background-color: %1; color: %2")
+                                  .arg(c.name(), c.lightness() > 128 ? "black" : "white"));
+    };
+    paint();
+    connect(button, &QPushButton::clicked, this, [this, button, paint] {
+        // Live: the result follows the color while it is being chosen.
+        const QColor before = button->property("color").value<QColor>();
+        QColorDialog dialog(before, this);
+        connect(&dialog, &QColorDialog::currentColorChanged, this, [this, button, paint](const QColor& c) {
+            button->setProperty("color", c);
+            paint();
+            emit changed();
+        });
+        if (dialog.exec() != QDialog::Accepted) button->setProperty("color", before);
+        else button->setProperty("color", dialog.selectedColor());
+        paint();
+        emit changed();
+    });
+    form(tab)->addRow(label, button);
+    myValues.push_back({name, tab, button, 0});
+}
+
+QColor OpPanel::color(const QString& name) const {
+    for (const Value& v : myValues)
+        if (v.name == name) return v.widget->property("color").value<QColor>();
+    return QColor();
+}
+
+void OpPanel::setColor(const QString& name, const QColor& value) {
+    for (const Value& v : myValues)
+        if (v.name == name) {
+            v.widget->setProperty("color", value);
+            v.widget->setStyleSheet(QString("background-color: %1; color: %2")
+                                        .arg(value.name(), value.lightness() > 128 ? "black" : "white"));
+            static_cast<QPushButton*>(v.widget)->setText(value.name());
+        }
+}
+
+void OpPanel::addButton(int tab, const QString& name, const QString& text,
+                        std::function<void()> onClick) {
+    auto* button = new QPushButton(text);
+    button->setObjectName(name);
+    connect(button, &QPushButton::clicked, this, std::move(onClick));
+    form(tab)->addRow(button);
+}
+
+void OpPanel::addToField(const QString& name,
+                         const std::vector<std::pair<TopoDS_Shape, QString>>& shapes) {
+    Field* f = field(name);
+    if (!f) return;
+    for (const auto& [shape, label] : shapes) {
+        if (std::any_of(f->shapes.begin(), f->shapes.end(), [&](const TopoDS_Shape& s) { return s.IsSame(shape); }))
+            continue;
+        f->shapes.push_back(shape);
+        f->names << label;
+        f->ids.push_back(myNextId++);
+    }
+    refresh();
+    emitAllChanged();
+}
+
+void OpPanel::removeFromField(const QString& name, const std::vector<TopoDS_Shape>& shapes) {
+    Field* f = field(name);
+    if (!f) return;
+    for (const TopoDS_Shape& shape : shapes) {
+        auto it = std::find_if(f->shapes.begin(), f->shapes.end(),
+                               [&](const TopoDS_Shape& s) { return s.IsSame(shape); });
+        if (it == f->shapes.end()) continue;
+        const auto i = it - f->shapes.begin();
+        f->shapes.erase(it);
+        f->names.removeAt(int(i));
+        f->ids.erase(f->ids.begin() + i);
+    }
+    refresh();
+    emitAllChanged();
+}
+
+QString OpPanel::activeField() const {
+    return myActive ? myActive->spec.name : QString();
 }
 
 void OpPanel::finish() {
@@ -202,19 +322,26 @@ TopoDS_Shape OpPanel::shape(const QString& name) const {
     return f && !f->shapes.empty() ? f->shapes.front() : TopoDS_Shape();
 }
 
+QStringList OpPanel::names(const QString& name) const {
+    const Field* f = field(name);
+    return f ? f->names : QStringList();
+}
+
 double OpPanel::number(const QString& name) const {
     for (const Value& v : myValues)
         if (v.name == name)
-            if (auto* s = qobject_cast<QDoubleSpinBox*>(v.widget)) return s->value();
+            if (auto* e = qobject_cast<NumberEdit*>(v.widget)) return e->value();
     return 0;
 }
 
 void OpPanel::setNumber(const QString& name, double value) {
     for (const Value& v : myValues)
         if (v.name == name)
-            if (auto* s = qobject_cast<QDoubleSpinBox*>(v.widget)) {
-                QSignalBlocker block(s);
-                s->setValue(value);
+            if (auto* e = qobject_cast<NumberEdit*>(v.widget)) {
+                QSignalBlocker block(e);
+                e->setValue(value);
+                e->setStyleSheet(QString());  // a valid number now
+                e->setToolTip(QString());
             }
 }
 
@@ -257,6 +384,16 @@ void OpPanel::setStatus(const QString& text, bool error) {
 // ---------------------------------------------------------------------------
 // Fields
 // ---------------------------------------------------------------------------
+
+bool OpPanel::fillField(int index, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes) {
+    const auto fields = visibleFields();
+    if (index < 0 || index >= int(fields.size()) || shapes.empty()) return false;
+    activate(fields[size_t(index)]);
+    myPicksOverride = shapes;  // taken like clicks (types, sub-shapes of bigger shapes...)
+    const Pick pick = takeSelection();
+    myPicksOverride.reset();
+    return pick != Pick::None;
+}
 
 std::vector<OpPanel::Field*> OpPanel::visibleFields() const {
     std::vector<Field*> fields;
@@ -405,7 +542,34 @@ TopAbs_ShapeEnum OpPanel::expectedInput() const {
 }
 
 OperationPanel::Pick OpPanel::takeSelection() {
-    const auto picks = myPick();
+    // A field filled by buttons: clicks (even in the void) only select.
+    // What is selected that is already in the list gets selected in the list
+    // too (a group selected: its sub-shapes that are in the list).
+    if (myActive && myActive->spec.manual) {
+        Field* f = myActive;
+        if (!f->list) return Pick::Same;
+        const TopAbs_ShapeEnum type =
+            f->spec.accepted.empty() ? TopAbs_SHAPE : f->spec.accepted.front();
+        TopTools_IndexedMapOfShape picked;
+        for (const auto& [shape, name] : myPick()) {
+            if (type == TopAbs_SHAPE || shape.ShapeType() == type) picked.Add(shape);
+            else TopExp::MapShapes(shape, type, picked);
+        }
+        f->list->blockSignals(true);
+        bool any = false;
+        for (int row = 0; row < f->list->count(); ++row) {
+            QListWidgetItem* item = f->list->item(row);
+            const auto it = std::find(f->ids.begin(), f->ids.end(), item->data(Qt::UserRole).toInt());
+            const bool in = it != f->ids.end() && picked.Contains(f->shapes[size_t(it - f->ids.begin())]);
+            item->setSelected(in);
+            if (in && !any) f->list->scrollToItem(item);
+            any = any || in;
+        }
+        f->list->blockSignals(false);
+        emit inputsChanged();  // magenta highlight
+        return Pick::Same;
+    }
+    const auto picks = myPicksOverride ? *myPicksOverride : myPick();
     if (picks.empty()) return Pick::None;
     bool any = false;
     std::vector<TopoDS_Shape> seen;  // an object may come both as a whole and as its vertex
@@ -529,9 +693,11 @@ void OpPanel::resetParameters() {
             f->ids.clear();
         }
     for (const Value& v : myValues) {
-        if (auto* s = qobject_cast<QDoubleSpinBox*>(v.widget)) {
-            QSignalBlocker block(s);
-            s->setValue(v.defaultValue);
+        if (auto* e = qobject_cast<NumberEdit*>(v.widget)) {
+            QSignalBlocker block(e);
+            e->setValue(v.defaultValue);
+            e->setStyleSheet(QString());
+            e->setToolTip(QString());
         }
     }
     myActive = nullptr;

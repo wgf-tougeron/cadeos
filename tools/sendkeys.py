@@ -2,7 +2,7 @@
 """Send real X11 key events (XTEST) to a display, for testing keyboard handling.
 
 Usage: sendkeys.py DISPLAY ACTION [ACTION...]
-  ACTION is an X keysym name (f, KP_1, KP_End, Num_Lock...), prefixed with "C-" for Ctrl,
+  ACTION is an X keysym name (f, KP_1, KP_End, Num_Lock...), prefixed with "C-" for Ctrl, "A-" for Alt, "S-" for Shift,
   or move:X,Y (pointer to absolute screen coordinates), click:N (mouse button N),
   bdown:N / bup:N (hold / release mouse button N, e.g. a right drag: bdown:3 move:... bup:3),
   down:KEY / up:KEY (hold / release a key, e.g. down:Control_L), sleep:SECONDS.
@@ -57,15 +57,20 @@ def main():
         if name.startswith("sleep:"):
             time.sleep(float(name[6:]))
             continue
-        ctrl = name.startswith("C-")
-        key = name[2:] if ctrl else name
-        code = int(key[1:]) if key.startswith("#") else d.keysym_to_keycode(XK.string_to_keysym(key))
-        if ctrl:
-            xtest.fake_input(d, X.KeyPress, ctrl_code)
+        # Modifiers: C- (Ctrl), A- (Alt), S- (Shift), combinable (C-S-x).
+        mods = []
+        while len(name) > 2 and name[1] == "-" and name[0] in "CAS":
+            mods.append({"C": ctrl_code,
+                         "A": d.keysym_to_keycode(XK.string_to_keysym("Alt_L")),
+                         "S": d.keysym_to_keycode(XK.string_to_keysym("Shift_L"))}[name[0]])
+            name = name[2:]
+        code = int(name[1:]) if name.startswith("#") else d.keysym_to_keycode(XK.string_to_keysym(name))
+        for m in mods:
+            xtest.fake_input(d, X.KeyPress, m)
         xtest.fake_input(d, X.KeyPress, code)
         xtest.fake_input(d, X.KeyRelease, code)
-        if ctrl:
-            xtest.fake_input(d, X.KeyRelease, ctrl_code)
+        for m in reversed(mods):
+            xtest.fake_input(d, X.KeyRelease, m)
         d.sync()
         time.sleep(0.4)
 

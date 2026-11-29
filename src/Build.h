@@ -5,6 +5,7 @@
 
 #include <TopoDS_Shape.hxx>
 #include <gp_Pnt.hxx>
+#include <gp_Dir.hxx>
 #include <gp_Vec.hxx>
 #include <QString>
 #include <vector>
@@ -74,6 +75,12 @@ TopoDS_Shape boolean(BooleanOp op, const std::vector<TopoDS_Shape>& shapes,
 /// solid losing a face (edge, vertex) is opened into its remaining faces. The
 /// rest is reassembled keeping the original type where possible (faces joined
 /// by edges: shells; joined edges: wires); several pieces: a compound.
+/// Sub-shapes taken out of an object, assembled like it: faces joined into
+/// shells (and solids kept), edges into wires...; the type of the object they
+/// come from (`original`) decides, like for removeSubShapes. Deep copies.
+TopoDS_Shape detached(const std::vector<TopoDS_Shape>& subShapes, TopAbs_ShapeEnum original,
+                      QString* error);
+
 TopoDS_Shape removeSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& removed,
                              QString* error);
 /// Adds shapes to a shape, reassembled the same way; touching faces / edges are
@@ -84,6 +91,36 @@ TopoDS_Shape addSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Sh
 /// The simplest form of a result: a compound (or compsolid) holding a single
 /// shape is that shape, recursively (a fuse of two solids is a solid).
 TopoDS_Shape simplest(const TopoDS_Shape& shape);
+
+/// Projection of a shape onto a target: a vertex onto any shape (its closest
+/// point), edges / wires onto a face (normal projection).
+TopoDS_Shape projection(const TopoDS_Shape& shape, const TopoDS_Shape& target, QString* error);
+
+/// Unit normal of a face (its orientation taken into account), at the center of
+/// its parameter range, or at the point of the face closest to `near`.
+bool faceNormal(const TopoDS_Shape& face, const gp_Pnt* near, gp_Pnt& origin, gp_Dir& normal,
+                QString* error);
+
+/// The closest points of two shapes (anywhere on them, not only at vertices).
+bool closestPoints(const TopoDS_Shape& a, const TopoDS_Shape& b, gp_Pnt& onA, gp_Pnt& onB,
+                   double& distance, QString* error);
+
+/// Circle (edge) of a center, a normal and a radius; through three points.
+TopoDS_Shape circle(const gp_Pnt& center, const gp_Dir& normal, double radius, QString* error);
+TopoDS_Shape circle3(const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c, QString* error);
+/// Arc (edge) through three points (start, on the arc, end); or of a center,
+/// from a start point to the direction of an end point (counterclockwise).
+TopoDS_Shape arc3(const gp_Pnt& start, const gp_Pnt& middle, const gp_Pnt& end, QString* error);
+TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& end, QString* error);
+/// The face inside a closed edge or wire (a disk from a circle).
+TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
+/// Rectangle face in a plane (0: XY, 1: YZ, 2: ZX) from a corner (or its center).
+TopoDS_Shape rectangle(const gp_Pnt& at, int plane, double width, double height, bool centered,
+                       QString* error);
+
+/// Faces joined by their edges into shells, edges joined by their vertices
+/// into wires (other shapes as they are): one shape, or a compound of them.
+TopoDS_Shape connected(const std::vector<TopoDS_Shape>& shapes);
 
 /// Independent copy of a shape (geometry included).
 TopoDS_Shape copy(const TopoDS_Shape& shape);

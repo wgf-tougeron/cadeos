@@ -12,13 +12,18 @@ namespace {
 // All icons are drawn on a 64x64 logical canvas and rendered at several sizes.
 using Painter = std::function<void(QPainter&)>;
 
+bool gPixelated = true;  // preference: crisp icons (no anti-aliasing), or smooth ones
+
+// Every toolbar size gets its own pixmap (a scaled one would be blurred).
+constexpr int kIconSizes[] = {16, 20, 22, 24, 28, 32, 40, 48, 64};
+
 QIcon render(const Painter& paint) {
     QIcon icon;
-    for (int size : {16, 24, 32, 48, 64}) {
+    for (int size : kIconSizes) {
         QPixmap pm(size, size);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::Antialiasing, !gPixelated);
         p.scale(size / 64.0, size / 64.0);
         paint(p);
         icon.addPixmap(pm);
@@ -411,6 +416,228 @@ void paintEye(QPainter& p, const QColor& c) {
 
 namespace icons {
 
+void setPixelated(bool pixelated) {
+    gPixelated = pixelated;
+}
+
+QIcon circle() {
+    return render([](QPainter& p) {
+        p.setPen(QPen(kOutline, 4.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(32, 32), 24, 24);
+    });
+}
+
+QIcon disk() {
+    return render([](QPainter& p) {
+        p.setPen(outlinePen());
+        p.setBrush(QColor(192, 191, 188));
+        p.drawEllipse(QPointF(32, 32), 25, 25);
+    });
+}
+
+QIcon arc() {
+    return render([](QPainter& p) {
+        p.setPen(QPen(kOutline, 4.5, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(8, 14, 48, 48), 10 * 16, 160 * 16);  // Qt angles: 1/16 degree
+        p.setPen(Qt::NoPen);
+        p.setBrush(kOutline);
+        const double r = 24, cx = 32, cy = 38;
+        for (double deg : {10.0, 170.0})
+            p.drawEllipse(QPointF(cx + r * std::cos(deg * M_PI / 180), cy - r * std::sin(deg * M_PI / 180)), 5, 5);
+    });
+}
+
+QIcon rectangle() {
+    return render([](QPainter& p) {
+        p.setPen(outlinePen());
+        p.setBrush(QColor(192, 191, 188));
+        p.drawRect(QRectF(8, 16, 48, 32));
+    });
+}
+
+QIcon changeColor() {
+    return render([](QPainter& p) {
+        // Three overlapping color drops.
+        const std::pair<QPointF, QColor> drops[] = {{{24, 24}, QColor(220, 60, 50)},
+                                                    {{40, 24}, QColor(60, 160, 70)},
+                                                    {{32, 40}, QColor(50, 100, 210)}};
+        p.setPen(outlinePen(2.5));
+        for (const auto& [c, color] : drops) {
+            p.setBrush(color);
+            p.drawEllipse(c, 15, 15);
+        }
+    });
+}
+
+namespace {
+void paintPointer(QPainter& p) {
+    QPainterPath arrow;
+    arrow.moveTo(8, 4);
+    arrow.lineTo(8, 42);
+    arrow.lineTo(17, 34);
+    arrow.lineTo(24, 50);
+    arrow.lineTo(31, 47);
+    arrow.lineTo(24, 31);
+    arrow.lineTo(37, 31);
+    arrow.closeSubpath();
+    p.setPen(outlinePen(3.5));
+    p.setBrush(Qt::white);
+    p.drawPath(arrow);
+}
+void paintSign(QPainter& p, bool plus, const QColor& color) {
+    p.setPen(QPen(color, 7, Qt::SolidLine, Qt::FlatCap));
+    p.drawLine(QPointF(38, 47), QPointF(60, 47));
+    if (plus) p.drawLine(QPointF(49, 36), QPointF(49, 58));
+}
+}  // namespace
+
+QIcon selectionAdd() {
+    return render([](QPainter& p) {
+        paintPointer(p);
+        paintSign(p, true, QColor(30, 140, 60));
+    });
+}
+
+QIcon selectionRemove() {
+    return render([](QPainter& p) {
+        paintPointer(p);
+        paintSign(p, false, QColor(200, 40, 40));
+    });
+}
+
+QIcon selectionEmpty() {
+    return render([](QPainter& p) {
+        QPen dashed(kOutline, 3, Qt::DashLine);
+        p.setPen(dashed);
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(6, 6, 40, 40));
+        p.setPen(QPen(QColor(200, 40, 40), 6, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(36, 36), QPointF(58, 58));
+        p.drawLine(QPointF(58, 36), QPointF(36, 58));
+    });
+}
+
+QIcon rotationCenter(bool reset) {
+    return render([reset](QPainter& p) {
+        // A curved arrow around a target.
+        p.setPen(QPen(kOutline, 4, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(8, 8, 48, 48), 30 * 16, 280 * 16);
+        const QPointF tip(32 + 24 * std::cos(30 * M_PI / 180), 32 - 24 * std::sin(30 * M_PI / 180));
+        p.drawLine(tip, tip + QPointF(-10, -2));
+        p.drawLine(tip, tip + QPointF(1, 10));
+        const QColor red(210, 40, 40);
+        p.setPen(QPen(red, 4));
+        p.drawEllipse(QPointF(32, 32), 7, 7);
+        p.drawLine(QPointF(32, 20), QPointF(32, 44));
+        p.drawLine(QPointF(20, 32), QPointF(44, 32));
+        if (reset) {
+            p.setPen(QPen(kOutline, 5, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(40, 40), QPointF(58, 58));
+            p.drawLine(QPointF(58, 40), QPointF(40, 58));
+        }
+    });
+}
+
+QIcon channel(int number, const QColor& color) {
+    return render([number, color](QPainter& p) {
+        p.setPen(outlinePen(3));
+        p.setBrush(color);
+        p.drawRoundedRect(QRectF(6, 6, 52, 52), 8, 8);
+        QFont font("Sans");
+        font.setPixelSize(40);
+        font.setBold(true);
+        p.setFont(font);
+        p.setPen(color.lightness() > 150 ? Qt::black : Qt::white);
+        p.drawText(QRectF(6, 6, 52, 52), Qt::AlignCenter, QString::number(number));
+    });
+}
+
+QIcon detach() {
+    return render([](QPainter& p) {
+        // A cube losing its top face, which goes up.
+        const QColor c(192, 191, 188), o(240, 140, 30);
+        p.save();
+        p.translate(0, 10);
+        p.scale(0.85, 0.85);
+        drawFace(p, cubeFace(V3d_Xneg), c, outlinePen());
+        drawFace(p, cubeFace(V3d_Yneg), c.darker(120), outlinePen());
+        p.translate(0, -26);
+        drawFace(p, cubeFace(V3d_Zpos), o, outlinePen());
+        p.restore();
+    });
+}
+
+QIcon transparency() {
+    return render([](QPainter& p) {
+        // Two overlapping squares, the front one see-through.
+        p.setPen(outlinePen(3));
+        p.setBrush(QColor(120, 120, 120));
+        p.drawRect(QRectF(6, 6, 34, 34));
+        QColor glass(170, 200, 240, 140);
+        p.setBrush(glass);
+        p.drawRect(QRectF(24, 24, 34, 34));
+    });
+}
+
+QIcon deflection() {
+    return render([](QPainter& p) {
+        // A curve and its facets.
+        p.setPen(QPen(QColor(150, 150, 150), 3));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(6, 14, 52, 76), 30 * 16, 120 * 16);
+        p.setPen(outlinePen(3.5));
+        const double r = 26, cx = 32, cy = 52;
+        QPointF prev;
+        for (int i = 0; i <= 4; ++i) {
+            const double a = (30 + i * 30) * M_PI / 180;
+            const QPointF pt(cx + r * std::cos(a), cy - 38 * std::sin(a));
+            if (i) p.drawLine(prev, pt);
+            p.setBrush(kOutline);
+            p.drawEllipse(pt, 3, 3);
+            prev = pt;
+        }
+    });
+}
+
+QIcon connections() {
+    return render([](QPainter& p) {
+        // Two faces meeting along a dashed edge, a hollow circle and a diamond.
+        p.setPen(outlinePen(3));
+        p.drawLine(QPointF(6, 46), QPointF(32, 58));
+        p.drawLine(QPointF(32, 58), QPointF(58, 46));
+        QPen dashed = outlinePen(3.5);
+        dashed.setDashPattern({4, 1, 1, 1});
+        p.setPen(dashed);
+        p.drawLine(QPointF(32, 58), QPointF(32, 14));
+        p.setPen(outlinePen(3));
+        p.setBrush(Qt::white);
+        p.drawEllipse(QPointF(32, 12), 6, 6);
+        QPolygonF diamond({QPointF(6, 40), QPointF(12, 46), QPointF(6, 52), QPointF(0.5, 46)});
+        p.setBrush(kOutline);
+        p.drawPolygon(diamond);
+    });
+}
+
+QIcon pick() {
+    return render([](QPainter& p) {
+        QPainterPath arrow;  // classic mouse pointer
+        arrow.moveTo(16, 6);
+        arrow.lineTo(16, 50);
+        arrow.lineTo(27, 40);
+        arrow.lineTo(35, 58);
+        arrow.lineTo(43, 54);
+        arrow.lineTo(35, 37);
+        arrow.lineTo(50, 37);
+        arrow.closeSubpath();
+        p.setPen(outlinePen(4));
+        p.setBrush(Qt::white);
+        p.drawPath(arrow);
+    });
+}
+
 QIcon primitive(PrimKind kind) {
     switch (kind) {
         case PrimKind::Point: return render(paintPoint);
@@ -427,6 +654,19 @@ QIcon primitive(PrimKind kind) {
         case PrimKind::Solid: return render(paintSolid);
         case PrimKind::Compound: return render(paintCompound);
         case PrimKind::Imported: break;
+        case PrimKind::Measure:
+            return render([](QPainter& p) {
+                // A dimension line with two arrows and its extension lines.
+                const QColor c(26, 58, 143);
+                p.setPen(QPen(c, 3, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(QPointF(8, 14), QPointF(8, 52));
+                p.drawLine(QPointF(56, 14), QPointF(56, 52));
+                p.drawLine(QPointF(12, 40), QPointF(52, 40));
+                drawArrowHead(p, QPointF(9, 40), QPointF(-1, 0), c);
+                drawArrowHead(p, QPointF(55, 40), QPointF(1, 0), c);
+                p.setFont(QFont("Sans", 16, QFont::Bold));
+                p.drawText(QRectF(8, 8, 48, 28), Qt::AlignCenter, "12");
+            });
     }
     return {};
 }
@@ -484,10 +724,17 @@ QIcon eye(EyeState state) {
     static const QIcon visible = render([](QPainter& p) { paintEye(p, QColor(40, 40, 40)); });
     static const QIcon byParent = render([](QPainter& p) { paintEye(p, QColor(115, 115, 115)); });
     static const QIcon hidden = render([](QPainter& p) { paintEye(p, QColor(190, 190, 190)); });
+    static const QIcon partly = render([](QPainter& p) {
+        paintEye(p, QColor(40, 40, 40));
+        p.setClipRect(QRectF(32, 0, 32, 64));  // right half: light gray
+        p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+        p.fillRect(QRectF(32, 0, 32, 64), QColor(190, 190, 190));
+    });
     switch (state) {
         case EyeState::Visible: return visible;
         case EyeState::HiddenByParent: return byParent;
         case EyeState::Hidden: return hidden;
+        case EyeState::PartlyHidden: return partly;
     }
     return visible;
 }
@@ -505,7 +752,8 @@ QIcon check(EyeState state) {
     static const QIcon byParent = paint(QColor(115, 115, 115));
     static const QIcon off = paint(QColor(190, 190, 190));
     switch (state) {
-        case EyeState::Visible: return on;
+        case EyeState::Visible:
+        case EyeState::PartlyHidden: return on;
         case EyeState::HiddenByParent: return byParent;
         case EyeState::Hidden: return off;
     }
@@ -671,6 +919,51 @@ QIcon common() {
 }
 QIcon cut() {
     return booleanIcon(2);
+}
+
+QIcon projection() {
+    return render([](QPainter& p) {
+        // A point above a face, projected straight down onto it.
+        const QPointF quad[] = {{4, 46}, {28, 34}, {60, 42}, {36, 56}};
+        p.setPen(outlinePen());
+        p.setBrush(QColor(192, 191, 188));
+        p.drawPolygon(quad, 4);
+        p.setPen(QPen(kOutline, 2.5, Qt::DashLine));
+        p.drawLine(QPointF(32, 10), QPointF(32, 44));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(30, 60, 200));
+        p.drawEllipse(QPointF(32, 10), 5, 5);
+        p.setBrush(QColor(200, 40, 40));
+        p.drawEllipse(QPointF(32, 45), 5, 5);
+    });
+}
+
+QIcon normal() {
+    return render([](QPainter& p) {
+        const QPointF quad[] = {{4, 46}, {28, 34}, {60, 42}, {36, 56}};
+        p.setPen(outlinePen());
+        p.setBrush(QColor(192, 191, 188));
+        p.drawPolygon(quad, 4);
+        p.setPen(QPen(QColor(30, 60, 200), 4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(32, 45), QPointF(32, 14));
+        drawArrowHead(p, QPointF(32, 4), QPointF(0, -1), QColor(30, 60, 200));
+    });
+}
+
+QIcon closestPoints() {
+    return render([](QPainter& p) {
+        // Two shapes, their closest points joined by a dashed segment.
+        p.setPen(outlinePen());
+        p.setBrush(QColor(192, 191, 188));
+        p.drawEllipse(QPointF(16, 18), 13, 13);
+        p.drawRect(QRectF(34, 36, 24, 22));
+        p.setPen(QPen(QColor(200, 40, 40), 2.5, Qt::DashLine));
+        p.drawLine(QPointF(25, 27), QPointF(34, 36));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(200, 40, 40));
+        p.drawEllipse(QPointF(25, 27), 4, 4);
+        p.drawEllipse(QPointF(34, 36), 4, 4);
+    });
 }
 
 QIcon duplicate() {

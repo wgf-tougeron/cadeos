@@ -17,7 +17,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
 # libtbb-dev. The shared libraries are linked directly instead.
 set(OpenCASCADE_INCLUDE_DIR /usr/include/opencascade)
 set(OCCT_LIBS TKernel TKMath TKG2d TKG3d TKGeomBase TKBRep TKTopAlgo TKPrim
-              TKGeomAlgo TKShHealing TKOffset TKBO TKService TKV3d TKOpenGl
+              TKGeomAlgo TKMesh TKShHealing TKOffset TKBO TKService TKV3d TKOpenGl
               TKXSBase TKSTEPBase TKSTEPAttr TKSTEP209 TKSTEP TKIGES
               TKCDF TKLCAF TKCAF TKVCAF TKXCAF TKXDESTEP)
 set(OCCT_LIB_FILES)
@@ -38,6 +38,7 @@ add_executable(cadeos
   src/ShapeIO.cpp    src/ShapeIO.h
   src/KeyboardLayout.cpp src/KeyboardLayout.h
   src/OpPanel.cpp src/OpPanel.h
+  src/NumberEdit.cpp src/NumberEdit.h
   src/OperationPanel.h
 )
 

@@ -24,8 +24,10 @@
 
 #include "OperationPanel.h"
 
+#include <QColor>
 #include <QStringList>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -53,6 +55,9 @@ public:
         TopAbs_ShapeEnum selectionMode = TopAbs_SHAPE;    // or kUserSelectionMode
         bool keepOnReset = false;  // Ctrl+Z in the operation keeps it (the shapes to process)
         bool explode = true;  // a bigger shape gives its sub-shapes of the accepted type
+        /// Filled by buttons (addToField), not by clicks: clicks just select
+        /// (the selection mode still follows the field).
+        bool manual = false;
     };
     /// The selected shapes (sub-shapes and objects), in selection order.
     using InputsPicker = std::function<std::vector<std::pair<TopoDS_Shape, QString>>()>;
@@ -68,6 +73,23 @@ public:
                    double max, int decimals, double step);
     void addChoice(int tab, const QString& name, const QString& label, const QStringList& items);
     void addOption(int tab, const QString& name, const QString& text, bool checked = false);
+    void addButton(int tab, const QString& name, const QString& text, std::function<void()> onClick);
+    /// A color (a button showing it; a click opens the color dialog).
+    void addColor(int tab, const QString& name, const QString& label, const QColor& value);
+    QColor color(const QString& name) const;
+    void setColor(const QString& name, const QColor& value);  // no changed() signal
+    /// "Name" of the new object (under the title); empty: automatic name.
+    void addNameField();
+    QString resultName() const;
+    void setResultName(const QString& name);
+    /// Adds / removes shapes to / from a Set or List field (programmatically).
+    void addToField(const QString& field, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
+    void removeFromField(const QString& field, const std::vector<TopoDS_Shape>& shapes);
+    /// Fills the index-th visible field (common ones first) with these shapes,
+    /// as if they were clicked; false if there is no such field.
+    bool fillField(int index, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
+    /// The field of the current tab (or the first common one), for manual fields.
+    QString activeField() const;
     void finish();
 
     // --- Values ---
@@ -75,7 +97,10 @@ public:
     void setCurrentTab(int tab);
     std::vector<TopoDS_Shape> shapes(const QString& field) const;
     TopoDS_Shape shape(const QString& field) const;  // first one, or null
+    QStringList names(const QString& field) const;
     double number(const QString& name) const;
+    /// A visible number field whose text is not a number (its label); false if none.
+    bool invalidNumber(QString* which = nullptr) const;
     void setNumber(const QString& name, double value);  // no changed() signal
     int choice(const QString& name) const;
     bool option(const QString& name) const;
@@ -96,7 +121,7 @@ public:
     TopoDS_Shape highlightedShape() const override;
     void resetParameters() override;
     void selectTabFor(TopAbs_ShapeEnum type) override;
-    bool consumesSelection() const override { return true; }
+    bool consumesSelection() const override { return !(myActive && myActive->spec.manual); }
     /// The shapes selected before went to the first field (the shapes to
     /// process): the next empty field becomes active (axis, points...).
     void initialSelectionTaken() override;
@@ -138,11 +163,13 @@ private:
     void emitAllChanged();
 
     InputsPicker myPick;
+    std::optional<std::vector<std::pair<TopoDS_Shape, QString>>> myPicksOverride;
     QVBoxLayout* myLayout = nullptr;
     QWidget* myCommon = nullptr;
     QTabWidget* myTabs = nullptr;
     std::vector<QWidget*> myPages;
     QLabel* myStatus = nullptr;
+    QLineEdit* myName = nullptr;
     std::vector<std::unique_ptr<Field>> myFields;
     std::vector<Value> myValues;
     Field* myActive = nullptr;
