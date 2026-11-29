@@ -21,7 +21,7 @@ It is in early development: the interface and the study file format may still ch
 ## Installation (Ubuntu 24.04+, Linux Mint 22+)
 
 ```sh
-git clone https://github.com/<owner>/cadeos.git
+git clone https://github.com/wgf-tougeron/cadeos.git
 cd cadeos
 ./install.sh
 ```
