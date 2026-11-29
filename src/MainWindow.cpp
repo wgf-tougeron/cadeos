@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Log.h"
 #include <limits>
 #include <queue>
 #include "Build.h"
@@ -812,6 +813,10 @@ constexpr int kLayoutVersion = 3;  // 2: separate Scene and Parameters docks; 3:
 }  // namespace
 
 MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPath) {
+    // Diagnostic log: the terminal, and in development mode cadeos.log next to the study.
+    if (!devStudyPath.isEmpty())
+        dlog::open(QFileInfo(devStudyPath).absoluteDir().filePath("cadeos.log"));
+    dlog::write("start", QString("Cadeos, screen scale %1").arg(qApp->devicePixelRatio()));
     // The length unit first: it sizes the origin of a new study; the colors too.
     setUnitMeters(openSettings()->value("model/unitMeters", true).toBool());
     loadTheme();
@@ -3233,6 +3238,7 @@ void MainWindow::restoreColors() {
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 void MainWindow::finishOperation(bool accept) {
     if (!myPanel) return;
+    dlog::write("operation", QString("finish (%1)").arg(accept ? "OK" : "Cancel"));
     for (Viewer* v : myViews) v->setPointProbe(false);
     if (myOp == Op::ChangeColor && !accept) restoreColors();
     myColorOriginals.clear();
@@ -3264,6 +3270,7 @@ void MainWindow::finishOperation(bool accept) {
     updateInputMarker();  // removes it
     updateVisibility();
     setSubShapeTypes({});  // back to "no filter": whole objects
+    logSelectionModes("end of the operation");
     myPropsScroll->show();
     refreshProperties();
     endUndoGroup();
@@ -4002,6 +4009,29 @@ void MainWindow::applySelectionModes(Part* p) {
     for (int mode : wanted) ctx->Activate(p->ais, mode);
 }
 
+/// Log: the selectable types, and the modes really active on the shown objects.
+void MainWindow::logSelectionModes(const QString& why) {
+    QStringList types, objects;
+    for (TopAbs_ShapeEnum t : mySubShapeTypes)
+        types << (t == TopAbs_VERTEX ? "vertices" : t == TopAbs_EDGE ? "edges" : t == TopAbs_FACE ? "faces" : "solids");
+    const auto& ctx = myViewer->context();
+    int n = 0;
+    for (const auto& up : myParts) {
+        if (up->ais.IsNull() || !ctx->IsDisplayed(up->ais) || up->name.isEmpty()) continue;
+        if (++n > 8) {
+            objects << "...";
+            break;
+        }
+        TColStd_ListOfInteger modes;
+        ctx->ActivatedModes(up->ais, modes);
+        QStringList m;
+        for (int mode : modes) m << QString::number(mode);
+        objects << QString("%1 {%2}").arg(up->name, m.join(" "));
+    }
+    dlog::write("modes", QString("%1: types [%2] (none = whole objects); modes: %3")
+                             .arg(why, types.join(", "), objects.join(", ")));
+}
+
 /// Sets the selectable sub-shape types by pressing / releasing the buttons.
 void MainWindow::setSubShapeTypes(const std::set<TopAbs_ShapeEnum>& types) {
     for (auto& [type, action] : mySubShapeActions) action->setChecked(types.count(type) > 0);
@@ -4013,6 +4043,7 @@ void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
     else
         mySubShapeTypes.erase(type);
     updateVisibility();  // overlays and selection modes
+    logSelectionModes(QString("%1 %2").arg(selectable ? "+" : "-").arg(int(type)));
     resyncSelection();
     refreshProperties();
 }
@@ -4378,6 +4409,7 @@ TopoDS_Shape oneOrCompound(const std::vector<TopoDS_Shape>& shapes) {
 }  // namespace
 
 void MainWindow::startOp(Op op) {
+    dlog::write("operation", QString("start %1").arg(int(op)));
     finishOperation();  // another operation starts
     const TopAbs_ShapeEnum selectedType = selectedInputType();
     using F = OpPanel::FieldSpec;
@@ -6753,6 +6785,8 @@ void MainWindow::connectViewer(Viewer* view) {
     connect(view, &Viewer::pointProbed, this, [this](bool found, const gp_Pnt& point) {
         if (myOp != Op::Point || !myOpPanel) return;
         if (found == myProbeFound && (!found || point.IsEqual(myProbePoint, 0))) return;
+        dlog::write("probe", found ? QString("under the cursor: %1, %2, %3").arg(point.X()).arg(point.Y()).arg(point.Z())
+                                   : QString("under the cursor: nothing"));
         myProbeFound = found;
         myProbePoint = point;
         updateOp();
@@ -6808,6 +6842,17 @@ void MainWindow::onViewerSelectionChanged() {
             if (!p || !ctx->IsDisplayed(p->ais))
                 if (std::find(items.begin(), items.end(), it) == items.end()) items.push_back(it);
         }
+    }
+    {
+        QStringList objects, subs;
+        for (QTreeWidgetItem* it : items) objects << it->text(kColName);
+        mySyncing = false;
+        for (const SubShape& s : selectedSubShapes()) subs << s.name;
+        mySyncing = true;
+        dlog::write("selection", QString("view: scheme %1, objects [%2], sub-shapes [%3], kept hidden %4")
+                                     .arg(int(myViewer->lastClickScheme()))
+                                     .arg(objects.join(", "), subs.join(", "))
+                                     .arg(myKeptSubShapes.size()));
     }
     QTreeWidgetItem* first = items.empty() ? nullptr : items.front();
     {

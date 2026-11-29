@@ -418,6 +418,7 @@ private:
     void connectViewer(Viewer* view);
     void setActiveView(Viewer* view);
     void updateCenterActions();
+    void logSelectionModes(const QString& why);
     QAction* myPickCenterAct = nullptr;
     QAction* myResetCenterAct = nullptr;
     QAction* myCircleAct = nullptr;    // counts of the selection's sub-shapes

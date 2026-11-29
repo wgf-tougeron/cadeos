@@ -1,4 +1,5 @@
 #include "Viewer.h"
+#include "Log.h"
 #include <limits>
 #include <gp_Lin.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -44,6 +45,23 @@ namespace {
 constexpr double kAlwaysInPlane = 1e-9;
 // Distance (pixels) beyond which a press turns into a drag.
 constexpr int kDragThreshold = 4;
+}  // namespace
+
+namespace {
+const char* typeName(TopAbs_ShapeEnum t) {
+    static const char* names[] = {"compound", "compsolid", "solid", "shell", "face", "wire", "edge", "vertex", "shape"};
+    return names[int(t)];
+}
+/// For the log: kind of owner, shape type, a short id of the shape.
+QString describe(const Handle(SelectMgr_EntityOwner)& owner) {
+    if (owner.IsNull()) return "nothing";
+    const auto brep = Handle(StdSelect_BRepOwner)::DownCast(owner);
+    if (brep.IsNull() || !brep->HasShape()) return "owner (no shape)";
+    return QString("%1%2 #%3")
+        .arg(owner->ComesFromDecomposition() ? "sub-shape " : "object ")
+        .arg(typeName(brep->Shape().ShapeType()))
+        .arg(quintptr(brep->Shape().TShape().get()) % 100000);
+}
 }  // namespace
 
 Viewer::Viewer(QWidget* parent, Viewer* shared) : QWidget(parent) {
@@ -478,6 +496,14 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
     myPressPos = myLastPos = p;
     myShiftAtPress = e->modifiers() & Qt::ShiftModifier;
     const bool ctrl = e->modifiers() & Qt::ControlModifier;
+    dlog::write("mouse", QString("press button %1%2%3 at %4,%5 (physical %6,%7, scale %8) probe %9 circle %10 scheme %11")
+                             .arg(int(e->button()))
+                             .arg(myShiftAtPress ? " +Shift" : "")
+                             .arg(ctrl ? " +Ctrl" : "")
+                             .arg(e->position().x()).arg(e->position().y())
+                             .arg(p.x()).arg(p.y())
+                             .arg(devicePixelRatioF())
+                             .arg(myProbe).arg(myCircleMode).arg(int(myScheme)));
 
     if (myMode == Mode::PolygonSelect) {
         if (e->button() == Qt::LeftButton) {  // fixes the next vertex, if valid
@@ -685,13 +711,25 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
     if (myMode == Mode::PendingClick && e->button() == Qt::LeftButton && myProbe) {
         myMode = Mode::None;
         gp_Pnt point;
-        const bool found = probeAt(myPressPos, point);
+        const bool found = probeAt(myPressPos, point, true);
+        dlog::write("probe", found ? QString("click: point %1, %2, %3").arg(point.X()).arg(point.Y()).arg(point.Z())
+                                   : QString("click: nothing"));
         emit pointClicked(found, point);
         return;
     }
     if (myMode == Mode::PendingClick && e->button() == Qt::LeftButton) {
         myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
         myLastScheme = clickScheme();
+        {
+            // What the click finds (the first detected) and what else is under it.
+            QStringList all;
+            for (int i = 1; i <= myContext->MainSelector()->NbPicked() && i <= 6; ++i)
+                all << describe(myContext->MainSelector()->Picked(i));
+            dlog::write("click", QString("at %1,%2 scheme %3: detected %4; picked: %5")
+                                     .arg(myPressPos.x()).arg(myPressPos.y()).arg(int(myLastScheme))
+                                     .arg(myContext->HasDetected() ? describe(myContext->DetectedOwner()) : QString("nothing"))
+                                     .arg(all.join(", ")));
+        }
         myContext->SelectDetected(myLastScheme);
         // Without hover, do not leave the clicked object pre-highlighted.
         if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
@@ -762,10 +800,12 @@ void Viewer::showCircle(const QPoint& center) {
     myView->Redraw();
 }
 
+
 void Viewer::setPointProbe(bool on, double snapPixels) {
     mySnapPixels = snapPixels;
     if (on == myProbe) return;
     myProbe = on;
+    dlog::write("probe", on ? "on" : QString("off (modes added for it, removed: %1)").arg(myProbeModes.size()));
     if (!on) {
         for (const auto& [obj, mode] : myProbeModes)
             myContext->SetSelectionModeActive(obj, mode, Standard_False, AIS_SelectionModesConcurrency_Multiple);
@@ -798,7 +838,7 @@ void Viewer::ensureProbeModes() {
     }
 }
 
-bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point) {
+bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     ensureProbeModes();
     const Handle(StdSelect_ViewerSelector3d)& selector = myContext->MainSelector();
     auto shapeOf = [](const Handle(SelectMgr_EntityOwner)& owner, TopAbs_ShapeEnum& type) {
@@ -820,6 +860,11 @@ bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point) {
         onFace = true;
         break;
     }
+    if (verbose)
+        dlog::write("probe", onFace ? QString("at %1,%2: face %3 (of %4 picked) point %5, %6, %7 depth %8")
+                                          .arg(pixel.x()).arg(pixel.y()).arg(describe(selector->Picked(1)))
+                                          .arg(selector->NbPicked()).arg(point.X()).arg(point.Y()).arg(point.Z()).arg(faceDepth)
+                                    : QString("at %1,%2: no face (%3 picked)").arg(pixel.x()).arg(pixel.y()).arg(selector->NbPicked()));
     // Vertices / edges within the snap distance, not behind that face: the
     // nearest on screen (vertices first when as near).
     Standard_Real ox, oy, oz, dx, dy, dz;
@@ -837,7 +882,10 @@ bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point) {
         TopAbs_ShapeEnum type = TopAbs_SHAPE;
         const TopoDS_Shape s = shapeOf(selector->Picked(i), type);
         if (type != TopAbs_VERTEX && type != TopAbs_EDGE) continue;
-        if (selector->PickedData(i).Depth > faceDepth + depthTolerance) continue;  // hidden by the face
+        if (selector->PickedData(i).Depth > faceDepth + depthTolerance) {  // hidden by the face
+            if (verbose) dlog::write("probe", QString("  %1: hidden (depth %2)").arg(describe(selector->Picked(i))).arg(selector->PickedData(i).Depth));
+            continue;
+        }
         gp_Pnt candidate;
         if (type == TopAbs_VERTEX) {
             candidate = BRep_Tool::Pnt(TopoDS::Vertex(s));
@@ -852,6 +900,10 @@ bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point) {
         Standard_Integer x, y;
         myView->Convert(candidate.X(), candidate.Y(), candidate.Z(), x, y);
         const double d = std::hypot(x - pixel.x(), y - pixel.y());
+        if (verbose)
+            dlog::write("probe", QString("  %1: %2 px away at %3, %4, %5%6").arg(describe(selector->Picked(i))).arg(d)
+                                     .arg(candidate.X()).arg(candidate.Y()).arg(candidate.Z())
+                                     .arg(d > mySnapPixels ? " (too far)" : ""));
         if (d > mySnapPixels) continue;
         const bool vertex = type == TopAbs_VERTEX;
         if (d < best - 0.5 || (vertex && !bestIsVertex && d <= best + 0.5)) {

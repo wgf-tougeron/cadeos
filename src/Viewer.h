@@ -173,7 +173,7 @@ private:
     bool myProbe = false;
     double mySnapPixels = 10;
     std::vector<std::pair<Handle(AIS_InteractiveObject), int>> myProbeModes;  // modes added for it
-    bool probeAt(const QPoint& pixel, gp_Pnt& point);
+    bool probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose = false);
     void ensureProbeModes();
     bool myCircleMode = false;
     double myCircleRadius = 40;  // physical pixels
