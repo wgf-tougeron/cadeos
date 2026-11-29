@@ -134,6 +134,10 @@ constexpr int kKeyLeft = 1;      // pan left
 constexpr int kKeyBackward = 2;  // zoom out
 constexpr int kKeyRight = 3;     // pan right
 constexpr int kKeySpace = 4;     // held: left / right orbit instead of panning
+// Shortcut registry roles of the operation panel's buttons.
+constexpr int kRolePanelOk = -3;
+constexpr int kRolePanelAgain = -4;
+constexpr int kRolePanelCancel = -5;
 // M ("mouse"): the left click, by the letter it types (its place differs between
 // QWERTY and AZERTY). N is the normal constraint of the E extrusion.
 constexpr double kNavPanSpeed = 700.0;        // pixels per second
@@ -1406,6 +1410,12 @@ void MainWindow::buildShortcutRegistry() {
                                                {kKeySpace, "Navigation: orbit (held)"}};
     for (const auto& [role, label] : nav)
         myShortcuts.push_back({QString("key/nav%1").arg(role), keys, label, QKeySequence(), nullptr, role});
+    // Operation panels: keys of their buttons (Cancel is Esc, fixed).
+    const QString panel = "Operation panel";
+    myShortcuts.push_back({"panel/ok", panel, "OK", QKeySequence(Qt::Key_Return), nullptr, kRolePanelOk});
+    myShortcuts.push_back({"panel/again", panel, "OK & Continue", QKeySequence(Qt::ALT | Qt::Key_Return), nullptr,
+                           kRolePanelAgain});
+    myShortcuts.push_back({"panel/cancel", panel, "Cancel", QKeySequence(Qt::Key_Escape), nullptr, kRolePanelCancel});
 }
 
 /// The keys saved in the preferences (or the defaults) on the actions.
@@ -1419,6 +1429,9 @@ void MainWindow::applyShortcuts() {
                                      : e.defaultKey;
         if (e.action) e.action->setShortcut(key);
         else if (e.role == -2) myClickKey = key;
+        else if (e.role == kRolePanelOk) myPanelOkKey = key;
+        else if (e.role == kRolePanelAgain) myPanelAgainKey = key;
+        else if (e.role == kRolePanelCancel) continue;  // Esc, fixed
         else myNavKeys[e.role] = key;
     }
     refreshTooltips();
@@ -1482,8 +1495,12 @@ void MainWindow::showShortcuts() {
     // Current keys.
     std::vector<QKeySequence> keys;
     for (const ShortcutEntry& e : myShortcuts)
-        keys.push_back(e.action ? e.action->shortcut()
-                                : e.role == -2 ? myClickKey : myNavKeys[e.role]);
+        keys.push_back(e.action                       ? e.action->shortcut()
+                       : e.role == -2                 ? myClickKey
+                       : e.role == kRolePanelOk       ? myPanelOkKey
+                       : e.role == kRolePanelAgain    ? myPanelAgainKey
+                       : e.role == kRolePanelCancel   ? QKeySequence(Qt::Key_Escape)
+                                                      : myNavKeys[e.role]);
     std::vector<QKeySequenceEdit*> edits;
     std::vector<QTreeWidgetItem*> rows;
     std::map<QString, QTreeWidgetItem*> categories;
@@ -1499,7 +1516,13 @@ void MainWindow::showShortcuts() {
         QStringList problems;
         for (size_t i = 0; i < rows.size(); ++i) rows[i]->setBackground(0, QBrush());
         for (const auto& [key, users] : byKey) {
-            const bool isReserved = reserved.contains(QKeySequence(key, QKeySequence::PortableText));
+            // Reserved keys: only the operation panel's own entries may use them.
+            const bool isReserved = reserved.contains(QKeySequence(key, QKeySequence::PortableText)) &&
+                                    std::any_of(users.begin(), users.end(), [&](size_t i) {
+                                        return myShortcuts[i].role != kRolePanelOk &&
+                                               myShortcuts[i].role != kRolePanelAgain &&
+                                               myShortcuts[i].role != kRolePanelCancel;
+                                    });
             if (users.size() < 2 && !isReserved) continue;
             QStringList names;
             for (size_t i : users) {
@@ -1526,6 +1549,7 @@ void MainWindow::showShortcuts() {
         auto* row = new QTreeWidgetItem(cat, {e.label});
         if (e.action) row->setIcon(0, e.action->icon());
         auto* edit = new QKeySequenceEdit(keys[i]);
+        edit->setEnabled(e.role != kRolePanelCancel);  // Esc cancels, always
 #if QT_VERSION >= QT_VERSION_CHECK(6, 4, 0)
         edit->setClearButtonEnabled(true);
 #endif
@@ -2492,17 +2516,19 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     buttons->addStretch();
     auto* cancel = new QPushButton(style()->standardIcon(QStyle::SP_DialogCancelButton), "Cancel");
     cancel->setObjectName("cancel");
-    cancel->setToolTip("Esc");
+    cancel->setToolTip("Cancel (Esc)");
     connect(cancel, &QPushButton::clicked, this, [this] { finishOperation(false); });
     buttons->addWidget(cancel);
     if (qobject_cast<OpPanel*>(panel)) {
         auto* again = new QPushButton(style()->standardIcon(QStyle::SP_BrowserReload), "OK && &Continue");
         again->setObjectName("okContinue");
+        again->setToolTip(QString("OK & Continue (%1, Alt+C)").arg(myPanelAgainKey.toString(QKeySequence::NativeText)));
         connect(again, &QPushButton::clicked, this, &MainWindow::okAndContinue);
         buttons->addWidget(again);
     }
     auto* ok = new QPushButton(style()->standardIcon(QStyle::SP_DialogOkButton), "&OK");
     ok->setObjectName("ok");
+    ok->setToolTip(QString("OK (%1, Alt+O)").arg(myPanelOkKey.toString(QKeySequence::NativeText)));
     connect(ok, &QPushButton::clicked, this, [this] { finishOperation(true); });
     buttons->addWidget(ok);
     boxLayout->addLayout(buttons);
@@ -5943,6 +5969,7 @@ void MainWindow::restoreLayout() {
     for (Viewer* v : myViews) v->setRotationZoneShown(s->value("view/showRotationZone", true).toBool());
     for (Viewer* v : myViews) v->setRotationZoneSquare(s->value("view/rotationZoneSquare", false).toBool());
     for (Viewer* v : myViews) v->setRotationCenterShown(s->value("view/showRotationCenter", false).toBool());
+    for (Viewer* v : myViews) v->setLeftDragSelects(s->value("view/leftDragSelects", true).toBool());
     for (Viewer* v : myViews) v->setRotationStyle(s->value("view/rotationStyle", "gravity").toString() == "sceneCenter"
                                    ? Viewer::RotationStyle::SceneCenter
                                    : Viewer::RotationStyle::GravityPoint);
@@ -6080,6 +6107,14 @@ void MainWindow::showPreferences() {
         scheduleLayoutSave();
     });
     form->addRow("Mouse rotation", style);
+    auto* mouseButtons = new QComboBox;
+    mouseButtons->addItems({"Left drag selects, right drag rotates", "Left drag rotates, right drag selects"});
+    mouseButtons->setCurrentIndex(myViewer->leftDragSelects() ? 0 : 1);
+    connect(mouseButtons, &QComboBox::currentIndexChanged, this, [this](int index) {
+        for (Viewer* v : myViews) v->setLeftDragSelects(index == 0);
+        scheduleLayoutSave();
+    });
+    form->addRow("Mouse buttons", mouseButtons);
     auto* showCenter = new QCheckBox("Show the rotation center (when set by a click)");
     showCenter->setChecked(myViewer->rotationCenterShown());
     connect(showCenter, &QCheckBox::toggled, this, [this](bool on) {
@@ -6220,6 +6255,7 @@ void MainWindow::saveLayout() {
     s->setValue("view/showRotationZone", myViewer->rotationZoneShown());
     s->setValue("view/rotationZoneSquare", myViewer->rotationZoneSquare());
     s->setValue("view/showRotationCenter", myViewer->rotationCenterShown());
+    s->setValue("view/leftDragSelects", myViewer->leftDragSelects());
     s->setValue("view/rotationStyle", myViewer->rotationStyle() == Viewer::RotationStyle::SceneCenter
                                           ? "sceneCenter" : "gravity");
     s->setValue("view/isoLines", gIsoLines);
@@ -6481,11 +6517,15 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         auto* key = static_cast<QKeyEvent*>(event);
         QWidget* focus = QApplication::focusWidget();
         const bool renaming = focus && focus != myTree && myTree->isAncestorOf(focus);
-        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && !renaming &&
-            !QApplication::activeModalWidget() && QApplication::activeWindow() == this &&
-            watched == (focus ? focus : static_cast<QWidget*>(this))) {
-            const bool again = key->modifiers() & Qt::ShiftModifier;
-            dlog::write("operation", again ? "Shift+Return: OK & Continue" : "Return: OK");
+        // The key as a sequence (keypad Enter = Return).
+        const int k = key->key() == Qt::Key_Enter ? int(Qt::Key_Return) : key->key();
+        const QKeySequence pressed(QKeyCombination(key->modifiers() & ~Qt::KeypadModifier, Qt::Key(k)));
+        const bool isOk = !myPanelOkKey.isEmpty() && pressed == myPanelOkKey;
+        const bool isAgain = !myPanelAgainKey.isEmpty() && pressed == myPanelAgainKey;
+        if ((isOk || isAgain) && !renaming && !QApplication::activeModalWidget() &&
+            QApplication::activeWindow() == this && watched == (focus ? focus : static_cast<QWidget*>(this))) {
+            const bool again = isAgain;
+            dlog::write("operation", QString("%1: %2").arg(pressed.toString(), again ? "OK & Continue" : "OK"));
             QTimer::singleShot(0, this, [this, again] {  // not while the key event is delivered
                 if (!myPanel) return;
                 if (again) okAndContinue();
@@ -6741,20 +6781,24 @@ void MainWindow::exportShapes() {
 
 void MainWindow::showMouseControls() {
     // In a scrolled area: the list is taller than some screens.
+    const bool leftSelects = myViewer->leftDragSelects();
+    const QString select = leftSelects ? "Left" : "Right", rotate = leftSelects ? "Right" : "Left";
     const QString text =
         "<table cellspacing=6>"
         "<tr><td><b>Left click</b></td><td>Select (Shift: add/remove)</td></tr>"
+        "<tr><td><b>Right click</b></td><td>Context menu</td></tr>"
         "<tr><td><b>Ctrl + left click</b></td><td>Add the shortest path from the last selected "
         "sub-shape to this one (Ctrl + left drag: zoom)</td></tr>"
         "<tr><td><b>O</b></td><td>Circle selection: left button held adds what is seen under the "
         "circle, Shift + left removes, wheel: radius, right click / Esc / O: leave</td></tr>"
-        "<tr><td><b>Right drag</b></td><td>Box selection: what is entirely inside the box, "
+        "<tr><td><b>" + select + " drag</b></td><td>Box selection: what is entirely inside the box, "
         "hidden or not</td></tr>"
-        "<tr><td><b>Shift + Right button held</b></td><td>Polygon selection: move the mouse to "
-        "draw a side, left click to start the next one; release the right button or Shift to "
-        "close it. Selects what is inside or touches it. Sides cannot cross.</td></tr>"
-        "<tr><td><b>Left drag</b></td><td>Rotate. Started near the center: free rotation; "
-        "started far from the center: rotation in the screen plane.</td></tr>"
+        "<tr><td><b>Shift + " + select + " drag</b></td><td>Polygon selection: move the mouse to "
+        "draw a side, " + rotate.toLower() + " click to start the next one; release the " + select.toLower() +
+        " button or Shift to close it. Selects what is inside or touches it. Sides cannot cross.</td></tr>"
+        "<tr><td><b>" + rotate + " drag</b></td><td>Rotate. Started near the center: free rotation; "
+        "started far from the center: rotation in the screen plane. (Swapped in Preferences: "
+        "Mouse buttons.)</td></tr>"
         "<tr><td><b>Middle drag</b></td><td>Pan</td></tr>"
         "<tr><td><b>Wheel</b></td><td>Zoom towards the cursor</td></tr>"
         "<tr><td colspan=2><br><i>Alternative mouse controls</i></td></tr>"
@@ -6885,6 +6929,7 @@ Viewer* MainWindow::addView() {
         view->setHoverEnabled(first->hoverEnabled());
         view->setSelectionScheme(first->selectionScheme());
         view->setRotationStyle(first->rotationStyle());
+        view->setLeftDragSelects(first->leftDragSelects());
         view->setRotationZoneRatio(first->rotationZoneRatio());
         view->setRotationZoneSquare(first->rotationZoneSquare());
         view->setRotationZoneShown(first->rotationZoneShown());

@@ -519,7 +519,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
                              .arg(myProbe).arg(myCircleMode).arg(int(myScheme)));
 
     if (myMode == Mode::PolygonSelect) {
-        if (e->button() == Qt::LeftButton) {  // fixes the next vertex, if valid
+        if (e->button() == vertexButton()) {  // fixes the next vertex, if valid
             const QPoint& last = myPolygon.back();
             if ((p - last).manhattanLength() < 3) return;
             if (crossesChain(last, p, myPolygon)) {
@@ -566,9 +566,15 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
         myMode = Mode::None;
         return;
     }
-    // Right button (no Ctrl): box, or polygon with Shift. Also during keyboard
-    // navigation (it does not move the camera).
-    if (e->button() == Qt::RightButton && !ctrl) {
+    // Right drag rotates (preference, default): a right click without drag
+    // still opens the context menu.
+    if (myLeftDragSelects && e->button() == Qt::RightButton && !ctrl) {
+        myMode = Mode::PendingRightClick;
+        return;
+    }
+    // Right button (no Ctrl, right drag selects): box, or polygon with Shift.
+    // Also during keyboard navigation (it does not move the camera).
+    if (!myLeftDragSelects && e->button() == Qt::RightButton && !ctrl) {
         myMode = myShiftAtPress ? Mode::PolygonSelect : Mode::BoxSelect;
         myPolygon = {p};
         myContext->ClearDetected(Standard_False);
@@ -611,9 +617,24 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
 
 void Viewer::mouseMoveEvent(QMouseEvent* e) {
     const QPoint p = toPixels(e->position());
-    if (myCameraLocked && myMode == Mode::PendingClick) {  // no drag-rotation while locked
+    if (myCameraLocked && (myMode == Mode::PendingRightClick ||
+                           (myMode == Mode::PendingClick && !myLeftDragSelects))) {  // no drag-rotation while locked
         myLastPos = p;
         return;
+    }
+    // Right drag rotates (preference): started where the button was pressed.
+    if (myMode == Mode::PendingRightClick && (p - myPressPos).manhattanLength() > kDragThreshold) {
+        myMode = Mode::Rotate;
+        const double r = devicePixelRatioF();
+        beginRotation(myPressPos, inScreenPlaneRotationZone(QPoint(int(myPressPos.x() / r), int(myPressPos.y() / r))));
+        setRotationZoneVisible(true);
+    }
+    // Left drag selects (preference): a box, or a polygon with Shift, from the press.
+    if (myLeftDragSelects && myMode == Mode::PendingClick && myDraggedDimension.IsNull() &&
+        (p - myPressPos).manhattanLength() > kDragThreshold) {
+        myMode = myShiftAtPress ? Mode::PolygonSelect : Mode::BoxSelect;
+        myPolygon = {myPressPos};
+        myContext->ClearDetected(Standard_False);
     }
 
     if (myMode == Mode::PendingClick && !myDraggedDimension.IsNull() &&
@@ -683,6 +704,7 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         case Mode::CirclePaint:
         case Mode::PendingClick:
         case Mode::PendingCtrlClick:
+        case Mode::PendingRightClick:
             break;
     }
     myLastPos = p;
@@ -702,12 +724,17 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
         myMode = Mode::None;
         return;
     }
-    if (e->button() == Qt::RightButton && myMode == Mode::BoxSelect) {
+    if (myMode == Mode::PendingRightClick && e->button() == Qt::RightButton) {
+        myMode = Mode::None;
+        contextClick(myPressPos);
+        return;
+    }
+    if (e->button() == selectButton() && myMode == Mode::BoxSelect) {
         myLastPos = toPixels(e->position());
         finishBoxSelection();
         return;
     }
-    if (e->button() == Qt::RightButton && myMode == Mode::PolygonSelect) {
+    if (e->button() == selectButton() && myMode == Mode::PolygonSelect) {
         myLastPos = toPixels(e->position());
         finishPolygonSelection();
         return;
@@ -1338,6 +1365,24 @@ void Viewer::updateSelectionOverlay() {
     myView->Redraw();
 }
 
+/// A right click without drag: what is under it gets selected (if it is not
+/// already), then the context menu.
+void Viewer::contextClick(const QPoint& a) {
+    // On something not selected: it becomes the selection (like in the tree).
+    myContext->MoveTo(a.x(), a.y(), myView, Standard_False);
+    if (myContext->HasDetected() && !myContext->DetectedOwner()->IsSelected()) {
+        myLastScheme = AIS_SelectionScheme_Replace;
+        myContext->SelectDetected(AIS_SelectionScheme_Replace);
+        if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
+        myContext->UpdateCurrentViewer();
+        emit selectionChanged();
+    } else if (!myHoverEnabled) {
+        myContext->ClearDetected(Standard_True);
+    }
+    const double r = devicePixelRatioF();
+    emit contextMenuRequested(mapToGlobal(QPoint(int(a.x() / r), int(a.y() / r))));
+}
+
 void Viewer::finishBoxSelection() {
     myMode = Mode::None;
     clearOverlay();
@@ -1345,19 +1390,7 @@ void Viewer::finishBoxSelection() {
     myPolygon.clear();
     if ((a - c).manhattanLength() < 4) {  // a right click: the context menu
         myView->Redraw();
-        // On something not selected: it becomes the selection (like in the tree).
-        myContext->MoveTo(a.x(), a.y(), myView, Standard_False);
-        if (myContext->HasDetected() && !myContext->DetectedOwner()->IsSelected()) {
-            myLastScheme = AIS_SelectionScheme_Replace;
-            myContext->SelectDetected(AIS_SelectionScheme_Replace);
-            if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
-            myContext->UpdateCurrentViewer();
-            emit selectionChanged();
-        } else if (!myHoverEnabled) {
-            myContext->ClearDetected(Standard_True);
-        }
-        const double r = devicePixelRatioF();
-        emit contextMenuRequested(mapToGlobal(QPoint(int(a.x() / r), int(a.y() / r))));
+        contextClick(a);
         return;
     }
     if (std::abs(a.x() - c.x()) < 3 || std::abs(a.y() - c.y()) < 3) {  // no box drawn

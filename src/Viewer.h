@@ -103,6 +103,10 @@ public:
     /// Highlight colors: hover, selected objects, selected sub-shapes.
     void setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
                             const Quantity_Color& subSelected);
+    /// Mouse: left drag = box / polygon selection and right drag = rotation
+    /// (true), or the other way round (false, Salome-like).
+    void setLeftDragSelects(bool on) { myLeftDragSelects = on; }
+    bool leftDragSelects() const { return myLeftDragSelects; }
     /// Width of selected sub-shape edges (the drawn width + 1).
     void setSelectedEdgeWidth(double width);
     /// Enables/disables highlighting of the object under the cursor.
@@ -173,7 +177,12 @@ protected:
     void leaveEvent(QEvent*) override;
 
 private:
-    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick };
+    enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick, PendingRightClick };
+    bool myLeftDragSelects = true;  // preference: left drag = box / polygon, right drag = rotation
+    Qt::MouseButton selectButton() const { return myLeftDragSelects ? Qt::LeftButton : Qt::RightButton; }
+    /// Polygon: the other button fixes the vertices.
+    Qt::MouseButton vertexButton() const { return myLeftDragSelects ? Qt::RightButton : Qt::LeftButton; }
+    void contextClick(const QPoint& pixel);
     bool myProbe = false;
     double mySnapPixels = 10;
     bool probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose = false);

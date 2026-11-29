@@ -458,6 +458,7 @@ private:
     QSet<int> myNavHeld;               // navigation roles whose key is held down
     std::map<int, QKeySequence> myNavKeys;  // navigation role -> key (none by default)
     QKeySequence myClickKey;                // key acting as the left mouse button
+    QKeySequence myPanelOkKey, myPanelAgainKey;  // operation panel: OK, OK & Continue
     /// Keyboard shortcuts: every menu entry, plus keys without menu entries.
     struct ShortcutEntry {
         QString id;        // stable key in the preferences
