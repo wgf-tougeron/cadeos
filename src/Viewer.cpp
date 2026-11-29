@@ -1,4 +1,7 @@
 #include "Viewer.h"
+#include <limits>
+#include <gp_Lin.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <set>
 #include <TColStd_ListOfInteger.hxx>
 #include <TopoDS.hxx>
@@ -599,6 +602,12 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
             myView->Zoom(myLastPos.x(), myLastPos.y(), p.x(), p.y());
             break;
         case Mode::None:
+            if (myProbe) {
+                gp_Pnt point;
+                const bool found = probeAt(p, point);
+                emit pointProbed(found, point);
+                break;
+            }
             if (myCircleMode) {
                 showCircle(p);  // no hover: the circle says what would be selected
                 break;
@@ -646,6 +655,13 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
                                                                             : Handle(SelectMgr_EntityOwner)();
         if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
         if (!owner.IsNull()) emit pathClicked(owner);
+        return;
+    }
+    if (myMode == Mode::PendingClick && e->button() == Qt::LeftButton && myProbe) {
+        myMode = Mode::None;
+        gp_Pnt point;
+        const bool found = probeAt(myPressPos, point);
+        emit pointClicked(found, point);
         return;
     }
     if (myMode == Mode::PendingClick && e->button() == Qt::LeftButton) {
@@ -719,6 +735,111 @@ void Viewer::showCircle(const QPoint& center) {
     clearOverlay();
     addOverlay(circlePoints(center, myCircleRadius, 48), Quantity_NOC_WHITE, false);
     myView->Redraw();
+}
+
+void Viewer::setPointProbe(bool on, double snapPixels) {
+    mySnapPixels = snapPixels;
+    if (on == myProbe) return;
+    myProbe = on;
+    if (!on) {
+        for (const auto& [obj, mode] : myProbeModes)
+            myContext->SetSelectionModeActive(obj, mode, Standard_False, AIS_SelectionModesConcurrency_Multiple);
+        myProbeModes.clear();
+        unsetCursor();
+        return;
+    }
+    setCursor(Qt::CrossCursor);
+    myContext->ClearDetected(Standard_True);
+    ensureProbeModes();
+}
+
+/// Vertices, edges and faces of selectable displayed objects pickable (the
+/// application may reset selection modes meanwhile: checked at every probe).
+void Viewer::ensureProbeModes() {
+    AIS_ListOfInteractive shown;
+    myContext->DisplayedObjects(shown);
+    for (const Handle(AIS_InteractiveObject)& obj : shown) {
+        if (Handle(PartPresentation)::DownCast(obj).IsNull()) continue;
+        TColStd_ListOfInteger modes;
+        myContext->ActivatedModes(obj, modes);
+        if (modes.IsEmpty()) continue;  // not selectable (or a preview)
+        for (TopAbs_ShapeEnum type : {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE}) {
+            const int mode = AIS_Shape::SelectionMode(type);
+            if (std::find(modes.begin(), modes.end(), mode) != modes.end()) continue;
+            myContext->SetSelectionModeActive(obj, mode, Standard_True, AIS_SelectionModesConcurrency_Multiple);
+            if (std::find(myProbeModes.begin(), myProbeModes.end(), std::make_pair(obj, mode)) == myProbeModes.end())
+                myProbeModes.emplace_back(obj, mode);
+        }
+    }
+}
+
+bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point) {
+    ensureProbeModes();
+    const Handle(StdSelect_ViewerSelector3d)& selector = myContext->MainSelector();
+    auto shapeOf = [](const Handle(SelectMgr_EntityOwner)& owner, TopAbs_ShapeEnum& type) {
+        const auto brep = Handle(StdSelect_BRepOwner)::DownCast(owner);
+        if (brep.IsNull() || !brep->HasShape()) return TopoDS_Shape();
+        type = brep->Shape().ShapeType();
+        return owner->HasLocation() ? brep->Shape().Moved(owner->Location()) : brep->Shape();
+    };
+    // The first face under the cursor (exact ray).
+    bool onFace = false;
+    double faceDepth = std::numeric_limits<double>::infinity();
+    selector->Pick(pixel.x(), pixel.y(), myView);
+    for (int i = 1; i <= selector->NbPicked(); ++i) {
+        TopAbs_ShapeEnum type = TopAbs_SHAPE;
+        shapeOf(selector->Picked(i), type);
+        if (type != TopAbs_FACE) continue;
+        point = selector->PickedPoint(i);
+        faceDepth = selector->PickedData(i).Depth;
+        onFace = true;
+        break;
+    }
+    // Vertices / edges within the snap distance, not behind that face: the
+    // nearest on screen (vertices first when as near).
+    Standard_Real ox, oy, oz, dx, dy, dz;
+    myView->ConvertWithProj(pixel.x(), pixel.y(), ox, oy, oz, dx, dy, dz);
+    const gp_Lin ray(gp_Pnt(ox, oy, oz), gp_Dir(dx, dy, dz));
+    const double depthTolerance = myView->Convert(int(std::ceil(mySnapPixels)) + 2);
+    const int tolerance = selector->PixelTolerance();
+    selector->SetPixelTolerance(int(std::ceil(mySnapPixels)));
+    selector->Pick(pixel.x(), pixel.y(), myView);
+    selector->SetPixelTolerance(tolerance);
+    double best = std::numeric_limits<double>::infinity();
+    bool bestIsVertex = false;
+    gp_Pnt snapped;
+    for (int i = 1; i <= selector->NbPicked(); ++i) {
+        TopAbs_ShapeEnum type = TopAbs_SHAPE;
+        const TopoDS_Shape s = shapeOf(selector->Picked(i), type);
+        if (type != TopAbs_VERTEX && type != TopAbs_EDGE) continue;
+        if (selector->PickedData(i).Depth > faceDepth + depthTolerance) continue;  // hidden by the face
+        gp_Pnt candidate;
+        if (type == TopAbs_VERTEX) {
+            candidate = BRep_Tool::Pnt(TopoDS::Vertex(s));
+        } else {  // the point of the edge nearest to the cursor's ray
+            const double far = 100 * myView->Convert(4000);  // well beyond what is in view
+            BRepExtrema_DistShapeShape closest(
+                s, BRepBuilderAPI_MakeEdge(ray.Location().Translated(gp_Vec(ray.Direction()) * -far),
+                                           ray.Location().Translated(gp_Vec(ray.Direction()) * far)).Edge());
+            if (!closest.IsDone() || closest.NbSolution() == 0) continue;
+            candidate = closest.PointOnShape1(1);
+        }
+        Standard_Integer x, y;
+        myView->Convert(candidate.X(), candidate.Y(), candidate.Z(), x, y);
+        const double d = std::hypot(x - pixel.x(), y - pixel.y());
+        if (d > mySnapPixels) continue;
+        const bool vertex = type == TopAbs_VERTEX;
+        if (d < best - 0.5 || (vertex && !bestIsVertex && d <= best + 0.5)) {
+            best = d;
+            bestIsVertex = vertex;
+            snapped = candidate;
+        }
+    }
+    if (std::isfinite(best)) {
+        point = snapped;
+        return true;
+    }
+    return onFace;
 }
 
 void Viewer::setOccluders(bool on) {

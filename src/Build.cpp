@@ -380,6 +380,36 @@ bool pointOnFace(const TopoDS_Shape& face, double u, double v, gp_Pnt& point) {
     }
 }
 
+bool faceParameters(const TopoDS_Shape& face, const gp_Pnt& point, double& u, double& v, QString* error) {
+    if (face.IsNull() || face.ShapeType() != TopAbs_FACE) {
+        fail(error, "Select a face.");
+        return false;
+    }
+    try {
+        const TopoDS_Face& f = TopoDS::Face(face);
+        BRepExtrema_DistShapeShape closest(BRepBuilderAPI_MakeVertex(point).Vertex(), f);
+        if (!closest.IsDone() || closest.NbSolution() == 0) {
+            fail(error, "The point cannot be projected on the face.");
+            return false;
+        }
+        // The closest point of the face, then its parameters on the surface.
+        GeomAPI_ProjectPointOnSurf onSurface(closest.PointOnShape2(1), BRep_Tool::Surface(f));
+        if (onSurface.NbPoints() == 0) {
+            fail(error, "The point cannot be projected on the face.");
+            return false;
+        }
+        double pu, pv, u0, u1, v0, v1;
+        onSurface.LowerDistanceParameters(pu, pv);
+        BRepTools::UVBounds(f, u0, u1, v0, v1);
+        u = u1 > u0 ? (pu - u0) / (u1 - u0) : 0;
+        v = v1 > v0 ? (pv - v0) / (v1 - v0) : 0;
+        return true;
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+        return false;
+    }
+}
+
 TopoDS_Shape isoLine(const TopoDS_Shape& face, bool alongU, double t, bool trim, QString* error) {
     if (face.IsNull() || face.ShapeType() != TopAbs_FACE) return fail(error, "Select a face.");
     try {

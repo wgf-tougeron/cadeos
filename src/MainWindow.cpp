@@ -226,6 +226,7 @@ TopoDS_Shape edgesOf(const TopoDS_Shape& shape) {
 int gPointSize = 11;
 double gEdgeWidth = 1.5;
 double gIsoWidth = 1.0;
+double gSnapPixels = 10;  // preference "Snap distance": New point "On click"
 
 /// Points are drawn as filled circles, whatever the display mode.
 Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color) {
@@ -825,6 +826,25 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     connect(myViewer, &Viewer::labelMoved, this, &MainWindow::moveMeasureLabel);
     connect(myViewer, &Viewer::contextMenuRequested, this, &MainWindow::showContextMenu);
     connect(myViewer, &Viewer::pathClicked, this, &MainWindow::selectShortestPath);
+    // New point "On click": the preview follows the cursor; a click creates it.
+    connect(myViewer, &Viewer::pointProbed, this, [this](bool found, const gp_Pnt& point) {
+        if (myOp != Op::Point || !myOpPanel) return;
+        if (found == myProbeFound && (!found || point.IsEqual(myProbePoint, 0))) return;
+        myProbeFound = found;
+        myProbePoint = point;
+        updateOp();
+    });
+    connect(myViewer, &Viewer::pointClicked, this, [this](bool found, const gp_Pnt& point) {
+        if (myOp != Op::Point || !myOpPanel) return;
+        myProbeFound = found;
+        myProbePoint = point;
+        updateOp();
+        if (!found) {  // nothing there: no point, the operation goes on
+            myOpPanel->setStatus("Nothing there: click on a shape, or near a vertex or an edge.", true);
+            return;
+        }
+        finishOperation(true);
+    });
     connect(myViewer, &Viewer::message, this, [this](const QString& text) { statusBar()->showMessage(text, 3000); });
 
     createSidePanel();
@@ -3215,6 +3235,7 @@ void MainWindow::restoreColors() {
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 void MainWindow::finishOperation(bool accept) {
     if (!myPanel) return;
+    myViewer->setPointProbe(false);
     if (myOp == Op::ChangeColor && !accept) restoreColors();
     myColorOriginals.clear();
     if ((myOp == Op::Transparency || myOp == Op::Deflection) && !accept) restoreLooks();
@@ -4424,12 +4445,15 @@ void MainWindow::startOp(Op op) {
             p->addField(onFace, single("face", "Face", "click a face", TopAbs_FACE));
             p->addNumber(onFace, "u", "U (0..1)", 0.5, 0, 1, 4, 0.05);
             p->addNumber(onFace, "v", "V (0..1)", 0.5, 0, 1, 4, 0.05);
+            p->addTab("On click");  // a point under the cursor (Viewer::setPointProbe)
+            myProbeFound = false;
             break;
         }
         case Op::Edge: {
             p->addField(p->addTab("Points"), pointsList);
             const int fromFace = p->addTab("From face");
             p->addField(fromFace, single("face", "Face", "click a face", TopAbs_FACE));
+            p->addField(fromFace, single("through", "Through point", "optional", TopAbs_VERTEX));
             p->addChoice(fromFace, "iso", "Iso-line", {"U constant", "V constant"});
             p->addNumber(fromFace, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
             p->addOption(fromFace, "trim", "Trim to the face", true);
@@ -4762,11 +4786,16 @@ void MainWindow::updateOp() {
                 if (p->shape("edge").IsNull()) need = "Click an edge.";
                 else ok = build::pointOnEdge(p->shape("edge"), p->number("position"), point);
                 extra << QString("(at %1)").arg(p->number("position"));
-            } else {
+            } else if (tab == 2) {
                 if (p->shape("face").IsNull()) need = "Click a face.";
                 else ok = build::pointOnFace(p->shape("face"), p->number("u"), p->number("v"), point);
                 extra << QString("(at u=%1 v=%2)").arg(p->number("u")).arg(p->number("v"));
+            } else {  // On click: the point under the cursor
+                if (!myProbeFound) need = "Click on a shape (or near a vertex / an edge).";
+                ok = myProbeFound;
+                point = myProbePoint;
             }
+            myViewer->setPointProbe(tab == 3, gSnapPixels);
             if (ok) {
                 custom = std::make_unique<Part>();
                 custom->kind = PrimKind::Point;
@@ -4780,10 +4809,19 @@ void MainWindow::updateOp() {
             kind = PrimKind::Edge;
             if (tab == 1) {  // iso-line of a face
                 const bool uConstant = p->choice("iso") == 0;
-                const double t = p->number("position");
+                double t = p->number("position");
+                // Through a point: the position of its projection on the face.
+                if (!p->shape("face").IsNull() && !p->shape("through").IsNull()) {
+                    double u = 0, v = 0;
+                    if (build::faceParameters(p->shape("face"), pointOf(p->shape("through")), u, v, &error)) {
+                        t = uConstant ? u : v;
+                        p->setNumber("position", t);  // shown (no change signal)
+                    }
+                }
                 extra << QString("(%1 = %2)").arg(uConstant ? "U" : "V").arg(t);
                 if (p->shape("face").IsNull()) need = "Click a face.";
-                else shape = build::isoLine(p->shape("face"), !uConstant, t, p->option("trim"), &error);
+                else if (error.isEmpty())  // (a point that could not be projected: its error)
+                    shape = build::isoLine(p->shape("face"), !uConstant, t, p->option("trim"), &error);
             } else if (p->shapes("points").size() < 2) {
                 need = "Click two points (a segment) or more (a spline).";
             } else {
@@ -5772,6 +5810,7 @@ void MainWindow::restoreLayout() {
                                    ? Viewer::RotationStyle::SceneCenter
                                    : Viewer::RotationStyle::GravityPoint);
     setIsoLines(s->value("view/isoLines", 1).toInt());
+    gSnapPixels = s->value("view/snapPixels", 10.0).toDouble();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
     gShowConnections = s->value("view/connections", false).toBool();
@@ -5973,6 +6012,17 @@ void MainWindow::showPreferences() {
         });
         form->addRow(label, edit);
     }
+    auto* snap = new NumberEdit(gSnapPixels);
+    snap->setStep(1);
+    connect(snap, &NumberEdit::edited, this, [snap, refuse] {
+        bool ok = false;
+        const double v = snap->value(&ok);
+        if (!ok) return;
+        if (v < 0) return refuse(snap, "0 or more");
+        gSnapPixels = v;
+        openSettings()->setValue("view/snapPixels", v);
+    });
+    form->addRow("Snap distance (pixels)", snap);
     auto* unit = new QComboBox;
     unit->addItems({"Meters", "Millimeters"});
     unit->setCurrentIndex(myUnitMeters ? 0 : 1);

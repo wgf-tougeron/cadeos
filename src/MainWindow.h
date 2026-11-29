@@ -226,6 +226,8 @@ private:
     QAction* myRandomColorsAct = nullptr;
     void setShowConnections(bool on);  // View > Connections
     void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences
+    bool myProbeFound = false;  // New point "On click": the point under the cursor
+    gp_Pnt myProbePoint;
     QAction* myConnectionsAct = nullptr;   // shortcuts: +/- 10 %
     /// Change color: the colors before the operation (restored by Cancel).
     std::map<Part*, std::pair<Quantity_Color, std::map<Part::SubKey, quint32>>> myColorOriginals;

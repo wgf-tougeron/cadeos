@@ -113,6 +113,13 @@ public:
     /// button held: what it touches is added to the selection, Shift + left:
     /// removed; wheel: radius (Ctrl + wheel: zoom); right click / Esc: leave.
     void setCircleSelection(bool on);
+    /// Point probe (New point "On click"): the cursor gives a point on the
+    /// first visible face under it, or on the visible vertex / edge nearest to
+    /// it within `snapPixels` (vertices win ties); clicks give a point instead
+    /// of selecting. Vertices, edges and faces of selectable objects are
+    /// pickable meanwhile.
+    void setPointProbe(bool on, double snapPixels = 10);
+    bool pointProbe() const { return myProbe; }
     /// Adds these owners to the selection (as a click adding them would) and
     /// emits selectionChanged().
     void addToSelection(const std::vector<Handle(SelectMgr_EntityOwner)>& owners);
@@ -138,6 +145,10 @@ signals:
     /// Ctrl + left click without drag on something (Ctrl + left drag zooms):
     /// what was under the cursor (shortest path selection, see MainWindow).
     void pathClicked(const Handle(SelectMgr_EntityOwner)& owner);
+    /// Point probe: the point under the cursor (found = false: nothing there).
+    void pointProbed(bool found, const gp_Pnt& point);
+    /// Point probe: a click (no drag) there.
+    void pointClicked(bool found, const gp_Pnt& point);
     /// Circle selection was turned on or off (by the viewer itself too).
     void circleSelectionChanged(bool on);
     /// The label of a dimension (measure) was dragged to a new position.
@@ -155,6 +166,11 @@ protected:
 
 private:
     enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick };
+    bool myProbe = false;
+    double mySnapPixels = 10;
+    std::vector<std::pair<Handle(AIS_InteractiveObject), int>> myProbeModes;  // modes added for it
+    bool probeAt(const QPoint& pixel, gp_Pnt& point);
+    void ensureProbeModes();
     bool myCircleMode = false;
     double myCircleRadius = 40;  // physical pixels
     AIS_SelectionScheme myCircleScheme = AIS_SelectionScheme_Add;  // of the stroke in progress
