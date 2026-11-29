@@ -120,8 +120,13 @@ struct Part {
             if (auto it = viewLooks.find(view); it != viewLooks.end()) return it->second;
         return {visible, display, transparency};
     }
-    void setLookIn(int view, const ViewLook& look) {
+    /// `views`: every view number: the views without a look of their own follow
+    /// view 1's, so they get a copy of it before view 1's changes.
+    void setLookIn(int view, const ViewLook& look, const std::vector<int>& views) {
         if (view == 1) {
+            const ViewLook before{visible, display, transparency};
+            for (int other : views)
+                if (other != 1 && !viewLooks.count(other)) viewLooks[other] = before;
             visible = look.visible;
             display = look.display;
             transparency = look.transparency;

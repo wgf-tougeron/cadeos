@@ -3285,10 +3285,10 @@ void MainWindow::updateLookOp() {
         if (same(current(q), look)) continue;
         const bool mesh = q->deflection != look.deflection || q->subDeflection != look.subDeflection;
         const Look l = look;
-        refreshGeometry(q, [q, l, mesh, view] {
+        refreshGeometry(q, [q, l, mesh, view, ids = viewIds()] {
             Part::ViewLook vl = q->lookIn(view);
             vl.transparency = l.transparency;
-            q->setLookIn(view, vl);
+            q->setLookIn(view, vl, ids);
             q->deflection = l.deflection;
             q->subTransparency = l.subTransparency;
             q->subDeflection = l.subDeflection;
@@ -3310,10 +3310,10 @@ void MainWindow::restoreLooks() {
         const Look look = saved;
         const bool precision = p->deflection != look.deflection || p->subDeflection != look.subDeflection;
         const int view = myLookView;
-        refreshGeometry(p, [p, look, precision, view] {
+        refreshGeometry(p, [p, look, precision, view, ids = viewIds()] {
             Part::ViewLook vl = p->lookIn(view);
             vl.transparency = look.transparency;
-            p->setLookIn(view, vl);
+            p->setLookIn(view, vl, ids);
             p->deflection = look.deflection;
             p->subTransparency = look.subTransparency;
             p->subDeflection = look.subDeflection;
@@ -3332,7 +3332,7 @@ void MainWindow::changeTransparency(double delta) {
     for (Part* p : selectedObjects()) {
         Part::ViewLook look = p->lookIn(view);
         look.transparency = step(look.transparency);
-        p->setLookIn(view, look);
+        p->setLookIn(view, look, viewIds());
         p->subTransparency.clear();
         changed.insert(p);
     }
@@ -3875,7 +3875,7 @@ void MainWindow::setPartVisible(Part* p, bool visible) {
     if (visible && !look.visible && p->hasHiddenSubShapes())
         refreshGeometry(p, [p] { p->hiddenFaces.clear(); p->hiddenSolids.clear(); });
     look.visible = visible;
-    p->setLookIn(activeViewId(), look);
+    p->setLookIn(activeViewId(), look, viewIds());
 }
 
 /// Hides the selected sub-faces (display only); false if none is selected.
@@ -5799,8 +5799,8 @@ void MainWindow::changeDisplay(const std::function<int(int)>& change) {
             const int flags = change(look.display);
             if (flags == look.display && p->subDisplay.empty()) continue;
             look.display = flags;
-            refreshGeometry(p, [p, look, view] {
-                p->setLookIn(view, look);
+            refreshGeometry(p, [p, look, view, ids = viewIds()] {
+                p->setLookIn(view, look, ids);
                 p->subDisplay.clear();
             }, false);
         }
@@ -7180,6 +7180,12 @@ Viewer* MainWindow::addView(int wantedId) {
 // highlight, drawing nothing) and, per view, a drawing (a shadow Part with the
 // view's look: visibility, display flags, transparency), shown in that view only.
 // ---------------------------------------------------------------------------
+
+std::vector<int> MainWindow::viewIds() const {
+    std::vector<int> ids;
+    for (const Viewer* v : myViews) ids.push_back(v->id());
+    return ids;
+}
 
 int MainWindow::activeViewId() const {
     return myViewer ? myViewer->id() : 1;

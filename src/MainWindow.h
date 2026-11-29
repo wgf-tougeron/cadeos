@@ -267,6 +267,7 @@ private:
     bool removeSelectedSubShapes();  // Del on sub-shapes: Remove sub-shapes at once
     QAction* myWholeObjectsAct = nullptr;  // selection toolbar: no sub-shape mode
     void resetViewLayout();  // the 3D views side by side again
+    std::vector<int> viewIds() const;  // the numbers of the open 3D views
 
     /// Closes the open operation panel. accept (OK, a click elsewhere, another
     /// operation...): its result is kept / created; otherwise (Cancel, Esc) it

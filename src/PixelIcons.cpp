@@ -1294,6 +1294,17 @@ QImage icon(Icon which) {
             for (int y : {15, 17, 19}) put(im, rectPix(7, y, 16, y), kGrayLeft);
             break;
         }
+        case Icon::Synchronize: {
+            // Two views (screens) and a double arrow between them.
+            for (int x0 : {1, 13}) {
+                rect(im, x0, 5, x0 + 9, 18, QColor("#C8D8F2"));
+                frame(im, x0, 5, x0 + 9, 18, kInk);
+            }
+            const Pix arrows = unite({rectPix(7, 11, 16, 12), headLeft(4, 11, 3), headLeft(4, 12, 3), headRight(19, 11, 3),
+                                      headRight(19, 12, 3)});
+            put(im, arrows, kGreen);
+            break;
+        }
         case Icon::Import:
         case Icon::Export: {
             // An open tray, a wide arrow going into it (import) or out of it (export).
