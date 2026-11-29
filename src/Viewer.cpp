@@ -1,4 +1,6 @@
 #include "Viewer.h"
+#include <Graphic3d_ArrayOfPoints.hxx>
+#include <AIS_PointCloud.hxx>
 #include <unordered_map>
 #include <TopExp_Explorer.hxx>
 #include <TopExp.hxx>
@@ -1339,6 +1341,8 @@ bool Viewer::isSimplePolygon(const std::vector<QPoint>& polygon) {
 void Viewer::clearOverlay() {
     for (const auto& ais : myOverlay) myContext->Remove(ais, Standard_False);
     myOverlay.clear();
+    for (const auto& ais : myOverlayClouds) myContext->Remove(ais, Standard_False);
+    myOverlayClouds.clear();
 }
 
 /// A polyline in physical pixels (from the top left corner), drawn on top of
@@ -1364,14 +1368,38 @@ void Viewer::addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor 
     };
     if (color == Quantity_NOC_WHITE) {
         // Selection outlines (Salome-like): a 2-pixel band of 1-pixel black and
-        // white checks: two 1-pixel lines (white, black every other pixel), the
-        // second one shifted by one pixel.
-        // (The dash phase follows the screen position: the second line takes the
-        // complementary pattern.)
-        for (int k = 0; k < 2; ++k) {
-            line(k, k, Quantity_NOC_WHITE, Aspect_TOL_SOLID, 0);
-            line(k, k, Quantity_NOC_BLACK, Aspect_TOL_DASH, k ? 0x5555 : 0xAAAA);
+        // white checks, drawn pixel by pixel (black where x + y is even): exact
+        // and continuous everywhere, corners included (line dash patterns follow
+        // the screen in a way that differs between directions and drivers).
+        std::set<std::pair<int, int>> band;
+        for (size_t i = 0; i + 1 < points.size(); ++i) {
+            int x0 = points[i].x(), y0 = points[i].y();
+            const int x1 = points[i + 1].x(), y1 = points[i + 1].y();
+            const int dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+            const bool steep = -dy > dx;
+            int err = dx + dy;
+            while (true) {
+                band.insert({x0, y0});
+                band.insert(steep ? std::make_pair(x0 + 1, y0) : std::make_pair(x0, y0 + 1));
+                if (x0 == x1 && y0 == y1) break;
+                const int e2 = 2 * err;
+                if (e2 >= dy) { err += dy; x0 += sx; }
+                if (e2 <= dx) { err += dx; y0 += sy; }
+            }
         }
+        if (band.empty()) return;
+        Handle(Graphic3d_ArrayOfPoints) cloud = new Graphic3d_ArrayOfPoints(int(band.size()), Standard_True);
+        for (const auto& [x, y] : band)
+            cloud->AddVertex(gp_Pnt(x + 0.5, h - y - 0.5, 0),
+                             (x + y) % 2 == 0 ? Quantity_Color(Quantity_NOC_BLACK) : Quantity_Color(Quantity_NOC_WHITE));
+        Handle(AIS_PointCloud) ais = new AIS_PointCloud();
+        ais->SetPoints(cloud);
+        ais->SetTransformPersistence(new Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_LOWER));
+        ais->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_POINT, Quantity_NOC_BLACK, 1.0));
+        myContext->Display(ais, AIS_PointCloud::DM_Points, -1, Standard_False);  // not selectable
+        onlyHere(ais);
+        myContext->SetZLayer(ais, Graphic3d_ZLayerId_TopOSD);
+        myOverlayClouds.push_back(ais);
     } else {
         line(0, 0, color, dashed ? Aspect_TOL_DASH : Aspect_TOL_SOLID, 0);
     }

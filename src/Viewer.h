@@ -232,6 +232,7 @@ private:
     static bool isSimplePolygon(const std::vector<QPoint>& polygon);
     std::vector<QPoint> myPolygon;   // fixed vertices (physical pixels)
     std::vector<Handle(AIS_Shape)> myOverlay;
+    std::vector<Handle(AIS_InteractiveObject)> myOverlayClouds;  // checkered outlines (pixels)
 
     QPoint toPixels(const QPointF& p) const;
     void createView(const Handle(Aspect_DisplayConnection)& display);
