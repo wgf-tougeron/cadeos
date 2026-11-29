@@ -1771,14 +1771,7 @@ void MainWindow::createSidePanel() {
         menu.exec(myTree->viewport()->mapToGlobal(pos));
     });
 
-    // Delete key: in the tree and in the 3D view (not in text fields).
-    for (QWidget* w : std::initializer_list<QWidget*>{myTree, myViewer}) {
-        auto* del = new QAction(w);
-        del->setShortcut(QKeySequence::Delete);
-        del->setShortcutContext(Qt::WidgetShortcut);
-        connect(del, &QAction::triggered, this, &MainWindow::deleteSelection);
-        w->addAction(del);
-    }
+    // Delete key: handled in the application event filter (any 3D view, the tree...).
 
     auto* newColl = new QPushButton(icons::newFolder(),
                                     "New folder");
@@ -6806,6 +6799,21 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
         finishOperation(false);  // Esc = Cancel
         return true;
+    }
+    // Del: deletes the selection (sub-shapes: removed from their objects), wherever
+    // the focus is in the main window (any 3D view, the tree, a panel button), not
+    // while typing, not in a dialog or a menu.
+    if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Delete &&
+        static_cast<QKeyEvent*>(event)->modifiers() == Qt::NoModifier && QApplication::activeWindow() == this &&
+        !QApplication::activePopupWidget()) {
+        QWidget* focus = QApplication::focusWidget();
+        auto* line = qobject_cast<QLineEdit*>(focus);
+        const bool typing = (line && !line->isReadOnly()) || qobject_cast<QTextEdit*>(focus) ||
+                            qobject_cast<QPlainTextEdit*>(focus) || qobject_cast<QAbstractSpinBox*>(focus);
+        if (!typing) {
+            QTimer::singleShot(0, this, &MainWindow::deleteSelection);  // not inside the key event (dialogs)
+            return true;
+        }
     }
     // Esc outside operations: empties the selection (not while typing, not in a
     // dialog or a menu).
