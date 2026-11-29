@@ -1,4 +1,10 @@
 #include "Viewer.h"
+#include <set>
+#include <TColStd_ListOfInteger.hxx>
+#include <TopoDS.hxx>
+#include <BRep_Tool.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <StdSelect_BRepOwner.hxx>
 #include <cmath>
 #include <QCursor>
 #include <Prs3d_PointAspect.hxx>
@@ -88,6 +94,14 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
         style->SetColor(color);
         style->SetDisplayMode(AIS_Shaded);
         style->SetZLayer(Graphic3d_ZLayerId_Top);
+        // Selected edges one pixel wider than drawn edges (1.5): seen even over
+        // an identical edge drawn in front of them.
+        if (type == Prs3d_TypeOfHighlight_LocalSelected) {
+            style->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5));
+            style->SetLineAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5));
+            style->SetFreeBoundaryAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5));
+            style->SetUnFreeBoundaryAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5));
+        }
     }
 
     myView = myViewer->CreateView();
@@ -440,6 +454,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
             myMode = Mode::CirclePaint;
             myCircleScheme = myShiftAtPress ? AIS_SelectionScheme_Remove : AIS_SelectionScheme_Add;
             myCircleChanged = false;
+            setOccluders(true);
             paintCircle(p);
             return;
         }
@@ -686,16 +701,107 @@ void Viewer::showCircle(const QPoint& center) {
     myView->Redraw();
 }
 
-/// What the circle touches (inside or crossing it) is added / removed.
+void Viewer::setOccluders(bool on) {
+    const int faceMode = AIS_Shape::SelectionMode(TopAbs_FACE);
+    if (!on) {
+        for (const auto& obj : myOccluders)
+            myContext->SetSelectionModeActive(obj, faceMode, Standard_False, AIS_SelectionModesConcurrency_Multiple);
+        myOccluders.clear();
+        return;
+    }
+    AIS_ListOfInteractive shown;
+    myContext->DisplayedObjects(shown);
+    for (const Handle(AIS_InteractiveObject)& obj : shown) {
+        if (Handle(PartPresentation)::DownCast(obj).IsNull() || obj->DisplayMode() != AIS_Shaded) continue;
+        TColStd_ListOfInteger modes;
+        myContext->ActivatedModes(obj, modes);
+        if (std::find(modes.begin(), modes.end(), faceMode) != modes.end()) continue;  // faces already pickable
+        myContext->SetSelectionModeActive(obj, faceMode, Standard_True, AIS_SelectionModesConcurrency_Multiple);
+        myOccluders.push_back(obj);
+    }
+}
+
+/// What the circle touches (inside or crossing it) and can be seen there is
+/// added / removed: something hidden behind a face is left alone.
 void Viewer::paintCircle(const QPoint& center) {
     const std::vector<QPoint> ring = circlePoints(center, myCircleRadius, 24);
     TColgp_Array1OfPnt2d points(1, 24);
     for (int i = 0; i < 24; ++i) points.SetValue(i + 1, gp_Pnt2d(ring[i].x(), ring[i].y()));
-    const int before = myContext->NbSelected();
-    myContext->MainSelector()->AllowOverlapDetection(Standard_True);  // touching counts
-    myContext->SelectPolygon(points, myView, myCircleScheme);
-    myContext->MainSelector()->AllowOverlapDetection(Standard_False);
-    if (myContext->NbSelected() != before) myCircleChanged = true;
+    const Handle(StdSelect_ViewerSelector3d)& selector = myContext->MainSelector();
+    auto occluderOnly = [&](const Handle(SelectMgr_EntityOwner)& owner) {
+        const auto brep = Handle(StdSelect_BRepOwner)::DownCast(owner);
+        if (brep.IsNull() || !brep->HasShape() || brep->Shape().ShapeType() != TopAbs_FACE) return false;
+        const auto obj = Handle(AIS_InteractiveObject)::DownCast(owner->Selectable());
+        return std::find(myOccluders.begin(), myOccluders.end(), obj) != myOccluders.end();
+    };
+    // Candidates: inside or crossing the circle.
+    std::vector<Handle(SelectMgr_EntityOwner)> candidates;
+    selector->AllowOverlapDetection(Standard_True);
+    selector->Pick(points, myView);
+    selector->AllowOverlapDetection(Standard_False);
+    for (int i = 1; i <= selector->NbPicked(); ++i) {
+        const Handle(SelectMgr_EntityOwner) owner = selector->Picked(i);
+        if (owner.IsNull() || occluderOnly(owner)) continue;
+        const bool selected = owner->IsSelected();
+        if (myCircleScheme == AIS_SelectionScheme_Remove ? selected : !selected) candidates.push_back(owner);
+    }
+    // Visible: the first thing picked at a pixel inside the circle.
+    const double r2 = myCircleRadius * myCircleRadius;
+    auto inside = [&](double x, double y) {
+        return (x - center.x()) * (x - center.x()) + (y - center.y()) * (y - center.y()) <= r2;
+    };
+    auto topAt = [&](int x, int y) {
+        selector->Pick(x, y, myView);
+        return selector->NbPicked() > 0 ? selector->Picked(1) : Handle(SelectMgr_EntityOwner)();
+    };
+    std::set<SelectMgr_EntityOwner*> onTop;  // faces, solids, objects: a grid of pixels
+    bool gridDone = false;
+    std::vector<Handle(SelectMgr_EntityOwner)> visible;
+    for (const auto& owner : candidates) {
+        const auto brep = Handle(StdSelect_BRepOwner)::DownCast(owner);
+        const TopAbs_ShapeEnum type =
+            !brep.IsNull() && brep->HasShape() && owner->ComesFromDecomposition() ? brep->Shape().ShapeType()
+                                                                                : TopAbs_SHAPE;
+        if (type == TopAbs_VERTEX || type == TopAbs_EDGE) {
+            // Points of it inside the circle: visible if first at one of them.
+            std::vector<gp_Pnt> samples;
+            const gp_Trsf where = owner->Location().Transformation();
+            if (type == TopAbs_VERTEX) {
+                samples.push_back(BRep_Tool::Pnt(TopoDS::Vertex(brep->Shape())).Transformed(where));
+            } else {
+                try {
+                    BRepAdaptor_Curve c(TopoDS::Edge(brep->Shape()));
+                    for (int k = 1; k < 24; ++k)
+                        samples.push_back(c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k / 24.0)
+                                              .Transformed(where));
+                } catch (const Standard_Failure&) {
+                }
+            }
+            for (const gp_Pnt& s : samples) {
+                Standard_Integer x, y;
+                myView->Convert(s.X(), s.Y(), s.Z(), x, y);
+                if (!inside(x, y)) continue;
+                if (topAt(x, y) == owner) {
+                    visible.push_back(owner);
+                    break;
+                }
+            }
+            continue;
+        }
+        if (!gridDone) {
+            gridDone = true;
+            const int step = std::max(3, int(myCircleRadius / 10));
+            const int r = int(myCircleRadius);
+            for (int dy = -r; dy <= r; dy += step)
+                for (int dx = -r; dx <= r; dx += step)
+                    if (dx * dx + dy * dy <= r * r)
+                        if (const auto top = topAt(center.x() + dx, center.y() + dy); !top.IsNull())
+                            onTop.insert(top.get());
+        }
+        if (onTop.count(owner.get())) visible.push_back(owner);
+    }
+    for (const auto& owner : visible) myContext->AddOrRemoveSelected(owner, Standard_False);
+    if (!visible.empty()) myCircleChanged = true;
     clearOverlay();
     addOverlay(circlePoints(center, myCircleRadius, 48), Quantity_NOC_WHITE, false);
     myContext->UpdateCurrentViewer();
@@ -711,6 +817,7 @@ void Viewer::addToSelection(const std::vector<Handle(SelectMgr_EntityOwner)>& ow
 
 void Viewer::finishCircleStroke() {
     myMode = Mode::None;
+    setOccluders(false);
     if (!myCircleChanged) return;
     myLastScheme = myCircleScheme;  // adding / removing: hidden selected things stay
     emit selectionChanged();

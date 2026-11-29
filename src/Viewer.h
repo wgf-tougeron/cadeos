@@ -160,6 +160,11 @@ private:
     void showCircle(const QPoint& center);
     void paintCircle(const QPoint& center);  // selects / deselects under the circle
     void finishCircleStroke();
+    /// During a stroke, faces of shaded objects are pickable (mode 4) so that
+    /// what they hide is not selected; owners of those added modes are not
+    /// candidates.
+    void setOccluders(bool on);
+    std::vector<Handle(AIS_InteractiveObject)> myOccluders;
     Handle(PrsDim_Dimension) myDraggedDimension;  // a press on a dimension's label: drag it
     bool labelPosition(const QPoint& pixel, gp_Pnt& position) const;
 
