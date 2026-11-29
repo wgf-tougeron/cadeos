@@ -207,7 +207,7 @@ private:
                     Extrusion, Translation, Rotation, Duplicate, Scale, Split, Fuse, Common,
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
-                    Rectangle, ChangeColor, Detach, Transparency, Deflection };
+                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid };
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {
         double transparency = 0, deflection = 0;
@@ -221,6 +221,8 @@ private:
     /// selected object or face / solid (its own, its solid's or its object's).
     double selectedLook(bool precision);
     void changeTransparency(double delta);
+    void setRandomColors();
+    QAction* myRandomColorsAct = nullptr;
     void setShowConnections(bool on);  // View > Connections
     QAction* myConnectionsAct = nullptr;   // shortcuts: +/- 10 %
     /// Change color: the colors before the operation (restored by Cancel).

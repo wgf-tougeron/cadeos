@@ -1,4 +1,6 @@
 #include "Build.h"
+#include <BOPAlgo_MakeConnected.hxx>
+#include <TopoDS_CompSolid.hxx>
 
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -152,6 +154,59 @@ TopoDS_Shape piecesOf(const std::vector<TopoDS_Shape>& pieces) {
 TopoDS_Shape fail(QString* error, const QString& message) {
     if (error) *error = message;
     return TopoDS_Shape();
+}
+
+/// Solids made connected (touching faces become one shared face, split where
+/// they only partly coincide: BOPAlgo_MakeConnected), then grouped: solids
+/// sharing a face are in the same group. A group of several solids is a
+/// compsolid, a lone solid stays a solid.
+std::vector<TopoDS_Shape> compSolidsOf(const std::vector<TopoDS_Shape>& solids, QString* error) {
+    TopoDS_Shape glued;
+    if (solids.size() == 1) {
+        glued = solids.front();
+    } else {
+        BOPAlgo_MakeConnected connect;
+        TopTools_ListOfShape arguments;
+        for (const TopoDS_Shape& s : solids) arguments.Append(s);
+        connect.SetArguments(arguments);
+        connect.Perform();
+        if (connect.HasErrors()) {
+            fail(error, "The solids could not be made connected.");
+            return {};
+        }
+        glued = connect.Shape();
+    }
+    TopTools_IndexedMapOfShape all;
+    TopExp::MapShapes(glued, TopAbs_SOLID, all);
+    const int n = all.Extent();
+    std::vector<int> group(n + 1);
+    std::function<int(int)> root = [&](int i) { return group[i] == i ? i : group[i] = root(group[i]); };
+    for (int i = 1; i <= n; ++i) group[i] = i;
+    TopTools_IndexedDataMapOfShapeListOfShape solidsOfFace;
+    TopExp::MapShapesAndUniqueAncestors(glued, TopAbs_FACE, TopAbs_SOLID, solidsOfFace);
+    for (int f = 1; f <= solidsOfFace.Extent(); ++f) {
+        int first = 0;
+        for (const TopoDS_Shape& s : solidsOfFace(f)) {
+            const int i = all.FindIndex(s);
+            if (!first) first = i;
+            else group[root(i)] = root(first);
+        }
+    }
+    std::map<int, std::vector<TopoDS_Shape>> groups;  // in the order of the solids
+    for (int i = 1; i <= n; ++i) groups[root(i)].push_back(all(i));
+    std::vector<TopoDS_Shape> pieces;
+    BRep_Builder builder;
+    for (const auto& [r, members] : groups) {
+        if (members.size() == 1) {
+            pieces.push_back(members.front());
+            continue;
+        }
+        TopoDS_CompSolid compSolid;
+        builder.MakeCompSolid(compSolid);
+        for (const TopoDS_Shape& s : members) builder.Add(compSolid, s);
+        pieces.push_back(compSolid);
+    }
+    return pieces;
 }
 
 std::vector<gp_Pnt> pointsOf(const std::vector<TopoDS_Shape>& vertices) {
@@ -962,6 +1017,7 @@ bool isBuildable(PrimKind kind) {
         case PrimKind::Face:
         case PrimKind::Shell:
         case PrimKind::Solid:
+        case PrimKind::CompSolid:
         case PrimKind::Compound:
             return true;
         default:
@@ -984,6 +1040,7 @@ QString inputHint(PrimKind kind) {
         case PrimKind::Face: return "edges forming a closed planar contour, or three points or more";
         case PrimKind::Shell: return "faces";
         case PrimKind::Solid: return "a closed shell, or faces enclosing a volume";
+        case PrimKind::CompSolid: return "solids";
         case PrimKind::Compound: return "any shapes";
         default: return {};
     }
@@ -1065,6 +1122,17 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                     solids.push_back(ShapeFix_Solid().SolidFromShell(TopoDS::Shell(s)));
                 }
                 return piecesOf(solids);
+            }
+            case PrimKind::CompSolid: {
+                if (!allOfTypes(inputs, {TopAbs_SOLID, TopAbs_COMPSOLID}))
+                    return fail(error, "Select solids (or compsolids) only.");
+                // Like shells: solids not all connected give several compsolids.
+                const TopTools_IndexedMapOfShape solids = collect(inputs, TopAbs_SOLID);
+                std::vector<TopoDS_Shape> list;
+                for (int i = 1; i <= solids.Extent(); ++i) list.push_back(solids(i));
+                const auto pieces = compSolidsOf(list, error);
+                if (pieces.empty()) return TopoDS_Shape();
+                return piecesOf(pieces);
             }
             case PrimKind::Compound: {
                 TopoDS_Compound compound;

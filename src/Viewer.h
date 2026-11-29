@@ -103,6 +103,8 @@ public:
     /// toggle), Add or Remove.
     void setSelectionScheme(AIS_SelectionScheme scheme) { myScheme = scheme; }
     AIS_SelectionScheme selectionScheme() const { return myScheme; }
+    /// The scheme of the last click / box (Shift in replace mode: toggle).
+    AIS_SelectionScheme lastClickScheme() const { return clickScheme(); }
 
     /// Camera position/orientation/zoom, for saving in a study.
     QJsonObject cameraState() const;

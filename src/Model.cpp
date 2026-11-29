@@ -207,6 +207,7 @@ QString kindName(PrimKind k) {
         case PrimKind::Face: return "Face";
         case PrimKind::Shell: return "Shell";
         case PrimKind::Solid: return "Solid";
+        case PrimKind::CompSolid: return "Compsolid";
         case PrimKind::Compound: return "Compound";
         case PrimKind::Imported: return "Imported shape";
         case PrimKind::Measure: return "Measure";
@@ -228,6 +229,7 @@ QString kindId(PrimKind k) {
         case PrimKind::Face: return "face";
         case PrimKind::Shell: return "shell";
         case PrimKind::Solid: return "solid";
+        case PrimKind::CompSolid: return "compsolid";
         case PrimKind::Compound: return "compound";
         case PrimKind::Imported: return "imported";
         case PrimKind::Measure: return "measure";
@@ -257,6 +259,7 @@ PrimKind kindOfShape(TopAbs_ShapeEnum type) {
         case TopAbs_FACE: return PrimKind::Face;
         case TopAbs_SHELL: return PrimKind::Shell;
         case TopAbs_SOLID: return PrimKind::Solid;
+        case TopAbs_COMPSOLID: return PrimKind::CompSolid;
         default: return PrimKind::Compound;
     }
 }

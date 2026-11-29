@@ -38,7 +38,7 @@ add_executable(cadeos
   src/ShapeIO.cpp    src/ShapeIO.h
   src/KeyboardLayout.cpp src/KeyboardLayout.h
   src/OpPanel.cpp src/OpPanel.h
-  src/NumberEdit.cpp src/NumberEdit.h
+  src/NumberEdit.cpp src/NumberEdit.h src/Palette.h
   src/OperationPanel.h
 )
 

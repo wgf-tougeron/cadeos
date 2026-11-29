@@ -601,7 +601,8 @@ OperationPanel::Pick OpPanel::takeSelection() {
                 if (subs.IsEmpty()) continue;
                 static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
                     {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"}, {TopAbs_WIRE, "wire"},
-                    {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"}};
+                    {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"},
+                    {TopAbs_COMPSOLID, "compsolid"}};
                 auto indexOf = [&](const TopoDS_Shape& sub) {
                     return std::find_if(f->shapes.begin(), f->shapes.end(),
                                         [&](const TopoDS_Shape& s) { return s.IsSame(sub); }) -

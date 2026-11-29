@@ -4,6 +4,7 @@
 #include "KeyboardLayout.h"
 #include "ShapeIO.h"
 #include "Study.h"
+#include "Palette.h"
 #include "OpPanel.h"
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <Prs3d.hxx>
@@ -65,6 +66,7 @@
 #include <QJsonArray>
 #include <QHeaderView>
 #include <QLabel>
+#include <QFrame>
 #include <QAbstractSpinBox>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -164,6 +166,7 @@ QIcon treeIcon(const Part& part) {
             case TopAbs_FACE: kind = PrimKind::Face; break;
             case TopAbs_SHELL: kind = PrimKind::Shell; break;
             case TopAbs_SOLID: kind = PrimKind::Solid; break;
+            case TopAbs_COMPSOLID: kind = PrimKind::CompSolid; break;
             default: kind = PrimKind::Compound; break;
         }
     }
@@ -278,7 +281,23 @@ void applySubAppearance(Part& part) {
     auto colored = Handle(AIS_ColoredShape)::DownCast(part.ais);
     if (colored.IsNull()) return;
     colored->ClearCustomAspects();
-    if (part.subColors.empty() && part.subDisplay.empty() && part.subTransparency.empty()) return;
+    // Connections: faces shared by two solids get twice the isolines (at least 1).
+    std::vector<TopoDS_Shape> sharedFaces;
+    if (gShowConnections && TopExp_Explorer(part.shape, TopAbs_SOLID).More()) {
+        TopTools_IndexedDataMapOfShapeListOfShape solidsOfFace;
+        TopExp::MapShapesAndUniqueAncestors(part.shape, TopAbs_FACE, TopAbs_SOLID, solidsOfFace);
+        for (int i = 1; i <= solidsOfFace.Extent(); ++i)
+            if (solidsOfFace(i).Extent() >= 2) sharedFaces.push_back(solidsOfFace.FindKey(i));
+    }
+    if (part.subColors.empty() && part.subDisplay.empty() && part.subTransparency.empty() && sharedFaces.empty())
+        return;
+    for (const TopoDS_Shape& face : sharedFaces) {
+        const int isos = std::max(1, 2 * gIsoLines);
+        const Handle(AIS_ColoredDrawer)& d = colored->CustomAspects(face);
+        d->SetUIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, 1.0, isos));
+        d->SetVIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, 1.0, isos));
+        d->SetIsoOnPlane(true);
+    }
     std::map<int, TopTools_IndexedMapOfShape> maps;
     auto sub = [&](int type, int index) -> TopoDS_Shape {
         auto& m = maps[type];
@@ -988,6 +1007,8 @@ void MainWindow::createActions() {
     viewMenu->addSeparator();
     myChangeColorAct = viewMenu->addAction(icons::changeColor(), "Change &color", this,
                                            [this] { startOp(Op::ChangeColor); });
+    myRandomColorsAct = viewMenu->addAction(icons::randomColors(), "Set random colors", this,
+                                            &MainWindow::setRandomColors);
     myTransparencyAct = viewMenu->addAction(icons::transparency(), "Transparency", this,
                                             [this] { startOp(Op::Transparency); });
     myDeflectionAct = viewMenu->addAction(icons::deflection(), "Display precision", this,
@@ -1030,7 +1051,8 @@ void MainWindow::createActions() {
                                              [this] { startOp(Op::Point); }));
     for (const auto& [k, o] : std::initializer_list<std::pair<PrimKind, Op>>{
              {PrimKind::Edge, Op::Edge}, {PrimKind::Wire, Op::Wire}, {PrimKind::Face, Op::Face},
-             {PrimKind::Shell, Op::Shell}, {PrimKind::Solid, Op::Solid}, {PrimKind::Compound, Op::Compound}}) {
+             {PrimKind::Shell, Op::Shell}, {PrimKind::Solid, Op::Solid}, {PrimKind::CompSolid, Op::CompSolid},
+             {PrimKind::Compound, Op::Compound}}) {
         const Op op = o;
         buildActs.push_back(buildMenu->addAction(icons::primitive(k), "New " + prim::kindName(k).toLower(),
                                                  this, [this, op] { startOp(op); }));
@@ -1242,6 +1264,7 @@ void MainWindow::createActions() {
     displayBar->addAction(myConnectionsAct);
     displayBar->addSeparator();
     displayBar->addAction(myChangeColorAct);
+    displayBar->addAction(myRandomColorsAct);
     displayBar->addAction(myTransparencyAct);
     displayBar->addAction(myDeflectionAct);
     updateDisplayActions();
@@ -1634,6 +1657,7 @@ void MainWindow::createSidePanel() {
             menu.addSeparator();
             addDisplayMenu(menu);
             menu.addAction(myChangeColorAct);
+            menu.addAction(myRandomColorsAct);
             menu.addAction(myTransparencyAct);
             menu.addAction(myDeflectionAct);
             menu.addSeparator();
@@ -1700,9 +1724,17 @@ void MainWindow::createSidePanel() {
     // Info: counts of the selection's sub-shapes, a tab next to Parameters.
     auto* info = new QWidget;
     auto* infoForm = new QFormLayout(info);
-    const char* infoRows[] = {"Objects", "Compounds", "Compsolids", "Solids", "Shells",
-                              "Faces", "Wires", "Edges", "Vertices"};
+    // Basic elements, then aggregates, then objects (order of kInfoTypes).
+    const char* infoRows[] = {"Vertices", "Edges", "Faces", "Solids", nullptr, "Wires", "Shells",
+                              "Compsolids", "Compounds", nullptr, "Objects"};
     for (const char* row : infoRows) {
+        if (!row) {
+            auto* line = new QFrame;
+            line->setFrameShape(QFrame::HLine);
+            line->setFrameShadow(QFrame::Sunken);
+            infoForm->addRow(line);
+            continue;
+        }
         auto* value = new QLabel;
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
         infoForm->addRow(row, value);
@@ -2734,6 +2766,7 @@ void MainWindow::addSelectionActions(QMenu& menu) {
         addDisplayMenu(menu);
     }
     menu.addAction(myChangeColorAct);
+    menu.addAction(myRandomColorsAct);
     menu.addAction(myTransparencyAct);
     menu.addAction(myDeflectionAct);
     if (!parts.empty()) {
@@ -2798,6 +2831,45 @@ std::vector<Part*> MainWindow::lookTargets() const {
     for (const SubShape& s : selectedSubShapes())
         if (s.part && std::find(parts.begin(), parts.end(), s.part) == parts.end()) parts.push_back(s.part);
     return parts;
+}
+
+/// Set random colors: the selected objects, then the selected sub-shapes, in
+/// tree order (sub-shapes: by type, then index), take the palette's colors one
+/// after the other from the first one: the same selection always gets the same
+/// colors. A whole object drops its sub-shapes' colors (like Change color).
+void MainWindow::setRandomColors() {
+    finishOperation();
+    std::vector<Part*> order;  // tree order
+    for (QTreeWidgetItem* it : partItems()) order.push_back(partOf(it));
+    auto rank = [&](const Part* p) { return std::find(order.begin(), order.end(), p) - order.begin(); };
+    std::vector<Part*> parts = selectedObjects();
+    std::sort(parts.begin(), parts.end(), [&](const Part* a, const Part* b) { return rank(a) < rank(b); });
+    struct Sub { Part* part; Part::SubKey key; };
+    std::vector<Sub> subs;
+    for (const SubShape& s : selectedSubShapes()) {
+        int index = 0;
+        if (Part* owner = subShapeOwner(s.shape, index))
+            if (std::find(parts.begin(), parts.end(), owner) == parts.end())
+                subs.push_back({owner, {s.shape.ShapeType(), index}});
+    }
+    std::sort(subs.begin(), subs.end(), [&](const Sub& a, const Sub& b) {
+        return std::make_tuple(rank(a.part), a.key) < std::make_tuple(rank(b.part), b.key);
+    });
+    if (parts.empty() && subs.empty()) return;
+    int next = 0;
+    std::set<Part*> changed;
+    for (Part* p : parts) {
+        p->color = fromRgb(palette::color(next++));
+        p->subColors.clear();
+        changed.insert(p);
+    }
+    for (const Sub& s : subs) {
+        s.part->subColors[s.key] = palette::color(next++);
+        changed.insert(s.part);
+    }
+    for (Part* p : changed) refreshGeometry(p, [] {}, false);
+    updateVisibility();
+    setModified(true);
 }
 
 /// Value of a face / solid (key) or of the whole object (key type 0).
@@ -3778,6 +3850,7 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
         static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
             {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},
             {TopAbs_FACE, "face"},     {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"},
+            {TopAbs_COMPSOLID, "compsolid"},
         };
         const auto type = typeNames.find(sub.ShapeType());
         // An object being moved (preview) is displayed with a transformation:
@@ -3948,7 +4021,8 @@ void MainWindow::commitOpResult() {
     // A wire / face / shell / solid asked for, but several came out: a
     // collection holding them side by side (not one compound).
     // Same for an operation on several shapes (one result each).
-    const bool typed = myOp == Op::Wire || myOp == Op::Face || myOp == Op::Shell || myOp == Op::Solid;
+    const bool typed = myOp == Op::Wire || myOp == Op::Face || myOp == Op::Shell || myOp == Op::Solid ||
+                       myOp == Op::CompSolid;
     if ((typed || myOpSeveral) && myOpResult->shape.ShapeType() == TopAbs_COMPOUND) {
         const TopoDS_Shape pieces = myOpResult->shape;
         const QStringList inputs = myOpResult->inputs;
@@ -3957,7 +4031,8 @@ void MainWindow::commitOpResult() {
                               : myOp == Op::Wire    ? PrimKind::Wire
                               : myOp == Op::Face  ? PrimKind::Face
                               : myOp == Op::Shell ? PrimKind::Shell
-                                                  : PrimKind::Solid;
+                              : myOp == Op::Solid ? PrimKind::Solid
+                                                  : PrimKind::CompSolid;
         const QString base = myOpSeveral && !myOpBaseName.isEmpty() ? myOpBaseName : prim::kindName(kind);
         const QString given = myOpPanel ? myOpPanel->resultName() : QString();
         QTreeWidgetItem* coll = addCollection(given.isEmpty() ? nextName(base + "s") : given, true, true,
@@ -4117,6 +4192,7 @@ void MainWindow::startOp(Op op) {
     static const std::map<Op, QString> titles = {
         {Op::Point, "New point"},       {Op::Edge, "New edge"},       {Op::Wire, "New wire"},
         {Op::Face, "New face"},         {Op::Shell, "New shell"},     {Op::Solid, "New solid"},
+        {Op::CompSolid, "New compsolid"},
         {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
         {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
         {Op::Rotation, "Rotation"},     {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"},
@@ -4172,6 +4248,10 @@ void MainWindow::startOp(Op op) {
         case Op::Solid:
             p->addField(-1, {"faces", "Faces", "click faces", K::List, {TopAbs_FACE, TopAbs_SHELL},
                              TopAbs_FACE});
+            break;
+        case Op::CompSolid:
+            p->addField(-1, {"solids", "Solids", "click solids", K::List, {TopAbs_SOLID, TopAbs_COMPSOLID},
+                             TopAbs_SOLID});
             break;
         case Op::Compound:
             p->addField(-1, {"shapes", "Shapes", "click the shapes", K::List, {}, userMode, true});
@@ -4518,6 +4598,11 @@ void MainWindow::updateOp() {
             kind = myOp == Op::Shell ? PrimKind::Shell : PrimKind::Solid;
             if (p->shapes("faces").empty()) need = "Click faces.";
             else shape = build::make(kind, p->shapes("faces"), &error);
+            break;
+        case Op::CompSolid:
+            kind = PrimKind::CompSolid;
+            if (p->shapes("solids").empty()) need = "Click solids.";
+            else shape = build::make(kind, p->shapes("solids"), &error);
             break;
         case Op::Compound:
             if (p->shapes("shapes").empty()) need = "Click the shapes.";
@@ -5066,6 +5151,7 @@ PrimKind MainWindow::kindFor(const TopoDS_Shape& shape) {
         case TopAbs_FACE: return PrimKind::Face;
         case TopAbs_SHELL: return PrimKind::Shell;
         case TopAbs_SOLID: return PrimKind::Solid;
+        case TopAbs_COMPSOLID: return PrimKind::CompSolid;
         default: return PrimKind::Compound;
     }
 }
@@ -6255,11 +6341,11 @@ void MainWindow::onViewerSelectionChanged() {
         if (ctx->SelectedOwner()->ComesFromDecomposition()) continue;  // sub-shape
         if (QTreeWidgetItem* it = itemOf(ctx->SelectedInteractive())) items.push_back(it);
     }
-    if (myViewer->selectionScheme() == AIS_SelectionScheme_Replace) {
+    if (myViewer->lastClickScheme() == AIS_SelectionScheme_Replace) {
         myKeptSubShapes.clear();  // a new selection
     } else {
-        // Adding / removing in the view: what it does not show stays selected
-        // (collections, hidden objects).
+        // Adding / removing / toggling (Shift) in the view: what it does not
+        // show stays selected (hidden sub-shapes, collections, hidden objects).
         for (QTreeWidgetItem* it : myTree->selectedItems()) {
             const Part* p = partOf(it);
             if (!p || !ctx->IsDisplayed(p->ais))
@@ -6302,16 +6388,16 @@ void MainWindow::updateInfo() {
         if (!p->shape.IsNull()) builder.Add(all, p->shape);
     for (const SubShape& s : selectedSubShapes()) builder.Add(all, s.shape);
     const bool any = !parts.empty() || TopoDS_Iterator(all).More();
-    myInfoValues[0]->setText(any ? QString::number(parts.size()) : QString());
-    const TopAbs_ShapeEnum types[] = {TopAbs_COMPOUND, TopAbs_COMPSOLID, TopAbs_SOLID, TopAbs_SHELL,
-                                      TopAbs_FACE, TopAbs_WIRE, TopAbs_EDGE, TopAbs_VERTEX};
+    const TopAbs_ShapeEnum types[] = {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID,
+                                      TopAbs_WIRE, TopAbs_SHELL, TopAbs_COMPSOLID, TopAbs_COMPOUND};
     for (int i = 0; i < 8; ++i) {
         TopTools_IndexedMapOfShape map;
         if (any) TopExp::MapShapes(all, types[i], map);
         int n = map.Extent();
         if (types[i] == TopAbs_COMPOUND && n > 0) --n;  // not the one made here
-        myInfoValues[i + 1]->setText(any ? QString::number(n) : QString());
+        myInfoValues[i]->setText(any ? QString::number(n) : QString());
     }
+    myInfoValues[8]->setText(any ? QString::number(parts.size()) : QString());
 }
 
 void MainWindow::refreshProperties() {

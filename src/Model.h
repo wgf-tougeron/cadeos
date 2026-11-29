@@ -21,14 +21,14 @@
 /// fixed geometry (built from other objects, or imported).
 enum class PrimKind {
     Point, Vector, Box, Cylinder, Sphere, Cone, Torus,
-    Edge, Wire, Face, Shell, Solid, Compound,
+    Edge, Wire, Face, Shell, Solid, CompSolid, Compound,
     Imported,
     Measure  // a dimension (distance, dX / dY / dZ, angle, radius) of the measured shapes
 };
 constexpr PrimKind kAllKinds[] = {
     PrimKind::Point, PrimKind::Vector, PrimKind::Box,   PrimKind::Cylinder, PrimKind::Sphere,
     PrimKind::Cone,  PrimKind::Torus,  PrimKind::Edge,  PrimKind::Wire,     PrimKind::Face,
-    PrimKind::Shell, PrimKind::Solid,  PrimKind::Compound, PrimKind::Imported,
+    PrimKind::Shell, PrimKind::Solid,  PrimKind::CompSolid, PrimKind::Compound, PrimKind::Imported,
     PrimKind::Measure};
 
 /// What an object (or a face / solid) shows: points, edges, faces, cumulative

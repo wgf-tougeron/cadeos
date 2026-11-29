@@ -149,6 +149,24 @@ void paintSolid(QPainter& p) {
     drawIsoCube(p, c.lighter(115), c, c.darker(125));
 }
 
+void paintCompSolid(QPainter& p) {
+    // Two blocks side by side sharing a face (its edges dashed).
+    const QColor a(192, 191, 188), b(150, 170, 200);
+    auto face = [&](std::array<QPointF, 4> f, const QColor& c) { drawFace(p, f, c, outlinePen()); };
+    for (int k = 0; k < 2; ++k) {
+        const double x0 = k * 0.5, x1 = x0 + 0.5;
+        const QColor c = k == 0 ? a : b;
+        face({iso(x0, 0, 0), iso(x1, 0, 0), iso(x1, 0, 1), iso(x0, 0, 1)}, c);  // front (-Y)
+        face({iso(x0, 0, 1), iso(x1, 0, 1), iso(x1, 1, 1), iso(x0, 1, 1)}, c.lighter(115));  // top
+        if (k == 0) face({iso(0, 0, 0), iso(0, 1, 0), iso(0, 1, 1), iso(0, 0, 1)}, c.darker(125));
+    }
+    QPen dashed = outlinePen(2.5);
+    dashed.setDashPattern({2, 1.5});
+    p.setPen(dashed);
+    p.drawLine(iso(0.5, 0, 0), iso(0.5, 0, 1));
+    p.drawLine(iso(0.5, 0, 1), iso(0.5, 1, 1));
+}
+
 void paintCompound(QPainter& p) {
     p.save();
     p.translate(-8, -6);
@@ -471,6 +489,20 @@ QIcon changeColor() {
     });
 }
 
+QIcon randomColors() {
+    return render([](QPainter& p) {
+        // A 3 x 3 grid of the palette's first colors.
+        const QColor colors[] = {QColor(255, 0, 0),   QColor(0, 0, 255),   QColor(0, 255, 0),
+                                 QColor(0, 255, 255), QColor(255, 0, 128), QColor(255, 128, 0),
+                                 QColor(255, 255, 0), QColor(235, 235, 235), QColor(20, 20, 20)};
+        p.setPen(outlinePen(2));
+        for (int i = 0; i < 9; ++i) {
+            p.setBrush(colors[i]);
+            p.drawRect(QRectF(5 + (i % 3) * 18, 5 + (i / 3) * 18, 17, 17));
+        }
+    });
+}
+
 namespace {
 void paintPointer(QPainter& p) {
     QPainterPath arrow;
@@ -652,6 +684,7 @@ QIcon primitive(PrimKind kind) {
         case PrimKind::Face: return render(paintFace);
         case PrimKind::Shell: return render(paintShell);
         case PrimKind::Solid: return render(paintSolid);
+        case PrimKind::CompSolid: return render(paintCompSolid);
         case PrimKind::Compound: return render(paintCompound);
         case PrimKind::Imported: break;
         case PrimKind::Measure:
