@@ -97,6 +97,8 @@ public:
     /// Highlight colors: hover, selected objects, selected sub-shapes.
     void setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
                             const Quantity_Color& subSelected);
+    /// Width of selected sub-shape edges (the drawn width + 1).
+    void setSelectedEdgeWidth(double width);
     /// Enables/disables highlighting of the object under the cursor.
     void setHoverEnabled(bool enabled);
     /// What clicks, boxes and polygons do to the selection: Replace (Shift:

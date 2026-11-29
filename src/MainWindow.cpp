@@ -222,12 +222,19 @@ TopoDS_Shape edgesOf(const TopoDS_Shape& shape) {
     return compound;
 }
 
+// Preferences "Point size", "Edge width", "Isoline width" (pixels).
+int gPointSize = 11;
+double gEdgeWidth = 1.5;
+double gIsoWidth = 1.0;
+
 /// Points are drawn as filled circles, whatever the display mode.
 Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color) {
-    constexpr int kSize = 11;  // pixels
-    constexpr int kRowBytes = (kSize + 7) / 8;
+    const int kSize = gPointSize;  // pixels (preference)
+    const int kRowBytes = (kSize + 7) / 8;
     static Handle(TColStd_HArray1OfByte) bitmap;
-    if (bitmap.IsNull()) {
+    static int bitmapSize = 0;
+    if (bitmap.IsNull() || bitmapSize != kSize) {
+        bitmapSize = kSize;
         bitmap = new TColStd_HArray1OfByte(0, kSize * kRowBytes - 1, 0);
         const double c = (kSize - 1) / 2.0;
         for (int y = 0; y < kSize; ++y)
@@ -240,10 +247,12 @@ Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color) {
 
 /// Diamond marker (free ends of wires), in the same bitmap form as pointAspect().
 Handle(Prs3d_PointAspect) diamondAspect(const Quantity_Color& color) {
-    constexpr int kSize = 11;
-    constexpr int kRowBytes = (kSize + 7) / 8;
+    const int kSize = gPointSize;
+    const int kRowBytes = (kSize + 7) / 8;
     static Handle(TColStd_HArray1OfByte) bitmap;
-    if (bitmap.IsNull()) {
+    static int bitmapSize = 0;
+    if (bitmap.IsNull() || bitmapSize != kSize) {
+        bitmapSize = kSize;
         bitmap = new TColStd_HArray1OfByte(0, kSize * kRowBytes - 1, 0);
         const int c = kSize / 2;
         for (int y = 0; y < kSize; ++y)
@@ -297,8 +306,8 @@ void applySubAppearance(Part& part) {
     for (const TopoDS_Shape& face : sharedFaces) {
         const int isos = std::max(1, 2 * gIsoLines);
         const Handle(AIS_ColoredDrawer)& d = colored->CustomAspects(face);
-        d->SetUIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, 1.0, isos));
-        d->SetVIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, 1.0, isos));
+        d->SetUIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, gIsoWidth, isos));
+        d->SetVIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, gIsoWidth, isos));
         d->SetIsoOnPlane(true);
     }
     std::map<int, TopTools_IndexedMapOfShape> maps;
@@ -385,25 +394,25 @@ void meshSubDeflection(Part& part) {
 /// Color, line width, isolines and point marker of a part.
 void applyAppearance(Part& part) {
     part.ais->SetColor(part.color);
-    part.ais->SetWidth(1.5);  // wireframe mode and edge highlighting
+    part.ais->SetWidth(gEdgeWidth);  // wireframe mode and edge highlighting
     const Handle(Prs3d_Drawer)& drawer = part.ais->Attributes();
     // Wireframe, Salome-like: free edges (no face) and face boundaries solid,
     // edges shared by several faces dashed (long dashes, short gaps) to check
     // the connectivity.
     const Quantity_Color edges = edgeColor(part);
-    drawer->SetWireAspect(new Prs3d_LineAspect(edges, Aspect_TOL_SOLID, 1.5));
-    drawer->SetFreeBoundaryAspect(new Prs3d_LineAspect(edges, Aspect_TOL_SOLID, 1.5));
+    drawer->SetWireAspect(new Prs3d_LineAspect(edges, Aspect_TOL_SOLID, gEdgeWidth));
+    drawer->SetFreeBoundaryAspect(new Prs3d_LineAspect(edges, Aspect_TOL_SOLID, gEdgeWidth));
     // Dashed with "Connections" on.
     Handle(Prs3d_LineAspect) shared =
-        new Prs3d_LineAspect(edges, gShowConnections ? Aspect_TOL_DASH : Aspect_TOL_SOLID, 1.5);
+        new Prs3d_LineAspect(edges, gShowConnections ? Aspect_TOL_DASH : Aspect_TOL_SOLID, gEdgeWidth);
     if (gShowConnections) shared->Aspect()->SetLinePattern(kSharedEdgePattern);
     drawer->SetUnFreeBoundaryAspect(shared);
     drawer->SetFreeBoundaryDraw(Standard_True);
     drawer->SetUnFreeBoundaryDraw(Standard_True);
     // Gray isolines on the faces (number: preference); set per object, each
     // object gets its own copy of these aspects.
-    drawer->SetUIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, 1.0, gIsoLines));
-    drawer->SetVIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, 1.0, gIsoLines));
+    drawer->SetUIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, gIsoWidth, gIsoLines));
+    drawer->SetVIsoAspect(new Prs3d_IsoAspect(Quantity_NOC_GRAY55, Aspect_TOL_SOLID, gIsoWidth, gIsoLines));
     drawer->SetIsoOnPlane(gIsoLines > 0);
     drawer->SetPointAspect(pointAspect(part.color));
     part.ais->SetPolygonOffsets(Aspect_POM_Fill, 3.0f, 6.0f);  // faces behind their edges
@@ -649,7 +658,7 @@ void updatePresentation(Part& part) {
         part.junctions->SetShape(junctionShape);
         part.wireEnds->SetShape(endShape);
     }
-    part.junctions->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O, markColor, 2.0));
+    part.junctions->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O, markColor, 2.0 * gPointSize / 11.0));
     part.wireEnds->Attributes()->SetPointAspect(diamondAspect(markColor));
     // Display flags of faces (their own, or their solid's; otherwise the
     // object's): `edges` = the edges wanted (an edge of faces: one of them shows
@@ -710,11 +719,11 @@ void updatePresentation(Part& part) {
     }
     applyAppearance(part);
     part.edges->SetColor(occColor(gTheme.edges));
-    part.edges->SetWidth(1.5);
+    part.edges->SetWidth(gEdgeWidth);
     part.vertices->SetColor(occColor(gTheme.edges));
     part.vertices->Attributes()->SetPointAspect(pointAspect(occColor(gTheme.edges)));
     part.subEdges->SetColor(occColor(gTheme.edges));
-    part.subEdges->SetWidth(1.5);
+    part.subEdges->SetWidth(gEdgeWidth);
     part.subShaded->SetColor(part.color);
     part.subShaded->SetPolygonOffsets(Aspect_POM_Fill, 3.0f, 6.0f);
     // Colors of edges and vertices on the overlays; of faces on the shaded ones.
@@ -750,7 +759,7 @@ void updatePresentation(Part& part) {
                 if (i == 0 || facesOfEdge(i).Extent() < 2) continue;
                 const auto rgb = part.subColors.find({TopAbs_EDGE, edgeMap.FindIndex(ex.Current())});
                 const Quantity_Color color = rgb != part.subColors.end() ? fromRgb(rgb->second) : occColor(gTheme.edges);
-                Handle(Prs3d_LineAspect) dashed = new Prs3d_LineAspect(color, Aspect_TOL_DASH, 1.5);
+                Handle(Prs3d_LineAspect) dashed = new Prs3d_LineAspect(color, Aspect_TOL_DASH, gEdgeWidth);
                 dashed->Aspect()->SetLinePattern(kSharedEdgePattern);
                 colored->CustomAspects(ex.Current())->SetWireAspect(dashed);
             }
@@ -3050,16 +3059,17 @@ double MainWindow::selectedLook(bool precision) {
 /// Shapes (a whole object's value drops those of its faces / solids).
 void MainWindow::updateLookOp() {
     OpPanel* p = myOpPanel;
-    restoreLooks();
     const bool precision = myOp == Op::Deflection;
     QString invalid;
     if (p->invalidNumber(&invalid)) {
+        restoreLooks();
         p->setNote("coefficient", QString());
         p->setStatus(invalid + ": not a number.", true);
         return;
     }
     const double value = p->number("value");
     if (!precision && (value < 0 || value > 100)) {
+        restoreLooks();
         p->setStatus("Transparency: from 0 to 100 %.", true);
         return;
     }
@@ -3068,40 +3078,75 @@ void MainWindow::updateLookOp() {
     if (precision)  // 0.00001 rather than 1e-05
         p->setNote("coefficient", QString("Deflection coefficient: %1")
                                       .arg(QString::number(v, 'f', std::clamp(int(std::lround(value)), 0, 300))));
-    std::set<Part*> changed;
-    auto remember = [this](Part* part) {
-        if (!myLookOriginals.count(part))
-            myLookOriginals[part] = {part->transparency, part->deflection, part->subTransparency,
-                                     part->subDeflection};
+    // The wanted look of every object touched since the operation started,
+    // from its look before it; only objects whose look really changes are
+    // drawn again (a new precision means a new tessellation: slow).
+    auto current = [](const Part* q) {
+        return Look{q->transparency, q->deflection, q->subTransparency, q->subDeflection};
     };
+    auto same = [](const Look& a, const Look& b) {
+        return a.transparency == b.transparency && a.deflection == b.deflection &&
+               a.subTransparency == b.subTransparency && a.subDeflection == b.subDeflection;
+    };
+    std::map<Part*, Look> wanted;
+    for (const auto& [part, look] : myLookOriginals) wanted[part] = look;
+    auto lookFor = [&](Part* part) -> Look& {
+        if (!myLookOriginals.count(part)) myLookOriginals[part] = current(part);
+        if (!wanted.count(part)) wanted[part] = myLookOriginals[part];
+        return wanted[part];
+    };
+    auto equal = [precision](double a, double b) {  // deflection 0 = the default 0.001
+        if (precision) {
+            a = a > 0 ? a : 0.001;
+            b = b > 0 ? b : 0.001;
+        }
+        return std::abs(a - b) <= 1e-12 * std::max(std::abs(a), std::abs(b));
+    };
+    bool any = false;
     for (const TopoDS_Shape& s : p->shapes("shapes")) {
         if (Part* whole = wholePartOf(s)) {
-            remember(whole);
-            (precision ? whole->deflection : whole->transparency) = v;
-            (precision ? whole->subDeflection : whole->subTransparency).clear();
-            changed.insert(whole);
+            Look& w = lookFor(whole);
+            double& field = precision ? w.deflection : w.transparency;
+            auto& subs = precision ? w.subDeflection : w.subTransparency;
+            if (!equal(field, v) || !subs.empty()) {
+                field = v;
+                subs.clear();
+            }
+            any = true;
             continue;
         }
         const TopAbs_ShapeEnum t = s.ShapeType();
         if (t != TopAbs_FACE && t != TopAbs_SOLID) continue;  // no faces: nothing to show
         int index = 0;
         if (Part* owner = subShapeOwner(s, index)) {
-            remember(owner);
-            (precision ? owner->subDeflection : owner->subTransparency)[{t, index}] = v;
-            changed.insert(owner);
+            Look& w = lookFor(owner);
+            auto& subs = precision ? w.subDeflection : w.subTransparency;
+            const double whole = precision ? w.deflection : w.transparency;
+            const auto own = subs.find({t, index});
+            if (own != subs.end() ? !equal(own->second, v) : !equal(whole, v)) subs[{t, index}] = v;
+            any = true;
         }
     }
-    if (changed.empty()) {
-        p->setStatus(p->shapes("shapes").empty() ? "Click objects, faces or solids." : "Faces or solids only.", false);
-        return;
-    }
-    p->setStatus(QString(), false);
-    for (Part* part : changed) {
-        Part* t = part;
-        refreshGeometry(t, [t, precision] {
-            if (precision) BRepTools::Clean(t->shape);  // tessellated again with the new precision
+    p->setStatus(any ? QString()
+                     : p->shapes("shapes").empty() ? QString("Click objects, faces or solids.")
+                                                   : QString("Faces or solids only."),
+                 false);
+    bool redrawn = false;
+    for (const auto& [part, look] : wanted) {
+        Part* q = part;
+        if (same(current(q), look)) continue;
+        const bool mesh = q->deflection != look.deflection || q->subDeflection != look.subDeflection;
+        const Look l = look;
+        refreshGeometry(q, [q, l, mesh] {
+            q->transparency = l.transparency;
+            q->deflection = l.deflection;
+            q->subTransparency = l.subTransparency;
+            q->subDeflection = l.subDeflection;
+            if (mesh) BRepTools::Clean(q->shape);  // tessellated again with the new precision
         }, false);
+        redrawn = true;
     }
+    if (!redrawn) return;
     updateVisibility();
     setModified(true);
 }
@@ -5727,6 +5772,8 @@ void MainWindow::restoreLayout() {
                                    ? Viewer::RotationStyle::SceneCenter
                                    : Viewer::RotationStyle::GravityPoint);
     setIsoLines(s->value("view/isoLines", 1).toInt());
+    setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
+                 s->value("view/isoWidth", 1.0).toDouble());
     gShowConnections = s->value("view/connections", false).toBool();
     if (myConnectionsAct) {
         QSignalBlocker block(myConnectionsAct);
@@ -5797,6 +5844,17 @@ void MainWindow::setShowConnections(bool on) {
     openSettings()->setValue("view/connections", on);
     for (const auto& up : myParts)
         if (up->kind != PrimKind::Measure && !up->ais.IsNull()) refreshGeometry(up.get(), [] {}, false);
+    updateVisibility();
+}
+
+/// Preferences: point size, edge and isoline widths; every object is drawn again.
+void MainWindow::setLineStyle(int pointSize, double edgeWidth, double isoWidth) {
+    gPointSize = pointSize;
+    gEdgeWidth = edgeWidth;
+    gIsoWidth = isoWidth;
+    myViewer->setSelectedEdgeWidth(edgeWidth + 1);
+    for (const auto& up : myParts)
+        if (!up->ais.IsNull()) refreshGeometry(up.get(), [] {}, false);
     updateVisibility();
 }
 
@@ -5890,6 +5948,31 @@ void MainWindow::showPreferences() {
         scheduleLayoutSave();
     });
     form->addRow("Isolines (wireframe)", isos);
+    // Point size (whole pixels), edge and isoline widths: positive.
+    const std::tuple<const char*, const char*, double, bool> styles[] = {
+        {"Point size", "view/pointSize", double(gPointSize), true},
+        {"Edge width", "view/edgeWidth", gEdgeWidth, false},
+        {"Isoline width", "view/isoWidth", gIsoWidth, false}};
+    for (const auto& [label, key, value, whole] : styles) {
+        auto* edit = new NumberEdit(value);
+        edit->setIntegerOnly(whole);
+        edit->setStep(whole ? 1 : 0.5);
+        const QString settingsKey = key;
+        connect(edit, &NumberEdit::edited, this, [this, edit, refuse, settingsKey] {
+            bool ok = false;
+            const double v = edit->value(&ok);
+            if (!ok) return;
+            if (v <= 0) return refuse(edit, "Greater than 0");
+            int point = gPointSize;
+            double edgeWidth = gEdgeWidth, isoWidth = gIsoWidth;
+            if (settingsKey == "view/pointSize") point = int(v);
+            else if (settingsKey == "view/edgeWidth") edgeWidth = v;
+            else isoWidth = v;
+            setLineStyle(point, edgeWidth, isoWidth);
+            openSettings()->setValue(settingsKey, v);
+        });
+        form->addRow(label, edit);
+    }
     auto* unit = new QComboBox;
     unit->addItems({"Meters", "Millimeters"});
     unit->setCurrentIndex(myUnitMeters ? 0 : 1);

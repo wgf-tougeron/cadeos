@@ -94,15 +94,8 @@ Viewer::Viewer(QWidget* parent) : QWidget(parent) {
         style->SetColor(color);
         style->SetDisplayMode(AIS_Shaded);
         style->SetZLayer(Graphic3d_ZLayerId_Top);
-        // Selected edges one pixel wider than drawn edges (1.5): seen even over
-        // an identical edge drawn in front of them.
-        if (type == Prs3d_TypeOfHighlight_LocalSelected) {
-            style->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5));
-            style->SetLineAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5));
-            style->SetFreeBoundaryAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5));
-            style->SetUnFreeBoundaryAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5));
-        }
     }
+    setSelectedEdgeWidth(2.5);
 
     myView = myViewer->CreateView();
     Handle(Xw_Window) window = new Xw_Window(display, (Aspect_Drawable)winId());
@@ -152,6 +145,16 @@ void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager
 QPoint Viewer::toPixels(const QPointF& p) const {
     const double r = devicePixelRatioF();
     return QPoint(int(p.x() * r), int(p.y() * r));
+}
+
+void Viewer::setSelectedEdgeWidth(double width) {
+    // Selected sub-shape edges: seen even over an identical edge drawn in front.
+    const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalSelected);
+    const Quantity_Color color = style->Color();
+    style->SetWireAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, width));
+    style->SetLineAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, width));
+    style->SetFreeBoundaryAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, width));
+    style->SetUnFreeBoundaryAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, width));
 }
 
 void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,

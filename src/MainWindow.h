@@ -225,6 +225,7 @@ private:
     void selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked);
     QAction* myRandomColorsAct = nullptr;
     void setShowConnections(bool on);  // View > Connections
+    void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences
     QAction* myConnectionsAct = nullptr;   // shortcuts: +/- 10 %
     /// Change color: the colors before the operation (restored by Cancel).
     std::map<Part*, std::pair<Quantity_Color, std::map<Part::SubKey, quint32>>> myColorOriginals;
