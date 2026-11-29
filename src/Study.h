@@ -16,6 +16,8 @@
 //   a geometry already present in the file (same key) is not written again.
 #pragma once
 
+#include <map>
+
 #include "Model.h"
 
 #include <QJsonObject>
@@ -35,7 +37,8 @@ constexpr const char* kSuffix = "cdos";
 struct EntryToSave {
     const Part* part = nullptr;
     QString collection;
-    bool collectionVisible = true;
+    bool collectionVisible = true;  // in view 1
+    std::map<int, bool> collectionViews;  // other views with their own visibility
     bool collectionSelectable = true;
     std::vector<EntryToSave> children;
 };
@@ -45,7 +48,8 @@ struct EntryToSave {
 struct LoadedEntry {
     std::unique_ptr<Part> part;  // an object, or null for a collection
     QString collection;
-    bool collectionVisible = true;
+    bool collectionVisible = true;  // in view 1
+    std::map<int, bool> collectionViews;  // other views with their own visibility
     bool collectionSelectable = true;
     std::vector<LoadedEntry> children;
 };

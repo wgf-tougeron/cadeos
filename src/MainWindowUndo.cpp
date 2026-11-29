@@ -26,6 +26,7 @@
 
 namespace {
 
+constexpr int kRoleCollVisible = Qt::UserRole + 2;  // (see MainWindow.cpp)
 constexpr int kColName = 0;           // name column of the scene tree (see MainWindow.cpp)
 constexpr size_t kMaxUndoSteps = 200;
 
@@ -72,7 +73,8 @@ MainWindow::SceneState MainWindow::captureScene() const {
         entry.isCollection = true;
         entry.name = it->text(kColName);
         entry.active = it == myActiveCollection;
-        entry.visible = isCollectionVisible(it);
+        entry.visible = it->data(kColName, kRoleCollVisible).toBool();
+        entry.views = collectionViews(it);
         entry.selectable = isCollectionSelectable(it);
         for (int j = 0; j < it->childCount(); ++j) entry.children.push_back(entryOf(it->child(j)));
         return entry;
@@ -107,6 +109,7 @@ void MainWindow::restoreScene(const SceneState& state) {
         QTreeWidgetItem* coll = parent;
         if (entry.isCollection) {
             coll = addCollection(entry.name, entry.visible, entry.selectable, parent);
+            setCollectionViews(coll, entry.views);
             if (entry.active) {
                 myActiveCollection = coll;
                 QFont f = coll->font(kColName);
@@ -215,7 +218,7 @@ bool MainWindow::sameSceneContent(const SceneState& a, const SceneState& b) {
                 const auto& ea = x[i];
                 const auto& eb = y[i];
                 if (ea.isCollection != eb.isCollection || ea.name != eb.name ||
-                    ea.active != eb.active || ea.visible != eb.visible ||
+                    ea.active != eb.active || ea.visible != eb.visible || ea.views != eb.views ||
                     ea.selectable != eb.selectable || ea.parts.size() != eb.parts.size())
                     return false;
                 for (size_t j = 0; j < ea.parts.size(); ++j)

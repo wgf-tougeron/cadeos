@@ -105,6 +105,7 @@ constexpr int kRoleIsColl = Qt::UserRole + 1;  // true for a collection
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // collection: its own visibility
 constexpr int kRoleCollSelectable = Qt::UserRole + 3;  // collection: its own selectability
 constexpr int kRoleCut = Qt::UserRole + 4;  // waiting to be moved by Ctrl+V (name grayed)
+constexpr int kRoleCollViews = Qt::UserRole + 5;  // collection: its visibility in views other than 1 (QVariantMap)
 
 /// Tree names: cut items (Ctrl+X) half way to the background, selected or not.
 class CutItemDelegate : public QStyledItemDelegate {
@@ -1679,7 +1680,7 @@ void MainWindow::createSidePanel() {
         }
         if (column != kColEye) return;
         if (isCollection(item)) {
-            item->setData(kColName, kRoleCollVisible, !isCollectionVisible(item));
+            setCollectionVisibleIn(item, activeViewId(), !collectionVisibleIn(item, activeViewId()));
             updateVisibility();
             setModified(true);
             return;
@@ -1918,9 +1919,9 @@ std::vector<Part*> MainWindow::partsBelow(QTreeWidgetItem* item) const {
     return parts;
 }
 
-bool MainWindow::ancestorsVisible(QTreeWidgetItem* item) {
+bool MainWindow::ancestorsVisibleIn(QTreeWidgetItem* item, int view) const {
     for (QTreeWidgetItem* c = item->parent(); c; c = c->parent())
-        if (isCollection(c) && !isCollectionVisible(c)) return false;
+        if (isCollection(c) && !collectionVisibleIn(c, view)) return false;
     return true;
 }
 
@@ -1953,8 +1954,42 @@ QTreeWidgetItem* MainWindow::itemOf(const Handle(AIS_InteractiveObject)& obj) co
     return nullptr;
 }
 
-bool MainWindow::isCollectionVisible(QTreeWidgetItem* collection) {
-    return !collection || collection->data(kColName, kRoleCollVisible).toBool();
+std::map<int, bool> MainWindow::collectionViews(QTreeWidgetItem* collection) {
+    std::map<int, bool> views;
+    const QVariantMap map = collection->data(kColName, kRoleCollViews).toMap();
+    for (auto it = map.begin(); it != map.end(); ++it) views[it.key().toInt()] = it.value().toBool();
+    return views;
+}
+
+void MainWindow::setCollectionViews(QTreeWidgetItem* collection, const std::map<int, bool>& views) {
+    QVariantMap map;
+    for (const auto& [view, visible] : views) map[QString::number(view)] = visible;
+    collection->setData(kColName, kRoleCollViews, map);
+}
+
+/// A folder's own visibility in a view: view 1's is the base, the other views
+/// may have their own (like the objects' looks).
+bool MainWindow::collectionVisibleIn(QTreeWidgetItem* collection, int view) const {
+    if (!collection) return true;
+    if (view != 1) {
+        const auto views = collectionViews(collection);
+        if (auto it = views.find(view); it != views.end()) return it->second;
+    }
+    return collection->data(kColName, kRoleCollVisible).toBool();
+}
+
+void MainWindow::setCollectionVisibleIn(QTreeWidgetItem* collection, int view, bool visible) {
+    auto views = collectionViews(collection);
+    if (view == 1) {
+        // The views following view 1 keep what they show.
+        const bool before = collection->data(kColName, kRoleCollVisible).toBool();
+        for (int id : viewIds())
+            if (id != 1 && !views.count(id)) views[id] = before;
+        collection->setData(kColName, kRoleCollVisible, visible);
+    } else {
+        views[view] = visible;
+    }
+    setCollectionViews(collection, views);
 }
 
 bool MainWindow::isCollectionSelectable(QTreeWidgetItem* collection) {
@@ -2020,8 +2055,8 @@ void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
 QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* coll) {
     if (part->id == 0) part->id = myNextPartId++;
     myNextPartId = std::max(myNextPartId, part->id + 1);
-    // A new object appears in the active view only (hidden in the other views);
-    // objects loaded, restored by undo or of the origin keep their looks.
+    // A new object appears in the active view only (hidden in the other views),
+    // the origin of a new study too; objects loaded or restored by undo keep their looks.
     if (!myLoading && !myKeepLooks && myViews.size() > 1 && part->viewLooks.empty() && part->visible) {
         const std::vector<int> ids = viewIds();
         const int active = activeViewId();
@@ -2176,6 +2211,7 @@ void MainWindow::copySelection() {
         }
         node.name = it->text(kColName);
         node.visible = it->data(kColName, kRoleCollVisible).toBool();
+        node.views = collectionViews(it);
         node.selectable = it->data(kColName, kRoleCollSelectable).toBool();
         for (int i = 0; i < it->childCount(); ++i)
             if (isCollection(it->child(i)) || partOf(it->child(i))) node.children.push_back(snapshot(it->child(i)));
@@ -2278,6 +2314,7 @@ void MainWindow::pasteClipboard() {
                     return insertPart(std::move(part), into);
                 }
                 QTreeWidgetItem* folder = addCollection(node.name, node.visible, node.selectable, into);
+                setCollectionViews(folder, node.views);
                 for (const ClipNode& child : node.children) make(child, folder);
                 return folder;
             };
@@ -3837,7 +3874,6 @@ void MainWindow::recolor(Part* part) {
 /// Origin and base vectors, created in every new study (as Salome GEOM does),
 /// in their own "Origin" collection.
 void MainWindow::createBaseObjects() {
-    const QScopedValueRollback keep(myKeepLooks, true);  // the origin: in every view
     // Visible but not selectable: a reference that clicks should not pick by accident.
     QTreeWidgetItem* coll = addCollection("Origin", true, false);
     --myCollectionCounter;  // not counted when naming new collections
@@ -3947,9 +3983,10 @@ void MainWindow::toggleSelectionVisibility() {
     if (parts.empty() && collections.empty()) return;
     const bool anyVisible =
         std::any_of(parts.begin(), parts.end(), [this](const Part* p) { return p->lookIn(activeViewId()).visible; }) ||
-        std::any_of(collections.begin(), collections.end(), isCollectionVisible);
+        std::any_of(collections.begin(), collections.end(),
+                    [this](QTreeWidgetItem* c) { return collectionVisibleIn(c, activeViewId()); });
     for (Part* p : parts) setPartVisible(p, !anyVisible);
-    for (QTreeWidgetItem* c : collections) c->setData(kColName, kRoleCollVisible, !anyVisible);
+    for (QTreeWidgetItem* c : collections) setCollectionVisibleIn(c, activeViewId(), !anyVisible);
     updateVisibility();
     onTreeSelectionChanged();  // shown objects get their selection highlight back
     setModified(true);
@@ -3967,8 +4004,8 @@ void MainWindow::showOnlySelection() {
     }
     for (QTreeWidgetItem* c : collectionItems()) {
         const auto below = partsBelow(c);
-        c->setData(kColName, kRoleCollVisible,
-                   std::any_of(below.begin(), below.end(), [this](const Part* p) { return p->lookIn(activeViewId()).visible; }));
+        setCollectionVisibleIn(c, activeViewId(),
+                               std::any_of(below.begin(), below.end(), [this](const Part* p) { return p->lookIn(activeViewId()).visible; }));
     }
     updateVisibility();
     onTreeSelectionChanged();  // shown objects get their selection highlight
@@ -3980,7 +4017,7 @@ void MainWindow::showOnlySelection() {
 void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable) {
     for (QTreeWidgetItem* it : myTree->selectedItems()) {
         if (isCollection(it)) {
-            if (setVisible) it->setData(kColName, kRoleCollVisible, visible);
+            if (setVisible) setCollectionVisibleIn(it, activeViewId(), visible);
             if (setSelectable) it->setData(kColName, kRoleCollSelectable, selectable);
         } else if (Part* p = partOf(it)) {
             if (setVisible) setPartVisible(p, visible);
@@ -4063,17 +4100,19 @@ void MainWindow::updateVisibility() {
                     : above ? icons::EyeState::Visible : icons::EyeState::HiddenByParent;
     };
     for (QTreeWidgetItem* c : collectionItems()) {
-        c->setIcon(kColEye, icons::eye(state(isCollectionVisible(c), ancestorsVisible(c))));
+        c->setIcon(kColEye, icons::eye(state(collectionVisibleIn(c, activeViewId()), ancestorsVisibleIn(c, activeViewId()))));
         c->setIcon(kColSel, icons::check(state(isCollectionSelectable(c), ancestorsSelectable(c))));
     }
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
         // Shown if the object itself and its collection are visible (the eye:
         // in the active view; each view has its own look).
-        const bool parentVisible = ancestorsVisible(it);
+        // Shown in a view: itself and every folder above it, in that view.
+        auto shownIn = [&](int view) { return p->lookIn(view).visible && ancestorsVisibleIn(it, view); };
+        const bool parentVisible = ancestorsVisibleIn(it, activeViewId());
         const bool visibleHere = p->lookIn(activeViewId()).visible;
         bool shownSomewhere = false;
-        for (Viewer* v : myViews) shownSomewhere = shownSomewhere || (p->lookIn(v->id()).visible && parentVisible);
+        for (Viewer* v : myViews) shownSomewhere = shownSomewhere || shownIn(v->id());
         const bool shown = shownSomewhere;
         it->setIcon(kColEye, icons::eye(!visibleHere     ? icons::EyeState::Hidden
                                         : !parentVisible ? icons::EyeState::HiddenByParent
@@ -4112,13 +4151,13 @@ void MainWindow::updateVisibility() {
             else if (p->ais->DisplayMode() != PartPresentation::kEmptyMode)
                 ctx->SetDisplayMode(p->ais, PartPresentation::kEmptyMode, Standard_False);
             for (Viewer* v : myViews)
-                ctx->SetViewAffinity(p->ais, v->view(), p->lookIn(v->id()).visible && parentVisible);
+                ctx->SetViewAffinity(p->ais, v->view(), shownIn(v->id()));
         }
         for (const Handle(AIS_Shape)& o : {p->edges, p->vertices, p->junctions, p->wireEnds, p->subEdges, p->subShaded})
             if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);  // drawn by the views' drawings
         // Its drawing in each view, with the view's look.
         for (Viewer* v : myViews)
-            displayDrawing(shadowOf(p, v), p->lookIn(v->id()).visible && parentVisible, interactive, v);
+            displayDrawing(shadowOf(p, v), shownIn(v->id()), interactive, v);
         applySelectionModes(p);
     }
     reviveKeptSelection();
@@ -6009,7 +6048,8 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
             return e;
         }
         e.collection = it->text(kColName);
-        e.collectionVisible = isCollectionVisible(it);
+        e.collectionVisible = it->data(kColName, kRoleCollVisible).toBool();
+        e.collectionViews = collectionViews(it);
         e.collectionSelectable = isCollectionSelectable(it);
         for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));
         return e;
@@ -6055,6 +6095,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         }
         QTreeWidgetItem* item = addCollection(entry.collection, entry.collectionVisible,
                                               entry.collectionSelectable, parent);
+        setCollectionViews(item, entry.collectionViews);
         for (auto& child : entry.children) add(child, item);
     };
     for (auto& entry : entries) add(entry, nullptr);
@@ -7169,15 +7210,38 @@ Viewer* MainWindow::addView(int wantedId) {
             }
             bool changed = false;
             for (const auto& up : myParts) changed = up->viewLooks.erase(number) > 0 || changed;
+            for (QTreeWidgetItem* c : collectionItems()) {
+                auto views = collectionViews(c);
+                if (views.erase(number)) {
+                    setCollectionViews(c, views);
+                    changed = true;
+                }
+            }
             if (changed) setModified(true);
             updateVisibility();
         });
-        // Its objects look like in the active view.
-        if (myViewer)
-            for (const auto& up : myParts) {
-                const Part::ViewLook look = up->lookIn(myViewer->id());
-                if (look != up->lookIn(1)) up->viewLooks[number] = look;
+        // A new view (not one reopened with the window) is empty but for the
+        // origin: its point and vectors shown, its planes hidden, as in a new
+        // study; every folder shown in it (what they hold decides).
+        if (wantedId <= 0) {
+            QTreeWidgetItem* origin = nullptr;
+            for (int i = 0; i < myTree->topLevelItemCount() && !origin; ++i)
+                if (isCollection(myTree->topLevelItem(i)) && myTree->topLevelItem(i)->text(kColName) == "Origin")
+                    origin = myTree->topLevelItem(i);
+            for (QTreeWidgetItem* it : partItems()) {
+                Part* p = partOf(it);
+                bool inOrigin = false;
+                for (QTreeWidgetItem* c = it->parent(); c; c = c->parent()) inOrigin = inOrigin || c == origin;
+                Part::ViewLook look = p->lookIn(1);
+                look.visible = inOrigin && !p->shape.IsNull() && p->shape.ShapeType() != TopAbs_FACE;
+                p->viewLooks[number] = look;
             }
+            for (QTreeWidgetItem* c : collectionItems()) {
+                auto views = collectionViews(c);
+                views[number] = true;
+                setCollectionViews(c, views);
+            }
+        }
     }
     myViews.push_back(view);
     myViewDocks.push_back(dock);

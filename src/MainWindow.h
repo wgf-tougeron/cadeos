@@ -71,7 +71,8 @@ private:
                                    bool selectable = true, QTreeWidgetItem* parent = nullptr);
     std::vector<QTreeWidgetItem*> collectionItems() const;  // all, any depth, tree order
     /// All the collections above an item are visible / selectable.
-    static bool ancestorsVisible(QTreeWidgetItem* item);
+    /// In a view: like objects, folders are shown or hidden view by view.
+    bool ancestorsVisibleIn(QTreeWidgetItem* item, int view) const;
     static bool ancestorsSelectable(QTreeWidgetItem* item);
     static bool ancestorSelected(QTreeWidgetItem* item);  // one of its collections is selected
     void removeCollectionItem(QTreeWidgetItem* collection);  // with all its content
@@ -81,7 +82,11 @@ private:
     /// Interactive in the 3D view: selectable itself and in its collection, and
     /// not the object being built by the current operation.
     bool isSelectableInView(const Part* p) const;
-    static bool isCollectionVisible(QTreeWidgetItem* collection);
+    bool collectionVisibleIn(QTreeWidgetItem* collection, int view) const;
+    void setCollectionVisibleIn(QTreeWidgetItem* collection, int view, bool visible);
+    /// A folder's own visibility in the views other than view 1 (view -> visible).
+    static std::map<int, bool> collectionViews(QTreeWidgetItem* collection);
+    static void setCollectionViews(QTreeWidgetItem* collection, const std::map<int, bool>& views);
     QTreeWidgetItem* newCollection(QTreeWidgetItem* parent = nullptr);  // null: at the root
     QTreeWidgetItem* targetCollection() const { return myActiveCollection; }
     void setActiveCollection(QTreeWidgetItem* collection);
@@ -352,7 +357,8 @@ private:
             bool isCollection = false;
             QString name;  // collection name
             bool active = false;
-            bool visible = true;  // collection visibility
+            bool visible = true;  // collection visibility (view 1)
+            std::map<int, bool> views;  // ... in the other views
             bool selectable = true;
             std::vector<Part> parts;      // an object: itself (one part)
             std::vector<Entry> children;  // a collection: its content, any depth
@@ -474,6 +480,7 @@ private:
         std::unique_ptr<Part> part;  // null: a folder
         QString name;
         bool visible = true, selectable = true;
+        std::map<int, bool> views;
         std::vector<ClipNode> children;
     };
     std::vector<ClipNode> myClipboard;
@@ -542,7 +549,7 @@ private:
     int myCollectionCounter = 0;
     bool mySyncing = false;  // prevents selection sync loops
     bool myLoading = false;  // true while a study is being loaded
-    bool myKeepLooks = false;  // inserted objects keep their looks (undo, origin): not only in the active view
+    bool myKeepLooks = false;  // inserted objects keep their looks (undo): not only in the active view
 
     QString myStudyPath;  // file of the current study, empty if never saved
     bool myModified = false;

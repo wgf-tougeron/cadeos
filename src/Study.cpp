@@ -1,4 +1,5 @@
 #include "Study.h"
+#include <QJsonObject>
 
 #include <BinTools.hxx>
 #include <Standard_Failure.hxx>
@@ -298,6 +299,9 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
     if (!hasColumn(db, "collections", "parent_id") &&  // nested collections
         !exec(db, "ALTER TABLE collections ADD COLUMN parent_id INTEGER", error))
         return false;
+    if (!hasColumn(db, "collections", "views") &&  // visibility per 3D view
+        !exec(db, "ALTER TABLE collections ADD COLUMN views TEXT", error))
+        return false;
 
     if (!db.transaction()) {
         if (error) *error = db.lastError().text();
@@ -381,13 +385,16 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
                 return writeObject(entry.part, parentId, entryPos,
                                    QVariant(QMetaType::fromType<qlonglong>())) >= 0;
             QSqlQuery qc(db);
-            qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable)"
-                       " VALUES (?, ?, ?, ?, ?)");
+            qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable, views)"
+                       " VALUES (?, ?, ?, ?, ?, ?)");
             qc.addBindValue(parentId);
             qc.addBindValue(entryPos);
             qc.addBindValue(entry.collection);
             qc.addBindValue(entry.collectionVisible ? 1 : 0);
             qc.addBindValue(entry.collectionSelectable ? 1 : 0);
+            QJsonObject views;
+            for (const auto& [view, visible] : entry.collectionViews) views[QString::number(view)] = visible;
+            qc.addBindValue(QString::fromUtf8(QJsonDocument(views).toJson(QJsonDocument::Compact)));
             if (!exec(qc, error)) return false;
             const qlonglong collId = qc.lastInsertId().toLongLong();
             int position = 0;
@@ -507,9 +514,10 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
 
     const bool nested = hasColumn(db, "collections", "parent_id");
     QSqlQuery qc(db);
-    qc.prepare(QString("SELECT id, name, position, visible, %1, %2 FROM collections")
+    qc.prepare(QString("SELECT id, name, position, visible, %1, %2, %3 FROM collections")
                    .arg(hasColumn(db, "collections", "selectable") ? "selectable" : "NULL")
-                   .arg(nested ? "parent_id" : "NULL"));
+                   .arg(nested ? "parent_id" : "NULL")
+                   .arg(hasColumn(db, "collections", "views") ? "views" : "NULL"));
     if (!exec(qc, error)) return false;
     std::vector<std::pair<qlonglong, qlonglong>> collIds;  // id, parent
     while (qc.next()) {
@@ -517,6 +525,8 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         entry.collection = qc.value(1).toString();
         entry.collectionVisible = qc.value(3).isNull() || qc.value(3).toInt() != 0;
         entry.collectionSelectable = qc.value(4).isNull() || qc.value(4).toInt() != 0;
+        const QJsonObject views = QJsonDocument::fromJson(qc.value(6).toString().toUtf8()).object();
+        for (auto it = views.begin(); it != views.end(); ++it) entry.collectionViews[it.key().toInt()] = it.value().toBool();
         const qlonglong id = qc.value(0).toLongLong();
         const qlonglong parent = qc.value(5).isNull() ? -1 : qc.value(5).toLongLong();
         auto& slot = collections[id];
