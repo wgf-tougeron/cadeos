@@ -173,8 +173,30 @@ Theme gTheme;
 
 /// Tree icon: the shape's type (a box is a solid, a vector an edge); measures
 /// keep their own.
+/// A grayed copy of an icon (an empty object): light gray, its shapes still readable.
+QIcon grayedIcon(const QIcon& icon) {
+    QIcon result;
+    for (const QSize& size : icon.availableSizes()) {
+        QImage im = icon.pixmap(size).toImage().convertToFormat(QImage::Format_ARGB32);
+        for (int y = 0; y < im.height(); ++y)
+            for (int x = 0; x < im.width(); ++x) {
+                const QColor c = im.pixelColor(x, y);
+                const int g = 150 + qGray(c.rgb()) * 90 / 255;  // 150..240
+                im.setPixelColor(x, y, QColor(g, g, g, c.alpha()));
+            }
+        result.addPixmap(QPixmap::fromImage(im));
+    }
+    return result;
+}
+
+/// Whether a shape holds no basic shape at all (no vertex: no edge, face or
+/// solid either), like a shell left without faces.
+bool isEmptyShape(const TopoDS_Shape& shape) {
+    return shape.IsNull() || !TopExp_Explorer(shape, TopAbs_VERTEX).More();
+}
+
 QIcon treeIcon(const Part& part) {
-    static std::map<PrimKind, QIcon> cache;
+    static std::map<std::pair<PrimKind, bool>, QIcon> cache;
     PrimKind kind = part.kind;
     if (kind != PrimKind::Measure && !part.shape.IsNull()) {
         switch (part.shape.ShapeType()) {
@@ -188,8 +210,13 @@ QIcon treeIcon(const Part& part) {
             default: kind = PrimKind::Compound; break;
         }
     }
-    auto it = cache.find(kind);
-    if (it == cache.end()) it = cache.emplace(kind, icons::shapeType(kind)).first;
+    // An empty object (no vertex): its icon grayed.
+    const bool empty = kind != PrimKind::Measure && isEmptyShape(part.shape);
+    auto it = cache.find({kind, empty});
+    if (it == cache.end()) {
+        const QIcon icon = icons::shapeType(kind);
+        it = cache.emplace(std::make_pair(kind, empty), empty ? grayedIcon(icon) : icon).first;
+    }
     return it->second;
 }
 
