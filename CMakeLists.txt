@@ -35,6 +35,7 @@ add_executable(cadeos
   src/Icons.cpp      src/Icons.h
   src/PixelIcons.cpp src/PixelIcons.h
   src/MeshExport.cpp src/MeshExport.h
+  src/Archive.cpp    src/Archive.h
   src/Study.cpp      src/Study.h
   src/Build.cpp      src/Build.h
   src/ShapeIO.cpp    src/ShapeIO.h

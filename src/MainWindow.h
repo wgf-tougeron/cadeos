@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Archive.h"
 #include "MeshExport.h"
 #include "Model.h"
 #include "ShapeIO.h"
@@ -297,12 +298,15 @@ private:
         meshexport::Settings mesh;
         bool ascii = false;
         int units = 0;  // model, millimeters, meters
+        int compression = 0;  // none, .zip, .tar.gz
+        QString archiveName;  // batch export: the archive's name (without extension)
     };
     struct ExportReport {
         QStringList written, skipped, renamed, holes, failed;
+        QStringList paths;  // the files written
     };
     std::vector<ExportItem> exportItems() const;
-    bool exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& choices);
+    bool exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& choices, bool meshFormat = true);
     void writeExportItem(const QString& path, int format, const ExportItem& item, const ExportChoices& choices,
                          ExportReport& report);
     void showExportReport(const QString& title, const QString& where, const ExportReport& report);

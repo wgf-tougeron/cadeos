@@ -7138,7 +7138,7 @@ std::vector<MainWindow::ExportItem> MainWindow::exportItems() const {
 /// The export options (remembered): for the batch export the folder and the
 /// format too; the mesh (STL, VTK): a level or a deflection and an angle, ASCII,
 /// units. `sample`: an item the level's values are shown for. False if cancelled.
-bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& c) {
+bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& c, bool meshFormat) {
     const auto settings = openSettings();
     c.folder = settings->value("export/folder", QDir::homePath()).toString();
     c.format = std::max<int>(0, kExportFormats.indexOf(settings->value("export/format", "STL").toString()));
@@ -7148,6 +7148,8 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     c.mesh.angleDeg = settings->value("export/angle", 10).toDouble();
     c.ascii = settings->value("export/ascii", false).toBool();
     c.units = settings->value("export/units", 0).toInt();
+    c.compression = settings->value("export/compression", 0).toInt();
+    c.archiveName = settings->value("export/archiveName", "cadeos-export").toString();
 
     QDialog dialog(this);
     dialog.setWindowTitle(batch ? "Batch export" : "Export options");
@@ -7212,6 +7214,14 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     meshForm->addRow("", ascii);
     meshForm->addRow("Units", units);
     form->addRow(meshBox);
+    // Compression: the files in an archive (batch: one for all, named here).
+    auto* compression = new QComboBox;
+    compression->addItems({"No", ".zip", ".tar.gz"});
+    compression->setCurrentIndex(std::clamp(c.compression, 0, 2));
+    form->addRow("Compress", compression);
+    auto* archiveName = new QLineEdit(c.archiveName);
+    if (batch) form->addRow("Archive", archiveName);
+    else archiveName->hide();
     // What the level gives, for one of the shapes (it depends on each one's size).
     auto update = [&] {
         bool ok = false;
@@ -7222,7 +7232,8 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
                                     .arg(n).arg(sample.name).arg(d, 0, 'g', 3).arg(a, 0, 'g', 3)
                                     .arg(QString::fromUtf8("°"))
                               : QString());
-        meshBox->setEnabled(!batch || format->currentIndex() <= 1);
+        meshBox->setEnabled(batch ? format->currentIndex() <= 1 : meshFormat);
+        archiveName->setEnabled(compression->currentIndex() > 0);
         level->setEnabled(byLevel->isChecked());
         deflection->setEnabled(byValues->isChecked());
         angle->setEnabled(byValues->isChecked());
@@ -7230,6 +7241,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     connect(level, &NumberEdit::edited, &dialog, update);
     connect(format, &QComboBox::currentIndexChanged, &dialog, update);
     connect(byLevel, &QRadioButton::toggled, &dialog, update);
+    connect(compression, &QComboBox::currentIndexChanged, &dialog, update);
     update();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -7248,6 +7260,8 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     if (angleOk) c.mesh.angleDeg = angleValue;
     c.ascii = ascii->isChecked();
     c.units = units->currentIndex();
+    c.compression = compression->currentIndex();
+    c.archiveName = archiveName->text().trimmed().isEmpty() ? QString("cadeos-export") : archiveName->text().trimmed();
     // Remembered for the next time.
     if (batch) {
         settings->setValue("export/folder", c.folder);
@@ -7259,7 +7273,9 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     settings->setValue("export/angle", c.mesh.angleDeg);
     settings->setValue("export/ascii", c.ascii);
     settings->setValue("export/units", c.units);
-    if ((c.mesh.absolute ? !(deflectionOk && angleOk) : !levelOk) && (!batch || c.format <= 1)) {
+    settings->setValue("export/compression", c.compression);
+    if (batch) settings->setValue("export/archiveName", c.archiveName);
+    if ((c.mesh.absolute ? !(deflectionOk && angleOk) : !levelOk) && (batch ? c.format <= 1 : meshFormat)) {
         QMessageBox::warning(this, "Export", "The mesh values are not numbers.");
         return false;
     }
@@ -7295,8 +7311,25 @@ void MainWindow::writeExportItem(const QString& path, int format, const ExportIt
         ok = shapeio::write(path, item.shape, &error);
     }
     QApplication::restoreOverrideCursor();
-    if (ok) report.written << label;
-    else report.failed << QString("%1: %2").arg(label, error);
+    if (ok) {
+        report.written << label;
+        report.paths << path;
+    } else {
+        report.failed << QString("%1: %2").arg(label, error);
+    }
+}
+
+/// The written files put into an archive (then removed); false with a message
+/// in the report if it cannot.
+static bool compressInto(const QString& archivePath, int compression, const QStringList& files, QStringList& failed) {
+    QString error;
+    const archive::Kind kind = compression == 1 ? archive::Kind::Zip : archive::Kind::TarGz;
+    if (!archive::write(archivePath, kind, files, &error)) {
+        failed << QString("%1: %2").arg(QFileInfo(archivePath).fileName(), error);
+        return false;
+    }
+    for (const QString& f : files) QFile::remove(f);
+    return true;
 }
 
 /// The end of an export: a message when something is worth telling, otherwise
@@ -7343,15 +7376,23 @@ void MainWindow::exportShapes() {
             file += "." + kExportSuffixes[fromFilter >= 0 ? fromFilter : 3];
         }
         const int format = exportFormatOf(file);
-        if (format <= 1 && !meshAsked) {
-            if (!exportOptionsDialog(false, item, choices)) break;
+        if (!meshAsked) {  // once: compression, and the mesh for STL / VTK
+            if (!exportOptionsDialog(false, item, choices, format <= 1)) break;
             meshAsked = true;
         }
         dir = QFileInfo(file).absolutePath();
         suffix = QFileInfo(file).suffix();
         settings->setValue("export/lastDir", dir);
         settings->setValue("export/lastSuffix", suffix);
+        const int before = int(report.paths.size());
         writeExportItem(file, format, item, choices, report);
+        if (choices.compression > 0 && int(report.paths.size()) > before) {  // its own archive: name.zip / name.tar.gz
+            const QFileInfo info(file);
+            const QString archivePath = info.dir().filePath(info.completeBaseName() + archive::suffix(
+                                            choices.compression == 1 ? archive::Kind::Zip : archive::Kind::TarGz));
+            if (compressInto(archivePath, choices.compression, {file}, report.failed))
+                report.written.last() = QFileInfo(archivePath).fileName();
+        }
     }
     if (!report.written.isEmpty() || !report.failed.isEmpty() || !report.skipped.isEmpty())
         showExportReport("Export", dir, report);
@@ -7392,6 +7433,12 @@ void MainWindow::batchExport() {
                         report);
     }
     progress.setValue(int(items.size()));
+    if (choices.compression > 0 && !report.paths.isEmpty()) {  // all in one archive
+        const QString archivePath = dir.filePath(fileNameOf(choices.archiveName) + archive::suffix(
+                                        choices.compression == 1 ? archive::Kind::Zip : archive::Kind::TarGz));
+        if (compressInto(archivePath, choices.compression, report.paths, report.failed))
+            report.written = QStringList{QString("%1 (%2 files)").arg(QFileInfo(archivePath).fileName()).arg(report.paths.size())};
+    }
     showExportReport("Batch export", dir.absolutePath(), report);
 }
 
