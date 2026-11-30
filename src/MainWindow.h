@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MeshExport.h"
 #include "Model.h"
 #include "ShapeIO.h"
 
@@ -56,7 +57,7 @@ public:
     /// Opens a study file (as File > Open; given on the command line); false and a
     /// message if it cannot.
     bool openStudyFile(const QString& path);
-    void batchExport();  // the selected objects, one file each (STL, VTK, BREP, STEP, IGES)
+    void batchExport();  // the selected objects and folders, one file each, in one folder
     /// Draws the objects of the session restored at startup (once the window is shown).
     void drawDeferred();
     ~MainWindow() override;
@@ -282,6 +283,29 @@ private:
     QAction* myWholeObjectsAct = nullptr;  // selection toolbar: no sub-shape mode
     void resetViewLayout();  // the 3D views side by side again
     std::vector<int> viewIds() const;  // the numbers of the open 3D views
+    // Export: one file per selected object or folder (MainWindow.cpp).
+    struct ExportItem {
+        QTreeWidgetItem* item = nullptr;
+        bool folder = false;
+        QString name;        // its own
+        QString pathName;    // its folders' names and its own, end to end
+        TopoDS_Shape shape;  // a folder: a compound of its content
+    };
+    struct ExportChoices {
+        QString folder;
+        int format = 0;  // STL, VTK, BREP, STEP, IGES
+        meshexport::Settings mesh;
+        bool ascii = false;
+        int units = 0;  // model, millimeters, meters
+    };
+    struct ExportReport {
+        QStringList written, skipped, renamed, holes, failed;
+    };
+    std::vector<ExportItem> exportItems() const;
+    bool exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& choices);
+    void writeExportItem(const QString& path, int format, const ExportItem& item, const ExportChoices& choices,
+                         ExportReport& report);
+    void showExportReport(const QString& title, const QString& where, const ExportReport& report);
     // Each 3D view's bar (fit, standard views, rotation center, synchronize).
     struct ViewBar {
         QAction* pickCenter = nullptr;
