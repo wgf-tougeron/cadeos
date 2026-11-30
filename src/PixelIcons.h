@@ -47,6 +47,8 @@ enum class Icon {
     ConstraintRadius, ConstraintAngle, ConstraintAnchor, SketchMeasure,
 };
 QImage icon(Icon which);
+/// The same, the sketch constraints' and dimensions' part in that color.
+QImage icon(Icon which, const QColor& accent);
 /// A selection channel button: a rounded square of its color (with its number in
 /// pixels, or without: the number is then drawn with a font).
 QImage channel(int number, const QColor& color, bool withDigit = true);

@@ -8208,8 +8208,8 @@ void MainWindow::refreshProperties() {
 // ---------------------------------------------------------------------------
 
 namespace {
-const Quantity_Color kSketchFixedColor(0.0, 0.72, 0.2, Quantity_TOC_RGB);        // fully constrained elements
-const Quantity_Color kSketchConstraintColor(0.42, 0.1, 0.55, Quantity_TOC_RGB);  // symbols, driving dimensions
+const Quantity_Color kSketchFixedColor(0.0, 0.5, 0.1, Quantity_TOC_RGB);         // fully constrained elements
+const Quantity_Color kSketchConstraintColor(0.0, 0.33, 0.1, Quantity_TOC_RGB);   // symbols, driving dimensions
 const Quantity_Color kSketchMeasureColor(0.25, 0.3, 0.6, Quantity_TOC_RGB);      // measuring dimensions
 /// The symbol shown next to a constrained element.
 QString constraintSymbol(sketch::Constraint::Type type) {
@@ -8298,6 +8298,11 @@ void MainWindow::createSketchBar() {
         addTool(SketchTool(int(SketchTool::Coincident) + int(c)), icons::sketchConstraint(int(c)), constraintName(c));
     mySketchMeasureAct = mySketchBar->addAction(icons::sketchMeasure(), "Measure only");
     mySketchMeasureAct->setCheckable(true);
+    // The dimension tools' icons say what they make: green constraints, gray-blue measures.
+    connect(mySketchMeasureAct, &QAction::toggled, this, [this](bool measure) {
+        for (C c : {C::Distance, C::HorizontalDistance, C::VerticalDistance, C::Radius, C::Angle})
+            mySketchToolActs[SketchTool(int(SketchTool::Coincident) + int(c))]->setIcon(icons::sketchConstraint(int(c), measure));
+    });
     addTool(SketchTool::Anchor, icons::sketchConstraint(int(C::Anchor)), constraintName(C::Anchor));
     mySketchBar->addSeparator();
     // The plane, while the sketch is empty.

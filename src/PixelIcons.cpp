@@ -256,7 +256,7 @@ void arrow(QImage& im, int x0, int y0) {
 
 const QColor kGrayTop("#E6E6E6"), kGrayLeft("#C8C8C8"), kGrayRight("#A6A6A6");  // shapes
 const QColor kGreen("#2E9E4F");
-const QColor kConstraint("#6B1A8C");  // sketch constraints and dimensions
+QColor kConstraint("#2E9E4F");  // sketch constraints and dimensions (green; see icon(which, accent))
 const QColor kOrange("#EE8A3A");
 const QColor kMeasure("#1A3A8F");
 const QColor kMagenta("#D23FD2");  // selection modes
@@ -894,6 +894,14 @@ QImage small(Small which, const QColor& color) {
         }
     }
     return im.copy(0, 0, 16, 16);
+}
+
+QImage icon(Icon which, const QColor& accent) {
+    const QColor keep = kConstraint;
+    kConstraint = accent;
+    QImage im = icon(which);
+    kConstraint = keep;
+    return im;
 }
 
 QImage icon(Icon which) {

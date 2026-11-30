@@ -21,7 +21,8 @@ QIcon synchronize();  // 3D views moved together
 QIcon batchExport();  // one file per object
 QIcon sketch();
 /// A sketch constraint (sketch::Constraint::Type order).
-QIcon sketchConstraint(int type);
+/// measure: the dimension in the measures' gray-blue instead of green.
+QIcon sketchConstraint(int type, bool measure = false);
 QIcon sketchMeasure();  // dimensions that only measure
 QIcon accept();  // a check mark (finish)
 QIcon reject();  // a cross (cancel)
