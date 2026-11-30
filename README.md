@@ -32,6 +32,8 @@ installs it for the current user: `~/.local/bin/cadeos`, its icon and a menu ent
 Options: `--no-deps` (dependencies already installed), `--prefix DIR` (install into `DIR/bin`),
 `--uninstall`.
 
+The application icon is also in the repository, [`cadeos.png`](cadeos.png) (256 x 256), for a launcher made by hand.
+
 Other distributions: install CMake, a C++17 compiler, Qt 6 (Widgets, Sql with its SQLite driver), X11 and
 Open CASCADE 7.6 or later (with their development files), then run `./install.sh --no-deps`.
 
