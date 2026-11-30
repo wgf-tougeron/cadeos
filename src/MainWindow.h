@@ -224,7 +224,7 @@ private:
                     Extrusion, Translation, Rotation, Duplicate, Scale, Split, Fuse, Common,
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
-                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo };
+                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch };
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {
@@ -624,10 +624,15 @@ private:
         sketch::Sketch before;
     };
     void createSketchBar();
-    void startSketch();
+    void startSketch();  // the plane and origin first (operation panel)
+    void enterSketch(const gp_Ax3& plane, Part* edited);  // the sketch mode
+    void editSelectedSketch();
+    Part* selectedSketch() const;  // the one selected sketch object, if any
+    std::optional<gp_Ax3> mySketchPlaneChoice;  // New sketch's panel: its plane and origin
+    Part* mySketchEdited = nullptr;  // a sketch object edited again (hidden meanwhile)
     void finishSketch(bool accept);
     void setSketchTool(SketchTool tool);
-    void setSketchPlane(const gp_Ax3& plane);
+    void faceSketchPlane();  // the active view faces the sketch's plane
     bool sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const;
     double sketchPixelDistance(const gp_Pnt2d& p, const QPoint& pixel) const;
     bool sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::optional<sketch::Ref>* snapped);
@@ -671,7 +676,6 @@ private:
     std::vector<std::pair<int, QPoint>> mySketchLabelPixels;  // constraint symbols on screen
     QToolBar* mySketchBar = nullptr;
     std::map<SketchTool, QAction*> mySketchToolActs;
-    std::vector<QAction*> mySketchPlaneActs;
     std::vector<QToolBar*> mySketchHiddenBars;  // the toolbars hidden while sketching
     std::vector<QAction*> mySketchKeptActs;     // camera actions, still available while sketching
     std::vector<QAction*> mySketchDisabledActs; // the others, disabled while sketching

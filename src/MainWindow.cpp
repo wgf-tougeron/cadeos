@@ -30,6 +30,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include "Viewer.h"
 
@@ -1183,6 +1184,10 @@ void MainWindow::createActions() {
     buildMenu->addSeparator();
     buildActs.push_back(nullptr);
     buildActs.push_back(buildMenu->addAction(icons::sketch(), "New sketch", this, [this] { startSketch(); }));
+    buildMenu->addAction("Edit sketch", this, [this] {
+        if (selectedSketch()) editSelectedSketch();
+        else statusBar()->showMessage("Edit sketch: select a sketch.", 4000);
+    });
     buildMenu->addSeparator();
     buildActs.push_back(nullptr);
     QAction* newCollAct = buildMenu->addAction(icons::newFolder(),
@@ -3040,6 +3045,10 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     for (Part* p : parts)
         if (p->hasHiddenSubShapes()) ownerHasHidden = true;
     using ES = icons::EyeState;
+    if (selectedSketch()) {
+        menu.addAction(icons::sketch(), "Edit sketch", this, &MainWindow::editSelectedSketch);
+        menu.addSeparator();
+    }
     if (!parts.empty() || facesOrSolids)
         menu.addAction(icons::eye(ES::Hidden), "Hide", this, &MainWindow::toggleSelectionVisibility)
             ->setShortcut(myHideAct->shortcut());
@@ -3508,6 +3517,15 @@ void MainWindow::restoreColors() {
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 void MainWindow::finishOperation(bool accept) {
     if (!myPanel) return;
+    // New sketch: OK makes no object, it starts drawing on the chosen plane.
+    if (myOp == Op::Sketch) {
+        if (accept && mySketchPlaneChoice) {
+            const gp_Ax3 plane = *mySketchPlaneChoice;
+            QTimer::singleShot(0, this, [this, plane] { enterSketch(plane, nullptr); });
+        }
+        mySketchPlaneChoice.reset();
+        accept = false;
+    }
     dlog::write("operation", QString("finish (%1)").arg(accept ? "OK" : "Cancel"));
     for (Viewer* v : myViews) v->setPointProbe(false);
     // On OK, what the operation made or changed becomes the selection (below).
@@ -4209,7 +4227,9 @@ void MainWindow::updateVisibility() {
         // Shown if the object itself and its collection are visible (the eye:
         // in the active view; each view has its own look).
         // Shown in a view: itself and every folder above it, in that view.
-        auto shownIn = [&](int view) { return p->lookIn(view).visible && ancestorsVisibleIn(it, view); };
+        auto shownIn = [&](int view) {
+            return p != mySketchEdited && p->lookIn(view).visible && ancestorsVisibleIn(it, view);
+        };
         const bool parentVisible = ancestorsVisibleIn(it, activeViewId());
         const bool visibleHere = p->lookIn(activeViewId()).visible;
         bool shownSomewhere = false;
@@ -4793,7 +4813,7 @@ void MainWindow::startOp(Op op) {
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::ChangeColor, "Change color"},
-        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}};
+        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Sketch, "New sketch"}};
     const QString title = op == Op::Primitive ? "New " + prim::kindName(myPrimKind).toLower() : titles.at(op);
     auto* p = new OpPanel(title, [this] {
         std::vector<std::pair<TopoDS_Shape, QString>> inputs;
@@ -4911,6 +4931,10 @@ void MainWindow::startOp(Op op) {
             p->addField(onEdge, single("edge", "Edge", "click the edge (vertices only)", TopAbs_EDGE));
             break;
         }
+        case Op::Sketch:
+            p->addField(-1, single("plane", "Plane", "click a planar face", TopAbs_FACE));
+            p->addField(-1, single("origin", "Origin", "click a point", TopAbs_VERTEX));
+            break;
         case Op::Normal: {
             p->addField(-1, single("face", "Face", "click a face", TopAbs_FACE));
             p->addTab("At the center");
@@ -5462,6 +5486,39 @@ void MainWindow::updateOp() {
                 return build::projection(src, target, &error);
             });
             if (!shape.IsNull()) kind = kindFor(shape);
+            break;
+        }
+        case Op::Sketch: {
+            // The sketch's plane (that of the face, on its outer side) and origin (the
+            // point brought onto it); its X and Y axes shown.
+            mySketchPlaneChoice.reset();
+            const TopoDS_Shape face = p->shape("plane");
+            const TopoDS_Shape origin = p->shape("origin");
+            if (face.IsNull()) need = "Click a planar face.";
+            else if (origin.IsNull()) need = "Click the origin.";
+            else {
+                BRepAdaptor_Surface surface(TopoDS::Face(face));
+                if (surface.GetType() != GeomAbs_Plane) {
+                    error = "The face is not planar.";
+                } else {
+                    const gp_Ax3 position = surface.Plane().Position();
+                    const gp_Dir normal = face.Orientation() == TopAbs_REVERSED ? -position.Direction() : position.Direction();
+                    const gp_Pln pln(position.Location(), normal);
+                    const gp_Pnt o = pointOf(origin);
+                    const gp_Pnt onPlane = o.Translated(gp_Vec(normal) * -gp_Vec(position.Location(), o).Dot(gp_Vec(normal)));
+                    const gp_Ax3 plane(onPlane, normal, position.XDirection());
+                    mySketchPlaneChoice = plane;
+                    const double length = prim::baseSize() * 0.4;
+                    TopoDS_Compound axes;
+                    BRep_Builder b;
+                    b.MakeCompound(axes);
+                    b.Add(axes, BRepBuilderAPI_MakeEdge(onPlane, onPlane.Translated(gp_Vec(plane.XDirection()) * length)).Shape());
+                    b.Add(axes, BRepBuilderAPI_MakeEdge(onPlane, onPlane.Translated(gp_Vec(plane.YDirection()) * length * 0.6)).Shape());
+                    shape = axes;
+                    kind = PrimKind::Compound;
+                    baseName = "Sketch";
+                }
+            }
             break;
         }
         case Op::Normal: {
@@ -7801,7 +7858,7 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
     for (Drawing& d : drawings) d.views.clear();
     for (Viewer* v : myViews) {
         const Part::ViewLook look = p->lookIn(v->id());
-        if (!look.visible || !ancestorsVisibleIn(item, v->id())) continue;
+        if (p == mySketchEdited || !look.visible || !ancestorsVisibleIn(item, v->id())) continue;
         const bool tinted = myTinted.count(p) && v == myViewer;
         auto found = std::find_if(drawings.begin(), drawings.end(),
                                   [&](const Drawing& d) { return d.look == look && d.tinted == tinted; });
@@ -8362,39 +8419,62 @@ void MainWindow::createSketchBar() {
     });
     addTool(SketchTool::Anchor, icons::sketchConstraint(int(C::Anchor)), constraintName(C::Anchor));
     mySketchBar->addSeparator();
-    // The plane, while the sketch is empty.
-    const std::tuple<V3d_TypeOfOrientation, const char*, gp_Ax3> planes[] = {
-        {V3d_Zpos, "Plane XY", gp_Ax3(gp::Origin(), gp::DZ(), gp::DX())},
-        {V3d_Yneg, "Plane XZ", gp_Ax3(gp::Origin(), -gp::DY(), gp::DX())},
-        {V3d_Xpos, "Plane YZ", gp_Ax3(gp::Origin(), gp::DX(), gp::DY())}};
-    for (const auto& [view, label, plane] : planes) {
-        const gp_Ax3 p = plane;
-        mySketchPlaneActs.push_back(mySketchBar->addAction(icons::view(view), label, this, [this, p] { setSketchPlane(p); }));
-    }
-    mySketchBar->addSeparator();
     mySketchBar->addAction(icons::accept(), "Finish sketch", this, [this] { finishSketch(true); });
     mySketchBar->addAction(icons::reject(), "Cancel sketch", this, [this] { finishSketch(false); });
     mySketchBar->hide();
 }
 
-/// New sketch: on the plane of the selected planar face, or XY. The toolbars give
-/// way to the sketch's; the view faces the plane; the left button draws.
+/// New sketch: its plane and origin are chosen first (an operation panel: by
+/// default the plane OXY and the point O of the Origin folder; a planar face
+/// selected before is taken); OK starts drawing.
 void MainWindow::startSketch() {
     if (mySketching) return;
-    finishOperation();
-    gp_Ax3 plane(gp::Origin(), gp::DZ(), gp::DX());
-    std::vector<TopoDS_Shape> candidates;
-    for (const SubShape& s : selectedSubShapes()) candidates.push_back(s.shape);
-    for (Part* p : selectedObjects()) candidates.push_back(p->shape);
-    for (const TopoDS_Shape& s : candidates) {
-        if (s.IsNull() || s.ShapeType() != TopAbs_FACE) continue;
-        BRepAdaptor_Surface surface(TopoDS::Face(s));
-        if (surface.GetType() != GeomAbs_Plane) continue;
-        const gp_Ax3 position = surface.Plane().Position();
-        const bool reversed = s.Orientation() == TopAbs_REVERSED;
-        plane = gp_Ax3(position.Location(), reversed ? -position.Direction() : position.Direction(), position.XDirection());
-        break;
+    startOp(Op::Sketch);
+    if (!myOpPanel) return;
+    // The defaults: OXY and O of the Origin folder, if they are still there.
+    for (QTreeWidgetItem* it : partItems()) {
+        const Part* part = partOf(it);
+        if (!part || !it->parent() || it->parent()->text(kColName) != "Origin") continue;
+        if (part->name == "OXY" && myOpPanel->shape("plane").IsNull())
+            myOpPanel->setFieldShape("plane", part->shape, part->name);
+        if (part->name == "O" && myOpPanel->shape("origin").IsNull())
+            myOpPanel->setFieldShape("origin", part->shape, part->name);
     }
+    updateOp();
+    updateInputMarker();
+}
+
+/// The one selected object if it is a sketch (to edit it again).
+Part* MainWindow::selectedSketch() const {
+    const auto parts = selectedObjects();
+    if (parts.size() != 1 || parts.front()->kind != PrimKind::Sketch || parts.front()->sketch.isEmpty()) return nullptr;
+    return parts.front();
+}
+
+/// Edit sketch: the sketch mode on its elements and constraints; the object is
+/// hidden meanwhile and changed on Finish (one undo step).
+void MainWindow::editSelectedSketch() {
+    Part* part = selectedSketch();
+    if (!part || mySketching) return;
+    finishOperation();
+    sketch::Sketch loaded;
+    if (!sketch::fromJson(part->sketch, loaded)) {
+        statusBar()->showMessage("This sketch cannot be read.", 4000);
+        return;
+    }
+    // Placed (moved) since: its plane moves with it.
+    if (part->placement.Form() != gp_Identity) loaded.plane.Transform(part->placement);
+    enterSketch(loaded.plane, part);
+    mySketch = loaded;
+    sketchChanged();
+}
+
+/// The sketch mode, on a plane: the toolbars give way to the sketch's; the
+/// active view faces the plane; the left button draws.
+void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
+    if (mySketching) return;
+    finishOperation();
+    mySketchEdited = edited;
     clearSelectionNow();
     mySketch = sketch::Sketch();
     mySketch.plane = plane;
@@ -8431,9 +8511,10 @@ void MainWindow::startSketch() {
         v->setSketchMode(true);
         v->setHoverEnabled(false);
     }
-    setSketchTool(SketchTool::Segment);
-    setSketchPlane(plane);
-    dlog::write("sketch", "start");
+    setSketchTool(edited ? SketchTool::None : SketchTool::Segment);
+    faceSketchPlane();
+    if (edited) updateVisibility();  // the object hidden while it is edited
+    dlog::write("sketch", edited ? "edit " + edited->name : QString("start"));
     sketchChanged();
 }
 
@@ -8456,16 +8537,10 @@ void MainWindow::setSketchTool(SketchTool tool) {
     updateSketchDisplay();
 }
 
-/// A plane for an empty sketch; the active view faces it.
-void MainWindow::setSketchPlane(const gp_Ax3& plane) {
+/// The active view faces the sketch's plane (its Y direction up).
+void MainWindow::faceSketchPlane() {
     if (!mySketching) return;
-    if (!mySketch.elements.empty() && !(plane.Direction().IsEqual(mySketch.plane.Direction(), 1e-9) &&
-                                        plane.Location().IsEqual(mySketch.plane.Location(), 1e-9))) {
-        statusBar()->showMessage("The plane can only change while the sketch is empty.", 4000);
-        return;
-    }
-    mySketch.plane = plane;
-    const gp_Dir n = plane.Direction(), up = plane.YDirection();
+    const gp_Dir n = mySketch.plane.Direction(), up = mySketch.plane.YDirection();
     myViewer->view()->SetProj(n.X(), n.Y(), n.Z());
     myViewer->view()->SetUp(up.X(), up.Y(), up.Z());
     myViewer->fitAll();
@@ -9165,12 +9240,26 @@ void MainWindow::finishSketch(bool accept) {
                               .arg(accept ? "OK" : "Cancel")
                               .arg(mySketch.elements.size())
                               .arg(mySketch.constraints.size()));
+    Part* edited = mySketchEdited;
+    mySketchEdited = nullptr;
+    if (edited) updateVisibility();  // shown again
     if (!accept || mySketch.elements.empty()) return;
     QString error;
     std::vector<int> auxiliary;
     const TopoDS_Shape shape = sketch::build(mySketch, &error, &auxiliary);
     if (shape.IsNull()) {
         QMessageBox::warning(this, "Sketch", "The sketch makes no shape: " + error);
+        return;
+    }
+    if (edited) {  // the same object, its new lines (where it was placed: none now)
+        refreshGeometry(edited, [&] {
+            edited->placement = gp_Trsf();
+            edited->sketch = sketch::toJson(mySketch);
+            edited->setShape(shape);
+            edited->dashedEdges = auxiliary;
+        });
+        updateVisibility();
+        setModified(true);
         return;
     }
     auto part = std::make_unique<Part>();
