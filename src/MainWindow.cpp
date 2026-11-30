@@ -6079,14 +6079,21 @@ void MainWindow::openStudy() {
     const QString path = QFileDialog::getOpenFileName(this, "Open study", QString(),
                                                       study::kFileFilter);
     if (path.isEmpty()) return;
+    openStudyFile(path);
+}
+
+/// Opens a study (File > Open, or given on the command line); a message if it cannot.
+bool MainWindow::openStudyFile(const QString& path) {
     QString error;
-    if (!readStudy(path, nullptr, &error)) {
-        QMessageBox::warning(this, "Open study", "Could not open\n" + path + "\n\n" + error);
-        return;
+    if (!QFileInfo::exists(path)) error = "No such file.";
+    else if (readStudy(path, nullptr, &error)) {
+        myStudyPath = QFileInfo(path).absoluteFilePath();
+        myModified = false;
+        updateTitle();
+        return true;
     }
-    myStudyPath = path;
-    myModified = false;
-    updateTitle();
+    QMessageBox::warning(this, "Open study", "Could not open\n" + path + "\n\n" + error);
+    return false;
 }
 
 bool MainWindow::saveStudy() {

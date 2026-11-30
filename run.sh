@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Launches Cadeos normally (no development session): builds it first if needed
 # (Release build in build-release/, like install.sh), then starts it. Other
-# arguments are passed to Cadeos (its options: ./run.sh --help).
+# arguments are passed to Cadeos (a study to open, options: ./run.sh --help).
 #
 # Usage:
-#   ./run.sh                 build if needed, then launch
+#   ./run.sh [study.cdos]    build if needed, then launch (and open that study)
 #   ./run.sh --build-only    build without launching
 #
 # Development mode (session restored from ../dev.cdos): ./dev.sh

@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
     QCommandLineOption noSplash("no-splash", "Start without the splash screen.");
     parser.addOption(noSplash);
     parser.addVersionOption();
+    parser.addPositionalArgument("study", "A study to open (*.cdos).", "[study]");
     parser.process(app);
 
     QApplication::setWindowIcon(icons::application());
@@ -65,6 +66,11 @@ int main(int argc, char** argv) {
     }
     MainWindow w(parser.value(devStudy));
     w.show();
+    // A study given on the command line: opened once the window is shown.
+    if (!parser.positionalArguments().isEmpty()) {
+        const QString study = parser.positionalArguments().first();
+        QTimer::singleShot(0, &w, [&w, study] { w.openStudyFile(study); });
+    }
     if (splashScreen) QTimer::singleShot(1500, splashScreen.get(), [&] { splashScreen->finish(&w); });
     return app.exec();
 }

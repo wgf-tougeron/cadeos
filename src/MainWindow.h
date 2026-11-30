@@ -53,6 +53,9 @@ public:
     /// devStudyPath: development mode. When not empty, the session is saved to
     /// this file on close (without asking) and restored from it on startup.
     explicit MainWindow(const QString& devStudyPath = QString());
+    /// Opens a study file (as File > Open; given on the command line); false and a
+    /// message if it cannot.
+    bool openStudyFile(const QString& path);
     ~MainWindow() override;
 
 protected:

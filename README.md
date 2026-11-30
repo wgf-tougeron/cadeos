@@ -39,8 +39,11 @@ Open CASCADE 7.6 or later (with their development files), then run `./install.sh
 
 ```sh
 ./run.sh               # build if needed (Release, in build-release/), then launch Cadeos
+./run.sh study.cdos    # ... and open that study
 ./run.sh --build-only  # build without launching
 ```
+
+Installed, `cadeos study.cdos` opens a study too.
 
 ## Development
 
