@@ -226,7 +226,7 @@ Quantity_Color occColor(const QColor& c) {
 
 Quantity_Color defaultColor(PrimKind kind) {
     const bool pointOrLine = kind == PrimKind::Point || kind == PrimKind::Vector ||
-                             kind == PrimKind::Edge || kind == PrimKind::Wire;
+                             kind == PrimKind::Edge || kind == PrimKind::Wire || kind == PrimKind::Sketch;
     return occColor(pointOrLine ? gTheme.lines : gTheme.object);
 }
 
@@ -332,6 +332,9 @@ Quantity_Color fromRgb(quint32 c) {
 /// Colors of sub-shapes (faces, edges, vertices, solids) on the object's
 /// presentation; faces in wireframe while the object is shaded: invisible
 /// (fully transparent: still selectable), their edges come from `subEdges`.
+/// Auxiliary edges (a sketch's references): 8 on, 3 off, 2 on, 3 off.
+constexpr uint16_t kAuxiliaryPattern = 0xFF18;
+
 void applySubAppearance(Part& part) {
     auto colored = Handle(AIS_ColoredShape)::DownCast(part.ais);
     if (colored.IsNull()) return;
@@ -344,8 +347,22 @@ void applySubAppearance(Part& part) {
         for (int i = 1; i <= solidsOfFace.Extent(); ++i)
             if (solidsOfFace(i).Extent() >= 2) sharedFaces.push_back(solidsOfFace.FindKey(i));
     }
-    if (part.subColors.empty() && part.subDisplay.empty() && part.subTransparency.empty() && sharedFaces.empty())
+    if (part.subColors.empty() && part.subDisplay.empty() && part.subTransparency.empty() && sharedFaces.empty() &&
+        part.dashedEdges.empty())
         return;
+    // Auxiliary edges (sketches): "---- - ----" in their color.
+    if (!part.dashedEdges.empty()) {
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(part.shape, TopAbs_EDGE, edges);
+        for (int index : part.dashedEdges) {
+            if (index < 1 || index > edges.Extent()) continue;
+            const auto rgb = part.subColors.find({TopAbs_EDGE, index});
+            const Quantity_Color color = rgb != part.subColors.end() ? fromRgb(rgb->second) : part.color;
+            Handle(Prs3d_LineAspect) dashed = new Prs3d_LineAspect(color, Aspect_TOL_DASH, gEdgeWidth);
+            dashed->Aspect()->SetLinePattern(kAuxiliaryPattern);
+            colored->CustomAspects(edges(index))->SetWireAspect(dashed);
+        }
+    }
     for (const TopoDS_Shape& face : sharedFaces) {
         const int isos = std::max(1, 2 * gIsoLines);
         const Handle(AIS_ColoredDrawer)& d = colored->CustomAspects(face);
@@ -8316,6 +8333,19 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::Segment, icons::primitive(PrimKind::Edge), "Segment");
     addTool(SketchTool::Arc, icons::arc(), "Arc");
     addTool(SketchTool::Circle, icons::circle(), "Circle");
+    // Auxiliary: the new elements are references ("---- - ----"); pressed or
+    // released with elements selected, they become references or not.
+    mySketchAuxAct = mySketchBar->addAction(icons::sketchAuxiliary(), "Auxiliary");
+    mySketchAuxAct->setCheckable(true);
+    connect(mySketchAuxAct, &QAction::triggered, this, [this](bool on) {
+        std::vector<int> chosen;
+        for (const sketch::Ref& r : mySketchSelection)
+            if (r.part == sketch::Ref::Part::Curve && r.element >= 0) chosen.push_back(r.element);
+        if (chosen.empty()) return;
+        pushSketchUndo();
+        for (int i : chosen) mySketch.elements[i].auxiliary = on;
+        sketchChanged();
+    });
     mySketchBar->addSeparator();
     using C = sketch::Constraint::Type;
     for (C c : {C::Coincident, C::Horizontal, C::Vertical, C::Parallel, C::Perpendicular, C::Tangent, C::Equal})
@@ -8731,6 +8761,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
         pushSketchUndo();
         mySketch.elements.push_back(e);
         const int index = int(mySketch.elements.size()) - 1;
+        mySketch.elements[index].auxiliary = mySketchAuxAct->isChecked();
         for (const auto& [part, ref] : joins) {
             if (!ref) continue;
             sketch::Constraint c;
@@ -8949,10 +8980,15 @@ void MainWindow::updateSketchDisplay() {
         ctx->UpdateCurrentViewer();
         return;
     }
-    auto show = [&](const TopoDS_Shape& shape, const Quantity_Color& color, double extraWidth) {
+    auto show = [&](const TopoDS_Shape& shape, const Quantity_Color& color, double extraWidth, bool dashed = false) {
         Handle(AIS_Shape) ais = new AIS_Shape(shape);
         ais->SetColor(color);
         ais->SetWidth(gEdgeWidth + extraWidth);
+        if (dashed) {
+            Handle(Prs3d_LineAspect) line = new Prs3d_LineAspect(color, Aspect_TOL_DASH, gEdgeWidth + extraWidth);
+            line->Aspect()->SetLinePattern(kAuxiliaryPattern);
+            ais->Attributes()->SetWireAspect(line);
+        }
         ais->Attributes()->SetPointAspect(pointAspect(color));
         ctx->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
         ctx->SetZLayer(ais, Graphic3d_ZLayerId_Topmost);
@@ -8971,17 +9007,20 @@ void MainWindow::updateSketchDisplay() {
     };
     // The elements and their points: green once the constraints fix them
     // completely, in the lines' color while they can still move.
-    TopoDS_Compound drawing = compound(), fixed = compound();
+    TopoDS_Compound drawing = compound(), fixed = compound(), drawingAux = compound(), fixedAux = compound();
     const bool known = mySketchFixed.elements.size() == mySketch.elements.size();
     for (int i = 0; i < int(mySketch.elements.size()); ++i) {
         const TopoDS_Shape edge = sketch::edgeOf(mySketch, mySketch.elements[i]);
-        if (!edge.IsNull()) builder.Add(known && mySketchFixed.elements[i] ? fixed : drawing, edge);
+        const bool aux = mySketch.elements[i].auxiliary, isFixed = known && mySketchFixed.elements[i];
+        if (!edge.IsNull()) builder.Add(isFixed ? (aux ? fixedAux : fixed) : (aux ? drawingAux : drawing), edge);
     }
     for (const auto& [ref, p] : sketch::snapPoints(mySketch))
         builder.Add(known && mySketchFixed.point(ref) ? fixed : drawing,
                     BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, p)).Shape());
     show(drawing, occColor(gTheme.lines), 0.5);
     show(fixed, kSketchFixedColor, 0.5);
+    show(drawingAux, occColor(gTheme.lines), 0.5, true);
+    show(fixedAux, kSketchFixedColor, 0.5, true);
     // Hover, then the selection / picks over it.
     if (mySketchHover && mySketchHover->ref) {
         TopoDS_Compound c = compound();
@@ -9128,7 +9167,8 @@ void MainWindow::finishSketch(bool accept) {
                               .arg(mySketch.constraints.size()));
     if (!accept || mySketch.elements.empty()) return;
     QString error;
-    const TopoDS_Shape shape = sketch::build(mySketch, &error);
+    std::vector<int> auxiliary;
+    const TopoDS_Shape shape = sketch::build(mySketch, &error, &auxiliary);
     if (shape.IsNull()) {
         QMessageBox::warning(this, "Sketch", "The sketch makes no shape: " + error);
         return;
@@ -9136,10 +9176,10 @@ void MainWindow::finishSketch(bool accept) {
     auto part = std::make_unique<Part>();
     part->kind = PrimKind::Sketch;
     part->name = QString("Sketch_%1").arg(++myCounters[PrimKind::Sketch]);
-    const bool faces = TopExp_Explorer(shape, TopAbs_FACE).More();
-    part->color = occColor(faces ? gTheme.object : gTheme.lines);
+    part->color = occColor(gTheme.lines);  // lines, like new edges and wires
     part->sketch = sketch::toJson(mySketch);
     part->setShape(shape);
+    part->dashedEdges = auxiliary;
     addPart(std::move(part));
 }
 

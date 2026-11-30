@@ -642,7 +642,8 @@ private:
     bool askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure);
     void editSketchConstraint(int index);
     Handle(PrsDim_Dimension) sketchDimension(const sketch::Constraint& constraint, const Quantity_Color& color);
-    QAction* mySketchMeasureAct = nullptr;  // dimension tools make measures (no constraint)
+    QAction* mySketchMeasureAct = nullptr;
+    QAction* mySketchAuxAct = nullptr;  // new elements are auxiliary; pressed with a selection: it becomes so  // dimension tools make measures (no constraint)
     int mySketchLastClicked = -1;           // double click on a dimension: edit it
     qint64 mySketchLastClickTime = 0;
     void deleteSketchSelection();

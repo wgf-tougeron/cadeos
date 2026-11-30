@@ -1405,6 +1405,16 @@ QImage icon(Icon which) {
             put(im, unite({arms, headUp(3, 12, 3), headUp(20, 12, 3)}), kConstraint);
             break;
         }
+        case Icon::SketchAuxiliary: {
+            // A 45-degree line "---- - ----" between two points.
+            Pix line;
+            for (int k = 0; k <= 15; ++k) {
+                const int phase = k % 8;  // 4 on, 1 off, 2 on (the dot), 1 off
+                if (phase < 4 || phase == 5) line.insert({4 + k, 19 - k}), line.insert({5 + k, 19 - k});
+            }
+            put(im, unite({line, roundDot(3, 20, 5), roundDot(20, 3, 5)}), kInk);
+            break;
+        }
         case Icon::SketchMeasure: {
             // A ruler (light yellow, ink outline and graduations).
             const Pix body = rectPix(1, 8, 22, 15);

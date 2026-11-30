@@ -366,6 +366,9 @@ QIcon sketchConstraint(int type, bool measure) {
     const auto which = pixelicons::Icon(int(pixelicons::Icon::ConstraintCoincident) + type);
     return renderPixels(measure ? pixelicons::icon(which, QColor(64, 77, 153)) : pixelicons::icon(which));
 }
+QIcon sketchAuxiliary() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::SketchAuxiliary));
+}
 QIcon sketchMeasure() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::SketchMeasure));
 }

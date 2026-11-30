@@ -142,6 +142,9 @@ struct Part {
     bool meshChanged = false;
     /// A sketch's plane and elements (sketch::toJson), kept to edit it again; saved.
     QJsonObject sketch;
+    /// Edges drawn "---- - ----" (a sketch's auxiliary elements): indices from 1
+    /// in the shape's edge map; saved; cleared by setShape.
+    std::vector<int> dashedEdges;
     /// The deflection its shape is meshed with (meshForDisplay; saved; 0: unknown,
     /// the mesher checks it). Saved meshes are not checked again on load.
     double meshDeflection = 0;
@@ -192,6 +195,7 @@ struct Part {
         subDisplay.clear();
         subTransparency.clear();
         subDeflection.clear();
+        dashedEdges.clear();
         meshDeflection = 0;  // a new shape, not meshed yet
         geometry = newGeometry;
         geomKey = QUuid::createUuid().toString(QUuid::WithoutBraces);

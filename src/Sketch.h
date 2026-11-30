@@ -25,6 +25,7 @@ struct Element {
     // the radius; the solver keeps |b - c| equal). Circle: center c, radius r.
     gp_Pnt2d a, b, c;
     double r = 0;
+    bool auxiliary = false;  // a reference: drawn "---- - ----"
 };
 
 /// A point or a curve of the sketch: an element's start (a), end (b) or center
@@ -90,9 +91,11 @@ gp_Pnt2d pointOn(const Element& element, double t);
 /// points...).
 TopoDS_Shape edgeOf(const Sketch& sketch, const Element& element);
 
-/// The shape a sketch makes: faces for its closed contours (a contour inside
-/// another one is a hole), wires for the open ones; a compound if several.
-TopoDS_Shape build(const Sketch& sketch, QString* error);
+/// The shape a sketch makes: its lines as they are (no face), the edges of
+/// coincident ends sharing their vertex; a compound of the edges (one edge:
+/// that edge). `auxiliary`: the indices (from 1, in the shape's edge map) of
+/// the auxiliary elements' edges.
+TopoDS_Shape build(const Sketch& sketch, QString* error, std::vector<int>* auxiliary = nullptr);
 
 /// The points a cursor can snap to (ends and centers of the elements, the
 /// origin), with their references.

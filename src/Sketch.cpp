@@ -3,6 +3,8 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <Geom_Curve.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepGProp.hxx>
 #include <BRep_Builder.hxx>
@@ -63,82 +65,54 @@ TopoDS_Shape edgeOf(const Sketch& s, const Element& e) {
     return TopoDS_Shape();
 }
 
-TopoDS_Shape build(const Sketch& s, QString* error) {
-    Handle(TopTools_HSequenceOfShape) edges = new TopTools_HSequenceOfShape;
-    for (const Element& e : s.elements) {
-        const TopoDS_Shape edge = edgeOf(s, e);
-        if (!edge.IsNull()) edges->Append(edge);
-    }
-    if (edges->IsEmpty()) {
-        if (error) *error = "The sketch is empty.";
-        return TopoDS_Shape();
-    }
+TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary) {
+    if (auxiliary) auxiliary->clear();
     try {
-        // The elements joined into contours (ends closer than a tolerance).
-        Handle(TopTools_HSequenceOfShape) wires;
-        ShapeAnalysis_FreeBounds::ConnectEdgesToWires(edges, 1e-6, Standard_False, wires);
-        std::vector<TopoDS_Shape> open;
-        std::vector<std::pair<TopoDS_Face, double>> faces;  // the closed contours' faces, with their areas
-        for (int i = 1; i <= wires->Length(); ++i) {
-            const TopoDS_Wire wire = TopoDS::Wire(wires->Value(i));
-            BRepBuilderAPI_MakeFace maker(gp_Pln(s.plane), wire, Standard_True);
-            if (BRep_Tool::IsClosed(wire) && maker.IsDone()) {
-                TopoDS_Face face = maker.Face();
-                GProp_GProps props;
-                BRepGProp::SurfaceProperties(face, props);
-                if (props.Mass() < 0) {  // the contour ran the other way: built again reversed
-                    face = BRepBuilderAPI_MakeFace(gp_Pln(s.plane), TopoDS::Wire(wire.Reversed()), Standard_True).Face();
-                    BRepGProp::SurfaceProperties(face, props);
-                }
-                faces.push_back({face, std::abs(props.Mass())});
-            } else {
-                open.push_back(wire);
-            }
-        }
-        // Nesting: a contour inside an odd number of others is a hole in the
-        // smallest of them; inside an even number, a face of its own.
-        std::sort(faces.begin(), faces.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
-        auto inside = [&](const TopoDS_Face& inner, const TopoDS_Face& outer) {
-            const TopExp_Explorer v(inner, TopAbs_VERTEX);
-            if (!v.More()) return false;
-            const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(v.Current()));
-            BRepClass_FaceClassifier classifier(outer, p, 1e-6);
-            return classifier.State() == TopAbs_IN;
+        // One vertex per distinct point (coincident ends share it).
+        double scale = 1;
+        for (const Element& e : s.elements)
+            for (const gp_Pnt2d& p : {e.a, e.b, e.c}) scale = std::max({scale, std::abs(p.X()), std::abs(p.Y())});
+        const double tolerance = 1e-9 * scale;
+        std::vector<std::pair<gp_Pnt2d, TopoDS_Vertex>> vertices;
+        auto vertexAt = [&](const gp_Pnt2d& p) {
+            for (const auto& [q, v] : vertices)
+                if (q.Distance(p) <= tolerance) return v;
+            const TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(toSpace(s, p)).Vertex();
+            vertices.push_back({p, v});
+            return v;
         };
-        std::vector<int> parent(faces.size(), -1), depth(faces.size(), 0);
-        for (size_t i = 0; i < faces.size(); ++i)
-            for (size_t j = 0; j < i; ++j)  // bigger ones first
-                if (inside(faces[i].first, faces[j].first)) {
-                    ++depth[i];
-                    parent[i] = int(j);  // the last (smallest) container
-                }
-        std::vector<TopoDS_Shape> result;
-        for (size_t i = 0; i < faces.size(); ++i) {
-            if (depth[i] % 2 == 1) continue;  // a hole
-            TopoDS_Shape face = faces[i].first;
-            for (size_t k = 0; k < faces.size(); ++k)
-                if (parent[k] == int(i) && depth[k] % 2 == 1) face = BRepAlgoAPI_Cut(face, faces[k].first).Shape();
-            result.push_back(face);
-        }
-        for (const TopoDS_Shape& w : open) result.push_back(w);
-        // A compound holding one shape is that shape (a cut face comes in one).
-        auto simplest = [](TopoDS_Shape shape) {
-            while (shape.ShapeType() == TopAbs_COMPOUND) {
-                TopoDS_Iterator it(shape);
-                if (!it.More()) break;
-                const TopoDS_Shape only = it.Value();
-                it.Next();
-                if (it.More()) break;
-                shape = only;
-            }
-            return shape;
-        };
-        for (TopoDS_Shape& r : result) r = simplest(r);
-        if (result.size() == 1) return result.front();
         TopoDS_Compound compound;
         BRep_Builder builder;
         builder.MakeCompound(compound);
-        for (const TopoDS_Shape& r : result) builder.Add(compound, r);
+        std::vector<TopoDS_Shape> edges;
+        for (const Element& e : s.elements) {
+            if (edgeOf(s, e).IsNull()) continue;  // degenerate
+            TopoDS_Shape edge;
+            switch (e.type) {
+                case Element::Type::Segment:
+                    edge = BRepBuilderAPI_MakeEdge(vertexAt(e.a), vertexAt(e.b)).Shape();
+                    break;
+                case Element::Type::Arc: {
+                    const TopoDS_Edge free = TopoDS::Edge(edgeOf(s, e));
+                    double first = 0, last = 0;
+                    const Handle(Geom_Curve) curve = BRep_Tool::Curve(free, first, last);
+                    edge = BRepBuilderAPI_MakeEdge(curve, vertexAt(e.a), vertexAt(e.b), first, last).Shape();
+                    break;
+                }
+                case Element::Type::Circle:
+                    edge = edgeOf(s, e);
+                    break;
+            }
+            if (edge.IsNull()) continue;
+            edges.push_back(edge);
+            builder.Add(compound, edge);
+            if (auxiliary && e.auxiliary) auxiliary->push_back(int(edges.size()));
+        }
+        if (edges.empty()) {
+            if (error) *error = "The sketch is empty.";
+            return TopoDS_Shape();
+        }
+        if (edges.size() == 1) return edges.front();
         return compound;
     } catch (const Standard_Failure& e) {
         if (error) *error = QString("OpenCascade error: %1").arg(e.GetMessageString());
@@ -780,6 +754,7 @@ QJsonObject toJson(const Sketch& s) {
                 o["radius"] = e.r;
                 break;
         }
+        if (e.auxiliary) o["auxiliary"] = true;
         elements.append(o);
     }
     json["elements"] = elements;
@@ -832,6 +807,7 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
         } else {
             continue;
         }
+        e.auxiliary = o["auxiliary"].toBool(false);
         s.elements.push_back(e);
     }
     s.constraints.clear();

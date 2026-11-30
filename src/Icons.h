@@ -23,7 +23,8 @@ QIcon sketch();
 /// A sketch constraint (sketch::Constraint::Type order).
 /// measure: the dimension in the measures' gray-blue instead of green.
 QIcon sketchConstraint(int type, bool measure = false);
-QIcon sketchMeasure();  // dimensions that only measure
+QIcon sketchMeasure();
+QIcon sketchAuxiliary();  // a sketch's reference elements  // dimensions that only measure
 QIcon accept();  // a check mark (finish)
 QIcon reject();  // a cross (cancel)
 /// A folder of the scene tree (16 x 16).
