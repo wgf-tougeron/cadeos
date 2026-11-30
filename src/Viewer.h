@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <gp_Lin.hxx>
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_ColoredShape.hxx>
@@ -154,6 +155,13 @@ public:
     /// Takes the other view's camera (eye, center, up, scale, projection) and redraws.
     void copyCameraFrom(const Viewer& other);
     QJsonObject cameraState() const;
+    /// Sketch mode: the left button draws (sketchClicked) instead of selecting;
+    /// navigation (wheel, middle, right drag) is unchanged.
+    void setSketchMode(bool on) { mySketchMode = on; }
+    bool sketchMode() const { return mySketchMode; }
+    /// The line of sight under a pixel (physical pixels); its screen position of a point.
+    gp_Lin rayAt(const QPoint& pixel) const;
+    QPoint pixelOf(const gp_Pnt& point) const;
     void setCameraState(const QJsonObject& state);
 
     // OpenGL renders straight into the native window: Qt must not paint this widget.
@@ -180,6 +188,11 @@ signals:
     void circleSelectionChanged(bool on);
     /// The label of a dimension (measure) was dragged to a new position.
     void labelMoved(const Handle(AIS_InteractiveObject)& dimension, const gp_Pnt& position);
+    /// Sketch mode: the cursor moved / the left button was pressed / a right click
+    /// without drag (pixel: physical pixels, as the view's).
+    void sketchMoved(const QPoint& pixel);
+    void sketchClicked(const QPoint& pixel);
+    void sketchRightClicked();
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -194,6 +207,7 @@ protected:
 private:
     enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick, PendingRightClick };
     bool myLeftDragSelects = true;  // preference: left drag = box / polygon, right drag = rotation
+    bool mySketchMode = false;
     Qt::MouseButton selectButton() const { return myLeftDragSelects ? Qt::LeftButton : Qt::RightButton; }
     /// Polygon: the other button fixes the vertices.
     Qt::MouseButton vertexButton() const { return myLeftDragSelects ? Qt::RightButton : Qt::LeftButton; }

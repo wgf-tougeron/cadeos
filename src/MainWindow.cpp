@@ -1018,6 +1018,8 @@ void MainWindow::createActions() {
     connect(resetCenterAct, &QAction::triggered, this, [this] { myViewer->resetRotationCenter(); });
     myPickCenterAct = pickCenterAct;
     myResetCenterAct = resetCenterAct;
+    // Fit, standard views and rotation center stay available in sketch mode.
+    for (QAction* a : viewMenu->actions()) mySketchKeptActs.push_back(a);
     QAction* hoverAct = viewMenu->addAction(icons::hover(), "&Highlight under cursor");
     hoverAct->setCheckable(true);
     hoverAct->setChecked(true);
@@ -1133,6 +1135,9 @@ void MainWindow::createActions() {
         buildActs.push_back(buildMenu->addAction(icons::primitive(k), "New " + prim::kindName(k).toLower(),
                                                  this, [this, op] { startOp(op); }));
     }
+    buildMenu->addSeparator();
+    buildActs.push_back(nullptr);
+    buildActs.push_back(buildMenu->addAction(icons::sketch(), "New sketch", this, [this] { startSketch(); }));
     buildMenu->addSeparator();
     buildActs.push_back(nullptr);
     QAction* newCollAct = buildMenu->addAction(icons::newFolder(),
@@ -6842,6 +6847,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
+    if (mySketching && handleSketchKey(event)) return true;
     // An operation open: Return = OK, Shift + Return = OK & Continue (not while
     // renaming in the tree, not in dialogs).
     if (myPanel && event->type() == QEvent::KeyPress) {
@@ -6972,6 +6978,7 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    finishSketch(true);  // the sketch being drawn is kept
     finishOperation();
     saveLayout();
     if (!myDevStudyPath.isEmpty()) {
@@ -7874,6 +7881,9 @@ void MainWindow::connectViewer(Viewer* view) {
     connect(view, &Viewer::labelMoved, this, &MainWindow::moveMeasureLabel);
     connect(view, &Viewer::contextMenuRequested, this, &MainWindow::showContextMenu);
     connect(view, &Viewer::pathClicked, this, &MainWindow::selectShortestPath);
+    connect(view, &Viewer::sketchMoved, this, &MainWindow::sketchMoved);
+    connect(view, &Viewer::sketchClicked, this, &MainWindow::sketchClicked);
+    connect(view, &Viewer::sketchRightClicked, this, &MainWindow::sketchEndChain);
     // New point, live: the point under the cursor fills X, Y, Z; a click fixes it.
     auto fill = [this](const gp_Pnt& point) {
         myProbeFilling = true;
@@ -8177,3 +8187,374 @@ void MainWindow::refreshProperties() {
         delete li;
     }
 }
+
+// ---------------------------------------------------------------------------
+// Sketches (step 1: elements without constraints)
+// ---------------------------------------------------------------------------
+
+/// The sketch mode's bar of buttons (it replaces the toolbars while sketching).
+void MainWindow::createSketchBar() {
+    mySketchBar = new QToolBar("Sketch", this);
+    mySketchBar->setObjectName("SketchToolbar");
+    mySketchBar->setIconSize(QSize(myIconSize, myIconSize));
+    addToolBar(mySketchBar);
+    auto* tools = new QActionGroup(this);
+    const std::tuple<SketchTool, QIcon, const char*> list[] = {
+        {SketchTool::Segment, icons::primitive(PrimKind::Edge), "Segment"},
+        {SketchTool::Arc, icons::arc(), "Arc (start, end, a point on it)"},
+        {SketchTool::Circle, icons::circle(), "Circle (center, a point on it)"}};
+    for (const auto& [tool, icon, label] : list) {
+        const SketchTool t = tool;
+        QAction* a = mySketchBar->addAction(icon, label, this, [this, t] { setSketchTool(t); });
+        a->setCheckable(true);
+        tools->addAction(a);
+        mySketchToolActs[t] = a;
+    }
+    mySketchBar->addSeparator();
+    // The plane, while the sketch is empty.
+    const std::tuple<V3d_TypeOfOrientation, const char*, gp_Ax3> planes[] = {
+        {V3d_Zpos, "Plane XY", gp_Ax3(gp::Origin(), gp::DZ(), gp::DX())},
+        {V3d_Yneg, "Plane XZ", gp_Ax3(gp::Origin(), -gp::DY(), gp::DX())},
+        {V3d_Xpos, "Plane YZ", gp_Ax3(gp::Origin(), gp::DX(), gp::DY())}};
+    for (const auto& [view, label, plane] : planes) {
+        const gp_Ax3 p = plane;
+        mySketchPlaneActs.push_back(mySketchBar->addAction(icons::view(view), label, this, [this, p] { setSketchPlane(p); }));
+    }
+    mySketchBar->addSeparator();
+    mySketchBar->addAction(icons::accept(), "Finish sketch", this, [this] { finishSketch(true); });
+    mySketchBar->addAction(icons::reject(), "Cancel sketch", this, [this] { finishSketch(false); });
+    mySketchBar->hide();
+}
+
+/// New sketch: on the plane of the selected planar face, or XY. The toolbars give
+/// way to the sketch's; the view faces the plane; the left button draws.
+void MainWindow::startSketch() {
+    if (mySketching) return;
+    finishOperation();
+    gp_Ax3 plane(gp::Origin(), gp::DZ(), gp::DX());
+    std::vector<TopoDS_Shape> candidates;
+    for (const SubShape& s : selectedSubShapes()) candidates.push_back(s.shape);
+    for (Part* p : selectedObjects()) candidates.push_back(p->shape);
+    for (const TopoDS_Shape& s : candidates) {
+        if (s.IsNull() || s.ShapeType() != TopAbs_FACE) continue;
+        BRepAdaptor_Surface surface(TopoDS::Face(s));
+        if (surface.GetType() != GeomAbs_Plane) continue;
+        const gp_Ax3 position = surface.Plane().Position();
+        const bool reversed = s.Orientation() == TopAbs_REVERSED;
+        plane = gp_Ax3(position.Location(), reversed ? -position.Direction() : position.Direction(), position.XDirection());
+        break;
+    }
+    clearSelectionNow();
+    mySketch = sketch::Sketch();
+    mySketch.plane = plane;
+    mySketchClicks.clear();
+    mySketchCursor.reset();
+    mySketching = true;
+    if (!mySketchBar) createSketchBar();
+    mySketchHiddenBars.clear();
+    for (QToolBar* bar : findChildren<QToolBar*>())
+        if (bar->parentWidget() == this && bar != mySketchBar && bar->isVisible()) {
+            mySketchHiddenBars.push_back(bar);
+            bar->hide();
+        }
+    mySketchBar->show();
+    // Only the camera stays available: the other commands (and their keys) and
+    // the tree wait for the end of the sketch.
+    mySketchDisabledActs.clear();
+    const std::set<QAction*> kept(mySketchKeptActs.begin(), mySketchKeptActs.end());
+    for (QAction* a : findChildren<QAction*>()) {
+        if (!a->isEnabled() || a->menu() || a->isSeparator() || kept.count(a)) continue;
+        bool own = false;  // the sketch's bar, the 3D views' own bars
+        for (QObject* o = a->parent(); o; o = o->parent())
+            if (o == mySketchBar || o == myViewArea) own = true;
+        if (own) continue;
+        a->setEnabled(false);
+        mySketchDisabledActs.push_back(a);
+    }
+    myTree->setEnabled(false);
+    for (Viewer* v : myViews) {
+        v->setSketchMode(true);
+        v->setHoverEnabled(false);
+    }
+    setSketchTool(SketchTool::Segment);
+    setSketchPlane(plane);
+    dlog::write("sketch", "start");
+    statusBar()->showMessage("Sketch: left click to draw; Esc or right click: stop the current line; Return: finish.");
+}
+
+void MainWindow::setSketchTool(SketchTool tool) {
+    mySketchTool = tool;
+    mySketchClicks.clear();
+    if (auto it = mySketchToolActs.find(tool); it != mySketchToolActs.end()) it->second->setChecked(true);
+    updateSketchDisplay();
+}
+
+/// A plane for an empty sketch; the active view faces it.
+void MainWindow::setSketchPlane(const gp_Ax3& plane) {
+    if (!mySketching) return;
+    if (!mySketch.elements.empty() && !(plane.Direction().IsEqual(mySketch.plane.Direction(), 1e-9) &&
+                                        plane.Location().IsEqual(mySketch.plane.Location(), 1e-9))) {
+        statusBar()->showMessage("The plane can only change while the sketch is empty.", 4000);
+        return;
+    }
+    mySketch.plane = plane;
+    const gp_Dir n = plane.Direction(), up = plane.YDirection();
+    myViewer->view()->SetProj(n.X(), n.Y(), n.Z());
+    myViewer->view()->SetUp(up.X(), up.Y(), up.Z());
+    myViewer->fitAll();
+    updateSketchDisplay();
+}
+
+/// The point of the sketch's plane under a pixel: snapped to an element's end or
+/// center (within the snap distance), or with Ctrl to the grid (snapStep).
+bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point) {
+    const gp_Lin ray = myViewer->rayAt(pixel);
+    const gp_Ax3& a = mySketch.plane;
+    const double along = gp_Vec(ray.Direction()).Dot(gp_Vec(a.Direction()));
+    if (std::abs(along) < 1e-9) return false;  // the plane seen edge on
+    const double t = gp_Vec(ray.Location(), a.Location()).Dot(gp_Vec(a.Direction())) / along;
+    point = sketch::toPlane(mySketch, ray.Location().Translated(gp_Vec(ray.Direction()) * t));
+    std::vector<gp_Pnt2d> targets = sketch::snapPoints(mySketch);
+    targets.insert(targets.end(), mySketchClicks.begin(), mySketchClicks.end());
+    if (mySketchChainStart) targets.push_back(*mySketchChainStart);
+    const double reach = gSnapPixels * myViewer->devicePixelRatioF();
+    double best = reach;
+    std::optional<gp_Pnt2d> snapped;
+    for (const gp_Pnt2d& p : targets) {
+        const QPoint at = myViewer->pixelOf(sketch::toSpace(mySketch, p));
+        const double d = std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
+        if (d <= best) {
+            best = d;
+            snapped = p;
+        }
+    }
+    if (snapped) {
+        point = *snapped;
+    } else if (QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier) {  // Ctrl: on the grid
+        const double step = snapStep();
+        point = gp_Pnt2d(std::round(point.X() / step) * step, std::round(point.Y() / step) * step);
+    }
+    return true;
+}
+
+void MainWindow::sketchMoved(const QPoint& pixel) {
+    if (!mySketching) return;
+    gp_Pnt2d p;
+    if (sketchPointAt(pixel, p)) mySketchCursor = p;
+    else mySketchCursor.reset();
+    updateSketchDisplay();
+}
+
+void MainWindow::sketchClicked(const QPoint& pixel) {
+    if (!mySketching) return;
+    gp_Pnt2d p;
+    if (!sketchPointAt(pixel, p)) return;
+    using E = sketch::Element;
+    auto add = [this](const E& e) {
+        if (sketch::edgeOf(mySketch, e).IsNull()) {
+            statusBar()->showMessage("Not drawn: degenerate (zero length, aligned points...).", 4000);
+            return false;
+        }
+        mySketch.elements.push_back(e);
+        return true;
+    };
+    mySketchClicks.push_back(p);
+    switch (mySketchTool) {
+        case SketchTool::Segment:
+            if (mySketchClicks.size() == 1) {
+                if (!mySketchChainStart) mySketchChainStart = p;
+                break;
+            }
+            {
+                E e;
+                e.type = E::Type::Segment;
+                e.a = mySketchClicks[0];
+                e.b = mySketchClicks[1];
+                add(e);
+            }
+            // The line goes on from there, unless it came back to its start.
+            if (mySketchChainStart && p.Distance(*mySketchChainStart) < 1e-12) {
+                mySketchClicks.clear();
+                mySketchChainStart.reset();
+            } else {
+                mySketchClicks = {p};
+            }
+            break;
+        case SketchTool::Arc:
+            if (mySketchClicks.size() == 3) {
+                E e;
+                e.type = E::Type::Arc;
+                e.a = mySketchClicks[0];
+                e.b = mySketchClicks[1];
+                e.c = mySketchClicks[2];
+                add(e);
+                mySketchClicks.clear();
+            }
+            break;
+        case SketchTool::Circle:
+            if (mySketchClicks.size() == 2) {
+                E e;
+                e.type = E::Type::Circle;
+                e.c = mySketchClicks[0];
+                e.r = mySketchClicks[0].Distance(mySketchClicks[1]);
+                add(e);
+                mySketchClicks.clear();
+            }
+            break;
+    }
+    updateSketchDisplay();
+}
+
+/// Keys while sketching: Esc stops the element being drawn, Return finishes the
+/// sketch, Ctrl+Z removes the last element; other shortcuts are off (their
+/// actions are disabled), Del does nothing.
+bool MainWindow::handleSketchKey(QEvent* event) {
+    if (event->type() != QEvent::KeyPress && event->type() != QEvent::ShortcutOverride) return false;
+    auto* key = static_cast<QKeyEvent*>(event);
+    if (QApplication::activeModalWidget() || QApplication::activeWindow() != this) return false;
+    const QKeyCombination combo = key->keyCombination();
+    const int k = key->key();
+    const bool undo = combo == QKeyCombination(Qt::ControlModifier, Qt::Key_Z);
+    const bool ours = k == Qt::Key_Escape || k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Delete || undo;
+    if (!ours) return false;
+    if (event->type() == QEvent::ShortcutOverride) {  // the key comes as a key press
+        event->accept();
+        return true;
+    }
+    if (k == Qt::Key_Escape) {
+        sketchEndChain();
+    } else if (k == Qt::Key_Return || k == Qt::Key_Enter) {
+        QTimer::singleShot(0, this, [this] { finishSketch(true); });
+    } else if (undo && !mySketch.elements.empty()) {
+        mySketch.elements.pop_back();
+        mySketchClicks.clear();
+        mySketchChainStart.reset();
+        updateSketchDisplay();
+    }
+    return true;
+}
+
+/// Esc / right click: the element being drawn (or the line) stops.
+void MainWindow::sketchEndChain() {
+    mySketchClicks.clear();
+    mySketchChainStart.reset();
+    updateSketchDisplay();
+}
+
+/// The sketch while editing, in the active view: its elements (in the lines'
+/// color, their ends as points), the element being drawn and the cursor (magenta).
+void MainWindow::updateSketchDisplay() {
+    const auto& ctx = myViewer->context();
+    for (Handle(AIS_Shape)* o : {&mySketchDrawing, &mySketchRubber, &mySketchMarks}) {
+        if (!o->IsNull()) ctx->Remove(*o, Standard_False);
+        o->Nullify();
+    }
+    if (!mySketching) {
+        ctx->UpdateCurrentViewer();
+        return;
+    }
+    auto show = [&](const TopoDS_Shape& shape, const Quantity_Color& color) {
+        Handle(AIS_Shape) ais = new AIS_Shape(shape);
+        ais->SetColor(color);
+        ais->SetWidth(gEdgeWidth + 0.5);
+        ais->Attributes()->SetPointAspect(pointAspect(color));
+        ctx->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
+        ctx->SetZLayer(ais, Graphic3d_ZLayerId_Topmost);
+        myViewer->showOnlyHere(ais);
+        return ais;
+    };
+    BRep_Builder builder;
+    TopoDS_Compound drawing, marks, rubber;
+    builder.MakeCompound(drawing);
+    builder.MakeCompound(marks);
+    builder.MakeCompound(rubber);
+    bool anyDrawing = false, anyRubber = false;
+    for (const auto& e : mySketch.elements) {
+        const TopoDS_Shape edge = sketch::edgeOf(mySketch, e);
+        if (!edge.IsNull()) {
+            builder.Add(drawing, edge);
+            anyDrawing = true;
+        }
+    }
+    for (const gp_Pnt2d& p : sketch::snapPoints(mySketch))
+        builder.Add(marks, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, p)).Shape());
+    // The element being drawn, up to the cursor.
+    if (mySketchCursor) {
+        using E = sketch::Element;
+        const gp_Pnt2d c = *mySketchCursor;
+        E e;
+        bool element = false;
+        if (mySketchTool == SketchTool::Segment && mySketchClicks.size() == 1) {
+            e.type = E::Type::Segment;
+            e.a = mySketchClicks[0];
+            e.b = c;
+            element = true;
+        } else if (mySketchTool == SketchTool::Arc && mySketchClicks.size() == 1) {
+            e.type = E::Type::Segment;  // start to end, before the third point
+            e.a = mySketchClicks[0];
+            e.b = c;
+            element = true;
+        } else if (mySketchTool == SketchTool::Arc && mySketchClicks.size() == 2) {
+            e.type = E::Type::Arc;
+            e.a = mySketchClicks[0];
+            e.b = mySketchClicks[1];
+            e.c = c;
+            element = true;
+        } else if (mySketchTool == SketchTool::Circle && mySketchClicks.size() == 1) {
+            e.type = E::Type::Circle;
+            e.c = mySketchClicks[0];
+            e.r = mySketchClicks[0].Distance(c);
+            element = true;
+        }
+        if (element) {
+            const TopoDS_Shape edge = sketch::edgeOf(mySketch, e);
+            if (!edge.IsNull()) builder.Add(rubber, edge);
+        }
+        builder.Add(rubber, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, c)).Shape());
+        anyRubber = true;
+    }
+    if (anyDrawing) mySketchDrawing = show(drawing, occColor(gTheme.lines));
+    mySketchMarks = show(marks, occColor(gTheme.lines));
+    if (anyRubber) mySketchRubber = show(rubber, previewColor());
+    ctx->UpdateCurrentViewer();
+}
+
+/// Leaves the sketch mode: on accept, the sketch becomes an object (one undo
+/// step; nothing if it is empty); the toolbars come back.
+void MainWindow::finishSketch(bool accept) {
+    if (!mySketching) return;
+    mySketching = false;
+    mySketchClicks.clear();
+    mySketchChainStart.reset();
+    mySketchCursor.reset();
+    updateSketchDisplay();  // removes the sketch's drawing
+    for (Viewer* v : myViews) {
+        v->setSketchMode(false);
+        v->setHoverEnabled(myHoverAct->isChecked());
+    }
+    mySketchBar->hide();
+    for (QToolBar* bar : mySketchHiddenBars) bar->show();
+    mySketchHiddenBars.clear();
+    for (QAction* a : mySketchDisabledActs) a->setEnabled(true);
+    mySketchDisabledActs.clear();
+    myTree->setEnabled(true);
+    updateDisplayActions();
+    statusBar()->clearMessage();
+    dlog::write("sketch", QString("finish (%1, %2 elements)").arg(accept ? "OK" : "Cancel").arg(mySketch.elements.size()));
+    if (!accept || mySketch.elements.empty()) return;
+    QString error;
+    const TopoDS_Shape shape = sketch::build(mySketch, &error);
+    if (shape.IsNull()) {
+        QMessageBox::warning(this, "Sketch", "The sketch makes no shape: " + error);
+        return;
+    }
+    auto part = std::make_unique<Part>();
+    part->kind = PrimKind::Sketch;
+    part->name = QString("Sketch_%1").arg(++myCounters[PrimKind::Sketch]);
+    const bool faces = TopExp_Explorer(shape, TopAbs_FACE).More();
+    part->color = occColor(faces ? gTheme.object : gTheme.lines);
+    part->sketch = sketch::toJson(mySketch);
+    part->setShape(shape);
+    addPart(std::move(part));
+}
+

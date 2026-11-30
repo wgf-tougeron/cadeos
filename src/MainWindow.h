@@ -4,6 +4,7 @@
 #include "MeshExport.h"
 #include "Model.h"
 #include "ShapeIO.h"
+#include "Sketch.h"
 
 #include <TopAbs_ShapeEnum.hxx>
 #include <QJsonObject>
@@ -16,6 +17,7 @@
 #include <map>
 #include <set>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QAction;
@@ -601,4 +603,32 @@ private:
     QString myStudyPath;  // file of the current study, empty if never saved
     bool myModified = false;
     QString myDevStudyPath;
+
+    // Sketch mode (MainWindow.cpp, "Sketches"): its own bar of buttons replaces
+    // the toolbars; the left button draws on the sketch's plane.
+    enum class SketchTool { Segment, Arc, Circle };
+    void createSketchBar();
+    void startSketch();
+    void finishSketch(bool accept);
+    void setSketchTool(SketchTool tool);
+    void setSketchPlane(const gp_Ax3& plane);
+    bool sketchPointAt(const QPoint& pixel, gp_Pnt2d& point);
+    void sketchMoved(const QPoint& pixel);
+    void sketchClicked(const QPoint& pixel);
+    void sketchEndChain();
+    void updateSketchDisplay();
+    bool handleSketchKey(QEvent* event);
+    bool mySketching = false;
+    sketch::Sketch mySketch;
+    SketchTool mySketchTool = SketchTool::Segment;
+    std::vector<gp_Pnt2d> mySketchClicks;      // the points of the element being drawn
+    std::optional<gp_Pnt2d> mySketchChainStart;  // the first point of the current line
+    std::optional<gp_Pnt2d> mySketchCursor;     // the cursor on the plane (snapped)
+    QToolBar* mySketchBar = nullptr;
+    std::map<SketchTool, QAction*> mySketchToolActs;
+    std::vector<QAction*> mySketchPlaneActs;
+    std::vector<QToolBar*> mySketchHiddenBars;  // the toolbars hidden while sketching
+    std::vector<QAction*> mySketchKeptActs;     // camera actions, still available while sketching
+    std::vector<QAction*> mySketchDisabledActs; // the others, disabled while sketching
+    Handle(AIS_Shape) mySketchDrawing, mySketchRubber, mySketchMarks;
 };

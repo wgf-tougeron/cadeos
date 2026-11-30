@@ -500,6 +500,18 @@ void Viewer::setCameraState(const QJsonObject& s) {
     myView->Redraw();
 }
 
+gp_Lin Viewer::rayAt(const QPoint& pixel) const {
+    Standard_Real x, y, z, dx, dy, dz;
+    myView->ConvertWithProj(pixel.x(), pixel.y(), x, y, z, dx, dy, dz);
+    return gp_Lin(gp_Pnt(x, y, z), gp_Dir(dx, dy, dz));
+}
+
+QPoint Viewer::pixelOf(const gp_Pnt& point) const {
+    Standard_Integer x = 0, y = 0;
+    myView->Convert(point.X(), point.Y(), point.Z(), x, y);
+    return QPoint(x, y);
+}
+
 std::array<double, 10> Viewer::cameraKey() const {
     const Handle(Graphic3d_Camera)& c = myView->Camera();
     const gp_Pnt e = c->Eye(), m = c->Center();
@@ -549,6 +561,10 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
                              .arg(devicePixelRatioF())
                              .arg(myProbe).arg(myCircleMode).arg(int(myScheme)));
 
+    if (mySketchMode && e->button() == Qt::LeftButton) {  // drawing: the sketch takes it
+        emit sketchClicked(p);
+        return;
+    }
     if (myMode == Mode::PolygonSelect) {
         if (e->button() == vertexButton()) {  // fixes the next vertex, if valid
             const QPoint& last = myPolygon.back();
@@ -648,6 +664,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
 
 void Viewer::mouseMoveEvent(QMouseEvent* e) {
     const QPoint p = toPixels(e->position());
+    if (mySketchMode && !(e->buttons() & (Qt::MiddleButton | Qt::RightButton))) emit sketchMoved(p);
     if (myCameraLocked && (myMode == Mode::PendingRightClick ||
                            (myMode == Mode::PendingClick && !myLeftDragSelects))) {  // no drag-rotation while locked
         myLastPos = p;
@@ -757,7 +774,8 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
     }
     if (myMode == Mode::PendingRightClick && e->button() == Qt::RightButton) {
         myMode = Mode::None;
-        contextClick(myPressPos);
+        if (mySketchMode) emit sketchRightClicked();  // drawing: no context menu
+        else contextClick(myPressPos);
         return;
     }
     if (e->button() == selectButton() && myMode == Mode::BoxSelect) {

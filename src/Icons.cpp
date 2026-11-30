@@ -321,6 +321,7 @@ QIcon shapeType(PrimKind kind) {
         case PrimKind::Solid: which = S::Solid; break;
         case PrimKind::CompSolid: which = S::CompSolid; break;
         case PrimKind::Measure: which = S::Measure; break;
+        case PrimKind::Sketch: which = S::Wire; break;
         case PrimKind::Compound:
         case PrimKind::Imported: which = S::Compound; break;
     }
@@ -345,6 +346,7 @@ QIcon primitive(PrimKind kind) {
         case PrimKind::CompSolid: return renderPixels(pixelicons::icon(I::NewCompSolid));
         case PrimKind::Compound: return renderPixels(pixelicons::icon(I::NewCompound));
         case PrimKind::Measure: return renderPixels(pixelicons::icon(I::Distance));
+        case PrimKind::Sketch: return renderPixels(pixelicons::icon(I::Sketch));
         case PrimKind::Imported: break;
     }
     return {};
@@ -356,6 +358,15 @@ QIcon measure(int type) {
 }
 QIcon folder() {
     return renderSmallPixels(pixelicons::small(pixelicons::Small::Folder));
+}
+QIcon sketch() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Sketch));
+}
+QIcon accept() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Accept));
+}
+QIcon reject() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Reject));
 }
 QIcon batchExport() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::BatchExport));

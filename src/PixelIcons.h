@@ -41,7 +41,7 @@ enum class Icon {
     Fuse, Common, Cut,
     Point, Vector, Rectangle, Disk, Box, Cylinder, Sphere, Cone, Torus,
     NewStudy, OpenStudy, Save, Import, Export,
-    Synchronize, BatchExport,
+    Synchronize, BatchExport, Sketch, Accept, Reject,
 };
 QImage icon(Icon which);
 /// A selection channel button: a rounded square of its color (with its number in

@@ -1305,6 +1305,32 @@ QImage icon(Icon which) {
             put(im, arrows, kGreen);
             break;
         }
+        case Icon::Sketch: {
+            // A sheet lying flat (an iso square), a square drawn on it in blue.
+            const IsoBox sheet{11, 5, 5, 5, 0};
+            put(im, sheet.topFace(), QColor("#EEF3FC"));
+            put(im, sheet.topEdges(), kInk);
+            put(im, IsoBox{11, 7, 3, 3, 0}.topEdges(), kBlue.darker(130));
+            break;
+        }
+        case Icon::Accept: {
+            // A check mark: two 3-pixel strokes at 45 degrees.
+            Pix check;
+            for (int k = 0; k <= 5; ++k)
+                for (int t = 0; t < 3; ++t) check.insert({3 + k + t, 11 + k});
+            for (int k = 0; k <= 12; ++k)
+                for (int t = 0; t < 3; ++t) check.insert({8 + k + t, 16 - k});
+            put(im, check, kGreen);
+            break;
+        }
+        case Icon::Reject: {
+            Pix cross;
+            for (int dy = -8; dy <= 8; ++dy)
+                for (int dx = -8; dx <= 8; ++dx)
+                    if (std::abs(dx - dy) <= 1 || std::abs(dx + dy) <= 1) cross.insert({11 + dx, 11 + dy});
+            put(im, cross, kRed);
+            break;
+        }
         case Icon::BatchExport: {
             // An open tray, two arrows going out of it (several files).
             put(im, unite({rectPix(2, 21, 21, 22), rectPix(2, 14, 3, 22), rectPix(20, 14, 21, 22)}), kInk);

@@ -6,6 +6,7 @@
 #include <TopLoc_Location.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QUuid>
@@ -23,13 +24,14 @@ enum class PrimKind {
     Point, Vector, Box, Cylinder, Sphere, Cone, Torus,
     Edge, Wire, Face, Shell, Solid, CompSolid, Compound,
     Imported,
-    Measure  // a dimension (distance, dX / dY / dZ, angle, radius) of the measured shapes
+    Measure,  // a dimension (distance, dX / dY / dZ, angle, radius) of the measured shapes
+    Sketch    // 2D elements on a plane (Part::sketch), making faces / wires
 };
 constexpr PrimKind kAllKinds[] = {
     PrimKind::Point, PrimKind::Vector, PrimKind::Box,   PrimKind::Cylinder, PrimKind::Sphere,
     PrimKind::Cone,  PrimKind::Torus,  PrimKind::Edge,  PrimKind::Wire,     PrimKind::Face,
     PrimKind::Shell, PrimKind::Solid,  PrimKind::CompSolid, PrimKind::Compound, PrimKind::Imported,
-    PrimKind::Measure};
+    PrimKind::Measure, PrimKind::Sketch};
 
 /// What an object (or a face / solid) shows: points, edges, faces, cumulative
 /// flags (`Part::display`).
@@ -138,6 +140,8 @@ struct Part {
     /// Its shape was meshed (again) since the last save: the geometry is written
     /// again with its triangulation, so that it is not meshed on the next load.
     bool meshChanged = false;
+    /// A sketch's plane and elements (sketch::toJson), kept to edit it again; saved.
+    QJsonObject sketch;
     /// The deflection its shape is meshed with (meshForDisplay; saved; 0: unknown,
     /// the mesher checks it). Saved meshes are not checked again on load.
     double meshDeflection = 0;

@@ -117,6 +117,7 @@ QJsonObject recipeOf(const Part& p) {
     if (p.transparency != 0) r["transparency"] = p.transparency;
     if (p.deflection != 0) r["deflection"] = p.deflection;
     if (p.meshDeflection != 0) r["meshDeflection"] = p.meshDeflection;  // its saved mesh
+    if (!p.sketch.isEmpty()) r["sketch"] = p.sketch;  // a sketch's plane and elements
     // Appearance of sub-shapes: [type, index, "#rrggbb"] and [type, index, display id].
     if (!p.subColors.empty()) {
         QJsonArray colors;
@@ -182,6 +183,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.transparency = r["transparency"].toDouble(0);
     p.deflection = r["deflection"].toDouble(0);
     p.meshDeflection = r["meshDeflection"].toDouble(0);
+    p.sketch = r["sketch"].toObject();
     const QJsonObject views = r["views"].toObject();
     for (auto it = views.begin(); it != views.end(); ++it) {
         const QJsonObject v = it.value().toObject();
