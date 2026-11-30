@@ -10,6 +10,7 @@
 #include "Palette.h"
 #include "OpPanel.h"
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <StdPrs_ToolTriangulatedShape.hxx>
 #include <Prs3d.hxx>
 #include <TopTools_MapOfShape.hxx>
 #include <AIS_DataMapOfShapeDrawer.hxx>
@@ -396,9 +397,30 @@ void meshSubDeflection(Part& part) {
     Bnd_Box box;
     BRepBndLib::Add(part.shape, box);
     const double chord = part.ais.IsNull() ? 0.1 : part.ais->Attributes()->MaximalChordialDeviation();
-    for (const auto& [coef, compound] : groups)
-        BRepMesh_IncrementalMesh(compound, Prs3d::GetDeflection(box, coef, chord), Standard_False,
-                                 deviationAngle(coef), Standard_False);
+    for (const auto& [coef, compound] : groups) {
+        const BRepMesh_IncrementalMesh mesh(compound, Prs3d::GetDeflection(box, coef, chord), Standard_False,
+                                            deviationAngle(coef), Standard_True);  // on every core
+        if (mesh.IsModified()) part.meshChanged = true;
+    }
+}
+
+/// The shape meshed at the precision of its drawings, on every core (the
+/// presentations would mesh it on one); faces with a precision of their own:
+/// meshSubDeflection. Marks the geometry to be saved again with its mesh.
+void meshForDisplay(Part& part) {
+    if (part.shape.IsNull() || part.ais.IsNull() || !part.subDeflection.empty()) return;
+    if (!TopExp_Explorer(part.shape, TopAbs_FACE).More()) return;
+    const Handle(Prs3d_Drawer)& drawer = part.ais->Attributes();
+    const double deflection = StdPrs_ToolTriangulatedShape::GetDeflection(part.shape, drawer);
+    // Already meshed with this deflection (e.g. saved with its mesh) and every face
+    // has its mesh: nothing to do. (Asking the mesher costs seconds on big shapes,
+    // even when it changes nothing.)
+    if (part.meshDeflection > 0 && std::abs(part.meshDeflection - deflection) <= 1e-9 * deflection &&
+        BRepTools::Triangulation(part.shape, Precision::Infinite()))
+        return;
+    const BRepMesh_IncrementalMesh mesh(part.shape, deflection, Standard_False, drawer->DeviationAngle(), Standard_True);
+    if (mesh.IsModified() || part.meshDeflection != deflection) part.meshChanged = true;
+    part.meshDeflection = deflection;
 }
 
 /// Color, line width, isolines and point marker of a part.
@@ -440,11 +462,19 @@ void applyAppearance(Part& part) {
             o->SetOwnDeviationCoefficient();  // back to the defaults
             o->SetOwnDeviationAngle();
         }
+        // Not "changed since before" for OpenCascade: it would clear the shape's
+        // mesh and mesh it again on one core; Cadeos meshes it (meshForDisplay)
+        // and clears it itself when the precision changes (BRepTools::Clean).
+        o->Attributes()->UpdatePreviousDeviationCoefficient();
+        o->Attributes()->UpdatePreviousDeviationAngle();
     }
     // Faces / solids with a precision of their own: meshed here, face by face.
     meshSubDeflection(part);
+    // Cadeos meshes the shapes itself, on every core (meshForDisplay,
+    // meshSubDeflection): OpenCascade's own meshing is off (its check says "not
+    // meshed" for shells and it would mesh them again, on one core).
     for (const Handle(AIS_Shape)& o : {part.ais, part.subShaded})
-        if (!o.IsNull()) o->Attributes()->SetAutoTriangulation(part.subDeflection.empty());
+        if (!o.IsNull()) o->Attributes()->SetAutoTriangulation(Standard_False);
 }
 
 /// Color of what an operation is making (preview, moved objects) and of the
@@ -3337,7 +3367,10 @@ void MainWindow::updateLookOp() {
             q->deflection = l.deflection;
             q->subTransparency = l.subTransparency;
             q->subDeflection = l.subDeflection;
-            if (mesh) BRepTools::Clean(q->shape);  // tessellated again with the new precision
+            if (mesh) {
+                BRepTools::Clean(q->shape);  // tessellated again with the new precision
+                q->meshDeflection = 0;
+            }
         }, false);
         redrawn = true;
     }
@@ -3362,7 +3395,10 @@ void MainWindow::restoreLooks() {
             p->deflection = look.deflection;
             p->subTransparency = look.subTransparency;
             p->subDeflection = look.subDeflection;
-            if (precision) BRepTools::Clean(p->shape);
+            if (precision) {
+                BRepTools::Clean(p->shape);
+                p->meshDeflection = 0;
+            }
         }, false);
     }
     updateVisibility();
@@ -4433,6 +4469,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     // Its level of detail (the panel's Detail; the object made gets the default).
     myOpResult->deflection = myPreviewLevel == 3 ? 0.0 : std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
+    meshForDisplay(*myOpResult);  // (OpenCascade's own meshing is off)
     tint(*myOpResult, true);  // in the preview color until the operation is validated
     if (myOpResult->kind == PrimKind::Measure) {
         updateDimension(*myOpResult, previewColor());
@@ -6150,7 +6187,9 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
         content.app[it.key()] = it.value();
 
-    return study::save(path, entries, content, error);
+    if (!study::save(path, entries, content, error)) return false;
+    for (const auto& up : myParts) up->meshChanged = false;  // saved with their meshes
+    return true;
 }
 
 /// Replaces the current scene with the content of a study file.
@@ -7397,6 +7436,7 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
         auto found = std::find_if(drawings.begin(), drawings.end(),
                                   [&](const Drawing& d) { return d.look == look && d.tinted == tinted; });
         if (found == drawings.end()) {
+            meshForDisplay(*p);  // on every core, before the presentations need it
             Drawing d;
             d.look = look;
             d.tinted = tinted;
@@ -7427,6 +7467,8 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
 void MainWindow::syncShadows(Part* part) {
     const auto found = myDrawings.find(part->id);
     if (found == myDrawings.end()) return;
+    if (std::any_of(found->second.begin(), found->second.end(), [](const Drawing& d) { return !d.views.empty(); }))
+        meshForDisplay(*part);  // a new shape or precision: meshed on every core
     const auto& ctx = myViewer->context();
     auto& drawings = found->second;
     for (auto it = drawings.begin(); it != drawings.end();) {

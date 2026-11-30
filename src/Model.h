@@ -135,6 +135,12 @@ struct Part {
         }
     }
     double deflection = 0;    // display precision (deviation coefficient); 0: the default
+    /// Its shape was meshed (again) since the last save: the geometry is written
+    /// again with its triangulation, so that it is not meshed on the next load.
+    bool meshChanged = false;
+    /// The deflection its shape is meshed with (meshForDisplay; saved; 0: unknown,
+    /// the mesher checks it). Saved meshes are not checked again on load.
+    double meshDeflection = 0;
     Handle(AIS_Shape) ais;    // shaded faces in the 3D view (selectable)
     Handle(AIS_Shape) edges;     // B-Rep edges drawn on top, always black (not selectable)
     // Wireframe, edges outside faces (wires): hollow circles where 2 edges or more
@@ -182,6 +188,7 @@ struct Part {
         subDisplay.clear();
         subTransparency.clear();
         subDeflection.clear();
+        meshDeflection = 0;  // a new shape, not meshed yet
         geometry = newGeometry;
         geomKey = QUuid::createUuid().toString(QUuid::WithoutBraces);
         updatePlacedShape();
