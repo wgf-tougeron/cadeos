@@ -1,0 +1,15 @@
+# Packages needed to build Cadeos (Ubuntu 24.04+, Linux Mint 22+), one per line.
+# Installed by install-deps.sh (administrator); checked by build.sh.
+build-essential
+cmake
+qt6-base-dev
+libqt6sql6-sqlite
+libgl-dev
+libx11-dev
+fonts-ubuntu
+libocct-foundation-dev
+libocct-modeling-data-dev
+libocct-modeling-algorithms-dev
+libocct-ocaf-dev
+libocct-visualization-dev
+libocct-data-exchange-dev
