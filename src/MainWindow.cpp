@@ -2676,15 +2676,22 @@ void MainWindow::setTinted(Part* part, bool tinted) {
     if (tinted == (myTinted.count(part) > 0)) return;
     tint(*part, tinted);
     myViewer->context()->Redisplay(part->ais, Standard_False);
-    if (const auto found = myShadows.find(part->id); found != myShadows.end())
-        for (auto& [viewId, shadow] : found->second) {
-            tint(*shadow, tinted);
-            if (myViewer->context()->IsDisplayed(shadow->ais)) myViewer->context()->Redisplay(shadow->ais, Standard_False);
-        }
     if (tinted)
         myTinted.insert(part);
     else
         myTinted.erase(part);
+    retintShadows(part);
+}
+
+/// An object's drawings: tinted (being made or moved) in the active view only.
+void MainWindow::retintShadows(Part* part) {
+    const auto found = myShadows.find(part->id);
+    if (found == myShadows.end()) return;
+    const bool tinted = myTinted.count(part) > 0;
+    for (auto& [viewId, shadow] : found->second) {
+        tint(*shadow, tinted && viewId == activeViewId());
+        if (myViewer->context()->IsDisplayed(shadow->ais)) myViewer->context()->Redisplay(shadow->ais, Standard_False);
+    }
 }
 
 void MainWindow::previewTransform(const gp_Trsf& delta) {
@@ -2692,14 +2699,26 @@ void MainWindow::previewTransform(const gp_Trsf& delta) {
     const auto& ctx = myViewer->context();
     const bool identity = !transformInProgress();
     for (auto& [part, start] : myTransformed) setTinted(part, !identity);  // moving: preview color
-    for (auto& [part, start] : myTransformed)
-        for (const Handle(AIS_Shape)& obj : allPresentations(part)) {
+    // The movement is a preview: seen in the active view only (the carrier, which
+    // only this view picks while it is active, and this view's drawing); the
+    // other views show the objects where they are until OK.
+    for (auto& [part, start] : myTransformed) {
+        std::vector<Handle(AIS_Shape)> moving = part->presentations();
+        if (const auto found = myShadows.find(part->id); found != myShadows.end())
+            for (auto& [viewId, shadow] : found->second) {
+                const bool here = viewId == activeViewId();
+                for (const Handle(AIS_Shape)& obj : shadow->presentations())
+                    if (here) moving.push_back(obj);
+                    else if (!obj.IsNull()) ctx->ResetLocation(obj);
+            }
+        for (const Handle(AIS_Shape)& obj : moving) {
             if (obj.IsNull()) continue;
             if (identity)
                 ctx->ResetLocation(obj);
             else
                 ctx->SetLocation(obj, TopLoc_Location(delta));
         }
+    }
     ctx->UpdateCurrentViewer();
     if (!myTransformed.empty()) setModified(true);
 }
@@ -3515,11 +3534,13 @@ void MainWindow::updateInputMarker() {
         m->Attributes()->SetPointAspect(pointAspect(color));
         ctx->Display(m, AIS_WireFrame, -1, Standard_False);  // not selectable
         ctx->SetZLayer(m, Graphic3d_ZLayerId_Top);
+        myViewer->showOnlyHere(m);  // in the active view only
         return m;
     };
-    // Change color: the colors themselves are the feedback (no white over them).
-    const TopoDS_Shape inputs =
-        myPanel && myOp != Op::ChangeColor ? myPanel->inputsShape() : TopoDS_Shape();
+    // Change color: the colors themselves are the feedback (no white over them);
+    // the panel's "Show original" unchecked: none either.
+    const bool show = myOpPanel && myOp != Op::ChangeColor && myOpPanel->option("showOriginal");
+    const TopoDS_Shape inputs = myPanel && show ? myPanel->inputsShape() : TopoDS_Shape();
     if (!inputs.IsNull()) myInputMarker = marker(inputs, Quantity_Color(Quantity_NOC_WHITE));
     // Inputs selected in the panel's lists, on top of the white ones.
     const TopoDS_Shape picked = myPanel ? myPanel->highlightedShape() : TopoDS_Shape();
@@ -4123,8 +4144,10 @@ void MainWindow::updateVisibility() {
             if (p->dimension.IsNull()) continue;
             if (!shown) {
                 if (ctx->IsDisplayed(p->dimension)) ctx->Erase(p->dimension, Standard_False);
-            } else if (!ctx->IsDisplayed(p->dimension)) {
-                ctx->Display(p->dimension, 0, interactive ? 0 : -1, Standard_False);
+            } else {
+                if (!ctx->IsDisplayed(p->dimension)) ctx->Display(p->dimension, 0, interactive ? 0 : -1, Standard_False);
+                for (Viewer* v : myViews)  // shown or hidden view by view, like every object
+                    ctx->SetViewAffinity(p->dimension, v->view(), shownIn(v->id()));
             }
             continue;
         }
@@ -4143,8 +4166,11 @@ void MainWindow::updateVisibility() {
             if (!ctx->IsDisplayed(p->ais)) ctx->Display(p->ais, PartPresentation::kEmptyMode, 0, Standard_False);
             else if (p->ais->DisplayMode() != PartPresentation::kEmptyMode)
                 ctx->SetDisplayMode(p->ais, PartPresentation::kEmptyMode, Standard_False);
+            // The carrier (selection, highlight, hover) in the active view only: the
+            // other views show the drawings, without selection highlight; a click in
+            // another view makes it active first (application event filter).
             for (Viewer* v : myViews)
-                ctx->SetViewAffinity(p->ais, v->view(), shownIn(v->id()));
+                ctx->SetViewAffinity(p->ais, v->view(), v == myViewer && shownIn(v->id()));
         }
         for (const Handle(AIS_Shape)& o : {p->edges, p->vertices, p->junctions, p->wireEnds, p->subEdges, p->subShaded})
             if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);  // drawn by the views' drawings
@@ -4425,6 +4451,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
                 ctx->Redisplay(myOpResult->dimension, Standard_False);
             else
                 ctx->Display(myOpResult->dimension, 0, -1, Standard_False);
+            myViewer->showOnlyHere(myOpResult->dimension);
         }
         ctx->UpdateCurrentViewer();
         return;
@@ -4465,8 +4492,27 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     else if (ctx->IsDisplayed(myOpResult->edges))
         ctx->Erase(myOpResult->edges, Standard_False);
     for (const Handle(AIS_Shape)& o : {myOpResult->ais, myOpResult->edges, myOpResult->vertices})
-        if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->SetZLayer(o, layer);
+        if (!o.IsNull() && ctx->IsDisplayed(o)) {
+            ctx->SetZLayer(o, layer);
+            myViewer->showOnlyHere(o);  // the preview: in the active view only
+        }
     ctx->UpdateCurrentViewer();
+}
+
+/// The active view changed during an operation: what belongs to the operation
+/// (preview, white inputs, moved and tinted objects) goes to that view.
+void MainWindow::operationFollowsActiveView() {
+    if (!myPanel) return;
+    if (myOpResult) {
+        for (const Handle(AIS_Shape)& o : myOpResult->presentations())
+            if (!o.IsNull() && myViewer->context()->IsDisplayed(o)) myViewer->showOnlyHere(o);
+        if (!myOpResult->dimension.IsNull() && myViewer->context()->IsDisplayed(myOpResult->dimension))
+            myViewer->showOnlyHere(myOpResult->dimension);
+    }
+    updateInputMarker();
+    for (Part* part : std::vector<Part*>(myTinted.begin(), myTinted.end())) retintShadows(part);
+    if (transformInProgress()) previewTransform(myTransformDelta);
+    myViewer->context()->UpdateCurrentViewer();
 }
 
 void MainWindow::commitOpResult() {
@@ -4988,6 +5034,9 @@ void MainWindow::startOp(Op op) {
     // The preview drawn over everything (not hidden by other objects): by
     // default for points and lines, not for surfaces and volumes (setOpResult).
     const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection;
+    // The inputs drawn in thick white (updateInputMarker): every operation but
+    // Change color (its colors are the feedback); this box hides them.
+    if (op != Op::ChangeColor) p->addOption(-1, "showOriginal", "Show original", true);
     if (!lookOnly) {
         p->addOption(-1, "onTop", "Preview on top", false);
         // What the preview shows: points, edges, faces (the preview only; the
@@ -5053,6 +5102,11 @@ void MainWindow::startOp(Op op) {
 
 /// Recomputes the result of the operation from the panel's inputs and values.
 void MainWindow::updateOp() {
+    // "Show original" toggled: the white inputs shown / hidden.
+    if (myOpPanel && myOpPanel->option("showOriginal") != myShowOriginal) {
+        myShowOriginal = myOpPanel->option("showOriginal");
+        updateInputMarker();
+    }
     OpPanel* p = myOpPanel;
     if (!p) return;
     // Several shapes processed one by one: one result each (into a collection).
@@ -7335,7 +7389,7 @@ Part* MainWindow::shadowOf(Part* part, Viewer* view) {
         slot = std::make_unique<Part>();
         copyForView(*slot, *part, view->id());
         updatePresentation(*slot);
-        if (myTinted.count(part)) tint(*slot, true);
+        if (myTinted.count(part) && view == myViewer) tint(*slot, true);  // tinted in the active view only
     }
     return slot.get();
 }
@@ -7348,7 +7402,7 @@ void MainWindow::syncShadows(Part* part) {
     for (auto& [viewId, shadow] : found->second) {
         copyForView(*shadow, *part, viewId);
         updatePresentation(*shadow);
-        if (myTinted.count(part)) tint(*shadow, true);
+        if (myTinted.count(part) && viewId == activeViewId()) tint(*shadow, true);  // the active view only
         for (const Handle(AIS_Shape)& o : shadow->presentations())
             if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Redisplay(o, Standard_False);
     }
@@ -7605,6 +7659,10 @@ void MainWindow::setActiveView(Viewer* view) {
     updateActiveFrame();
     updateVisibility();      // the eyes show the active view
     updateDisplayActions();  // so do the display buttons
+    // The selection highlight follows the carriers into the new active view.
+    myViewer->context()->UnhilightSelected(Standard_False);
+    myViewer->context()->HilightSelected(Standard_True);
+    operationFollowsActiveView();
 }
 
 void MainWindow::onViewerSelectionChanged() {

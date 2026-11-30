@@ -235,6 +235,9 @@ private:
     void setShowConnections(bool on);  // View > Connections
     void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences
     int myPreviewDisplay = kDefaultDisplay;   // panel's Preview buttons: what the preview shows
+    void retintShadows(Part* part);  // tinted in the active view only
+    void operationFollowsActiveView();  // preview, inputs, moved objects: in the active view
+    bool myShowOriginal = true;  // panel's "Show original" (the white inputs)
     int myPreviewLevel = 3;  // panel's preview detail: precision level n (coefficient 10^-n; 3 = the default)
     int myOpResultDisplay = kDefaultDisplay;  // the preview object's own display (back on OK)
     bool myProbeFound = false;  // New point, live: the point under the cursor

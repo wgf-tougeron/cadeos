@@ -157,7 +157,7 @@ bool Viewer::visibleHere(const Handle(AIS_InteractiveObject)& object) const {
 
 void Viewer::onlyHere(const Handle(AIS_InteractiveObject)& object) {
     for (V3d_ListOfViewIterator it = myViewer->DefinedViewIterator(); it.More(); it.Next())
-        if (it.Value() != myView) myContext->SetViewAffinity(object, it.Value(), Standard_False);
+        myContext->SetViewAffinity(object, it.Value(), it.Value() == myView);
 }
 
 void Viewer::createView(const Handle(Aspect_DisplayConnection)& display) {
