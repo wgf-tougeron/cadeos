@@ -635,7 +635,8 @@ private:
     void faceSketchPlane();  // the active view faces the sketch's plane
     bool sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const;
     double sketchPixelDistance(const gp_Pnt2d& p, const QPoint& pixel) const;
-    bool sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::optional<sketch::Ref>* snapped);
+    /// external: the point was snapped to something outside the sketch.
+    bool sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::optional<sketch::Ref>* snapped, bool* external = nullptr);
     SketchPick sketchPick(const QPoint& pixel) const;
     void sketchMoved(const QPoint& pixel);
     void sketchClicked(const QPoint& pixel);
@@ -665,6 +666,7 @@ private:
     SketchTool mySketchTool = SketchTool::Segment;
     std::vector<gp_Pnt2d> mySketchClicks;      // the points of the element being drawn
     std::vector<std::optional<sketch::Ref>> mySketchClickRefs;  // ...and what each was snapped to
+    std::vector<bool> mySketchClickExternal;  // ...or snapped outside the sketch (an anchor)
     std::optional<gp_Pnt2d> mySketchChainStart;  // the first point of the current line
     std::optional<gp_Pnt2d> mySketchCursor;     // the cursor on the plane (snapped)
     std::optional<SketchPick> mySketchHover;    // under the cursor (no tool, constraint tools)

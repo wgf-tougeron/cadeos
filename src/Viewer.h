@@ -166,6 +166,12 @@ public:
     /// The line of sight under a pixel (physical pixels); its screen position of a point.
     gp_Lin rayAt(const QPoint& pixel) const;
     QPoint pixelOf(const gp_Pnt& point) const;
+    /// Like the point probe, once: with Ctrl the nearest visible vertex, with
+    /// Shift the nearest visible edge point, within snapPixels (false: none).
+    bool snapAt(const QPoint& pixel, double snapPixels, gp_Pnt& point) {
+        mySnapPixels = snapPixels;
+        return probeAt(pixel, point);
+    }
     void setCameraState(const QJsonObject& state);
 
     // OpenGL renders straight into the native window: Qt must not paint this widget.

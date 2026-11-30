@@ -6953,6 +6953,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
+    // Sketch: Ctrl / Shift change what the cursor snaps to (no mouse move needed).
+    if (mySketching && (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) &&
+        (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Control || static_cast<QKeyEvent*>(event)->key() == Qt::Key_Shift) &&
+        !static_cast<QKeyEvent*>(event)->isAutoRepeat())
+        QTimer::singleShot(0, this, [this] {
+            if (mySketching) sketchMoved(cursorPixel());
+        });
     if (mySketching && handleSketchKey(event)) return true;
     // An operation open: Return = OK, Shift + Return = OK & Continue (not while
     // renaming in the tree, not in dialogs).
@@ -8483,6 +8490,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     mySketchSelectedConstraints.clear();
     mySketchClicks.clear();
     mySketchClickRefs.clear();
+    mySketchClickExternal.clear();
     mySketchCursor.reset();
     mySketching = true;
     if (!mySketchBar) createSketchBar();
@@ -8522,6 +8530,7 @@ void MainWindow::setSketchTool(SketchTool tool) {
     mySketchTool = tool;
     mySketchClicks.clear();
     mySketchClickRefs.clear();
+    mySketchClickExternal.clear();
     mySketchChainStart.reset();
     for (const auto& [t, a] : mySketchToolActs) a->setChecked(t == tool);
     // A constraint tool takes what is selected first.
@@ -8563,36 +8572,79 @@ double MainWindow::sketchPixelDistance(const gp_Pnt2d& p, const QPoint& pixel) c
     return std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
 }
 
-/// The point of the sketch's plane under a pixel: snapped to an element's end or
-/// center or the origin (within the snap distance; `snapped` = that point), or
-/// with Ctrl to the grid (snapStep).
-bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::optional<sketch::Ref>* snapped) {
+/// The point of the sketch's plane under a pixel, snapped like the New point
+/// probe: nothing by default; Ctrl = the nearest point (an element's end or
+/// center, the origin, or a visible vertex of another object), Shift = the
+/// nearest curve point (an element, or a visible edge of another object),
+/// within the snap distance; the sketch's own wins over the others. What is
+/// found outside the sketch is projected onto its plane (`external`).
+bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::optional<sketch::Ref>* snapped, bool* external) {
     if (snapped) snapped->reset();
+    if (external) *external = false;
     if (!sketchPlanePoint(pixel, point)) return false;
+    const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
+    const bool ctrl = keys & Qt::ControlModifier, shift = keys & Qt::ShiftModifier;
+    if (!ctrl && !shift) return true;  // no snapping
     const double reach = gSnapPixels * myViewer->devicePixelRatioF();
     double best = reach;
     bool found = false;
-    for (const auto& [ref, p] : sketch::snapPoints(mySketch)) {
-        const double d = sketchPixelDistance(p, pixel);
-        if (d <= best) {
-            best = d;
-            point = p;
-            found = true;
-            if (snapped) *snapped = ref;
+    if (ctrl) {
+        for (const auto& [ref, p] : sketch::snapPoints(mySketch)) {
+            const double d = sketchPixelDistance(p, pixel);
+            if (d <= best) {
+                best = d;
+                point = p;
+                found = true;
+                if (snapped) *snapped = ref;
+            }
+        }
+        for (const gp_Pnt2d& p : mySketchClicks) {  // the element being drawn
+            const double d = sketchPixelDistance(p, pixel);
+            if (d < best) {
+                best = d;
+                point = p;
+                found = true;
+                if (snapped) snapped->reset();
+            }
+        }
+    } else {  // Shift: the nearest point of an element's curve
+        const gp_Pnt2d cursor = point;
+        for (int i = 0; i < int(mySketch.elements.size()); ++i) {
+            const sketch::Element& e = mySketch.elements[i];
+            gp_Pnt2d on;
+            if (e.type == sketch::Element::Type::Segment) {
+                const gp_Vec2d d(e.a, e.b);
+                if (d.SquareMagnitude() < 1e-30) continue;
+                const double t = std::clamp(gp_Vec2d(e.a, cursor).Dot(d) / d.SquareMagnitude(), 0.0, 1.0);
+                on = e.a.Translated(d * t);
+            } else {
+                const double r = sketch::radiusOf(e);
+                gp_Vec2d d(e.c, cursor);
+                if (d.Magnitude() < 1e-15 || r < 1e-15) continue;
+                on = e.c.Translated(d.Normalized() * r);
+                if (e.type == sketch::Element::Type::Arc) {  // within the arc, else its nearer end
+                    const double from = std::atan2(e.a.Y() - e.c.Y(), e.a.X() - e.c.X());
+                    double to = std::atan2(e.b.Y() - e.c.Y(), e.b.X() - e.c.X()), u = std::atan2(d.Y(), d.X());
+                    while (to <= from) to += 2 * M_PI;
+                    while (u < from) u += 2 * M_PI;
+                    if (u > to) on = cursor.Distance(e.a) < cursor.Distance(e.b) ? e.a : e.b;
+                }
+            }
+            const double dist = sketchPixelDistance(on, pixel);
+            if (dist <= best) {
+                best = dist;
+                point = on;
+                found = true;
+                if (snapped) *snapped = sketch::Ref{i, sketch::Ref::Part::Curve};
+            }
         }
     }
-    for (const gp_Pnt2d& p : mySketchClicks) {  // the element being drawn
-        const double d = sketchPixelDistance(p, pixel);
-        if (d < best) {
-            best = d;
-            point = p;
-            found = true;
-            if (snapped) snapped->reset();
-        }
-    }
-    if (!found && (QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier)) {  // Ctrl: on the grid
-        const double step = snapStep();
-        point = gp_Pnt2d(std::round(point.X() / step) * step, std::round(point.Y() / step) * step);
+    if (found) return true;
+    // Another object: a visible vertex (Ctrl) or edge (Shift), projected.
+    gp_Pnt hit;
+    if (myViewer->snapAt(pixel, gSnapPixels * myViewer->devicePixelRatioF(), hit)) {
+        point = sketch::toPlane(mySketch, hit);
+        if (external) *external = true;
     }
     return true;
 }
@@ -8824,11 +8876,13 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
         return;  // a click (selection) or a drag: decided on release
     }
     std::optional<sketch::Ref> snapped;
-    if (!sketchPointAt(pixel, p, &snapped)) return;
+    bool external = false;
+    if (!sketchPointAt(pixel, p, &snapped, &external)) return;
     using E = sketch::Element;
     using P = sketch::Ref::Part;
     // A new element, coincident with the points it was snapped to.
-    auto add = [this](const E& e, const std::vector<std::pair<P, std::optional<sketch::Ref>>>& joins) {
+    auto add = [this](const E& e, const std::vector<std::pair<P, std::optional<sketch::Ref>>>& joins,
+                      const std::vector<std::pair<P, gp_Pnt2d>>& anchors = {}) {
         if (sketch::edgeOf(mySketch, e).IsNull()) {
             statusBar()->showMessage("Not drawn: degenerate (zero length, aligned points...).", 4000);
             return false;
@@ -8845,12 +8899,29 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             c.second = *ref;
             if (sketch::fits(mySketch, c)) mySketch.constraints.push_back(c);
         }
+        // Points snapped outside the sketch: anchored where they are.
+        for (const auto& [part, at] : anchors) {
+            sketch::Constraint c;
+            c.type = sketch::Constraint::Type::Anchor;
+            c.first = sketch::Ref{index, part};
+            c.target = at;
+            if (sketch::fits(mySketch, c)) mySketch.constraints.push_back(c);
+        }
         sketch::solve(mySketch);
         sketchChanged();
         return true;
     };
     mySketchClicks.push_back(p);
     mySketchClickRefs.push_back(snapped);
+    mySketchClickExternal.push_back(external);
+    // The anchors of the element's points that were snapped outside the sketch.
+    auto anchorsOf = [this](const std::vector<std::pair<P, int>>& points) {
+        std::vector<std::pair<P, gp_Pnt2d>> anchors;
+        for (const auto& [part, click] : points)
+            if (click < int(mySketchClickExternal.size()) && mySketchClickExternal[click])
+                anchors.push_back({part, mySketchClicks[click]});
+        return anchors;
+    };
     switch (mySketchTool) {
         case SketchTool::Segment: {
             if (mySketchClicks.size() == 1) {
@@ -8862,20 +8933,25 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             e.a = mySketchClicks[0];
             e.b = mySketchClicks[1];
             const bool closing = mySketchChainStart && p.Distance(*mySketchChainStart) < 1e-12;
-            if (!add(e, {{P::Start, mySketchClickRefs[0]}, {P::End, mySketchClickRefs[1]}})) {
+            if (!add(e, {{P::Start, mySketchClickRefs[0]}, {P::End, mySketchClickRefs[1]}},
+                     anchorsOf({{P::Start, 0}, {P::End, 1}}))) {
                 mySketchClicks.pop_back();
                 mySketchClickRefs.pop_back();
+                mySketchClickExternal.pop_back();
                 break;
             }
             // The line goes on from the new end, unless it came back to its start.
             if (closing) {
                 mySketchClicks.clear();
                 mySketchClickRefs.clear();
+    mySketchClickExternal.clear();
+                mySketchClickExternal.clear();
                 mySketchChainStart.reset();
             } else {
                 const int index = int(mySketch.elements.size()) - 1;
                 mySketchClicks = {mySketch.elements[index].b};
                 mySketchClickRefs = {sketch::Ref{index, P::End}};
+                mySketchClickExternal = {false};
             }
             break;
         }
@@ -8884,12 +8960,14 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 E e;
                 if (sketch::arcThrough(mySketchClicks[0], mySketchClicks[1], mySketchClicks[2], e)) {
                     const bool same = e.a.Distance(mySketchClicks[0]) < 1e-12;  // not swapped to run counterclockwise
-                    add(e, {{same ? P::Start : P::End, mySketchClickRefs[0]}, {same ? P::End : P::Start, mySketchClickRefs[1]}});
+                    add(e, {{same ? P::Start : P::End, mySketchClickRefs[0]}, {same ? P::End : P::Start, mySketchClickRefs[1]}},
+                        anchorsOf({{same ? P::Start : P::End, 0}, {same ? P::End : P::Start, 1}}));
                 } else {
                     statusBar()->showMessage("Not drawn: the three points are aligned.", 4000);
                 }
                 mySketchClicks.clear();
                 mySketchClickRefs.clear();
+    mySketchClickExternal.clear();
             }
             break;
         case SketchTool::Circle:
@@ -8900,9 +8978,9 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 e.r = mySketchClicks[0].Distance(mySketchClicks[1]);
                 // The center joins its snap point; a point clicked on the circle lies on it.
                 std::vector<std::pair<P, std::optional<sketch::Ref>>> joins{{P::Center, mySketchClickRefs[0]}};
-                const bool onIt = bool(mySketchClickRefs[1]);
+                const bool onIt = mySketchClickRefs[1] && mySketchClickRefs[1]->isPoint();
                 const sketch::Ref through = mySketchClickRefs[1].value_or(sketch::Ref{});
-                if (add(e, joins) && onIt) {
+                if (add(e, joins, anchorsOf({{P::Center, 0}})) && onIt) {
                     sketch::Constraint c;
                     c.type = sketch::Constraint::Type::Coincident;
                     c.first = through;
@@ -8915,6 +8993,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 }
                 mySketchClicks.clear();
                 mySketchClickRefs.clear();
+    mySketchClickExternal.clear();
             }
             break;
         default: break;
@@ -9010,6 +9089,7 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         mySketchUndo.pop_back();
         mySketchClicks.clear();
         mySketchClickRefs.clear();
+    mySketchClickExternal.clear();
         mySketchChainStart.reset();
         mySketchPicks.clear();
         mySketchSelection.clear();
@@ -9037,6 +9117,7 @@ void MainWindow::sketchEscape() {
 void MainWindow::sketchEndChain() {
     mySketchClicks.clear();
     mySketchClickRefs.clear();
+    mySketchClickExternal.clear();
     mySketchChainStart.reset();
     mySketchPicks.clear();
     updateSketchDisplay();
@@ -9215,6 +9296,7 @@ void MainWindow::finishSketch(bool accept) {
     mySketching = false;
     mySketchClicks.clear();
     mySketchClickRefs.clear();
+    mySketchClickExternal.clear();
     mySketchChainStart.reset();
     mySketchCursor.reset();
     mySketchHover.reset();
