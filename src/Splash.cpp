@@ -93,9 +93,11 @@ QPixmap pixmap(const QString& version, double devicePixelRatio) {
     QFont small("Ubuntu");
     small.setPixelSize(19);
     small.setLetterSpacing(QFont::PercentageSpacing, 112);
-    QPainterPath line;
-    line.addText(QPointF(254, 226), small, "version " + version);
-    p.fillPath(line, color("#2B8C9E"));
+    if (!version.isEmpty()) {  // (none: the repository's preview picture)
+        QPainterPath line;
+        line.addText(QPointF(254, 226), small, "version " + version);
+        p.fillPath(line, color("#2B8C9E"));
+    }
     p.end();
     return pixmap;
 }

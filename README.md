@@ -5,6 +5,8 @@ Cadeos is a B-Rep CAD desktop application for Linux, built with
 
 It is in early development: the interface and the study file format may still change.
 
+![Cadeos: a bracket, a cone, a torus and a sphere, in two 3D views](screenshot.png)
+
 ## Features
 
 - Primitives (box, cylinder, sphere, cone, torus, rectangle, disk...), and shapes built from others:
