@@ -365,6 +365,9 @@ QIcon sketch() {
 QIcon sketchConstraint(int type) {
     return renderPixels(pixelicons::icon(pixelicons::Icon(int(pixelicons::Icon::ConstraintCoincident) + type)));
 }
+QIcon sketchMeasure() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::SketchMeasure));
+}
 QIcon accept() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Accept));
 }

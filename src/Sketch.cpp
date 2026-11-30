@@ -371,6 +371,39 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     f.push_back(c.sign > 0 ? d - (e.radius(i) + e.radius(j)) : d - std::abs(e.radius(i) - e.radius(j)));
                 }
                 break;
+            case Constraint::Type::Distance:
+                if (c.measure) break;
+                if (c.second.isPoint()) {
+                    f.push_back((e.point(c.first) - e.point(c.second)).Modulus() - c.value);
+                } else {  // from the point to the segment's line, on its side
+                    const gp_XY d = e.b(j) - e.a(j);
+                    f.push_back(c.sign * d.Crossed(e.point(c.first) - e.a(j)) / safe(d.Modulus()) - c.value);
+                }
+                break;
+            case Constraint::Type::HorizontalDistance:
+                if (!c.measure) f.push_back(c.sign * (e.point(c.second).X() - e.point(c.first).X()) - c.value);
+                break;
+            case Constraint::Type::VerticalDistance:
+                if (!c.measure) f.push_back(c.sign * (e.point(c.second).Y() - e.point(c.first).Y()) - c.value);
+                break;
+            case Constraint::Type::Radius:
+                if (!c.measure) f.push_back(e.radius(i) - c.value);
+                break;
+            case Constraint::Type::Angle: {
+                if (c.measure) break;
+                const gp_XY d1 = e.b(i) - e.a(i), d2 = e.b(j) - e.a(j);
+                double r = std::atan2(d1.Crossed(d2), d1.Dot(d2)) - c.sign * c.value * M_PI / 180;
+                while (r > M_PI) r -= 2 * M_PI;
+                while (r < -M_PI) r += 2 * M_PI;
+                f.push_back(r);
+                break;
+            }
+            case Constraint::Type::Anchor: {
+                const gp_XY p = e.point(c.first);
+                f.push_back(p.X() - c.target.X());
+                f.push_back(p.Y() - c.target.Y());
+                break;
+            }
         }
     }
 }
@@ -440,6 +473,34 @@ bool fits(const Sketch& s, Constraint& c) {
         case C::Equal:
             return c.first != c.second && ((isSegment(s, c.first) && isSegment(s, c.second)) ||
                                            (isRound(s, c.first) && isRound(s, c.second)));
+        case C::Distance:
+            if (isSegment(s, c.first) && p2) std::swap(c.first, c.second);  // the point first
+            if (isValidPoint(s, c.first) && isValidPoint(s, c.second)) return c.first != c.second;
+            if (isValidPoint(s, c.first) && isSegment(s, c.second) && c.first.element != c.second.element) {
+                const Element& l = s.elements[c.second.element];
+                const gp_XY d = l.b.XY() - l.a.XY();
+                c.sign = d.Crossed(pointOf(s, c.first).XY() - l.a.XY()) >= 0 ? 1 : -1;
+                return true;
+            }
+            return false;
+        case C::HorizontalDistance:
+        case C::VerticalDistance: {
+            if (!p1 || !p2 || c.first == c.second) return false;
+            const gp_Pnt2d a = pointOf(s, c.first), b = pointOf(s, c.second);
+            const double d = c.type == C::HorizontalDistance ? b.X() - a.X() : b.Y() - a.Y();
+            c.sign = d >= 0 ? 1 : -1;
+            return true;
+        }
+        case C::Radius: return isRound(s, c.first);
+        case C::Angle: {
+            if (!isSegment(s, c.first) || !isSegment(s, c.second) || c.first == c.second) return false;
+            const Element& e1 = s.elements[c.first.element];
+            const Element& e2 = s.elements[c.second.element];
+            const gp_XY d1 = e1.b.XY() - e1.a.XY(), d2 = e2.b.XY() - e2.a.XY();
+            c.sign = d1.Crossed(d2) >= 0 ? 1 : -1;
+            return true;
+        }
+        case C::Anchor: return p1 && c.first.element >= 0;
         case C::Tangent: {
             if (isRound(s, c.first) && isSegment(s, c.second)) std::swap(c.first, c.second);  // the segment first
             if (c.first == c.second || !isRound(s, c.second) || !(isSegment(s, c.first) || isRound(s, c.first)))
@@ -550,12 +611,47 @@ int freedom(const Sketch& s) {
     return int(n - rank);
 }
 
+int arity(Constraint::Type type) {
+    using C = Constraint::Type;
+    return type == C::Horizontal || type == C::Vertical || type == C::Radius || type == C::Anchor ? 1 : 2;
+}
+
+bool isDimension(Constraint::Type type) {
+    using C = Constraint::Type;
+    return type == C::Distance || type == C::HorizontalDistance || type == C::VerticalDistance ||
+           type == C::Radius || type == C::Angle;
+}
+
+double measured(const Sketch& s, const Constraint& c) {
+    using C = Constraint::Type;
+    auto element = [&](const Ref& r) -> const Element& { return s.elements[r.element]; };
+    switch (c.type) {
+        case C::Distance:
+            if (c.second.isPoint()) return pointOf(s, c.first).Distance(pointOf(s, c.second));
+            {
+                const Element& l = element(c.second);
+                const gp_XY d = l.b.XY() - l.a.XY();
+                return std::abs(d.Crossed(pointOf(s, c.first).XY() - l.a.XY())) / safe(d.Modulus());
+            }
+        case C::HorizontalDistance: return std::abs(pointOf(s, c.second).X() - pointOf(s, c.first).X());
+        case C::VerticalDistance: return std::abs(pointOf(s, c.second).Y() - pointOf(s, c.first).Y());
+        case C::Radius: return radiusOf(element(c.first));
+        case C::Angle: {
+            const Element& e1 = element(c.first);
+            const Element& e2 = element(c.second);
+            const gp_XY d1 = e1.b.XY() - e1.a.XY(), d2 = e2.b.XY() - e2.a.XY();
+            return std::abs(std::atan2(d1.Crossed(d2), d1.Dot(d2))) * 180 / M_PI;
+        }
+        default: return 0;
+    }
+}
+
 void removeElement(Sketch& s, int index) {
     if (index < 0 || index >= int(s.elements.size())) return;
     using C = Constraint::Type;
     std::vector<Constraint> kept;
     for (Constraint c : s.constraints) {
-        const bool single = c.type == C::Horizontal || c.type == C::Vertical;
+        const bool single = arity(c.type) == 1;
         if (c.first.element == index || (!single && c.second.element == index)) continue;
         if (c.first.element > index) --c.first.element;
         if (!single && c.second.element > index) --c.second.element;
@@ -580,7 +676,8 @@ gp_Pnt2d uvOf(const QJsonValue& v) {
     const QJsonArray a = v.toArray();
     return gp_Pnt2d(a.at(0).toDouble(), a.at(1).toDouble());
 }
-const QStringList constraintIds{"coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal"};
+const QStringList constraintIds{"coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal",
+                                "distance", "horizontalDistance", "verticalDistance", "radius", "angle", "anchor"};
 const QStringList partIds{"start", "end", "center", "curve"};
 QJsonArray ref(const Ref& r) {
     return QJsonArray{r.element, partIds[int(r.part)]};
@@ -625,8 +722,12 @@ QJsonObject toJson(const Sketch& s) {
         QJsonObject o;
         o["type"] = constraintIds[int(c.type)];
         o["first"] = ref(c.first);
-        if (c.type != Constraint::Type::Horizontal && c.type != Constraint::Type::Vertical) o["second"] = ref(c.second);
-        if (c.type == Constraint::Type::Tangent) o["sign"] = c.sign;
+        if (arity(c.type) == 2) o["second"] = ref(c.second);
+        if (c.sign != 1) o["sign"] = c.sign;
+        if (isDimension(c.type)) o["value"] = c.value;
+        if (c.measure) o["measure"] = true;
+        if (c.type == Constraint::Type::Anchor) o["target"] = uv(c.target);
+        if (c.hasText) o["text"] = uv(c.textAt);
         constraints.append(o);
     }
     if (!constraints.isEmpty()) json["constraints"] = constraints;
@@ -677,6 +778,11 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
         c.first = refOf(o["first"]);
         if (o.contains("second")) c.second = refOf(o["second"]);
         c.sign = o["sign"].toDouble(1);
+        c.value = o["value"].toDouble(0);
+        c.measure = o["measure"].toBool(false);
+        if (o.contains("target")) c.target = uvOf(o["target"]);
+        c.hasText = o.contains("text");
+        if (c.hasText) c.textAt = uvOf(o["text"]);
         s.constraints.push_back(c);
     }
     return true;

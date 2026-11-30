@@ -8206,13 +8206,14 @@ QString constraintSymbol(sketch::Constraint::Type type) {
         case C::Perpendicular: return QString::fromUtf8("⊥");  // ⊥
         case C::Tangent: return "T";
         case C::Equal: return "=";
+        case C::Anchor: return QString::fromUtf8("\u2693");  // ⚓
+        default: return {};  // dimensions are drawn as dimensions
     }
     return {};
 }
 /// How many references a constraint takes.
 int constraintArity(sketch::Constraint::Type type) {
-    using C = sketch::Constraint::Type;
-    return type == C::Horizontal || type == C::Vertical ? 1 : 2;
+    return sketch::arity(type);
 }
 QString constraintName(sketch::Constraint::Type type) {
     using C = sketch::Constraint::Type;
@@ -8224,6 +8225,12 @@ QString constraintName(sketch::Constraint::Type type) {
         case C::Perpendicular: return "Perpendicular";
         case C::Tangent: return "Tangent";
         case C::Equal: return "Equal";
+        case C::Distance: return "Distance";
+        case C::HorizontalDistance: return "Horizontal distance";
+        case C::VerticalDistance: return "Vertical distance";
+        case C::Radius: return "Radius";
+        case C::Angle: return "Angle";
+        case C::Anchor: return "Anchor";
     }
     return {};
 }
@@ -8237,6 +8244,12 @@ QString constraintHint(sketch::Constraint::Type type) {
         case C::Perpendicular: return "two segments";
         case C::Tangent: return "a segment and an arc or circle, or two arcs or circles";
         case C::Equal: return "two segments, or two arcs or circles";
+        case C::Distance: return "a segment, two points, or a point and a segment";
+        case C::HorizontalDistance:
+        case C::VerticalDistance: return "a segment, or two points";
+        case C::Radius: return "an arc or a circle";
+        case C::Angle: return "two segments";
+        case C::Anchor: return "a point";
     }
     return {};
 }
@@ -8264,6 +8277,12 @@ void MainWindow::createSketchBar() {
     using C = sketch::Constraint::Type;
     for (C c : {C::Coincident, C::Horizontal, C::Vertical, C::Parallel, C::Perpendicular, C::Tangent, C::Equal})
         addTool(SketchTool(int(SketchTool::Coincident) + int(c)), icons::sketchConstraint(int(c)), constraintName(c));
+    mySketchBar->addSeparator();
+    for (C c : {C::Distance, C::HorizontalDistance, C::VerticalDistance, C::Radius, C::Angle})
+        addTool(SketchTool(int(SketchTool::Coincident) + int(c)), icons::sketchConstraint(int(c)), constraintName(c));
+    mySketchMeasureAct = mySketchBar->addAction(icons::sketchMeasure(), "Measure only");
+    mySketchMeasureAct->setCheckable(true);
+    addTool(SketchTool::Anchor, icons::sketchConstraint(int(C::Anchor)), constraintName(C::Anchor));
     mySketchBar->addSeparator();
     // The plane, while the sketch is empty.
     const std::tuple<V3d_TypeOfOrientation, const char*, gp_Ax3> planes[] = {
@@ -8497,17 +8516,56 @@ void MainWindow::updateSketchStatus() {
 /// solved (refused if it does not fit or conflicts). The tool stays.
 void MainWindow::tryConstraint() {
     if (mySketchTool < SketchTool::Coincident) return;
+    using C = sketch::Constraint::Type;
     sketch::Constraint c;
     c.type = sketch::Constraint::Type(int(mySketchTool) - int(SketchTool::Coincident));
     const int arity = constraintArity(c.type);
-    if (int(mySketchPicks.size()) < arity) return;
-    mySketchPicks.resize(arity);
-    c.first = mySketchPicks[0];
-    if (arity == 2) c.second = mySketchPicks[1];
+    // A distance of a segment alone: between its ends.
+    const bool lengthOfSegment = (c.type == C::Distance || c.type == C::HorizontalDistance || c.type == C::VerticalDistance) &&
+                                 !mySketchPicks.empty() && mySketchPicks[0].part == sketch::Ref::Part::Curve &&
+                                 mySketchPicks[0].element >= 0 &&
+                                 mySketch.elements[mySketchPicks[0].element].type == sketch::Element::Type::Segment;
+    if (lengthOfSegment) {
+        const int i = mySketchPicks[0].element;
+        c.first = sketch::Ref{i, sketch::Ref::Part::Start};
+        c.second = sketch::Ref{i, sketch::Ref::Part::End};
+    } else {
+        if (int(mySketchPicks.size()) < arity) return;
+        c.first = mySketchPicks[0];
+        if (arity == 2) c.second = mySketchPicks[1];
+    }
     mySketchPicks.clear();
     if (!sketch::fits(mySketch, c)) {
         statusBar()->showMessage(QString("%1: %2.").arg(constraintName(c.type), constraintHint(c.type)), 5000);
         return;
+    }
+    // Its value: asked (the current one proposed), unless it only measures.
+    if (sketch::isDimension(c.type)) {
+        c.value = sketch::measured(mySketch, c);
+        if (mySketchMeasureAct->isChecked()) {
+            c.measure = true;
+        } else {
+            std::vector<std::pair<QString, double>> values{{c.type == C::Angle ? "Angle (degrees)" : "Value", c.value}};
+            if (!askSketchValues(constraintName(c.type), values, nullptr)) {
+                updateSketchDisplay();
+                return;
+            }
+            c.value = values[0].second;
+        }
+    } else if (c.type == C::Anchor) {
+        const gp_Pnt at = sketch::toSpace(mySketch, sketch::pointOf(mySketch, c.first));
+        std::vector<std::pair<QString, double>> values{{"X", at.X()}, {"Y", at.Y()}, {"Z", at.Z()}};
+        if (!askSketchValues(constraintName(c.type), values, nullptr)) {
+            updateSketchDisplay();
+            return;
+        }
+        const gp_Pnt target(values[0].second, values[1].second, values[2].second);
+        if (gp_Pln(mySketch.plane).Distance(target) > 1e-7 * std::max(1.0, target.Distance(gp::Origin()))) {
+            statusBar()->showMessage("Anchor: this position is not on the sketch's plane.", 5000);
+            updateSketchDisplay();
+            return;
+        }
+        c.target = sketch::toPlane(mySketch, target);
     }
     const sketch::Sketch before = mySketch;
     mySketch.constraints.push_back(c);
@@ -8525,8 +8583,11 @@ void MainWindow::tryConstraint() {
 void MainWindow::sketchMoved(const QPoint& pixel) {
     if (!mySketching) return;
     if (mySketchPress && (QGuiApplication::mouseButtons() & Qt::LeftButton)) {
-        if (!mySketchDragging && (pixel - mySketchPress->pixel).manhattanLength() > 4 && mySketchPress->pick.ref)
-            mySketchDragging = true;
+        const int pressed = mySketchPress->pick.constraint;
+        const bool movable = mySketchPress->pick.ref ||
+                             (pressed >= 0 && pressed < int(mySketch.constraints.size()) &&
+                              sketch::isDimension(mySketch.constraints[pressed].type));
+        if (!mySketchDragging && (pixel - mySketchPress->pixel).manhattanLength() > 4 && movable) mySketchDragging = true;
         if (mySketchDragging) {
             dragSketch(pixel);
             return;
@@ -8550,6 +8611,13 @@ void MainWindow::dragSketch(const QPoint& pixel) {
     gp_Pnt2d p;
     if (!sketchPlanePoint(pixel, p)) return;
     const SketchPress& press = *mySketchPress;
+    if (!press.pick.ref) {  // a dimension's value: placed there
+        sketch::Constraint& c = mySketch.constraints[press.pick.constraint];
+        c.hasText = true;
+        c.textAt = p;
+        updateSketchDisplay();
+        return;
+    }
     const sketch::Ref ref = *press.pick.ref;
     using P = sketch::Ref::Part;
     if (ref.element < 0) return;  // the origin does not move
@@ -8716,6 +8784,15 @@ void MainWindow::sketchReleased(const QPoint&) {
         if (it != mySketchSelection.end()) mySketchSelection.erase(it);
         else mySketchSelection.push_back(*press.pick.ref);
     } else if (press.pick.constraint >= 0) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (press.pick.constraint == mySketchLastClicked && now - mySketchLastClickTime < QApplication::doubleClickInterval()) {
+            mySketchLastClicked = -1;
+            mySketchSelectedConstraints.erase(press.pick.constraint);
+            editSketchConstraint(press.pick.constraint);  // a double click
+            return;
+        }
+        mySketchLastClicked = press.pick.constraint;
+        mySketchLastClickTime = now;
         if (!mySketchSelectedConstraints.erase(press.pick.constraint))
             mySketchSelectedConstraints.insert(press.pick.constraint);
     } else {
@@ -8882,6 +8959,25 @@ void MainWindow::updateSketchDisplay() {
         const sketch::Constraint& c = mySketch.constraints[i];
         const bool selected = mySketchSelectedConstraints.count(i) > 0;
         const QString symbol = constraintSymbol(c.type);
+        if (sketch::isDimension(c.type)) {
+            const Quantity_Color color = selected ? occColor(gTheme.channels[myActiveChannel])
+                                         : mySketchHover && mySketchHover->constraint == i ? occColor(gTheme.hover)
+                                         : c.measure ? Quantity_Color(0.25, 0.3, 0.6, Quantity_TOC_RGB)
+                                                     : Quantity_Color(0.0, 0.33, 0.1, Quantity_TOC_RGB);
+            const Handle(PrsDim_Dimension) dim = sketchDimension(c, color);
+            if (dim.IsNull()) continue;
+            ctx->Display(dim, 0, -1, Standard_False);
+            ctx->SetZLayer(dim, Graphic3d_ZLayerId_Topmost);
+            myViewer->showOnlyHere(dim);
+            mySketchShown.push_back(dim);
+            mySketchLabelPixels.push_back({i, myViewer->pixelOf(dim->GetTextPosition())});
+            continue;
+        }
+        if (c.type == sketch::Constraint::Type::Anchor) {
+            const gp_Pnt2d p = sketch::pointOf(mySketch, c.first);
+            label(i, gp_Pnt2d(p.X() - step * 0.7, p.Y() - step * 0.7), symbol, selected);
+            continue;
+        }
         if (c.type == sketch::Constraint::Type::Coincident) {
             if (c.second.isPoint()) continue;  // two points: they are one
             const gp_Pnt2d p = sketch::pointOf(mySketch, c.first);
@@ -8985,4 +9081,164 @@ void MainWindow::finishSketch(bool accept) {
     part->sketch = sketch::toJson(mySketch);
     part->setShape(shape);
     addPart(std::move(part));
+}
+
+/// A small dialog asking numbers (and, for a dimension, whether it only
+/// measures); false if cancelled or a field is not a number.
+bool MainWindow::askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure) {
+    QDialog dialog(this);
+    dialog.setWindowTitle(title);
+    auto* form = new QFormLayout(&dialog);
+    std::vector<NumberEdit*> edits;
+    for (const auto& [label, value] : values) {
+        auto* edit = new NumberEdit(value, &dialog);
+        form->addRow(label, edit);
+        edits.push_back(edit);
+    }
+    QCheckBox* measureBox = nullptr;
+    if (measure) {
+        measureBox = new QCheckBox("Measure only", &dialog);
+        measureBox->setChecked(*measure);
+        form->addRow(measureBox);
+        auto enable = [&edits, measureBox] {
+            for (NumberEdit* e : edits) e->setEnabled(!measureBox->isChecked());
+        };
+        connect(measureBox, &QCheckBox::toggled, &dialog, enable);
+        enable();
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (!edits.empty()) {
+        edits[0]->setFocus();
+        edits[0]->selectAll();
+    }
+    // Placed near the cursor.
+    dialog.adjustSize();
+    dialog.move(QCursor::pos() + QPoint(16, 16));
+    while (true) {
+        if (dialog.exec() != QDialog::Accepted) return false;
+        bool ok = true;
+        for (size_t i = 0; i < edits.size() && ok; ++i) values[i].second = edits[i]->value(&ok);
+        if (measure) *measure = measureBox->isChecked();
+        if (ok || (measure && *measure)) return true;
+        statusBar()->showMessage(title + ": not a number.", 4000);
+    }
+}
+
+/// Double click on a dimension (its value, or measure only) or an anchor (its
+/// position): changed and solved, refused if the constraints cannot hold.
+void MainWindow::editSketchConstraint(int index) {
+    if (index < 0 || index >= int(mySketch.constraints.size())) return;
+    using C = sketch::Constraint::Type;
+    const sketch::Sketch before = mySketch;
+    sketch::Constraint& c = mySketch.constraints[index];
+    if (sketch::isDimension(c.type)) {
+        bool measure = c.measure;
+        std::vector<std::pair<QString, double>> values{
+            {c.type == C::Angle ? "Angle (degrees)" : "Value", c.measure ? sketch::measured(mySketch, c) : c.value}};
+        if (!askSketchValues(constraintName(c.type), values, &measure)) return;
+        c.measure = measure;
+        if (!measure) c.value = values[0].second;
+    } else if (c.type == C::Anchor) {
+        const gp_Pnt at = sketch::toSpace(mySketch, c.target);
+        std::vector<std::pair<QString, double>> values{{"X", at.X()}, {"Y", at.Y()}, {"Z", at.Z()}};
+        if (!askSketchValues(constraintName(c.type), values, nullptr)) return;
+        const gp_Pnt target(values[0].second, values[1].second, values[2].second);
+        if (gp_Pln(mySketch.plane).Distance(target) > 1e-7 * std::max(1.0, target.Distance(gp::Origin()))) {
+            statusBar()->showMessage("Anchor: this position is not on the sketch's plane.", 5000);
+            return;
+        }
+        c.target = sketch::toPlane(mySketch, target);
+    } else {
+        return;
+    }
+    const C type = c.type;
+    if (!sketch::solve(mySketch)) {
+        mySketch = before;
+        statusBar()->showMessage(QString("%1: not changed, it conflicts with the other constraints.").arg(constraintName(type)),
+                                 5000);
+        updateSketchDisplay();
+        return;
+    }
+    mySketchUndo.push_back(before);
+    sketchChanged();
+}
+
+/// The dimension showing a sketch's distance, radius or angle (lines and arrows
+/// on the sketch's plane, its value as screen text), null if it cannot be drawn.
+Handle(PrsDim_Dimension) MainWindow::sketchDimension(const sketch::Constraint& c, const Quantity_Color& color) {
+    using C = sketch::Constraint::Type;
+    const double pixel = myViewer->view()->Convert(int(myViewer->devicePixelRatioF()));  // model units per pixel
+    const gp_Pln plane(mySketch.plane);
+    auto space = [this](const gp_Pnt2d& p) { return sketch::toSpace(mySketch, p); };
+    Handle(PrsDim_Dimension) dim;
+    try {
+        switch (c.type) {
+            case C::Distance:
+            case C::HorizontalDistance:
+            case C::VerticalDistance: {
+                const gp_Pnt2d p = sketch::pointOf(mySketch, c.first);
+                gp_Pnt2d q;
+                if (c.second.isPoint()) {
+                    q = sketch::pointOf(mySketch, c.second);
+                } else {  // the foot of the point on the segment's line
+                    const sketch::Element& l = mySketch.elements[c.second.element];
+                    const gp_Vec2d d(l.a, l.b);
+                    if (d.Magnitude() < 1e-15) return dim;
+                    const double t = gp_Vec2d(l.a, p).Dot(d) / d.SquareMagnitude();
+                    q = l.a.Translated(d * t);
+                }
+                if (sketch::measured(mySketch, c) < 1e-12) return dim;
+                Handle(PrsDim_LengthDimension) length = new PrsDim_LengthDimension(space(p), space(q), plane);
+                if (c.type == C::HorizontalDistance) length->SetDirection(mySketch.plane.XDirection());
+                if (c.type == C::VerticalDistance) length->SetDirection(mySketch.plane.YDirection());
+                length->SetFlyout(-28 * pixel);  // on the other side than the constraints' symbols
+                dim = length;
+                break;
+            }
+            case C::Radius: {
+                const sketch::Element& e = mySketch.elements[c.first.element];
+                const double r = sketch::radiusOf(e);
+                if (r < 1e-12) return dim;
+                const gp_Circ circle(gp_Ax2(space(e.c), mySketch.plane.Direction(), mySketch.plane.XDirection()), r);
+                const gp_Pnt anchor = space(sketch::pointOn(e, e.type == sketch::Element::Type::Circle ? 0.125 : 0.5));
+                dim = new PrsDim_RadiusDimension(circle, anchor);
+                break;
+            }
+            case C::Angle: {
+                const sketch::Element& e1 = mySketch.elements[c.first.element];
+                const sketch::Element& e2 = mySketch.elements[c.second.element];
+                const gp_Vec2d d1(e1.a, e1.b), d2(e2.a, e2.b);
+                const double den = d1.Crossed(d2);
+                if (std::abs(den) < 1e-12 * d1.Magnitude() * d2.Magnitude()) return dim;  // parallel
+                const double t = gp_Vec2d(e1.a, e2.a).Crossed(d2) / den;
+                const gp_Pnt2d corner = e1.a.Translated(d1 * t);
+                const gp_Pnt2d f1 = corner.Distance(e1.a) > corner.Distance(e1.b) ? e1.a : e1.b;
+                const gp_Pnt2d f2 = corner.Distance(e2.a) > corner.Distance(e2.b) ? e2.a : e2.b;
+                if (corner.Distance(f1) < 1e-12 || corner.Distance(f2) < 1e-12) return dim;
+                dim = new PrsDim_AngleDimension(space(f1), space(corner), space(f2));
+                break;
+            }
+            default: return dim;
+        }
+        Handle(Prs3d_DimensionAspect) aspect = new Prs3d_DimensionAspect();
+        aspect->MakeText3d(false);  // screen text: same size at any zoom
+        aspect->MakeUnitsDisplayed(false);
+        aspect->SetValueStringFormat("%.6g");
+        aspect->TextAspect()->SetHeight(16);
+        aspect->SetCommonColor(color);
+        aspect->ArrowAspect()->SetLength(10 * pixel);
+        aspect->SetExtensionSize(12 * pixel);  // the defaults are model units (6), far too long here
+        aspect->SetArrowTailSize(12 * pixel);
+        aspect->SetTextHorizontalPosition(Prs3d_DTHP_Center);
+        aspect->SetArrowOrientation(Prs3d_DAO_Fit);
+        dim->SetDimensionAspect(aspect);
+        if (c.hasText) dim->SetTextPosition(space(c.textAt));
+        dim->SetInfiniteState(true);
+    } catch (const Standard_Failure&) {
+        dim.Nullify();
+    }
+    return dim;
 }

@@ -1353,6 +1353,57 @@ QImage icon(Icon which) {
             put(im, unite({rectPix(3, 4, 20, 5), rectPix(3, 18, 20, 19)}), kInk);
             put(im, unite({rectPix(7, 9, 16, 10), rectPix(7, 13, 16, 14)}), kGreen);
             break;
+        // Dimensions: the measured geometry in ink, the dimension in green.
+        case Icon::ConstraintDistance:
+            put(im, unite({roundDot(3, 13, 5), roundDot(13, 3, 5), diag(4, 14, 1, 1, 4), diag(14, 4, 1, 1, 4)}), kInk);
+            put(im, unite({diag(9, 18, 1, -1, 9), diag(10, 18, 1, -1, 8), headDiag(20, 7, 1, -1, 6), headDiag(7, 20, -1, 1, 6)}),
+                kGreen);
+            break;
+        case Icon::ConstraintHorizontalDistance:
+            put(im, unite({roundDot(3, 19, 5), roundDot(20, 19, 5), rectPix(3, 7, 3, 16), rectPix(20, 7, 20, 16)}), kInk);
+            put(im, unite({rectPix(5, 10, 18, 11), headLeft(5, 10, 4), headLeft(5, 11, 4), headRight(18, 10, 4), headRight(18, 11, 4)}),
+                kGreen);
+            break;
+        case Icon::ConstraintVerticalDistance:
+            put(im, unite({roundDot(4, 3, 5), roundDot(4, 20, 5), rectPix(7, 3, 16, 3), rectPix(7, 20, 16, 20)}), kInk);
+            put(im, unite({rectPix(12, 5, 13, 18), headUp(12, 5, 4), headUp(13, 5, 4), headDown(12, 18, 4), headDown(13, 18, 4)}),
+                kGreen);
+            break;
+        case Icon::ConstraintRadius: {
+            const Pix d = bigDisk(gBigCircle);
+            put(im, minus(d, erode(d)), kInk);
+            put(im, roundDot(11, 11, 3), kInk);
+            put(im, unite({diag(12, 10, 1, -1, 5, 2), headDiag(19, 3, 1, -1, 5)}), kGreen);
+            break;
+        }
+        case Icon::ConstraintAngle: {
+            put(im, unite({rectPix(2, 20, 21, 21), diag(2, 20, 1, -1, 15, 2)}), kInk);
+            const Pix d = roundDisk(2, 21, 28);
+            Pix arc;  // the quarter between the two sides, 1 pixel wide
+            for (auto q : minus(d, erode(erode(d))))
+                if (q.first > 2 && q.second < 20 && q.first > 21 - q.second) arc.insert(q);
+            put(im, arc, kGreen);
+            break;
+        }
+        case Icon::ConstraintAnchor: {
+            // An anchor: ring, shank, stock, arms.
+            const Pix ring = roundDisk(12, 4, 6);
+            put(im, unite({minus(ring, erode(ring)), rectPix(11, 7, 12, 20), rectPix(7, 9, 16, 10)}), kGreen);
+            const Pix d = roundDisk(12, 12, 20);
+            Pix arms;
+            for (auto q : minus(d, erode(erode(d))))
+                if (q.second >= 14) arms.insert(q);
+            put(im, unite({arms, headUp(3, 12, 3), headUp(20, 12, 3)}), kGreen);
+            break;
+        }
+        case Icon::SketchMeasure: {
+            // A ruler (light yellow, ink outline and graduations).
+            const Pix body = rectPix(1, 8, 22, 15);
+            put(im, body, QColor("#F4E3A1"));
+            put(im, minus(body, erode(body)), kInk);
+            for (int x = 4; x <= 20; x += 2) put(im, rectPix(x, 9, x, x % 4 == 0 ? 12 : 10), kInk);
+            break;
+        }
         case Icon::Accept: {
             // A check mark: two 3-pixel strokes at 45 degrees.
             Pix check;

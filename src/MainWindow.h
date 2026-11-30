@@ -5,6 +5,7 @@
 #include "Model.h"
 #include "ShapeIO.h"
 #include "Sketch.h"
+#include <PrsDim_Dimension.hxx>
 
 #include <TopAbs_ShapeEnum.hxx>
 #include <QJsonObject>
@@ -607,7 +608,11 @@ private:
     // Sketch mode (MainWindow.cpp, "Sketches"): its own bar of buttons replaces
     // the toolbars; the left button draws, picks or drags on the sketch's plane.
     // The constraint tools are in the order of sketch::Constraint::Type.
-    enum class SketchTool { None, Segment, Arc, Circle, Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal };
+    enum class SketchTool {
+        None, Segment, Arc, Circle,
+        Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal,
+        Distance, HorizontalDistance, VerticalDistance, Radius, Angle, Anchor
+    };
     struct SketchPick {
         std::optional<sketch::Ref> ref;  // a point or a curve
         int constraint = -1;             // or a constraint's symbol
@@ -633,6 +638,12 @@ private:
     void dragSketch(const QPoint& pixel);
     void sketchEndChain();
     void tryConstraint();
+    bool askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure);
+    void editSketchConstraint(int index);
+    Handle(PrsDim_Dimension) sketchDimension(const sketch::Constraint& constraint, const Quantity_Color& color);
+    QAction* mySketchMeasureAct = nullptr;  // dimension tools make measures (no constraint)
+    int mySketchLastClicked = -1;           // double click on a dimension: edit it
+    qint64 mySketchLastClickTime = 0;
     void deleteSketchSelection();
     void pushSketchUndo();
     void sketchChanged();

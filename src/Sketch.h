@@ -38,10 +38,26 @@ struct Ref {
 };
 
 struct Constraint {
-    enum class Type { Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal };
+    enum class Type {
+        Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal,
+        // Dimensions (a value; "measure": shown, not imposed) and the anchor.
+        Distance,            // two points, or a point and a segment (its line)
+        HorizontalDistance,  // two points, along the plane's X direction
+        VerticalDistance,    // ... along its Y direction
+        Radius,              // an arc or a circle
+        Angle,               // two segments, in degrees
+        Anchor               // a point fixed at `target`
+    };
     Type type = Type::Coincident;
-    Ref first, second;  // Horizontal / Vertical: first only
-    double sign = 1;    // Tangent: the side (segment: of the line; circles: +1 outside, -1 inside)
+    Ref first, second;  // one-reference types (arity 1): first only
+    // The side: Tangent (segment: of the line; circles: +1 outside, -1 inside),
+    // Distance to a line, horizontal / vertical distances, Angle (its turn).
+    double sign = 1;
+    double value = 0;      // dimensions (length, degrees)
+    bool measure = false;  // a dimension that measures only
+    gp_Pnt2d target;       // Anchor: where the point is
+    bool hasText = false;  // a dimension's value placed by the user...
+    gp_Pnt2d textAt;       // ...there
 };
 
 struct Sketch {
@@ -49,6 +65,12 @@ struct Sketch {
     std::vector<Element> elements;
     std::vector<Constraint> constraints;
 };
+
+/// How many references a constraint takes (1 or 2).
+int arity(Constraint::Type type);
+bool isDimension(Constraint::Type type);
+/// A dimension's current value (from the geometry; degrees for an angle).
+double measured(const Sketch& sketch, const Constraint& constraint);
 
 /// A point of the plane in 3D, and back (the projection of a 3D point).
 gp_Pnt toSpace(const Sketch& sketch, const gp_Pnt2d& p);

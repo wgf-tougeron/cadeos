@@ -43,7 +43,8 @@ enum class Icon {
     NewStudy, OpenStudy, Save, Import, Export,
     Synchronize, BatchExport, Sketch, Accept, Reject,
     ConstraintCoincident, ConstraintHorizontal, ConstraintVertical, ConstraintParallel, ConstraintPerpendicular,
-    ConstraintTangent, ConstraintEqual,
+    ConstraintTangent, ConstraintEqual, ConstraintDistance, ConstraintHorizontalDistance, ConstraintVerticalDistance,
+    ConstraintRadius, ConstraintAngle, ConstraintAnchor, SketchMeasure,
 };
 QImage icon(Icon which);
 /// A selection channel button: a rounded square of its color (with its number in
