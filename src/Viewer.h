@@ -202,6 +202,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override;
+    void showEvent(QShowEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
@@ -218,6 +219,7 @@ private:
     /// Polygon: the other button fixes the vertices.
     Qt::MouseButton vertexButton() const { return myLeftDragSelects ? Qt::RightButton : Qt::LeftButton; }
     void contextClick(const QPoint& pixel);
+    void resizeLater();
     bool myProbe = false;
     double mySnapPixels = 10;
     bool probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose = false);

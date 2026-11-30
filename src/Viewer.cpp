@@ -537,6 +537,24 @@ void Viewer::paintEvent(QPaintEvent*) {
 
 void Viewer::resizeEvent(QResizeEvent*) {
     myView->MustBeResized();
+    resizeLater();
+}
+
+void Viewer::showEvent(QShowEvent*) {
+    resizeLater();
+}
+
+/// The native window's new size may not be applied by the X server yet when Qt
+/// says it changed: OpenCascade would read the old one (a black view, or the
+/// image small in a corner). So the size is read again a little later, and the
+/// view redrawn.
+void Viewer::resizeLater() {
+    for (int delay : {0, 50, 250})
+        QTimer::singleShot(delay, this, [this] {
+            if (myView.IsNull()) return;
+            myView->MustBeResized();
+            myView->Redraw();
+        });
 }
 
 // ---------------------------------------------------------------------------
