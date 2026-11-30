@@ -654,6 +654,7 @@ private:
     sketch::Sketch mySketch;
     std::vector<sketch::Sketch> mySketchUndo;  // Ctrl+Z inside the sketch
     int mySketchFreedom = 0;
+    sketch::Fixedness mySketchFixed;  // what is drawn green
     SketchTool mySketchTool = SketchTool::Segment;
     std::vector<gp_Pnt2d> mySketchClicks;      // the points of the element being drawn
     std::vector<std::optional<sketch::Ref>> mySketchClickRefs;  // ...and what each was snapped to

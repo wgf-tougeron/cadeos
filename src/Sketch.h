@@ -13,6 +13,7 @@
 #include <TopoDS_Shape.hxx>
 #include <QJsonObject>
 #include <QString>
+#include <array>
 #include <vector>
 
 namespace sketch {
@@ -107,6 +108,14 @@ bool fits(const Sketch& sketch, Constraint& constraint);
 bool solve(Sketch& sketch, const std::vector<Ref>& held = {});
 /// The degrees of freedom left (0: fully constrained).
 int freedom(const Sketch& sketch);
+/// What the constraints fix completely: no motion they still allow moves it
+/// (from the first-order motions, the null space of the constraints' Jacobian).
+struct Fixedness {
+    std::vector<bool> elements;  // every point of the element (and its radius)
+    std::vector<std::array<bool, 3>> points;  // start, end, center of each element
+    bool point(const Ref& ref) const;  // the origin: fixed
+};
+Fixedness fixedness(const Sketch& sketch);
 
 /// Removes an element and the constraints using it.
 void removeElement(Sketch& sketch, int element);

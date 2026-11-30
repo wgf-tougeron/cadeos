@@ -583,18 +583,29 @@ bool solve(Sketch& s, const std::vector<Ref>& held) {
     return true;
 }
 
-int freedom(const Sketch& s) {
-    const Layout l(s);
+namespace {
+/// The motions the constraints still allow (to first order): a basis of the
+/// null space of the Jacobian, by reduced row echelon form; each vector has n
+/// components (one per unknown).
+std::vector<std::vector<double>> freeMotions(const Sketch& s, const Layout& l) {
     const std::vector<double> x = pack(s, l);
     std::vector<double> f;
     residuals(s, l, x, f);
     const size_t m = f.size(), n = x.size();
-    if (m == 0) return int(n);
+    std::vector<std::vector<double>> motions;
+    if (m == 0) {  // nothing constrained: every unknown is free
+        for (size_t k = 0; k < n; ++k) {
+            motions.emplace_back(n, 0.0);
+            motions.back()[k] = 1;
+        }
+        return motions;
+    }
     std::vector<double> J = jacobian(s, l, x, m);
-    // Rank by Gaussian elimination with partial pivoting.
     double biggest = 0;
     for (double v : J) biggest = std::max(biggest, std::abs(v));
     const double tiny = 1e-8 * std::max(1.0, biggest);
+    std::vector<int> pivotColumn;  // of each pivot row
+    std::vector<bool> isPivot(n, false);
     size_t rank = 0;
     for (size_t col = 0; col < n && rank < m; ++col) {
         size_t pivot = rank;
@@ -602,13 +613,68 @@ int freedom(const Sketch& s) {
             if (std::abs(J[r * n + col]) > std::abs(J[pivot * n + col])) pivot = r;
         if (std::abs(J[pivot * n + col]) < tiny) continue;
         for (size_t k = 0; k < n; ++k) std::swap(J[pivot * n + k], J[rank * n + k]);
-        for (size_t r = rank + 1; r < m; ++r) {
-            const double q = J[r * n + col] / J[rank * n + col];
-            for (size_t k = col; k < n; ++k) J[r * n + k] -= q * J[rank * n + k];
+        const double p = J[rank * n + col];
+        for (size_t k = 0; k < n; ++k) J[rank * n + k] /= p;
+        for (size_t r = 0; r < m; ++r) {  // zeros above and below (reduced form)
+            if (r == rank) continue;
+            const double q = J[r * n + col];
+            if (q == 0) continue;
+            for (size_t k = 0; k < n; ++k) J[r * n + k] -= q * J[rank * n + k];
         }
+        pivotColumn.push_back(int(col));
+        isPivot[col] = true;
         ++rank;
     }
-    return int(n - rank);
+    // One motion per free unknown: it moves by 1, the pivots follow.
+    for (size_t freeCol = 0; freeCol < n; ++freeCol) {
+        if (isPivot[freeCol]) continue;
+        std::vector<double> v(n, 0.0);
+        v[freeCol] = 1;
+        for (size_t r = 0; r < rank; ++r) v[pivotColumn[r]] = -J[r * n + freeCol];
+        double norm = 0;
+        for (double c : v) norm += c * c;
+        norm = std::sqrt(norm);
+        for (double& c : v) c /= norm;
+        motions.push_back(v);
+    }
+    return motions;
+}
+}  // namespace
+
+int freedom(const Sketch& s) {
+    const Layout l(s);
+    return int(freeMotions(s, l).size());
+}
+
+bool Fixedness::point(const Ref& r) const {
+    if (r.element < 0) return true;  // the origin
+    if (r.element >= int(points.size())) return false;
+    if (r.part == Ref::Part::Curve) return elements[r.element];
+    return points[r.element][r.part == Ref::Part::Start ? 0 : r.part == Ref::Part::End ? 1 : 2];
+}
+
+Fixedness fixedness(const Sketch& s) {
+    const Layout l(s);
+    const std::vector<std::vector<double>> motions = freeMotions(s, l);
+    std::vector<bool> fixed(l.size, true);  // per unknown
+    for (const auto& v : motions)
+        for (int k = 0; k < l.size; ++k)
+            if (std::abs(v[k]) > 1e-6) fixed[k] = false;
+    auto all = [&](const std::vector<int>& unknowns) {
+        for (int k : unknowns)
+            if (!fixed[k]) return false;
+        return true;
+    };
+    Fixedness result;
+    for (int i = 0; i < int(s.elements.size()); ++i) {
+        using P = Ref::Part;
+        const T t = s.elements[i].type;
+        result.elements.push_back(all(unknownsOf(s, l, Ref{i, P::Curve})));
+        result.points.push_back({t != T::Circle && all(unknownsOf(s, l, Ref{i, P::Start})),
+                                 t != T::Circle && all(unknownsOf(s, l, Ref{i, P::End})),
+                                 t != T::Segment && all(unknownsOf(s, l, Ref{i, P::Center}))});
+    }
+    return result;
 }
 
 int arity(Constraint::Type type) {

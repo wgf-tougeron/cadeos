@@ -256,6 +256,7 @@ void arrow(QImage& im, int x0, int y0) {
 
 const QColor kGrayTop("#E6E6E6"), kGrayLeft("#C8C8C8"), kGrayRight("#A6A6A6");  // shapes
 const QColor kGreen("#2E9E4F");
+const QColor kConstraint("#6B1A8C");  // sketch constraints and dimensions
 const QColor kOrange("#EE8A3A");
 const QColor kMeasure("#1A3A8F");
 const QColor kMagenta("#D23FD2");  // selection modes
@@ -1313,14 +1314,14 @@ QImage icon(Icon which) {
             put(im, IsoBox{11, 7, 3, 3, 0}.topEdges(), kBlue.darker(130));
             break;
         }
-        // Sketch constraints: the geometry in ink, the constraint in green.
+        // Sketch constraints: the geometry in ink, the constraint in violet.
         case Icon::ConstraintCoincident:
             put(im, unite({diag(3, 20, 1, -1, 9, 2), rectPix(12, 11, 21, 12)}), kInk);
-            put(im, roundDot(12, 11, 7), kGreen);
+            put(im, roundDot(12, 11, 7), kConstraint);
             break;
         case Icon::ConstraintHorizontal:
             put(im, unite({rectPix(3, 16, 20, 17), dot(3, 16, 3), dot(20, 16, 3)}), kInk);
-            put(im, unite({rectPix(8, 3, 9, 11), rectPix(14, 3, 15, 11), rectPix(10, 7, 13, 7)}), kGreen);
+            put(im, unite({rectPix(8, 3, 9, 11), rectPix(14, 3, 15, 11), rectPix(10, 7, 13, 7)}), kConstraint);
             break;
         case Icon::ConstraintVertical:
             put(im, unite({rectPix(16, 3, 17, 20), dot(16, 3, 3), dot(16, 20, 3)}), kInk);
@@ -1331,49 +1332,49 @@ QImage icon(Icon which) {
                         v.insert({3 + (y - 4) / 2 + t, y});
                         v.insert({11 - (y - 4) / 2 - t, y});
                     }
-                put(im, v, kGreen);
+                put(im, v, kConstraint);
             }
             break;
         case Icon::ConstraintParallel:
             put(im, diag(2, 15, 1, -1, 12, 2), kInk);
-            put(im, diag(8, 21, 1, -1, 12, 2), kGreen);
+            put(im, diag(8, 21, 1, -1, 12, 2), kConstraint);
             break;
         case Icon::ConstraintPerpendicular:
             put(im, unite({rectPix(2, 19, 21, 20), rectPix(8, 3, 9, 18)}), kInk);
-            put(im, unite({rectPix(10, 13, 15, 13), rectPix(15, 13, 15, 18)}), kGreen);
+            put(im, unite({rectPix(10, 13, 15, 13), rectPix(15, 13, 15, 18)}), kConstraint);
             break;
         case Icon::ConstraintTangent: {
             const Pix d = roundDisk(12, 10, 14);
             put(im, minus(d, erode(erode(d))), kInk);
             put(im, rectPix(1, 17, 22, 18), kInk);
-            put(im, rectPix(10, 17, 13, 18), kGreen);
+            put(im, rectPix(10, 17, 13, 18), kConstraint);
             break;
         }
         case Icon::ConstraintEqual:
             put(im, unite({rectPix(3, 4, 20, 5), rectPix(3, 18, 20, 19)}), kInk);
-            put(im, unite({rectPix(7, 9, 16, 10), rectPix(7, 13, 16, 14)}), kGreen);
+            put(im, unite({rectPix(7, 9, 16, 10), rectPix(7, 13, 16, 14)}), kConstraint);
             break;
-        // Dimensions: the measured geometry in ink, the dimension in green.
+        // Dimensions: the measured geometry in ink, the dimension in violet.
         case Icon::ConstraintDistance:
             put(im, unite({roundDot(3, 13, 5), roundDot(13, 3, 5), diag(4, 14, 1, 1, 4), diag(14, 4, 1, 1, 4)}), kInk);
             put(im, unite({diag(9, 18, 1, -1, 9), diag(10, 18, 1, -1, 8), headDiag(20, 7, 1, -1, 6), headDiag(7, 20, -1, 1, 6)}),
-                kGreen);
+                kConstraint);
             break;
         case Icon::ConstraintHorizontalDistance:
             put(im, unite({roundDot(3, 19, 5), roundDot(20, 19, 5), rectPix(3, 7, 3, 16), rectPix(20, 7, 20, 16)}), kInk);
             put(im, unite({rectPix(5, 10, 18, 11), headLeft(5, 10, 4), headLeft(5, 11, 4), headRight(18, 10, 4), headRight(18, 11, 4)}),
-                kGreen);
+                kConstraint);
             break;
         case Icon::ConstraintVerticalDistance:
             put(im, unite({roundDot(4, 3, 5), roundDot(4, 20, 5), rectPix(7, 3, 16, 3), rectPix(7, 20, 16, 20)}), kInk);
             put(im, unite({rectPix(12, 5, 13, 18), headUp(12, 5, 4), headUp(13, 5, 4), headDown(12, 18, 4), headDown(13, 18, 4)}),
-                kGreen);
+                kConstraint);
             break;
         case Icon::ConstraintRadius: {
             const Pix d = bigDisk(gBigCircle);
             put(im, minus(d, erode(d)), kInk);
             put(im, roundDot(11, 11, 3), kInk);
-            put(im, unite({diag(12, 10, 1, -1, 5, 2), headDiag(19, 3, 1, -1, 5)}), kGreen);
+            put(im, unite({diag(12, 10, 1, -1, 5, 2), headDiag(19, 3, 1, -1, 5)}), kConstraint);
             break;
         }
         case Icon::ConstraintAngle: {
@@ -1382,18 +1383,18 @@ QImage icon(Icon which) {
             Pix arc;  // the quarter between the two sides, 1 pixel wide
             for (auto q : minus(d, erode(erode(d))))
                 if (q.first > 2 && q.second < 20 && q.first > 21 - q.second) arc.insert(q);
-            put(im, arc, kGreen);
+            put(im, arc, kConstraint);
             break;
         }
         case Icon::ConstraintAnchor: {
             // An anchor: ring, shank, stock, arms.
             const Pix ring = roundDisk(12, 4, 6);
-            put(im, unite({minus(ring, erode(ring)), rectPix(11, 7, 12, 20), rectPix(7, 9, 16, 10)}), kGreen);
+            put(im, unite({minus(ring, erode(ring)), rectPix(11, 7, 12, 20), rectPix(7, 9, 16, 10)}), kConstraint);
             const Pix d = roundDisk(12, 12, 20);
             Pix arms;
             for (auto q : minus(d, erode(erode(d))))
                 if (q.second >= 14) arms.insert(q);
-            put(im, unite({arms, headUp(3, 12, 3), headUp(20, 12, 3)}), kGreen);
+            put(im, unite({arms, headUp(3, 12, 3), headUp(20, 12, 3)}), kConstraint);
             break;
         }
         case Icon::SketchMeasure: {

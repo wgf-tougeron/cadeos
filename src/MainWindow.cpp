@@ -8195,6 +8195,9 @@ void MainWindow::refreshProperties() {
 // ---------------------------------------------------------------------------
 
 namespace {
+const Quantity_Color kSketchFixedColor(0.0, 0.72, 0.2, Quantity_TOC_RGB);        // fully constrained elements
+const Quantity_Color kSketchConstraintColor(0.42, 0.1, 0.55, Quantity_TOC_RGB);  // symbols, driving dimensions
+const Quantity_Color kSketchMeasureColor(0.25, 0.3, 0.6, Quantity_TOC_RGB);      // measuring dimensions
 /// The symbol shown next to a constrained element.
 QString constraintSymbol(sketch::Constraint::Type type) {
     using C = sketch::Constraint::Type;
@@ -8496,6 +8499,7 @@ void MainWindow::pushSketchUndo() {
 /// After a change of the sketch: the degrees of freedom in the status line.
 void MainWindow::sketchChanged() {
     mySketchFreedom = sketch::freedom(mySketch);
+    mySketchFixed = sketch::fixedness(mySketch);
     updateSketchStatus();
     updateSketchDisplay();
 }
@@ -8913,15 +8917,19 @@ void MainWindow::updateSketchDisplay() {
         if (r.part == sketch::Ref::Part::Curve) return sketch::edgeOf(mySketch, mySketch.elements[r.element]);
         return BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, sketch::pointOf(mySketch, r))).Shape();
     };
-    // The elements and their points.
-    TopoDS_Compound drawing = compound();
-    for (const auto& e : mySketch.elements) {
-        const TopoDS_Shape edge = sketch::edgeOf(mySketch, e);
-        if (!edge.IsNull()) builder.Add(drawing, edge);
+    // The elements and their points: green once the constraints fix them
+    // completely, in the lines' color while they can still move.
+    TopoDS_Compound drawing = compound(), fixed = compound();
+    const bool known = mySketchFixed.elements.size() == mySketch.elements.size();
+    for (int i = 0; i < int(mySketch.elements.size()); ++i) {
+        const TopoDS_Shape edge = sketch::edgeOf(mySketch, mySketch.elements[i]);
+        if (!edge.IsNull()) builder.Add(known && mySketchFixed.elements[i] ? fixed : drawing, edge);
     }
     for (const auto& [ref, p] : sketch::snapPoints(mySketch))
-        builder.Add(drawing, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, p)).Shape());
+        builder.Add(known && mySketchFixed.point(ref) ? fixed : drawing,
+                    BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, p)).Shape());
     show(drawing, occColor(gTheme.lines), 0.5);
+    show(fixed, kSketchFixedColor, 0.5);
     // Hover, then the selection / picks over it.
     if (mySketchHover && mySketchHover->ref) {
         TopoDS_Compound c = compound();
@@ -8948,7 +8956,7 @@ void MainWindow::updateSketchDisplay() {
         l->SetVJustification(Graphic3d_VTA_CENTER);
         l->SetColor(selected ? occColor(gTheme.channels[myActiveChannel])
                     : mySketchHover && mySketchHover->constraint == constraint ? occColor(gTheme.hover)
-                                                                               : Quantity_Color(0.0, 0.33, 0.1, Quantity_TOC_RGB));
+                                                                               : kSketchConstraintColor);
         ctx->Display(l, 0, -1, Standard_False);
         ctx->SetZLayer(l, Graphic3d_ZLayerId_Topmost);
         myViewer->showOnlyHere(l);
@@ -8962,8 +8970,8 @@ void MainWindow::updateSketchDisplay() {
         if (sketch::isDimension(c.type)) {
             const Quantity_Color color = selected ? occColor(gTheme.channels[myActiveChannel])
                                          : mySketchHover && mySketchHover->constraint == i ? occColor(gTheme.hover)
-                                         : c.measure ? Quantity_Color(0.25, 0.3, 0.6, Quantity_TOC_RGB)
-                                                     : Quantity_Color(0.0, 0.33, 0.1, Quantity_TOC_RGB);
+                                         : c.measure ? kSketchMeasureColor
+                                                     : kSketchConstraintColor;
             const Handle(PrsDim_Dimension) dim = sketchDimension(c, color);
             if (dim.IsNull()) continue;
             ctx->Display(dim, 0, -1, Standard_False);
