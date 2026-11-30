@@ -35,15 +35,22 @@ Options: `--no-deps` (dependencies already installed), `--prefix DIR` (install i
 Other distributions: install CMake, a C++17 compiler, Qt 6 (Widgets, Sql with its SQLite driver), X11 and
 Open CASCADE 7.6 or later (with their development files), then run `./install.sh --no-deps`.
 
+## Running from the source tree
+
+```sh
+./run.sh               # build if needed (Release, in build-release/), then launch Cadeos
+./run.sh --build-only  # build without launching
+```
+
 ## Development
 
 ```sh
-./run.sh               # configure (first time), build (fast "Dev" build), launch
-./run.sh --build-only  # build without launching
-./run.sh --clean       # rebuild from scratch, then launch
+./dev.sh               # configure (first time), build (fast "Dev" build, in build/), launch
+./dev.sh --build-only  # build without launching
+./dev.sh --clean       # rebuild from scratch, then launch
 ```
 
-`run.sh` starts Cadeos in development mode: the session is saved to `../dev.cdos` (outside the
+`dev.sh` starts Cadeos in development mode: the session is saved to `../dev.cdos` (outside the
 repository) on close and restored on the next start.
 
 ## License

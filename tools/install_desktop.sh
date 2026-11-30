@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs a desktop entry for Cadeos (application launcher, task bar icon)
 # for the current user: the icon in ~/.local/share/icons/hicolor and
-# ~/.local/share/applications/cadeos.desktop, launching ./run.sh (development
+# ~/.local/share/applications/cadeos.desktop, launching ./dev.sh (development
 # mode). No sudo needed. To remove: tools/install_desktop.sh --remove
 set -euo pipefail
 
@@ -16,7 +16,7 @@ if [ "${1:-}" = "--remove" ]; then
     exit 0
 fi
 
-"$SOURCE_DIR/run.sh" --build-only >/dev/null
+"$SOURCE_DIR/dev.sh" --build-only >/dev/null
 "$SOURCE_DIR/build/cadeos" --write-icons "$ICONS"
 mkdir -p "$(dirname "$ENTRY")"
 cat > "$ENTRY" <<DESKTOP
@@ -24,7 +24,7 @@ cat > "$ENTRY" <<DESKTOP
 Type=Application
 Name=Cadeos
 Comment=B-Rep CAD application
-Exec=$SOURCE_DIR/run.sh
+Exec=$SOURCE_DIR/dev.sh
 Path=$SOURCE_DIR
 Icon=cadeos
 Terminal=false

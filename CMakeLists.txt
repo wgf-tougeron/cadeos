@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
-# "Dev" build type (used by run.sh): no optimization, compiles about twice as
+# "Dev" build type (used by dev.sh): no optimization, compiles about twice as
 # fast. The heavy computations run in the OpenCascade libraries, which are
 # optimized anyway. Release stays the default for deployment.
 set(CMAKE_CXX_FLAGS_DEV "-O0" CACHE STRING "Flags of the Dev build type")
