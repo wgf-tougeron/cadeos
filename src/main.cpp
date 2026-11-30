@@ -66,6 +66,9 @@ int main(int argc, char** argv) {
     }
     MainWindow w(parser.value(devStudy));
     w.show();
+    // The objects drawn once the window is there (after the splash screen: drawing
+    // blocks the event loop).
+    QTimer::singleShot(splashScreen ? 1600 : 0, &w, [&w] { w.drawDeferred(); });
     // A study given on the command line: opened once the window is shown.
     if (!parser.positionalArguments().isEmpty()) {
         const QString study = parser.positionalArguments().first();

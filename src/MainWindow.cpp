@@ -865,6 +865,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     // Development mode: restore the session saved on the last close.
     bool restored = false;
     if (!myDevStudyPath.isEmpty() && QFileInfo::exists(myDevStudyPath)) {
+        myDrawingsDeferred = true;  // the window first (drawDeferred, called by main)
         QJsonObject app;
         QString error;
         restored = readStudy(myDevStudyPath, &app, &error);
@@ -2680,18 +2681,7 @@ void MainWindow::setTinted(Part* part, bool tinted) {
         myTinted.insert(part);
     else
         myTinted.erase(part);
-    retintShadows(part);
-}
-
-/// An object's drawings: tinted (being made or moved) in the active view only.
-void MainWindow::retintShadows(Part* part) {
-    const auto found = myShadows.find(part->id);
-    if (found == myShadows.end()) return;
-    const bool tinted = myTinted.count(part) > 0;
-    for (auto& [viewId, shadow] : found->second) {
-        tint(*shadow, tinted && viewId == activeViewId());
-        if (myViewer->context()->IsDisplayed(shadow->ais)) myViewer->context()->Redisplay(shadow->ais, Standard_False);
-    }
+    updateDrawings(part);  // tinted (being made or moved) in the active view only
 }
 
 void MainWindow::previewTransform(const gp_Trsf& delta) {
@@ -2703,11 +2693,12 @@ void MainWindow::previewTransform(const gp_Trsf& delta) {
     // only this view picks while it is active, and this view's drawing); the
     // other views show the objects where they are until OK.
     for (auto& [part, start] : myTransformed) {
+        // (While moving, the active view has a drawing of its own: tinted.)
         std::vector<Handle(AIS_Shape)> moving = part->presentations();
-        if (const auto found = myShadows.find(part->id); found != myShadows.end())
-            for (auto& [viewId, shadow] : found->second) {
-                const bool here = viewId == activeViewId();
-                for (const Handle(AIS_Shape)& obj : shadow->presentations())
+        if (const auto found = myDrawings.find(part->id); found != myDrawings.end())
+            for (Drawing& d : found->second) {
+                const bool here = d.views.count(activeViewId()) > 0;
+                for (const Handle(AIS_Shape)& obj : d.shadow->presentations())
                     if (here) moving.push_back(obj);
                     else if (!obj.IsNull()) ctx->ResetLocation(obj);
             }
@@ -3494,11 +3485,11 @@ void MainWindow::finishOperation(bool accept) {
 MainWindow::~MainWindow() {
     // The drawings first, then the extra 3D views, the first one (which owns
     // the scene and its OpenGL context) last.
-    for (auto& [partId, views] : myShadows)
-        for (auto& [viewId, shadow] : views)
-            for (const Handle(AIS_Shape)& o : shadow->presentations())
+    for (auto& [partId, drawings] : myDrawings)
+        for (Drawing& d : drawings)
+            for (const Handle(AIS_Shape)& o : d.shadow->presentations())
                 if (!o.IsNull() && myViewer) myViewer->context()->Remove(o, Standard_False);
-    myShadows.clear();
+    myDrawings.clear();
     while (myViewDocks.size() > 1) {
         QDockWidget* dock = myViewDocks.back();
         myViewDocks.pop_back();
@@ -4174,9 +4165,8 @@ void MainWindow::updateVisibility() {
         }
         for (const Handle(AIS_Shape)& o : {p->edges, p->vertices, p->junctions, p->wireEnds, p->subEdges, p->subShaded})
             if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);  // drawn by the views' drawings
-        // Its drawing in each view, with the view's look.
-        for (Viewer* v : myViews)
-            displayDrawing(shadowOf(p, v), shownIn(v->id()), interactive, v);
+        // Its drawings: one per look, in the views showing it with that look.
+        if (!myDrawingsDeferred) updateDrawings(p, it);
         applySelectionModes(p);
     }
     reviveKeptSelection();
@@ -4510,7 +4500,7 @@ void MainWindow::operationFollowsActiveView() {
             myViewer->showOnlyHere(myOpResult->dimension);
     }
     updateInputMarker();
-    for (Part* part : std::vector<Part*>(myTinted.begin(), myTinted.end())) retintShadows(part);
+    for (Part* part : std::vector<Part*>(myTinted.begin(), myTinted.end())) updateDrawings(part);
     if (transformInProgress()) previewTransform(myTransformDelta);
     myViewer->context()->UpdateCurrentViewer();
 }
@@ -7301,14 +7291,9 @@ Viewer* MainWindow::addView(int wantedId) {
             mySyncKeys.erase(number);
             if (myViewer == view) myViewer = myViews.front();
             updateActiveFrame();
-            // Its drawings and its looks go with it.
-            for (auto& [partId, views] : myShadows) {
-                auto it = views.find(number);
-                if (it == views.end()) continue;
-                for (const Handle(AIS_Shape)& o : it->second->presentations())
-                    if (!o.IsNull()) myViewer->context()->Remove(o, Standard_False);
-                views.erase(it);
-            }
+            // Its looks go with it (the drawings follow in updateVisibility).
+            for (auto& [partId, drawings] : myDrawings)
+                for (Drawing& d : drawings) d.views.erase(number);
             bool changed = false;
             for (const auto& up : myParts) changed = up->viewLooks.erase(number) > 0 || changed;
             for (QTreeWidgetItem* c : collectionItems()) {
@@ -7358,6 +7343,13 @@ Viewer* MainWindow::addView(int wantedId) {
 // view's look: visibility, display flags, transparency), shown in that view only.
 // ---------------------------------------------------------------------------
 
+/// Startup: the objects of the restored session are drawn once the window is shown.
+void MainWindow::drawDeferred() {
+    if (!myDrawingsDeferred) return;
+    myDrawingsDeferred = false;
+    updateVisibility();
+}
+
 std::vector<int> MainWindow::viewIds() const {
     std::vector<int> ids;
     for (const Viewer* v : myViews) ids.push_back(v->id());
@@ -7368,9 +7360,8 @@ int MainWindow::activeViewId() const {
     return myViewer ? myViewer->id() : 1;
 }
 
-/// A shadow takes the object's data, its look in that view, and keeps its own
-/// presentations.
-static void copyForView(Part& shadow, const Part& part, int viewId) {
+/// A drawing takes the object's data with a look, and keeps its own presentations.
+static void copyForLook(Part& shadow, const Part& part, const Part::ViewLook& look) {
     const Handle(AIS_Shape) ais = shadow.ais, edges = shadow.edges, vertices = shadow.vertices,
                             junctions = shadow.junctions, wireEnds = shadow.wireEnds,
                             subEdges = shadow.subEdges, subShaded = shadow.subShaded;
@@ -7383,68 +7374,108 @@ static void copyForView(Part& shadow, const Part& part, int viewId) {
     shadow.subEdges = subEdges;
     shadow.subShaded = subShaded;
     shadow.dimension.Nullify();
-    const Part::ViewLook look = part.lookIn(viewId);
     shadow.visible = look.visible;
     shadow.display = look.display;
     shadow.transparency = look.transparency;
     shadow.viewLooks.clear();
 }
 
-Part* MainWindow::shadowOf(Part* part, Viewer* view) {
-    auto& slot = myShadows[part->id][view->id()];
-    if (!slot) {
-        slot = std::make_unique<Part>();
-        copyForView(*slot, *part, view->id());
-        updatePresentation(*slot);
-        if (myTinted.count(part) && view == myViewer) tint(*slot, true);  // tinted in the active view only
+/// The drawings of an object follow where it is shown and with which look: the
+/// views showing it with the same look share one drawing; a drawing is built the
+/// first time it is needed, kept (not displayed) when no view uses it any more.
+void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
+    if (!item)
+        for (QTreeWidgetItem* it : partItems())
+            if (partOf(it) == p) item = it;
+    if (!item || p->kind == PrimKind::Measure) return;
+    auto& drawings = myDrawings[p->id];
+    for (Drawing& d : drawings) d.views.clear();
+    for (Viewer* v : myViews) {
+        const Part::ViewLook look = p->lookIn(v->id());
+        if (!look.visible || !ancestorsVisibleIn(item, v->id())) continue;
+        const bool tinted = myTinted.count(p) && v == myViewer;
+        auto found = std::find_if(drawings.begin(), drawings.end(),
+                                  [&](const Drawing& d) { return d.look == look && d.tinted == tinted; });
+        if (found == drawings.end()) {
+            Drawing d;
+            d.look = look;
+            d.tinted = tinted;
+            d.shadow = std::make_unique<Part>();
+            copyForLook(*d.shadow, *p, look);
+            updatePresentation(*d.shadow);
+            if (tinted) tint(*d.shadow, true);
+            drawings.push_back(std::move(d));
+            found = std::prev(drawings.end());
+        }
+        found->views.insert(v->id());
     }
-    return slot.get();
+    const bool interactive = isSelectableInView(p);
+    for (auto it = drawings.begin(); it != drawings.end();) {
+        displayDrawing(it->shadow.get(), it->views, interactive);
+        if (it->tinted && it->views.empty()) {  // an operation's drawing, no longer used
+            for (const Handle(AIS_Shape)& o : it->shadow->presentations())
+                if (!o.IsNull()) myViewer->context()->Remove(o, Standard_False);
+            it = drawings.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
-/// The object changed (geometry, colors, looks): its drawings follow.
+/// The object changed (geometry, colors, looks): its drawings follow; those no
+/// view uses are dropped (built again if needed).
 void MainWindow::syncShadows(Part* part) {
-    const auto found = myShadows.find(part->id);
-    if (found == myShadows.end()) return;
+    const auto found = myDrawings.find(part->id);
+    if (found == myDrawings.end()) return;
     const auto& ctx = myViewer->context();
-    for (auto& [viewId, shadow] : found->second) {
-        copyForView(*shadow, *part, viewId);
-        updatePresentation(*shadow);
-        if (myTinted.count(part) && viewId == activeViewId()) tint(*shadow, true);  // the active view only
-        for (const Handle(AIS_Shape)& o : shadow->presentations())
+    auto& drawings = found->second;
+    for (auto it = drawings.begin(); it != drawings.end();) {
+        if (it->views.empty()) {
+            for (const Handle(AIS_Shape)& o : it->shadow->presentations())
+                if (!o.IsNull()) ctx->Remove(o, Standard_False);
+            it = drawings.erase(it);
+            continue;
+        }
+        copyForLook(*it->shadow, *part, it->look);
+        updatePresentation(*it->shadow);
+        if (it->tinted) tint(*it->shadow, true);
+        for (const Handle(AIS_Shape)& o : it->shadow->presentations())
             if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Redisplay(o, Standard_False);
+        ++it;
     }
 }
 
 void MainWindow::removeShadows(int partId) {
-    const auto found = myShadows.find(partId);
-    if (found == myShadows.end()) return;
+    const auto found = myDrawings.find(partId);
+    if (found == myDrawings.end()) return;
     const auto& ctx = myViewer->context();
-    for (auto& [viewId, shadow] : found->second)
-        for (const Handle(AIS_Shape)& o : shadow->presentations())
+    for (Drawing& d : found->second)
+        for (const Handle(AIS_Shape)& o : d.shadow->presentations())
             if (!o.IsNull()) ctx->Remove(o, Standard_False);
-    myShadows.erase(found);
+    myDrawings.erase(found);
 }
 
-/// Everything drawn for an object: its carrier and its drawings in every view.
+/// Everything drawn for an object: its carrier and its drawings.
 std::vector<Handle(AIS_Shape)> MainWindow::allPresentations(Part* part) {
     std::vector<Handle(AIS_Shape)> all = part->presentations();
-    if (const auto found = myShadows.find(part->id); found != myShadows.end())
-        for (auto& [viewId, shadow] : found->second)
-            for (const Handle(AIS_Shape)& o : shadow->presentations()) all.push_back(o);
+    if (const auto found = myDrawings.find(part->id); found != myDrawings.end())
+        for (Drawing& d : found->second)
+            for (const Handle(AIS_Shape)& o : d.shadow->presentations()) all.push_back(o);
     return all;
 }
 
 /// The drawing of an object in one view (the former display logic, on the
 /// shadow): faces shaded, edges / wireframe, overlays, in that view only, never
 /// selectable.
-void MainWindow::displayDrawing(Part* p, bool shown, bool interactive, Viewer* view) {
+void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool interactive) {
     const auto& ctx = myViewer->context();
+    const bool shown = !views.empty();
     auto show = [&](const Handle(AIS_Shape)& o, int mode, bool on) {
         if (o.IsNull()) return;
         if (on) {
             if (!ctx->IsDisplayed(o)) ctx->Display(o, mode, -1, Standard_False);
             else if (o->DisplayMode() != mode) ctx->SetDisplayMode(o, mode, Standard_False);
-            view->showOnlyHere(o);
+            for (Viewer* v : myViews) ctx->SetViewAffinity(o, v->view(), views.count(v->id()) > 0);
         } else if (ctx->IsDisplayed(o)) {
             ctx->Erase(o, Standard_False);
         }

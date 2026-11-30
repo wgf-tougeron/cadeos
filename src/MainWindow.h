@@ -56,6 +56,8 @@ public:
     /// Opens a study file (as File > Open; given on the command line); false and a
     /// message if it cannot.
     bool openStudyFile(const QString& path);
+    /// Draws the objects of the session restored at startup (once the window is shown).
+    void drawDeferred();
     ~MainWindow() override;
 
 protected:
@@ -238,7 +240,6 @@ private:
     void setShowConnections(bool on);  // View > Connections
     void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences
     int myPreviewDisplay = kDefaultDisplay;   // panel's Preview buttons: what the preview shows
-    void retintShadows(Part* part);  // tinted in the active view only
     void operationFollowsActiveView();  // preview, inputs, moved objects: in the active view
     bool myShowOriginal = true;  // panel's "Show original" (the white inputs)
     int myPreviewLevel = 3;  // panel's preview detail: precision level n (coefficient 10^-n; 3 = the default)
@@ -452,14 +453,23 @@ private:
     std::vector<QDockWidget*> myViewDocks;
     int myViewCounter = 0;
     Viewer* addView(int wantedId = 0);
-    // Looks per view (see MainWindow.cpp): drawings of each object per view.
-    std::map<int, std::map<int, std::unique_ptr<Part>>> myShadows;  // part id -> view number -> drawing
+    // The drawings of the objects (see MainWindow.cpp): one per look, shared by the
+    // views showing the object with that look, built when first shown.
+    struct Drawing {
+        Part::ViewLook look;
+        bool tinted = false;  // the active view's, during an operation (preview color, moved)
+        std::unique_ptr<Part> shadow;
+        std::set<int> views;  // where it is shown (empty: kept for later, not displayed)
+    };
+    std::map<int, std::vector<Drawing>> myDrawings;  // part id -> its drawings
     int activeViewId() const;
-    Part* shadowOf(Part* part, Viewer* view);
+    /// Where an object is shown (itself and its folders, view by view), and so
+    /// which drawings it needs; `item`: its tree item (found if null).
+    void updateDrawings(Part* part, QTreeWidgetItem* item = nullptr);
     void syncShadows(Part* part);
     void removeShadows(int partId);
     std::vector<Handle(AIS_Shape)> allPresentations(Part* part);
-    void displayDrawing(Part* drawing, bool shown, bool interactive, Viewer* view);
+    void displayDrawing(Part* drawing, const std::set<int>& views, bool interactive);
     void connectViewer(Viewer* view);
     void setActiveView(Viewer* view);
     void updateCenterActions();
@@ -556,6 +566,7 @@ private:
     int myCollectionCounter = 0;
     bool mySyncing = false;  // prevents selection sync loops
     bool myLoading = false;  // true while a study is being loaded
+    bool myDrawingsDeferred = false;  // startup: the objects drawn once the window is shown
     bool myKeepLooks = false;  // inserted objects keep their looks (undo): not only in the active view
 
     QString myStudyPath;  // file of the current study, empty if never saved
