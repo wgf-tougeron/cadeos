@@ -14,6 +14,7 @@
 #include <StdPrs_ToolTriangulatedShape.hxx>
 #include <Prs3d.hxx>
 #include <TopTools_MapOfShape.hxx>
+#include <AIS_TextLabel.hxx>
 #include <AIS_DataMapOfShapeDrawer.hxx>
 #include <GeomAbs_CurveType.hxx>
 #include <Prs3d_TextAspect.hxx>
@@ -7884,6 +7885,7 @@ void MainWindow::connectViewer(Viewer* view) {
     connect(view, &Viewer::sketchMoved, this, &MainWindow::sketchMoved);
     connect(view, &Viewer::sketchClicked, this, &MainWindow::sketchClicked);
     connect(view, &Viewer::sketchRightClicked, this, &MainWindow::sketchEndChain);
+    connect(view, &Viewer::sketchReleased, this, &MainWindow::sketchReleased);
     // New point, live: the point under the cursor fills X, Y, Z; a click fixes it.
     auto fill = [this](const gp_Pnt& point) {
         myProbeFilling = true;
@@ -8189,8 +8191,56 @@ void MainWindow::refreshProperties() {
 }
 
 // ---------------------------------------------------------------------------
-// Sketches (step 1: elements without constraints)
+// Sketches: elements and geometric constraints
 // ---------------------------------------------------------------------------
+
+namespace {
+/// The symbol shown next to a constrained element.
+QString constraintSymbol(sketch::Constraint::Type type) {
+    using C = sketch::Constraint::Type;
+    switch (type) {
+        case C::Coincident: return QString::fromUtf8("⊙");     // ⊙ a point on a curve
+        case C::Horizontal: return "H";
+        case C::Vertical: return "V";
+        case C::Parallel: return QString::fromUtf8("∥");       // ∥
+        case C::Perpendicular: return QString::fromUtf8("⊥");  // ⊥
+        case C::Tangent: return "T";
+        case C::Equal: return "=";
+    }
+    return {};
+}
+/// How many references a constraint takes.
+int constraintArity(sketch::Constraint::Type type) {
+    using C = sketch::Constraint::Type;
+    return type == C::Horizontal || type == C::Vertical ? 1 : 2;
+}
+QString constraintName(sketch::Constraint::Type type) {
+    using C = sketch::Constraint::Type;
+    switch (type) {
+        case C::Coincident: return "Coincident";
+        case C::Horizontal: return "Horizontal";
+        case C::Vertical: return "Vertical";
+        case C::Parallel: return "Parallel";
+        case C::Perpendicular: return "Perpendicular";
+        case C::Tangent: return "Tangent";
+        case C::Equal: return "Equal";
+    }
+    return {};
+}
+QString constraintHint(sketch::Constraint::Type type) {
+    using C = sketch::Constraint::Type;
+    switch (type) {
+        case C::Coincident: return "two points, or a point and a curve";
+        case C::Horizontal:
+        case C::Vertical: return "a segment";
+        case C::Parallel:
+        case C::Perpendicular: return "two segments";
+        case C::Tangent: return "a segment and an arc or circle, or two arcs or circles";
+        case C::Equal: return "two segments, or two arcs or circles";
+    }
+    return {};
+}
+}  // namespace
 
 /// The sketch mode's bar of buttons (it replaces the toolbars while sketching).
 void MainWindow::createSketchBar() {
@@ -8199,17 +8249,21 @@ void MainWindow::createSketchBar() {
     mySketchBar->setIconSize(QSize(myIconSize, myIconSize));
     addToolBar(mySketchBar);
     auto* tools = new QActionGroup(this);
-    const std::tuple<SketchTool, QIcon, const char*> list[] = {
-        {SketchTool::Segment, icons::primitive(PrimKind::Edge), "Segment"},
-        {SketchTool::Arc, icons::arc(), "Arc (start, end, a point on it)"},
-        {SketchTool::Circle, icons::circle(), "Circle (center, a point on it)"}};
-    for (const auto& [tool, icon, label] : list) {
-        const SketchTool t = tool;
-        QAction* a = mySketchBar->addAction(icon, label, this, [this, t] { setSketchTool(t); });
+    tools->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);  // none = select and drag
+    auto addTool = [&](SketchTool t, const QIcon& icon, const QString& label) {
+        QAction* a = mySketchBar->addAction(icon, label);
         a->setCheckable(true);
         tools->addAction(a);
         mySketchToolActs[t] = a;
-    }
+        connect(a, &QAction::triggered, this, [this, t, a](bool on) { setSketchTool(on ? t : SketchTool::None); });
+    };
+    addTool(SketchTool::Segment, icons::primitive(PrimKind::Edge), "Segment");
+    addTool(SketchTool::Arc, icons::arc(), "Arc");
+    addTool(SketchTool::Circle, icons::circle(), "Circle");
+    mySketchBar->addSeparator();
+    using C = sketch::Constraint::Type;
+    for (C c : {C::Coincident, C::Horizontal, C::Vertical, C::Parallel, C::Perpendicular, C::Tangent, C::Equal})
+        addTool(SketchTool(int(SketchTool::Coincident) + int(c)), icons::sketchConstraint(int(c)), constraintName(c));
     mySketchBar->addSeparator();
     // The plane, while the sketch is empty.
     const std::tuple<V3d_TypeOfOrientation, const char*, gp_Ax3> planes[] = {
@@ -8247,7 +8301,11 @@ void MainWindow::startSketch() {
     clearSelectionNow();
     mySketch = sketch::Sketch();
     mySketch.plane = plane;
+    mySketchUndo.clear();
+    mySketchSelection.clear();
+    mySketchSelectedConstraints.clear();
     mySketchClicks.clear();
+    mySketchClickRefs.clear();
     mySketchCursor.reset();
     mySketching = true;
     if (!mySketchBar) createSketchBar();
@@ -8279,13 +8337,25 @@ void MainWindow::startSketch() {
     setSketchTool(SketchTool::Segment);
     setSketchPlane(plane);
     dlog::write("sketch", "start");
-    statusBar()->showMessage("Sketch: left click to draw; Esc or right click: stop the current line; Return: finish.");
+    sketchChanged();
 }
 
 void MainWindow::setSketchTool(SketchTool tool) {
     mySketchTool = tool;
     mySketchClicks.clear();
-    if (auto it = mySketchToolActs.find(tool); it != mySketchToolActs.end()) it->second->setChecked(true);
+    mySketchClickRefs.clear();
+    mySketchChainStart.reset();
+    for (const auto& [t, a] : mySketchToolActs) a->setChecked(t == tool);
+    // A constraint tool takes what is selected first.
+    if (tool >= SketchTool::Coincident) {
+        mySketchPicks = mySketchSelection;
+        mySketchSelection.clear();
+        mySketchSelectedConstraints.clear();
+        tryConstraint();
+    } else {
+        mySketchPicks.clear();
+    }
+    updateSketchStatus();
     updateSketchDisplay();
 }
 
@@ -8305,90 +8375,298 @@ void MainWindow::setSketchPlane(const gp_Ax3& plane) {
     updateSketchDisplay();
 }
 
-/// The point of the sketch's plane under a pixel: snapped to an element's end or
-/// center (within the snap distance), or with Ctrl to the grid (snapStep).
-bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point) {
+/// The point of the sketch's plane under a pixel (false: the plane is seen edge on).
+bool MainWindow::sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const {
     const gp_Lin ray = myViewer->rayAt(pixel);
     const gp_Ax3& a = mySketch.plane;
     const double along = gp_Vec(ray.Direction()).Dot(gp_Vec(a.Direction()));
-    if (std::abs(along) < 1e-9) return false;  // the plane seen edge on
+    if (std::abs(along) < 1e-9) return false;
     const double t = gp_Vec(ray.Location(), a.Location()).Dot(gp_Vec(a.Direction())) / along;
     point = sketch::toPlane(mySketch, ray.Location().Translated(gp_Vec(ray.Direction()) * t));
-    std::vector<gp_Pnt2d> targets = sketch::snapPoints(mySketch);
-    targets.insert(targets.end(), mySketchClicks.begin(), mySketchClicks.end());
-    if (mySketchChainStart) targets.push_back(*mySketchChainStart);
+    return true;
+}
+
+double MainWindow::sketchPixelDistance(const gp_Pnt2d& p, const QPoint& pixel) const {
+    const QPoint at = myViewer->pixelOf(sketch::toSpace(mySketch, p));
+    return std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
+}
+
+/// The point of the sketch's plane under a pixel: snapped to an element's end or
+/// center or the origin (within the snap distance; `snapped` = that point), or
+/// with Ctrl to the grid (snapStep).
+bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::optional<sketch::Ref>* snapped) {
+    if (snapped) snapped->reset();
+    if (!sketchPlanePoint(pixel, point)) return false;
     const double reach = gSnapPixels * myViewer->devicePixelRatioF();
     double best = reach;
-    std::optional<gp_Pnt2d> snapped;
-    for (const gp_Pnt2d& p : targets) {
-        const QPoint at = myViewer->pixelOf(sketch::toSpace(mySketch, p));
-        const double d = std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
+    bool found = false;
+    for (const auto& [ref, p] : sketch::snapPoints(mySketch)) {
+        const double d = sketchPixelDistance(p, pixel);
         if (d <= best) {
             best = d;
-            snapped = p;
+            point = p;
+            found = true;
+            if (snapped) *snapped = ref;
         }
     }
-    if (snapped) {
-        point = *snapped;
-    } else if (QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier) {  // Ctrl: on the grid
+    for (const gp_Pnt2d& p : mySketchClicks) {  // the element being drawn
+        const double d = sketchPixelDistance(p, pixel);
+        if (d < best) {
+            best = d;
+            point = p;
+            found = true;
+            if (snapped) snapped->reset();
+        }
+    }
+    if (!found && (QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier)) {  // Ctrl: on the grid
         const double step = snapStep();
         point = gp_Pnt2d(std::round(point.X() / step) * step, std::round(point.Y() / step) * step);
     }
     return true;
 }
 
+/// What is under a pixel: a point (ends, centers, the origin) first, else the
+/// nearest constraint symbol or curve, within the snap distance.
+MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
+    SketchPick pick;
+    const double reach = gSnapPixels * myViewer->devicePixelRatioF();
+    double best = reach;
+    for (const auto& [ref, p] : sketch::snapPoints(mySketch)) {
+        const double d = sketchPixelDistance(p, pixel);
+        if (d <= best) {
+            best = d;
+            pick.ref = ref;
+        }
+    }
+    if (pick.ref) return pick;
+    best = reach;
+    for (const auto& [index, at] : mySketchLabelPixels) {
+        const double d = std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
+        if (d <= best) {
+            best = d;
+            pick.constraint = index;
+        }
+    }
+    for (int i = 0; i < int(mySketch.elements.size()); ++i) {
+        const sketch::Element& e = mySketch.elements[i];
+        const int samples = e.type == sketch::Element::Type::Segment ? 1 : 96;
+        QPointF previous = myViewer->pixelOf(sketch::toSpace(mySketch, sketch::pointOn(e, 0)));
+        for (int k = 1; k <= samples; ++k) {
+            const QPointF next = myViewer->pixelOf(sketch::toSpace(mySketch, sketch::pointOn(e, double(k) / samples)));
+            // Distance from the pixel to the screen segment previous -> next.
+            const QPointF d = next - previous, v = QPointF(pixel) - previous;
+            const double length2 = QPointF::dotProduct(d, d);
+            const double t = length2 > 0 ? std::clamp(QPointF::dotProduct(v, d) / length2, 0.0, 1.0) : 0.0;
+            const QPointF closest = previous + d * t;
+            const double dist = std::hypot(closest.x() - pixel.x(), closest.y() - pixel.y());
+            if (dist < best) {  // nearer than the symbols too
+                best = dist;
+                pick.ref = sketch::Ref{i, sketch::Ref::Part::Curve};
+                pick.constraint = -1;
+            }
+            previous = next;
+        }
+    }
+    return pick;
+}
+
+void MainWindow::pushSketchUndo() {
+    mySketchUndo.push_back(mySketch);
+}
+
+/// After a change of the sketch: the degrees of freedom in the status line.
+void MainWindow::sketchChanged() {
+    mySketchFreedom = sketch::freedom(mySketch);
+    updateSketchStatus();
+    updateSketchDisplay();
+}
+
+void MainWindow::updateSketchStatus() {
+    if (!mySketching) return;
+    QString text = mySketch.elements.empty() ? QString("Sketch")
+                   : mySketchFreedom == 0    ? QString("Fully constrained")
+                                             : QString("Degrees of freedom: %1").arg(mySketchFreedom);
+    if (mySketchTool >= SketchTool::Coincident) {
+        const auto type = sketch::Constraint::Type(int(mySketchTool) - int(SketchTool::Coincident));
+        text += QString(" | %1: %2").arg(constraintName(type), constraintHint(type));
+    }
+    statusBar()->showMessage(text);
+}
+
+/// The constraint tool's picks, once there are enough: the constraint added and
+/// solved (refused if it does not fit or conflicts). The tool stays.
+void MainWindow::tryConstraint() {
+    if (mySketchTool < SketchTool::Coincident) return;
+    sketch::Constraint c;
+    c.type = sketch::Constraint::Type(int(mySketchTool) - int(SketchTool::Coincident));
+    const int arity = constraintArity(c.type);
+    if (int(mySketchPicks.size()) < arity) return;
+    mySketchPicks.resize(arity);
+    c.first = mySketchPicks[0];
+    if (arity == 2) c.second = mySketchPicks[1];
+    mySketchPicks.clear();
+    if (!sketch::fits(mySketch, c)) {
+        statusBar()->showMessage(QString("%1: %2.").arg(constraintName(c.type), constraintHint(c.type)), 5000);
+        return;
+    }
+    const sketch::Sketch before = mySketch;
+    mySketch.constraints.push_back(c);
+    if (!sketch::solve(mySketch)) {
+        mySketch = before;
+        statusBar()->showMessage(QString("%1: not added, it conflicts with the other constraints.").arg(constraintName(c.type)),
+                                 5000);
+        return;
+    }
+    mySketchUndo.push_back(before);
+    dlog::write("sketch", QString("constraint %1").arg(constraintName(c.type)));
+    sketchChanged();
+}
+
 void MainWindow::sketchMoved(const QPoint& pixel) {
     if (!mySketching) return;
+    if (mySketchPress && (QGuiApplication::mouseButtons() & Qt::LeftButton)) {
+        if (!mySketchDragging && (pixel - mySketchPress->pixel).manhattanLength() > 4 && mySketchPress->pick.ref)
+            mySketchDragging = true;
+        if (mySketchDragging) {
+            dragSketch(pixel);
+            return;
+        }
+    }
     gp_Pnt2d p;
-    if (sketchPointAt(pixel, p)) mySketchCursor = p;
-    else mySketchCursor.reset();
+    if (mySketchTool <= SketchTool::Circle && mySketchTool != SketchTool::None) {
+        if (sketchPointAt(pixel, p, nullptr)) mySketchCursor = p;
+        else mySketchCursor.reset();
+        mySketchHover.reset();
+    } else {
+        mySketchCursor.reset();
+        mySketchHover = sketchPick(pixel);
+    }
     updateSketchDisplay();
+}
+
+/// Dragging a point (it follows the cursor), a segment or an arc (moved), a
+/// circle (its radius): the constraints are solved at each move.
+void MainWindow::dragSketch(const QPoint& pixel) {
+    gp_Pnt2d p;
+    if (!sketchPlanePoint(pixel, p)) return;
+    const SketchPress& press = *mySketchPress;
+    const sketch::Ref ref = *press.pick.ref;
+    using P = sketch::Ref::Part;
+    if (ref.element < 0) return;  // the origin does not move
+    // From the last solved position (smooth), with the dragged thing at the cursor.
+    sketch::Sketch start = mySketch;
+    sketch::Element& e = start.elements[ref.element];
+    const sketch::Element& before = press.before.elements[ref.element];
+    const gp_Vec2d delta(press.point, p);
+    switch (ref.part) {
+        case P::Start: e.a = p; break;
+        case P::End: e.b = p; break;
+        case P::Center: e.c = p; break;
+        case P::Curve:
+            if (e.type == sketch::Element::Type::Circle) {
+                e.r = e.c.Distance(p);
+            } else {
+                e.a = before.a.Translated(delta);
+                e.b = before.b.Translated(delta);
+                e.c = before.c.Translated(delta);
+            }
+            break;
+    }
+    if (sketch::solve(start, {ref})) {
+        mySketch = start;
+        updateSketchDisplay();
+    }
 }
 
 void MainWindow::sketchClicked(const QPoint& pixel) {
     if (!mySketching) return;
+    mySketchDragging = false;
+    mySketchPress.reset();
     gp_Pnt2d p;
-    if (!sketchPointAt(pixel, p)) return;
+    // Select / drag, or a constraint's picks: what is under the cursor.
+    if (mySketchTool == SketchTool::None || mySketchTool >= SketchTool::Coincident) {
+        const SketchPick pick = sketchPick(pixel);
+        if (mySketchTool >= SketchTool::Coincident) {
+            if (pick.ref) {
+                auto it = std::find(mySketchPicks.begin(), mySketchPicks.end(), *pick.ref);
+                if (it != mySketchPicks.end()) mySketchPicks.erase(it);  // clicked again: dropped
+                else mySketchPicks.push_back(*pick.ref);
+                updateSketchStatus();
+                tryConstraint();  // its refusal stays in the status line
+            }
+            updateSketchDisplay();
+            return;
+        }
+        if (!sketchPlanePoint(pixel, p)) return;
+        mySketchPress = SketchPress{pixel, p, pick, mySketch};
+        return;  // a click (selection) or a drag: decided on release
+    }
+    std::optional<sketch::Ref> snapped;
+    if (!sketchPointAt(pixel, p, &snapped)) return;
     using E = sketch::Element;
-    auto add = [this](const E& e) {
+    using P = sketch::Ref::Part;
+    // A new element, coincident with the points it was snapped to.
+    auto add = [this](const E& e, const std::vector<std::pair<P, std::optional<sketch::Ref>>>& joins) {
         if (sketch::edgeOf(mySketch, e).IsNull()) {
             statusBar()->showMessage("Not drawn: degenerate (zero length, aligned points...).", 4000);
             return false;
         }
+        pushSketchUndo();
         mySketch.elements.push_back(e);
+        const int index = int(mySketch.elements.size()) - 1;
+        for (const auto& [part, ref] : joins) {
+            if (!ref) continue;
+            sketch::Constraint c;
+            c.type = sketch::Constraint::Type::Coincident;
+            c.first = sketch::Ref{index, part};
+            c.second = *ref;
+            if (sketch::fits(mySketch, c)) mySketch.constraints.push_back(c);
+        }
+        sketch::solve(mySketch);
+        sketchChanged();
         return true;
     };
     mySketchClicks.push_back(p);
+    mySketchClickRefs.push_back(snapped);
     switch (mySketchTool) {
-        case SketchTool::Segment:
+        case SketchTool::Segment: {
             if (mySketchClicks.size() == 1) {
-                if (!mySketchChainStart) mySketchChainStart = p;
+                if (!mySketchChainStart) mySketchChainStart = mySketchClicks[0];
                 break;
             }
-            {
-                E e;
-                e.type = E::Type::Segment;
-                e.a = mySketchClicks[0];
-                e.b = mySketchClicks[1];
-                add(e);
+            E e;
+            e.type = E::Type::Segment;
+            e.a = mySketchClicks[0];
+            e.b = mySketchClicks[1];
+            const bool closing = mySketchChainStart && p.Distance(*mySketchChainStart) < 1e-12;
+            if (!add(e, {{P::Start, mySketchClickRefs[0]}, {P::End, mySketchClickRefs[1]}})) {
+                mySketchClicks.pop_back();
+                mySketchClickRefs.pop_back();
+                break;
             }
-            // The line goes on from there, unless it came back to its start.
-            if (mySketchChainStart && p.Distance(*mySketchChainStart) < 1e-12) {
+            // The line goes on from the new end, unless it came back to its start.
+            if (closing) {
                 mySketchClicks.clear();
+                mySketchClickRefs.clear();
                 mySketchChainStart.reset();
             } else {
-                mySketchClicks = {p};
+                const int index = int(mySketch.elements.size()) - 1;
+                mySketchClicks = {mySketch.elements[index].b};
+                mySketchClickRefs = {sketch::Ref{index, P::End}};
             }
             break;
+        }
         case SketchTool::Arc:
             if (mySketchClicks.size() == 3) {
                 E e;
-                e.type = E::Type::Arc;
-                e.a = mySketchClicks[0];
-                e.b = mySketchClicks[1];
-                e.c = mySketchClicks[2];
-                add(e);
+                if (sketch::arcThrough(mySketchClicks[0], mySketchClicks[1], mySketchClicks[2], e)) {
+                    const bool same = e.a.Distance(mySketchClicks[0]) < 1e-12;  // not swapped to run counterclockwise
+                    add(e, {{same ? P::Start : P::End, mySketchClickRefs[0]}, {same ? P::End : P::Start, mySketchClickRefs[1]}});
+                } else {
+                    statusBar()->showMessage("Not drawn: the three points are aligned.", 4000);
+                }
                 mySketchClicks.clear();
+                mySketchClickRefs.clear();
             }
             break;
         case SketchTool::Circle:
@@ -8397,17 +8675,85 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 e.type = E::Type::Circle;
                 e.c = mySketchClicks[0];
                 e.r = mySketchClicks[0].Distance(mySketchClicks[1]);
-                add(e);
+                // The center joins its snap point; a point clicked on the circle lies on it.
+                std::vector<std::pair<P, std::optional<sketch::Ref>>> joins{{P::Center, mySketchClickRefs[0]}};
+                const bool onIt = bool(mySketchClickRefs[1]);
+                const sketch::Ref through = mySketchClickRefs[1].value_or(sketch::Ref{});
+                if (add(e, joins) && onIt) {
+                    sketch::Constraint c;
+                    c.type = sketch::Constraint::Type::Coincident;
+                    c.first = through;
+                    c.second = sketch::Ref{int(mySketch.elements.size()) - 1, P::Curve};
+                    if (sketch::fits(mySketch, c)) {
+                        mySketch.constraints.push_back(c);
+                        sketch::solve(mySketch);
+                        sketchChanged();
+                    }
+                }
                 mySketchClicks.clear();
+                mySketchClickRefs.clear();
             }
             break;
+        default: break;
     }
     updateSketchDisplay();
 }
 
-/// Keys while sketching: Esc stops the element being drawn, Return finishes the
-/// sketch, Ctrl+Z removes the last element; other shortcuts are off (their
-/// actions are disabled), Del does nothing.
+/// Left button released: after a drag, one undo step; otherwise a click selects
+/// what is under the cursor (again: unselects it; in the void: nothing selected).
+void MainWindow::sketchReleased(const QPoint&) {
+    if (!mySketching || !mySketchPress) return;
+    const SketchPress press = *mySketchPress;
+    mySketchPress.reset();
+    if (mySketchDragging) {
+        mySketchDragging = false;
+        mySketchUndo.push_back(press.before);
+        sketchChanged();
+        return;
+    }
+    if (press.pick.ref) {
+        auto it = std::find(mySketchSelection.begin(), mySketchSelection.end(), *press.pick.ref);
+        if (it != mySketchSelection.end()) mySketchSelection.erase(it);
+        else mySketchSelection.push_back(*press.pick.ref);
+    } else if (press.pick.constraint >= 0) {
+        if (!mySketchSelectedConstraints.erase(press.pick.constraint))
+            mySketchSelectedConstraints.insert(press.pick.constraint);
+    } else {
+        mySketchSelection.clear();
+        mySketchSelectedConstraints.clear();
+    }
+    updateSketchDisplay();
+}
+
+/// Del: the selected elements go (with their constraints), and the selected
+/// constraints; a selected point loses its coincidences.
+void MainWindow::deleteSketchSelection() {
+    if (mySketchSelection.empty() && mySketchSelectedConstraints.empty()) return;
+    pushSketchUndo();
+    std::set<int> constraints = mySketchSelectedConstraints, elements;
+    for (const sketch::Ref& r : mySketchSelection) {
+        if (r.part == sketch::Ref::Part::Curve) {
+            elements.insert(r.element);
+            continue;
+        }
+        for (int i = 0; i < int(mySketch.constraints.size()); ++i) {
+            const sketch::Constraint& c = mySketch.constraints[i];
+            if (c.type == sketch::Constraint::Type::Coincident && (c.first == r || c.second == r)) constraints.insert(i);
+        }
+    }
+    for (auto it = constraints.rbegin(); it != constraints.rend(); ++it)
+        if (*it < int(mySketch.constraints.size())) mySketch.constraints.erase(mySketch.constraints.begin() + *it);
+    for (auto it = elements.rbegin(); it != elements.rend(); ++it) sketch::removeElement(mySketch, *it);
+    mySketchSelection.clear();
+    mySketchSelectedConstraints.clear();
+    mySketchHover.reset();
+    sketchChanged();
+}
+
+/// Keys while sketching: Esc stops what is being drawn (or picked), then leaves
+/// the tool, then empties the selection; Return finishes the sketch; Ctrl+Z
+/// undoes the last change of the sketch; Del deletes the sketch's selection.
+/// Other shortcuts are off (their actions are disabled).
 bool MainWindow::handleSketchKey(QEvent* event) {
     if (event->type() != QEvent::KeyPress && event->type() != QEvent::ShortcutOverride) return false;
     auto* key = static_cast<QKeyEvent*>(event);
@@ -8422,84 +8768,160 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         return true;
     }
     if (k == Qt::Key_Escape) {
-        sketchEndChain();
+        if (!mySketchClicks.empty() || !mySketchPicks.empty()) sketchEndChain();
+        else if (mySketchTool != SketchTool::None) setSketchTool(SketchTool::None);
+        else {
+            mySketchSelection.clear();
+            mySketchSelectedConstraints.clear();
+            updateSketchDisplay();
+        }
     } else if (k == Qt::Key_Return || k == Qt::Key_Enter) {
         QTimer::singleShot(0, this, [this] { finishSketch(true); });
-    } else if (undo && !mySketch.elements.empty()) {
-        mySketch.elements.pop_back();
+    } else if (k == Qt::Key_Delete) {
+        deleteSketchSelection();
+    } else if (undo && !mySketchUndo.empty()) {
+        mySketch = mySketchUndo.back();
+        mySketchUndo.pop_back();
         mySketchClicks.clear();
+        mySketchClickRefs.clear();
         mySketchChainStart.reset();
-        updateSketchDisplay();
+        mySketchPicks.clear();
+        mySketchSelection.clear();
+        mySketchSelectedConstraints.clear();
+        mySketchHover.reset();
+        sketchChanged();
     }
     return true;
 }
 
-/// Esc / right click: the element being drawn (or the line) stops.
+/// Esc / right click: the element being drawn (or the line, or the picks) stops.
 void MainWindow::sketchEndChain() {
     mySketchClicks.clear();
+    mySketchClickRefs.clear();
     mySketchChainStart.reset();
+    mySketchPicks.clear();
     updateSketchDisplay();
 }
 
 /// The sketch while editing, in the active view: its elements (in the lines'
-/// color, their ends as points), the element being drawn and the cursor (magenta).
+/// color, their ends as points), the constraints' symbols, the element being
+/// drawn and the cursor (magenta), what is selected or picked (the selection's
+/// color), what is under the cursor (hover color).
 void MainWindow::updateSketchDisplay() {
     const auto& ctx = myViewer->context();
-    for (Handle(AIS_Shape)* o : {&mySketchDrawing, &mySketchRubber, &mySketchMarks}) {
-        if (!o->IsNull()) ctx->Remove(*o, Standard_False);
-        o->Nullify();
-    }
+    for (Handle(AIS_InteractiveObject)& o : mySketchShown) ctx->Remove(o, Standard_False);
+    mySketchShown.clear();
+    mySketchLabelPixels.clear();
     if (!mySketching) {
         ctx->UpdateCurrentViewer();
         return;
     }
-    auto show = [&](const TopoDS_Shape& shape, const Quantity_Color& color) {
+    auto show = [&](const TopoDS_Shape& shape, const Quantity_Color& color, double extraWidth) {
         Handle(AIS_Shape) ais = new AIS_Shape(shape);
         ais->SetColor(color);
-        ais->SetWidth(gEdgeWidth + 0.5);
+        ais->SetWidth(gEdgeWidth + extraWidth);
         ais->Attributes()->SetPointAspect(pointAspect(color));
         ctx->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
         ctx->SetZLayer(ais, Graphic3d_ZLayerId_Topmost);
         myViewer->showOnlyHere(ais);
-        return ais;
+        mySketchShown.push_back(ais);
     };
     BRep_Builder builder;
-    TopoDS_Compound drawing, marks, rubber;
-    builder.MakeCompound(drawing);
-    builder.MakeCompound(marks);
-    builder.MakeCompound(rubber);
-    bool anyDrawing = false, anyRubber = false;
+    auto compound = [&] {
+        TopoDS_Compound c;
+        builder.MakeCompound(c);
+        return c;
+    };
+    auto shapeOf = [&](const sketch::Ref& r) -> TopoDS_Shape {
+        if (r.part == sketch::Ref::Part::Curve) return sketch::edgeOf(mySketch, mySketch.elements[r.element]);
+        return BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, sketch::pointOf(mySketch, r))).Shape();
+    };
+    // The elements and their points.
+    TopoDS_Compound drawing = compound();
     for (const auto& e : mySketch.elements) {
         const TopoDS_Shape edge = sketch::edgeOf(mySketch, e);
-        if (!edge.IsNull()) {
-            builder.Add(drawing, edge);
-            anyDrawing = true;
+        if (!edge.IsNull()) builder.Add(drawing, edge);
+    }
+    for (const auto& [ref, p] : sketch::snapPoints(mySketch))
+        builder.Add(drawing, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, p)).Shape());
+    show(drawing, occColor(gTheme.lines), 0.5);
+    // Hover, then the selection / picks over it.
+    if (mySketchHover && mySketchHover->ref) {
+        TopoDS_Compound c = compound();
+        builder.Add(c, shapeOf(*mySketchHover->ref));
+        show(c, occColor(gTheme.hover), 1.5);
+    }
+    const std::vector<sketch::Ref>& chosen = mySketchTool >= SketchTool::Coincident ? mySketchPicks : mySketchSelection;
+    if (!chosen.empty()) {
+        TopoDS_Compound c = compound();
+        for (const sketch::Ref& r : chosen) builder.Add(c, shapeOf(r));
+        show(c, occColor(gTheme.channels[myActiveChannel]), 1.5);
+    }
+    // The constraints' symbols, next to their curves (a point on a curve: at the point).
+    const double step = myViewer->view()->Convert(int(18 * myViewer->devicePixelRatioF()));
+    std::map<int, int> count;  // symbols already next to each element
+    auto label = [&](int constraint, const gp_Pnt2d& at, const QString& text, bool selected) {
+        Handle(AIS_TextLabel) l = new AIS_TextLabel();
+        l->SetText(TCollection_ExtendedString(text.toUtf8().constData(), Standard_True));
+        l->SetPosition(sketch::toSpace(mySketch, at));
+        l->SetFont("DejaVu Sans");
+        l->SetHeight(17 * myViewer->devicePixelRatioF());
+        l->SetFontAspect(Font_FA_Bold);
+        l->SetHJustification(Graphic3d_HTA_CENTER);
+        l->SetVJustification(Graphic3d_VTA_CENTER);
+        l->SetColor(selected ? occColor(gTheme.channels[myActiveChannel])
+                    : mySketchHover && mySketchHover->constraint == constraint ? occColor(gTheme.hover)
+                                                                               : Quantity_Color(0.0, 0.33, 0.1, Quantity_TOC_RGB));
+        ctx->Display(l, 0, -1, Standard_False);
+        ctx->SetZLayer(l, Graphic3d_ZLayerId_Topmost);
+        myViewer->showOnlyHere(l);
+        mySketchShown.push_back(l);
+        mySketchLabelPixels.push_back({constraint, myViewer->pixelOf(sketch::toSpace(mySketch, at))});
+    };
+    for (int i = 0; i < int(mySketch.constraints.size()); ++i) {
+        const sketch::Constraint& c = mySketch.constraints[i];
+        const bool selected = mySketchSelectedConstraints.count(i) > 0;
+        const QString symbol = constraintSymbol(c.type);
+        if (c.type == sketch::Constraint::Type::Coincident) {
+            if (c.second.isPoint()) continue;  // two points: they are one
+            const gp_Pnt2d p = sketch::pointOf(mySketch, c.first);
+            label(i, gp_Pnt2d(p.X() + step * 0.7, p.Y() + step * 0.7), symbol, selected);
+            continue;
+        }
+        std::vector<int> elements{c.first.element};
+        if (constraintArity(c.type) == 2) elements.push_back(c.second.element);
+        for (int index : elements) {
+            if (index < 0 || index >= int(mySketch.elements.size())) continue;
+            const sketch::Element& e = mySketch.elements[index];
+            const double t = e.type == sketch::Element::Type::Circle ? 0.125 : 0.5;
+            const gp_Pnt2d at = sketch::pointOn(e, t);
+            // Off the curve (to its left, or outside a circle), then along it.
+            const gp_Pnt2d ahead = sketch::pointOn(e, std::min(1.0, t + 0.01));
+            const gp_Pnt2d behind = sketch::pointOn(e, std::max(0.0, t - 0.01));
+            gp_Vec2d tangent(behind, ahead);
+            if (tangent.Magnitude() < 1e-15) continue;
+            tangent.Normalize();
+            gp_Vec2d normal(-tangent.Y(), tangent.X());
+            if (e.type != sketch::Element::Type::Segment) normal = gp_Vec2d(e.c, at).Normalized();
+            const int k = count[index]++;
+            const gp_Pnt2d place = at.Translated(normal * step + tangent * (1.5 * step * k));
+            label(i, place, symbol, selected);
         }
     }
-    for (const gp_Pnt2d& p : sketch::snapPoints(mySketch))
-        builder.Add(marks, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, p)).Shape());
     // The element being drawn, up to the cursor.
     if (mySketchCursor) {
         using E = sketch::Element;
         const gp_Pnt2d c = *mySketchCursor;
+        TopoDS_Compound rubber = compound();
         E e;
         bool element = false;
-        if (mySketchTool == SketchTool::Segment && mySketchClicks.size() == 1) {
-            e.type = E::Type::Segment;
-            e.a = mySketchClicks[0];
-            e.b = c;
-            element = true;
-        } else if (mySketchTool == SketchTool::Arc && mySketchClicks.size() == 1) {
-            e.type = E::Type::Segment;  // start to end, before the third point
+        if ((mySketchTool == SketchTool::Segment || mySketchTool == SketchTool::Arc) && mySketchClicks.size() == 1) {
+            e.type = E::Type::Segment;  // an arc: start to end, before its third point
             e.a = mySketchClicks[0];
             e.b = c;
             element = true;
         } else if (mySketchTool == SketchTool::Arc && mySketchClicks.size() == 2) {
-            e.type = E::Type::Arc;
-            e.a = mySketchClicks[0];
-            e.b = mySketchClicks[1];
-            e.c = c;
-            element = true;
+            element = sketch::arcThrough(mySketchClicks[0], mySketchClicks[1], c, e);
         } else if (mySketchTool == SketchTool::Circle && mySketchClicks.size() == 1) {
             e.type = E::Type::Circle;
             e.c = mySketchClicks[0];
@@ -8511,11 +8933,8 @@ void MainWindow::updateSketchDisplay() {
             if (!edge.IsNull()) builder.Add(rubber, edge);
         }
         builder.Add(rubber, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, c)).Shape());
-        anyRubber = true;
+        show(rubber, previewColor(), 0.5);
     }
-    if (anyDrawing) mySketchDrawing = show(drawing, occColor(gTheme.lines));
-    mySketchMarks = show(marks, occColor(gTheme.lines));
-    if (anyRubber) mySketchRubber = show(rubber, previewColor());
     ctx->UpdateCurrentViewer();
 }
 
@@ -8525,8 +8944,15 @@ void MainWindow::finishSketch(bool accept) {
     if (!mySketching) return;
     mySketching = false;
     mySketchClicks.clear();
+    mySketchClickRefs.clear();
     mySketchChainStart.reset();
     mySketchCursor.reset();
+    mySketchHover.reset();
+    mySketchPress.reset();
+    mySketchPicks.clear();
+    mySketchSelection.clear();
+    mySketchSelectedConstraints.clear();
+    mySketchUndo.clear();
     updateSketchDisplay();  // removes the sketch's drawing
     for (Viewer* v : myViews) {
         v->setSketchMode(false);
@@ -8540,7 +8966,10 @@ void MainWindow::finishSketch(bool accept) {
     myTree->setEnabled(true);
     updateDisplayActions();
     statusBar()->clearMessage();
-    dlog::write("sketch", QString("finish (%1, %2 elements)").arg(accept ? "OK" : "Cancel").arg(mySketch.elements.size()));
+    dlog::write("sketch", QString("finish (%1, %2 elements, %3 constraints)")
+                              .arg(accept ? "OK" : "Cancel")
+                              .arg(mySketch.elements.size())
+                              .arg(mySketch.constraints.size()));
     if (!accept || mySketch.elements.empty()) return;
     QString error;
     const TopoDS_Shape shape = sketch::build(mySketch, &error);
@@ -8557,4 +8986,3 @@ void MainWindow::finishSketch(bool accept) {
     part->setShape(shape);
     addPart(std::move(part));
 }
-

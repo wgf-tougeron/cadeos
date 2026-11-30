@@ -362,6 +362,9 @@ QIcon folder() {
 QIcon sketch() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Sketch));
 }
+QIcon sketchConstraint(int type) {
+    return renderPixels(pixelicons::icon(pixelicons::Icon(int(pixelicons::Icon::ConstraintCoincident) + type)));
+}
 QIcon accept() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Accept));
 }

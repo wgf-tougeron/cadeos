@@ -1313,6 +1313,46 @@ QImage icon(Icon which) {
             put(im, IsoBox{11, 7, 3, 3, 0}.topEdges(), kBlue.darker(130));
             break;
         }
+        // Sketch constraints: the geometry in ink, the constraint in green.
+        case Icon::ConstraintCoincident:
+            put(im, unite({diag(3, 20, 1, -1, 9, 2), rectPix(12, 11, 21, 12)}), kInk);
+            put(im, roundDot(12, 11, 7), kGreen);
+            break;
+        case Icon::ConstraintHorizontal:
+            put(im, unite({rectPix(3, 16, 20, 17), dot(3, 16, 3), dot(20, 16, 3)}), kInk);
+            put(im, unite({rectPix(8, 3, 9, 11), rectPix(14, 3, 15, 11), rectPix(10, 7, 13, 7)}), kGreen);
+            break;
+        case Icon::ConstraintVertical:
+            put(im, unite({rectPix(16, 3, 17, 20), dot(16, 3, 3), dot(16, 20, 3)}), kInk);
+            {
+                Pix v;  // a V with 2:1 sides
+                for (int y = 4; y <= 12; ++y)
+                    for (int t = 0; t < 2; ++t) {
+                        v.insert({3 + (y - 4) / 2 + t, y});
+                        v.insert({11 - (y - 4) / 2 - t, y});
+                    }
+                put(im, v, kGreen);
+            }
+            break;
+        case Icon::ConstraintParallel:
+            put(im, diag(2, 15, 1, -1, 12, 2), kInk);
+            put(im, diag(8, 21, 1, -1, 12, 2), kGreen);
+            break;
+        case Icon::ConstraintPerpendicular:
+            put(im, unite({rectPix(2, 19, 21, 20), rectPix(8, 3, 9, 18)}), kInk);
+            put(im, unite({rectPix(10, 13, 15, 13), rectPix(15, 13, 15, 18)}), kGreen);
+            break;
+        case Icon::ConstraintTangent: {
+            const Pix d = roundDisk(12, 10, 14);
+            put(im, minus(d, erode(erode(d))), kInk);
+            put(im, rectPix(1, 17, 22, 18), kInk);
+            put(im, rectPix(10, 17, 13, 18), kGreen);
+            break;
+        }
+        case Icon::ConstraintEqual:
+            put(im, unite({rectPix(3, 4, 20, 5), rectPix(3, 18, 20, 19)}), kInk);
+            put(im, unite({rectPix(7, 9, 16, 10), rectPix(7, 13, 16, 14)}), kGreen);
+            break;
         case Icon::Accept: {
             // A check mark: two 3-pixel strokes at 45 degrees.
             Pix check;

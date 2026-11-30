@@ -605,30 +605,61 @@ private:
     QString myDevStudyPath;
 
     // Sketch mode (MainWindow.cpp, "Sketches"): its own bar of buttons replaces
-    // the toolbars; the left button draws on the sketch's plane.
-    enum class SketchTool { Segment, Arc, Circle };
+    // the toolbars; the left button draws, picks or drags on the sketch's plane.
+    // The constraint tools are in the order of sketch::Constraint::Type.
+    enum class SketchTool { None, Segment, Arc, Circle, Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal };
+    struct SketchPick {
+        std::optional<sketch::Ref> ref;  // a point or a curve
+        int constraint = -1;             // or a constraint's symbol
+    };
+    struct SketchPress {  // the left button pressed (no tool): a click or a drag
+        QPoint pixel;
+        gp_Pnt2d point;
+        SketchPick pick;
+        sketch::Sketch before;
+    };
     void createSketchBar();
     void startSketch();
     void finishSketch(bool accept);
     void setSketchTool(SketchTool tool);
     void setSketchPlane(const gp_Ax3& plane);
-    bool sketchPointAt(const QPoint& pixel, gp_Pnt2d& point);
+    bool sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const;
+    double sketchPixelDistance(const gp_Pnt2d& p, const QPoint& pixel) const;
+    bool sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::optional<sketch::Ref>* snapped);
+    SketchPick sketchPick(const QPoint& pixel) const;
     void sketchMoved(const QPoint& pixel);
     void sketchClicked(const QPoint& pixel);
+    void sketchReleased(const QPoint& pixel);
+    void dragSketch(const QPoint& pixel);
     void sketchEndChain();
+    void tryConstraint();
+    void deleteSketchSelection();
+    void pushSketchUndo();
+    void sketchChanged();
+    void updateSketchStatus();
     void updateSketchDisplay();
     bool handleSketchKey(QEvent* event);
     bool mySketching = false;
     sketch::Sketch mySketch;
+    std::vector<sketch::Sketch> mySketchUndo;  // Ctrl+Z inside the sketch
+    int mySketchFreedom = 0;
     SketchTool mySketchTool = SketchTool::Segment;
     std::vector<gp_Pnt2d> mySketchClicks;      // the points of the element being drawn
+    std::vector<std::optional<sketch::Ref>> mySketchClickRefs;  // ...and what each was snapped to
     std::optional<gp_Pnt2d> mySketchChainStart;  // the first point of the current line
     std::optional<gp_Pnt2d> mySketchCursor;     // the cursor on the plane (snapped)
+    std::optional<SketchPick> mySketchHover;    // under the cursor (no tool, constraint tools)
+    std::optional<SketchPress> mySketchPress;
+    bool mySketchDragging = false;
+    std::vector<sketch::Ref> mySketchSelection;  // selected points and curves (no tool)
+    std::set<int> mySketchSelectedConstraints;
+    std::vector<sketch::Ref> mySketchPicks;      // a constraint tool's picks
+    std::vector<std::pair<int, QPoint>> mySketchLabelPixels;  // constraint symbols on screen
     QToolBar* mySketchBar = nullptr;
     std::map<SketchTool, QAction*> mySketchToolActs;
     std::vector<QAction*> mySketchPlaneActs;
     std::vector<QToolBar*> mySketchHiddenBars;  // the toolbars hidden while sketching
     std::vector<QAction*> mySketchKeptActs;     // camera actions, still available while sketching
     std::vector<QAction*> mySketchDisabledActs; // the others, disabled while sketching
-    Handle(AIS_Shape) mySketchDrawing, mySketchRubber, mySketchMarks;
+    std::vector<Handle(AIS_InteractiveObject)> mySketchShown;
 };

@@ -42,6 +42,8 @@ enum class Icon {
     Point, Vector, Rectangle, Disk, Box, Cylinder, Sphere, Cone, Torus,
     NewStudy, OpenStudy, Save, Import, Export,
     Synchronize, BatchExport, Sketch, Accept, Reject,
+    ConstraintCoincident, ConstraintHorizontal, ConstraintVertical, ConstraintParallel, ConstraintPerpendicular,
+    ConstraintTangent, ConstraintEqual,
 };
 QImage icon(Icon which);
 /// A selection channel button: a rounded square of its color (with its number in

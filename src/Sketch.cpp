@@ -21,6 +21,7 @@
 #include <gp_Pln.hxx>
 #include <algorithm>
 #include <QJsonArray>
+#include <QStringList>
 #include <cmath>
 
 namespace sketch {
@@ -43,10 +44,13 @@ TopoDS_Shape edgeOf(const Sketch& s, const Element& e) {
                 if (e.a.Distance(e.b) < tiny) return TopoDS_Shape();
                 return BRepBuilderAPI_MakeEdge(toSpace(s, e.a), toSpace(s, e.b)).Shape();
             case Element::Type::Arc: {
-                if (e.a.Distance(e.b) < tiny || e.a.Distance(e.c) < tiny || e.b.Distance(e.c) < tiny) return TopoDS_Shape();
-                GC_MakeArcOfCircle arc(toSpace(s, e.a), toSpace(s, e.c), toSpace(s, e.b));  // start, through, end
-                if (!arc.IsDone()) return TopoDS_Shape();
-                return BRepBuilderAPI_MakeEdge(arc.Value()).Shape();
+                const double r = e.a.Distance(e.c);
+                if (r < tiny || e.a.Distance(e.b) < tiny) return TopoDS_Shape();
+                const gp_Ax2 axis(toSpace(s, e.c), s.plane.Direction(), s.plane.XDirection());
+                const double from = std::atan2(e.a.Y() - e.c.Y(), e.a.X() - e.c.X());
+                double to = std::atan2(e.b.Y() - e.c.Y(), e.b.X() - e.c.X());
+                while (to <= from) to += 2 * M_PI;  // counterclockwise from a to b
+                return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(gp_Circ(axis, r), from, to, Standard_True).Value()).Shape();
             }
             case Element::Type::Circle: {
                 if (e.r < tiny) return TopoDS_Shape();
@@ -142,24 +146,423 @@ TopoDS_Shape build(const Sketch& s, QString* error) {
     }
 }
 
-std::vector<gp_Pnt2d> snapPoints(const Sketch& s) {
-    std::vector<gp_Pnt2d> points{gp_Pnt2d(0, 0)};  // the plane's origin
-    for (const Element& e : s.elements) {
+std::vector<std::pair<Ref, gp_Pnt2d>> snapPoints(const Sketch& s) {
+    using P = Ref::Part;
+    std::vector<std::pair<Ref, gp_Pnt2d>> points{{Ref{-1, P::Start}, gp_Pnt2d(0, 0)}};  // the plane's origin
+    for (int i = 0; i < int(s.elements.size()); ++i) {
+        const Element& e = s.elements[i];
+        if (e.type != Element::Type::Circle) {
+            points.push_back({Ref{i, P::Start}, e.a});
+            points.push_back({Ref{i, P::End}, e.b});
+        }
+        if (e.type != Element::Type::Segment) points.push_back({Ref{i, P::Center}, e.c});
+    }
+    return points;
+}
+
+bool arcThrough(const gp_Pnt2d& start, const gp_Pnt2d& end, const gp_Pnt2d& through, Element& arc) {
+    // The center: equidistant from the three points.
+    const double ax = start.X(), ay = start.Y(), bx = end.X(), by = end.Y(), cx = through.X(), cy = through.Y();
+    const double d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    const double size = std::max({start.Distance(end), start.Distance(through), end.Distance(through)});
+    if (size < 1e-12 || std::abs(d) < 1e-12 * size * size) return false;
+    const double a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    const gp_Pnt2d center((a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d,
+                          (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d);
+    // Counterclockwise from start to end when the third point is on that side.
+    auto angle = [&](const gp_Pnt2d& p) {
+        double t = std::atan2(p.Y() - center.Y(), p.X() - center.X()) - std::atan2(ay - center.Y(), ax - center.X());
+        while (t < 0) t += 2 * M_PI;
+        return t;
+    };
+    const bool ccw = angle(through) < angle(end);
+    arc.type = Element::Type::Arc;
+    arc.c = center;
+    arc.a = ccw ? start : end;
+    arc.b = ccw ? end : start;
+    return true;
+}
+
+double radiusOf(const Element& e) {
+    return e.type == Element::Type::Circle ? e.r : e.type == Element::Type::Arc ? e.a.Distance(e.c) : 0;
+}
+
+gp_Pnt2d pointOf(const Sketch& s, const Ref& r) {
+    if (r.element < 0 || r.element >= int(s.elements.size())) return gp_Pnt2d(0, 0);
+    const Element& e = s.elements[r.element];
+    return r.part == Ref::Part::Start ? e.a : r.part == Ref::Part::End ? e.b : e.c;
+}
+
+gp_Pnt2d pointOn(const Element& e, double t) {
+    switch (e.type) {
+        case Element::Type::Segment:
+            return gp_Pnt2d(e.a.XY() + (e.b.XY() - e.a.XY()) * t);
+        case Element::Type::Arc: {
+            const double from = std::atan2(e.a.Y() - e.c.Y(), e.a.X() - e.c.X());
+            double to = std::atan2(e.b.Y() - e.c.Y(), e.b.X() - e.c.X());
+            while (to <= from) to += 2 * M_PI;
+            const double u = from + (to - from) * t, r = radiusOf(e);
+            return gp_Pnt2d(e.c.X() + r * std::cos(u), e.c.Y() + r * std::sin(u));
+        }
+        case Element::Type::Circle: {
+            const double u = 2 * M_PI * t;
+            return gp_Pnt2d(e.c.X() + e.r * std::cos(u), e.c.Y() + e.r * std::sin(u));
+        }
+    }
+    return e.a;
+}
+
+// ---------------------------------------------------------------------------
+// Constraints and solver
+// ---------------------------------------------------------------------------
+
+namespace {
+
+using T = Element::Type;
+using P = Ref::Part;
+
+bool isRound(const Sketch& s, const Ref& r) {
+    return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type != T::Segment;
+}
+bool isSegment(const Sketch& s, const Ref& r) {
+    return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type == T::Segment;
+}
+bool isValidPoint(const Sketch& s, const Ref& r) {
+    if (r.element < 0) return r.part == P::Start;  // the origin
+    if (r.element >= int(s.elements.size())) return false;
+    const T t = s.elements[r.element].type;
+    switch (r.part) {
+        case P::Start:
+        case P::End: return t != T::Circle;
+        case P::Center: return t != T::Segment;
+        case P::Curve: return false;
+    }
+    return false;
+}
+
+/// The unknowns: segment a, b; arc c, a, b; circle c, r.
+struct Layout {
+    std::vector<int> offset;
+    int size = 0;
+    explicit Layout(const Sketch& s) {
+        for (const Element& e : s.elements) {
+            offset.push_back(size);
+            size += e.type == T::Segment ? 4 : e.type == T::Arc ? 6 : 3;
+        }
+    }
+};
+
+std::vector<double> pack(const Sketch& s, const Layout& l) {
+    std::vector<double> x(l.size);
+    for (size_t i = 0; i < s.elements.size(); ++i) {
+        const Element& e = s.elements[i];
+        double* p = &x[l.offset[i]];
         switch (e.type) {
-            case Element::Type::Segment:
-                points.push_back(e.a);
-                points.push_back(e.b);
+            case T::Segment: p[0] = e.a.X(), p[1] = e.a.Y(), p[2] = e.b.X(), p[3] = e.b.Y(); break;
+            case T::Arc:
+                p[0] = e.c.X(), p[1] = e.c.Y(), p[2] = e.a.X(), p[3] = e.a.Y(), p[4] = e.b.X(), p[5] = e.b.Y();
                 break;
-            case Element::Type::Arc:
-                points.push_back(e.a);
-                points.push_back(e.b);
+            case T::Circle: p[0] = e.c.X(), p[1] = e.c.Y(), p[2] = e.r; break;
+        }
+    }
+    return x;
+}
+
+void unpack(Sketch& s, const Layout& l, const std::vector<double>& x) {
+    for (size_t i = 0; i < s.elements.size(); ++i) {
+        Element& e = s.elements[i];
+        const double* p = &x[l.offset[i]];
+        switch (e.type) {
+            case T::Segment: e.a.SetCoord(p[0], p[1]), e.b.SetCoord(p[2], p[3]); break;
+            case T::Arc: e.c.SetCoord(p[0], p[1]), e.a.SetCoord(p[2], p[3]), e.b.SetCoord(p[4], p[5]); break;
+            case T::Circle: e.c.SetCoord(p[0], p[1]), e.r = std::abs(p[2]); break;
+        }
+    }
+}
+
+/// The unknowns of a reference: a point's two, a curve's all.
+std::vector<int> unknownsOf(const Sketch& s, const Layout& l, const Ref& r) {
+    if (r.element < 0) return {};
+    const int o = l.offset[r.element];
+    const T t = s.elements[r.element].type;
+    switch (r.part) {
+        case P::Start: return t == T::Segment ? std::vector<int>{o, o + 1} : std::vector<int>{o + 2, o + 3};
+        case P::End: return t == T::Segment ? std::vector<int>{o + 2, o + 3} : std::vector<int>{o + 4, o + 5};
+        case P::Center: return {o, o + 1};
+        case P::Curve: {
+            std::vector<int> all;
+            for (int k = 0; k < (t == T::Segment ? 4 : t == T::Arc ? 6 : 3); ++k) all.push_back(o + k);
+            return all;
+        }
+    }
+    return {};
+}
+
+struct Eval {
+    const Sketch& s;
+    const Layout& l;
+    const std::vector<double>& x;
+    gp_XY point(const Ref& r) const {
+        if (r.element < 0) return gp_XY(0, 0);
+        const int o = l.offset[r.element];
+        const T t = s.elements[r.element].type;
+        int k = 0;
+        switch (r.part) {
+            case P::Start: k = t == T::Segment ? 0 : 2; break;
+            case P::End: k = t == T::Segment ? 2 : 4; break;
+            default: k = 0; break;  // center
+        }
+        return gp_XY(x[o + k], x[o + k + 1]);
+    }
+    gp_XY a(int i) const { return point(Ref{i, P::Start}); }
+    gp_XY b(int i) const { return point(Ref{i, P::End}); }
+    gp_XY c(int i) const { return point(Ref{i, P::Center}); }
+    double radius(int i) const {
+        const int o = l.offset[i];
+        return s.elements[i].type == T::Circle ? x[o + 2] : (a(i) - c(i)).Modulus();
+    }
+};
+
+double safe(double v) {
+    return std::max(v, 1e-12);
+}
+
+void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, std::vector<double>& f) {
+    f.clear();
+    const Eval e{s, l, x};
+    for (int i = 0; i < int(s.elements.size()); ++i)  // an arc's end stays on its circle
+        if (s.elements[i].type == T::Arc) f.push_back((e.b(i) - e.c(i)).Modulus() - (e.a(i) - e.c(i)).Modulus());
+    for (const Constraint& c : s.constraints) {
+        const int i = c.first.element, j = c.second.element;
+        switch (c.type) {
+            case Constraint::Type::Coincident:
+                if (c.second.isPoint()) {
+                    const gp_XY d = e.point(c.first) - e.point(c.second);
+                    f.push_back(d.X());
+                    f.push_back(d.Y());
+                } else if (s.elements[j].type == T::Segment) {  // the point on the line
+                    const gp_XY d = e.b(j) - e.a(j);
+                    f.push_back(d.Crossed(e.point(c.first) - e.a(j)) / safe(d.Modulus()));
+                } else {  // on the circle
+                    f.push_back((e.point(c.first) - e.c(j)).Modulus() - e.radius(j));
+                }
                 break;
-            case Element::Type::Circle:
-                points.push_back(e.c);
+            case Constraint::Type::Horizontal: f.push_back(e.a(i).Y() - e.b(i).Y()); break;
+            case Constraint::Type::Vertical: f.push_back(e.a(i).X() - e.b(i).X()); break;
+            case Constraint::Type::Parallel:
+            case Constraint::Type::Perpendicular: {
+                const gp_XY d1 = e.b(i) - e.a(i), d2 = e.b(j) - e.a(j);
+                const double n = safe(d1.Modulus() * d2.Modulus());
+                f.push_back((c.type == Constraint::Type::Parallel ? d1.Crossed(d2) : d1.Dot(d2)) / n);
+                break;
+            }
+            case Constraint::Type::Equal:
+                if (s.elements[i].type == T::Segment)
+                    f.push_back((e.b(i) - e.a(i)).Modulus() - (e.b(j) - e.a(j)).Modulus());
+                else
+                    f.push_back(e.radius(i) - e.radius(j));
+                break;
+            case Constraint::Type::Tangent:
+                if (s.elements[i].type == T::Segment) {  // the line at the radius from the center
+                    const gp_XY d = e.b(i) - e.a(i);
+                    f.push_back(c.sign * d.Crossed(e.c(j) - e.a(i)) / safe(d.Modulus()) - e.radius(j));
+                } else {
+                    const double d = (e.c(i) - e.c(j)).Modulus();
+                    f.push_back(c.sign > 0 ? d - (e.radius(i) + e.radius(j)) : d - std::abs(e.radius(i) - e.radius(j)));
+                }
                 break;
         }
     }
-    return points;
+}
+
+double largest(const std::vector<double>& f) {
+    double m = 0;
+    for (double v : f) m = std::max(m, std::abs(v));
+    return m;
+}
+
+/// The Jacobian (numerical, central differences), m x n, row major.
+std::vector<double> jacobian(const Sketch& s, const Layout& l, std::vector<double> x, size_t m) {
+    const size_t n = x.size();
+    std::vector<double> J(m * n), plus, minus;
+    for (size_t k = 0; k < n; ++k) {
+        const double keep = x[k], h = 1e-7 * std::max(1.0, std::abs(keep));
+        x[k] = keep + h;
+        residuals(s, l, x, plus);
+        x[k] = keep - h;
+        residuals(s, l, x, minus);
+        x[k] = keep;
+        for (size_t r = 0; r < m; ++r) J[r * n + k] = (plus[r] - minus[r]) / (2 * h);
+    }
+    return J;
+}
+
+/// Solves A y = b (A symmetric positive definite, m x m) by Cholesky.
+bool cholesky(std::vector<double> A, std::vector<double>& y, size_t m) {
+    for (size_t j = 0; j < m; ++j) {
+        double d = A[j * m + j];
+        for (size_t k = 0; k < j; ++k) d -= A[j * m + k] * A[j * m + k];
+        if (d <= 0) return false;
+        d = std::sqrt(d);
+        A[j * m + j] = d;
+        for (size_t i = j + 1; i < m; ++i) {
+            double v = A[i * m + j];
+            for (size_t k = 0; k < j; ++k) v -= A[i * m + k] * A[j * m + k];
+            A[i * m + j] = v / d;
+        }
+    }
+    for (size_t i = 0; i < m; ++i) {  // L z = b
+        for (size_t k = 0; k < i; ++k) y[i] -= A[i * m + k] * y[k];
+        y[i] /= A[i * m + i];
+    }
+    for (size_t i = m; i-- > 0;) {  // L^T y = z
+        for (size_t k = i + 1; k < m; ++k) y[i] -= A[k * m + i] * y[k];
+        y[i] /= A[i * m + i];
+    }
+    return true;
+}
+
+}  // namespace
+
+bool fits(const Sketch& s, Constraint& c) {
+    using C = Constraint::Type;
+    const bool p1 = isValidPoint(s, c.first), p2 = isValidPoint(s, c.second);
+    switch (c.type) {
+        case C::Coincident:
+            if (p1 && p2) return c.first != c.second;
+            if (!p1 && p2) std::swap(c.first, c.second);  // the point first
+            return isValidPoint(s, c.first) && (isSegment(s, c.second) || isRound(s, c.second)) &&
+                   c.first.element != c.second.element;
+        case C::Horizontal:
+        case C::Vertical: return isSegment(s, c.first);
+        case C::Parallel:
+        case C::Perpendicular: return isSegment(s, c.first) && isSegment(s, c.second) && c.first != c.second;
+        case C::Equal:
+            return c.first != c.second && ((isSegment(s, c.first) && isSegment(s, c.second)) ||
+                                           (isRound(s, c.first) && isRound(s, c.second)));
+        case C::Tangent: {
+            if (isRound(s, c.first) && isSegment(s, c.second)) std::swap(c.first, c.second);  // the segment first
+            if (c.first == c.second || !isRound(s, c.second) || !(isSegment(s, c.first) || isRound(s, c.first)))
+                return false;
+            const Element& e1 = s.elements[c.first.element];
+            const Element& e2 = s.elements[c.second.element];
+            if (e1.type == T::Segment) {
+                const gp_XY d = e1.b.XY() - e1.a.XY();
+                c.sign = d.Crossed(e2.c.XY() - e1.a.XY()) >= 0 ? 1 : -1;
+            } else {
+                const double d = e1.c.Distance(e2.c), r1 = radiusOf(e1), r2 = radiusOf(e2);
+                c.sign = std::abs(d - (r1 + r2)) <= std::abs(d - std::abs(r1 - r2)) ? 1 : -1;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool solve(Sketch& s, const std::vector<Ref>& held) {
+    const Layout l(s);
+    std::vector<double> x = pack(s, l), f, trial;
+    residuals(s, l, x, f);
+    const size_t m = f.size(), n = x.size();
+    if (m == 0) return true;
+    double scale = 1;
+    for (double v : x) scale = std::max(scale, std::abs(v));
+    const double tolerance = 1e-10 * scale;
+    // The weights: dragged points move much less than the others.
+    std::vector<double> w(n, 1.0);
+    for (const Ref& r : held)
+        for (int k : unknownsOf(s, l, r)) w[k] = 1e-3;
+    double error = largest(f);
+    for (int iteration = 0; iteration < 80 && error > tolerance; ++iteration) {
+        // The smallest (weighted) step making the linearized residuals zero:
+        // dx = -W J^T (J W J^T)^-1 f, slightly damped for redundant constraints.
+        const std::vector<double> J = jacobian(s, l, x, m);
+        std::vector<double> A(m * m, 0.0);
+        double diagonal = 0;
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = 0; j <= i; ++j) {
+                double v = 0;
+                for (size_t k = 0; k < n; ++k) v += J[i * n + k] * w[k] * J[j * n + k];
+                A[i * m + j] = A[j * m + i] = v;
+            }
+        for (size_t i = 0; i < m; ++i) diagonal = std::max(diagonal, A[i * m + i]);
+        const double damping = 1e-10 * (1 + diagonal);
+        for (size_t i = 0; i < m; ++i) A[i * m + i] += damping;
+        std::vector<double> y = f;
+        if (!cholesky(A, y, m)) break;
+        std::vector<double> dx(n, 0.0);
+        for (size_t k = 0; k < n; ++k) {
+            double v = 0;
+            for (size_t i = 0; i < m; ++i) v += J[i * n + k] * y[i];
+            dx[k] = -w[k] * v;
+        }
+        // A shorter step while the residuals grow.
+        double t = 1;
+        for (int k = 0; k < 12; ++k, t /= 2) {
+            trial = x;
+            for (size_t i = 0; i < n; ++i) trial[i] += t * dx[i];
+            residuals(s, l, trial, f);
+            if (largest(f) < error) break;
+        }
+        x = trial;
+        error = largest(f);
+    }
+    if (error > tolerance) return false;
+    // A solution shrinking an element to nothing is no solution (a segment both
+    // horizontal and vertical would become a point).
+    Sketch solved = s;
+    unpack(solved, l, x);
+    const double tiny = 1e-7 * scale;
+    for (const Element& e : solved.elements) {
+        if (e.type == T::Segment && e.a.Distance(e.b) < tiny) return false;
+        if (e.type != T::Segment && radiusOf(e) < tiny) return false;
+        if (e.type == T::Arc && e.a.Distance(e.b) < tiny) return false;
+    }
+    s.elements = solved.elements;
+    return true;
+}
+
+int freedom(const Sketch& s) {
+    const Layout l(s);
+    const std::vector<double> x = pack(s, l);
+    std::vector<double> f;
+    residuals(s, l, x, f);
+    const size_t m = f.size(), n = x.size();
+    if (m == 0) return int(n);
+    std::vector<double> J = jacobian(s, l, x, m);
+    // Rank by Gaussian elimination with partial pivoting.
+    double biggest = 0;
+    for (double v : J) biggest = std::max(biggest, std::abs(v));
+    const double tiny = 1e-8 * std::max(1.0, biggest);
+    size_t rank = 0;
+    for (size_t col = 0; col < n && rank < m; ++col) {
+        size_t pivot = rank;
+        for (size_t r = rank + 1; r < m; ++r)
+            if (std::abs(J[r * n + col]) > std::abs(J[pivot * n + col])) pivot = r;
+        if (std::abs(J[pivot * n + col]) < tiny) continue;
+        for (size_t k = 0; k < n; ++k) std::swap(J[pivot * n + k], J[rank * n + k]);
+        for (size_t r = rank + 1; r < m; ++r) {
+            const double q = J[r * n + col] / J[rank * n + col];
+            for (size_t k = col; k < n; ++k) J[r * n + k] -= q * J[rank * n + k];
+        }
+        ++rank;
+    }
+    return int(n - rank);
+}
+
+void removeElement(Sketch& s, int index) {
+    if (index < 0 || index >= int(s.elements.size())) return;
+    using C = Constraint::Type;
+    std::vector<Constraint> kept;
+    for (Constraint c : s.constraints) {
+        const bool single = c.type == C::Horizontal || c.type == C::Vertical;
+        if (c.first.element == index || (!single && c.second.element == index)) continue;
+        if (c.first.element > index) --c.first.element;
+        if (!single && c.second.element > index) --c.second.element;
+        kept.push_back(c);
+    }
+    s.constraints = kept;
+    s.elements.erase(s.elements.begin() + index);
 }
 
 namespace {
@@ -177,6 +580,15 @@ gp_Pnt2d uvOf(const QJsonValue& v) {
     const QJsonArray a = v.toArray();
     return gp_Pnt2d(a.at(0).toDouble(), a.at(1).toDouble());
 }
+const QStringList constraintIds{"coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal"};
+const QStringList partIds{"start", "end", "center", "curve"};
+QJsonArray ref(const Ref& r) {
+    return QJsonArray{r.element, partIds[int(r.part)]};
+}
+Ref refOf(const QJsonValue& v) {
+    const QJsonArray a = v.toArray();
+    return Ref{a.at(0).toInt(-1), Ref::Part(std::max(0, int(partIds.indexOf(a.at(1).toString()))))};
+}
 }  // namespace
 
 QJsonObject toJson(const Sketch& s) {
@@ -193,11 +605,11 @@ QJsonObject toJson(const Sketch& s) {
                 o["a"] = uv(e.a);
                 o["b"] = uv(e.b);
                 break;
-            case Element::Type::Arc:
+            case Element::Type::Arc:  // counterclockwise from start to end
                 o["type"] = "arc";
-                o["a"] = uv(e.a);
-                o["b"] = uv(e.b);
-                o["through"] = uv(e.c);
+                o["center"] = uv(e.c);
+                o["start"] = uv(e.a);
+                o["end"] = uv(e.b);
                 break;
             case Element::Type::Circle:
                 o["type"] = "circle";
@@ -208,6 +620,16 @@ QJsonObject toJson(const Sketch& s) {
         elements.append(o);
     }
     json["elements"] = elements;
+    QJsonArray constraints;
+    for (const Constraint& c : s.constraints) {
+        QJsonObject o;
+        o["type"] = constraintIds[int(c.type)];
+        o["first"] = ref(c.first);
+        if (c.type != Constraint::Type::Horizontal && c.type != Constraint::Type::Vertical) o["second"] = ref(c.second);
+        if (c.type == Constraint::Type::Tangent) o["sign"] = c.sign;
+        constraints.append(o);
+    }
+    if (!constraints.isEmpty()) json["constraints"] = constraints;
     return json;
 }
 
@@ -228,10 +650,14 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
             e.a = uvOf(o["a"]);
             e.b = uvOf(o["b"]);
         } else if (type == "arc") {
-            e.type = Element::Type::Arc;
-            e.a = uvOf(o["a"]);
-            e.b = uvOf(o["b"]);
-            e.c = uvOf(o["through"]);
+            if (o.contains("through")) {  // first sketches: start, end, a point on it
+                if (!arcThrough(uvOf(o["a"]), uvOf(o["b"]), uvOf(o["through"]), e)) continue;
+            } else {
+                e.type = Element::Type::Arc;
+                e.c = uvOf(o["center"]);
+                e.a = uvOf(o["start"]);
+                e.b = uvOf(o["end"]);
+            }
         } else if (type == "circle") {
             e.type = Element::Type::Circle;
             e.c = uvOf(o["center"]);
@@ -240,6 +666,18 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
             continue;
         }
         s.elements.push_back(e);
+    }
+    s.constraints.clear();
+    for (const QJsonValue& v : json["constraints"].toArray()) {
+        const QJsonObject o = v.toObject();
+        Constraint c;
+        const int type = constraintIds.indexOf(o["type"].toString());
+        if (type < 0) continue;
+        c.type = Constraint::Type(type);
+        c.first = refOf(o["first"]);
+        if (o.contains("second")) c.second = refOf(o["second"]);
+        c.sign = o["sign"].toDouble(1);
+        s.constraints.push_back(c);
     }
     return true;
 }

@@ -1,5 +1,6 @@
-// Sketches: 2D elements (segments, arcs, circles) drawn on a plane. A sketch is
-// an object of its own: its elements are kept (saved with it) so that it can be
+// Sketches: 2D elements (segments, arcs, circles) drawn on a plane, with
+// geometric constraints kept satisfied by a solver. A sketch is an object of its
+// own: its elements and constraints are kept (saved with it) so that it can be
 // edited again; what it makes is an ordinary shape (faces for its closed
 // contours, a hole for a contour inside another, wires for the open ones), which
 // operations copy like any other shape (no link: editing the sketch later does
@@ -19,19 +20,48 @@ namespace sketch {
 struct Element {
     enum class Type { Segment, Arc, Circle };
     Type type = Type::Segment;
-    // Segment: a -> b. Arc: from a to b through c. Circle: center c, radius r.
+    // Segment: a -> b. Arc: center c, counterclockwise from a to b (|a - c| is
+    // the radius; the solver keeps |b - c| equal). Circle: center c, radius r.
     gp_Pnt2d a, b, c;
     double r = 0;
+};
+
+/// A point or a curve of the sketch: an element's start (a), end (b) or center
+/// (c), or the element itself. Element -1 is the plane's origin (a fixed point).
+struct Ref {
+    enum class Part { Start, End, Center, Curve };
+    int element = -1;
+    Part part = Part::Start;
+    bool isPoint() const { return part != Part::Curve; }
+    bool operator==(const Ref& o) const { return element == o.element && part == o.part; }
+    bool operator!=(const Ref& o) const { return !(*this == o); }
+};
+
+struct Constraint {
+    enum class Type { Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal };
+    Type type = Type::Coincident;
+    Ref first, second;  // Horizontal / Vertical: first only
+    double sign = 1;    // Tangent: the side (segment: of the line; circles: +1 outside, -1 inside)
 };
 
 struct Sketch {
     gp_Ax3 plane;  // its origin and axes (u = X direction, v = Y direction)
     std::vector<Element> elements;
+    std::vector<Constraint> constraints;
 };
 
 /// A point of the plane in 3D, and back (the projection of a 3D point).
 gp_Pnt toSpace(const Sketch& sketch, const gp_Pnt2d& p);
 gp_Pnt2d toPlane(const Sketch& sketch, const gp_Pnt& p);
+
+/// An arc from three points (start, end, a point on it): center form. False
+/// if they are aligned or two of them are the same.
+bool arcThrough(const gp_Pnt2d& start, const gp_Pnt2d& end, const gp_Pnt2d& through, Element& arc);
+double radiusOf(const Element& element);
+/// The position of a point reference (the origin for element -1).
+gp_Pnt2d pointOf(const Sketch& sketch, const Ref& ref);
+/// A point of an element's curve, at a fraction t (0..1) of it.
+gp_Pnt2d pointOn(const Element& element, double t);
 
 /// The edge of one element (null if it is degenerate: zero length, three aligned
 /// points...).
@@ -41,8 +71,23 @@ TopoDS_Shape edgeOf(const Sketch& sketch, const Element& element);
 /// another one is a hole), wires for the open ones; a compound if several.
 TopoDS_Shape build(const Sketch& sketch, QString* error);
 
-/// The points a cursor can snap to: ends of segments and arcs, centers.
-std::vector<gp_Pnt2d> snapPoints(const Sketch& sketch);
+/// The points a cursor can snap to (ends and centers of the elements, the
+/// origin), with their references.
+std::vector<std::pair<Ref, gp_Pnt2d>> snapPoints(const Sketch& sketch);
+
+/// Whether a constraint can be made of these references (their kinds), and its
+/// side for a tangency (from the current positions).
+bool fits(const Sketch& sketch, Constraint& constraint);
+
+/// Moves the elements so that every constraint holds, as little as possible
+/// (the points of `held` move even less: the ones being dragged). False if the
+/// constraints cannot all hold (the sketch is then left as it was).
+bool solve(Sketch& sketch, const std::vector<Ref>& held = {});
+/// The degrees of freedom left (0: fully constrained).
+int freedom(const Sketch& sketch);
+
+/// Removes an element and the constraints using it.
+void removeElement(Sketch& sketch, int element);
 
 QJsonObject toJson(const Sketch& sketch);
 bool fromJson(const QJsonObject& json, Sketch& sketch);

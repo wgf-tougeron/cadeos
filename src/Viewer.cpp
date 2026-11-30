@@ -759,6 +759,10 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void Viewer::mouseReleaseEvent(QMouseEvent* e) {
+    if (mySketchMode && e->button() == Qt::LeftButton) {
+        emit sketchReleased(toPixels(e->position()));
+        return;
+    }
     if (myMode == Mode::CirclePaint && e->button() == Qt::LeftButton) {
         finishCircleStroke();
         return;

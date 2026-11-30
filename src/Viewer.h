@@ -193,6 +193,7 @@ signals:
     void sketchMoved(const QPoint& pixel);
     void sketchClicked(const QPoint& pixel);
     void sketchRightClicked();
+    void sketchReleased(const QPoint& pixel);
 
 protected:
     void paintEvent(QPaintEvent*) override;

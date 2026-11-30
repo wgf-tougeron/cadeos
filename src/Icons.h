@@ -20,6 +20,8 @@ QIcon newFolder();
 QIcon synchronize();  // 3D views moved together
 QIcon batchExport();  // one file per object
 QIcon sketch();
+/// A sketch constraint (sketch::Constraint::Type order).
+QIcon sketchConstraint(int type);
 QIcon accept();  // a check mark (finish)
 QIcon reject();  // a cross (cancel)
 /// A folder of the scene tree (16 x 16).
