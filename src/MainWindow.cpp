@@ -6,6 +6,7 @@
 #include "Icons.h"
 #include "KeyboardLayout.h"
 #include "ShapeIO.h"
+#include "MeshExport.h"
 #include "Study.h"
 #include "Palette.h"
 #include "OpPanel.h"
@@ -64,6 +65,9 @@
 #include <QFileInfo>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
+#include <QRadioButton>
+#include <QProgressDialog>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -943,6 +947,7 @@ void MainWindow::createActions() {
     QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export...", this,
                                              &MainWindow::exportShapes);
     exportAct->setShortcut(QKeySequence("Ctrl+E"));
+    QAction* batchExportAct = fileMenu->addAction(icons::batchExport(), "&Batch export...", this, &MainWindow::batchExport);
     fileMenu->addSeparator();
     QAction* quitAct = fileMenu->addAction("&Quit", qApp, &QApplication::closeAllWindows);
     quitAct->setShortcut(QKeySequence::Quit);
@@ -1333,6 +1338,7 @@ void MainWindow::createActions() {
     fileBar->addSeparator();
     fileBar->addAction(importAct);
     fileBar->addAction(exportAct);
+    fileBar->addAction(batchExportAct);
 
     QToolBar* viewBar = addToolBar("View");
     viewBar->setObjectName("ViewToolbar");
@@ -7066,6 +7072,195 @@ shapeio::AssemblyNode MainWindow::assemblyNode(QTreeWidgetItem* item) const {
     }
     for (int i = 0; i < item->childCount(); ++i) node.children.push_back(assemblyNode(item->child(i)));
     return node;
+}
+
+/// File > Batch export: the selected objects (those of the selected folders too),
+/// one file each, in a folder. A file is named by the names of its folders and
+/// its own, put end to end ("hello-" / "there" / "-1234" -> hello-there-1234.stl);
+/// the same name again gets _1, _2... The choices are remembered.
+void MainWindow::batchExport() {
+    finishOperation();
+    std::vector<std::pair<QTreeWidgetItem*, Part*>> chosen;
+    for (QTreeWidgetItem* it : partItems()) {
+        Part* p = partOf(it);
+        if (p && (it->isSelected() || ancestorSelected(it))) chosen.push_back({it, p});
+    }
+    if (chosen.empty()) {
+        statusBar()->showMessage("Batch export: select objects or folders first.", 5000);
+        return;
+    }
+    const auto settings = openSettings();
+    QDialog dialog(this);
+    dialog.setWindowTitle("Batch export");
+    auto* form = new QFormLayout(&dialog);
+    auto* folder = new QLineEdit(settings->value("export/folder", QDir::homePath()).toString());
+    auto* browse = new QPushButton("Browse...");
+    auto* folderRow = new QHBoxLayout;
+    folderRow->addWidget(folder, 1);
+    folderRow->addWidget(browse);
+    connect(browse, &QPushButton::clicked, &dialog, [&] {
+        const QString dir = QFileDialog::getExistingDirectory(&dialog, "Output folder", folder->text());
+        if (!dir.isEmpty()) folder->setText(dir);
+    });
+    form->addRow("Folder", folderRow);
+    auto* format = new QComboBox;
+    const QStringList formats = {"STL", "VTK", "BREP", "STEP", "IGES"};
+    format->addItems(formats);
+    format->setCurrentText(settings->value("export/format", "STL").toString());
+    form->addRow("Format", format);
+    // The mesh (STL, VTK): a level (like the display precision) or absolute values.
+    auto* byLevel = new QRadioButton("Level");
+    auto* byValues = new QRadioButton("Deflection and angle");
+    (settings->value("export/absolute", false).toBool() ? byValues : byLevel)->setChecked(true);
+    auto* level = new NumberEdit(settings->value("export/level", 4).toInt());
+    level->setIntegerOnly(true);
+    auto* levelRow = new QHBoxLayout;
+    levelRow->addWidget(byLevel);
+    levelRow->addWidget(level, 1);
+    for (int delta : {-1, 1}) {
+        auto* b = new QToolButton;
+        b->setText(delta < 0 ? QString::fromUtf8("−") : QString("+"));
+        b->setAutoRepeat(true);
+        connect(b, &QToolButton::clicked, level, [level, delta] {
+            bool ok = false;
+            const double v = level->value(&ok);
+            level->setValue(ok ? std::round(v) + delta : 4);
+        });
+        levelRow->addWidget(b);
+    }
+    auto* levelNote = new QLabel;
+    auto* deflection = new NumberEdit(settings->value("export/deflection", 0.001).toDouble());
+    auto* angle = new NumberEdit(settings->value("export/angle", 10).toDouble());
+    auto* valuesRow = new QHBoxLayout;
+    valuesRow->addWidget(byValues);
+    valuesRow->addWidget(deflection, 1);
+    valuesRow->addWidget(new QLabel("units,"));
+    valuesRow->addWidget(angle, 1);
+    valuesRow->addWidget(new QLabel(QString::fromUtf8("°")));
+    auto* ascii = new QCheckBox("ASCII");
+    ascii->setChecked(settings->value("export/ascii", false).toBool());
+    auto* units = new QComboBox;
+    units->addItems({"Model", "Millimeters", "Meters"});
+    units->setCurrentIndex(settings->value("export/units", 0).toInt());
+    auto* meshBox = new QWidget;
+    auto* meshForm = new QFormLayout(meshBox);
+    meshForm->setContentsMargins(0, 0, 0, 0);
+    meshForm->addRow("Mesh", levelRow);
+    meshForm->addRow("", levelNote);
+    meshForm->addRow("", valuesRow);
+    meshForm->addRow("", ascii);
+    meshForm->addRow("Units", units);
+    form->addRow(meshBox);
+    // What the level gives, for the first object (it depends on each object's size).
+    auto updateNote = [&] {
+        bool ok = false;
+        const int n = int(level->value(&ok));
+        double d = 0, a = 0;
+        if (ok) meshexport::levelValues(chosen.front().second->shape, n, d, a);
+        levelNote->setText(ok ? QString("10^-%1 of each object's size (%2: deflection %3, angle %4%5)")
+                                    .arg(n).arg(chosen.front().second->name).arg(d, 0, 'g', 3).arg(a, 0, 'g', 3)
+                                    .arg(QString::fromUtf8("°"))
+                              : QString());
+        const bool mesh = format->currentIndex() <= 1;
+        meshBox->setEnabled(mesh);
+        level->setEnabled(byLevel->isChecked());
+        deflection->setEnabled(byValues->isChecked());
+        angle->setEnabled(byValues->isChecked());
+    };
+    connect(level, &NumberEdit::edited, &dialog, updateNote);
+    connect(format, &QComboBox::currentIndexChanged, &dialog, updateNote);
+    connect(byLevel, &QRadioButton::toggled, &dialog, updateNote);
+    updateNote();
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    // The choices, remembered for the next time.
+    settings->setValue("export/folder", folder->text());
+    settings->setValue("export/format", format->currentText());
+    settings->setValue("export/absolute", byValues->isChecked());
+    bool levelOk = false, deflectionOk = false, angleOk = false;
+    const int levelValue = int(level->value(&levelOk));
+    const double deflectionValue = deflection->value(&deflectionOk), angleValue = angle->value(&angleOk);
+    if (levelOk) settings->setValue("export/level", levelValue);
+    if (deflectionOk) settings->setValue("export/deflection", deflectionValue);
+    if (angleOk) settings->setValue("export/angle", angleValue);
+    settings->setValue("export/ascii", ascii->isChecked());
+    settings->setValue("export/units", units->currentIndex());
+
+    const QDir dir(folder->text());
+    if (folder->text().isEmpty() || !dir.exists()) {
+        QMessageBox::warning(this, "Batch export", "No such folder:\n" + folder->text());
+        return;
+    }
+    const int fmt = format->currentIndex();  // STL, VTK, BREP, STEP, IGES
+    const bool mesh = fmt <= 1;
+    meshexport::Settings meshSettings;
+    meshSettings.absolute = byValues->isChecked();
+    if (mesh && ((meshSettings.absolute && (!deflectionOk || !angleOk)) || (!meshSettings.absolute && !levelOk))) {
+        QMessageBox::warning(this, "Batch export", "The mesh values are not numbers.");
+        return;
+    }
+    meshSettings.level = levelValue;
+    meshSettings.deflection = deflectionValue;
+    meshSettings.angleDeg = angleValue;
+    const double modelMeters = myUnitMeters ? 1.0 : 0.001;
+    const double scale = units->currentIndex() == 1 ? modelMeters / 0.001 : units->currentIndex() == 2 ? modelMeters : 1.0;
+    const QString extension = QStringList{"stl", "vtk", "brep", "step", "iges"}[fmt];
+
+    QStringList written, skipped, renamed, failed, holes;
+    QSet<QString> used;
+    QProgressDialog progress("Exporting...", "Stop", 0, int(chosen.size()), this);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(300);
+    for (size_t i = 0; i < chosen.size(); ++i) {
+        progress.setValue(int(i));
+        if (progress.wasCanceled()) break;
+        auto [item, part] = chosen[i];
+        // The names of its folders and its own, end to end.
+        QString name = part->name;
+        for (QTreeWidgetItem* c = item->parent(); c; c = c->parent()) name = c->text(kColName) + name;
+        name.replace('/', '_');
+        if (name.isEmpty()) name = "object";
+        const bool hasFaces = TopExp_Explorer(part->shape, TopAbs_FACE).More();
+        if (part->shape.IsNull() || part->kind == PrimKind::Measure || (mesh && !hasFaces)) {
+            skipped << part->name;
+            continue;
+        }
+        QString fileName = name;
+        for (int k = 1; used.contains(fileName.toLower()); ++k) fileName = QString("%1_%2").arg(name).arg(k);
+        if (fileName != name) renamed << QString("%1 -> %2").arg(name, fileName);
+        used.insert(fileName.toLower());
+        const QString path = dir.filePath(fileName + "." + extension);
+        QString error;
+        bool ok;
+        if (mesh) {
+            meshexport::Report report;
+            ok = meshexport::write(path, fmt == 0 ? meshexport::Format::Stl : meshexport::Format::Vtk, part->shape, meshSettings,
+                                   ascii->isChecked(), scale, report, &error);
+            if (ok && report.openEdges > 0)
+                holes << QString("%1: %2 open triangle edges").arg(fileName).arg(report.openEdges);
+            dlog::write("export", QString("%1: %2 triangles, %3 degenerate dropped, %4 open edges")
+                                      .arg(path).arg(report.triangles).arg(report.degenerate).arg(report.openEdges));
+        } else {
+            ok = shapeio::write(path, part->shape, &error);
+        }
+        if (ok) written << fileName;
+        else failed << QString("%1: %2").arg(fileName, error);
+    }
+    progress.setValue(int(chosen.size()));
+    QString text = QString("%1 file(s) written in\n%2").arg(written.size()).arg(dir.absolutePath());
+    auto section = [&](const QString& title, const QStringList& lines) {
+        if (lines.isEmpty()) return;
+        text += "\n\n" + title + "\n" + (lines.size() > 15 ? (lines.mid(0, 15) << QString("... (%1 more)").arg(lines.size() - 15)) : lines).join("\n");
+    };
+    section(mesh ? "Not exported (no faces):" : "Not exported:", skipped);
+    section("Renamed (same name as another):", renamed);
+    section("Not watertight (closed shells or solids with holes in their mesh):", holes);
+    section("Failed:", failed);
+    QMessageBox::information(this, "Batch export", text);
 }
 
 void MainWindow::exportShapes() {

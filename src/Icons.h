@@ -18,6 +18,7 @@ QIcon shapeType(PrimKind kind);
 QIcon measure(int type);
 QIcon newFolder();
 QIcon synchronize();  // 3D views moved together
+QIcon batchExport();  // one file per object
 /// A folder of the scene tree (16 x 16).
 QIcon folder();
 QIcon newStudy();

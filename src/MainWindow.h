@@ -56,6 +56,7 @@ public:
     /// Opens a study file (as File > Open; given on the command line); false and a
     /// message if it cannot.
     bool openStudyFile(const QString& path);
+    void batchExport();  // the selected objects, one file each (STL, VTK, BREP, STEP, IGES)
     /// Draws the objects of the session restored at startup (once the window is shown).
     void drawDeferred();
     ~MainWindow() override;

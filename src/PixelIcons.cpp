@@ -1305,6 +1305,20 @@ QImage icon(Icon which) {
             put(im, arrows, kGreen);
             break;
         }
+        case Icon::BatchExport: {
+            // An open tray, two arrows going out of it (several files).
+            put(im, unite({rectPix(2, 21, 21, 22), rectPix(2, 14, 3, 22), rectPix(20, 14, 21, 22)}), kInk);
+            for (int cx : {7, 16}) {
+                Pix a;
+                for (int k = 0; k < 4; ++k)
+                    for (int x = cx - k; x <= cx + 1 + k; ++x) a.insert({x, 1 + k});
+                for (int y = 5; y <= 18; ++y)
+                    for (int x = cx - 1; x <= cx + 2; ++x) a.insert({x, y});
+                put(im, outline8(a), kInk);
+                put(im, erodeAll(a), kGreen);
+            }
+            break;
+        }
         case Icon::Import:
         case Icon::Export: {
             // An open tray, a wide arrow going into it (import) or out of it (export).
