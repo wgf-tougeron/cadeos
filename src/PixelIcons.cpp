@@ -1415,6 +1415,16 @@ QImage icon(Icon which) {
             put(im, unite({line, roundDot(3, 20, 5), roundDot(20, 3, 5)}), kInk);
             break;
         }
+        case Icon::SketchProject: {
+            // An edge in space (ink), its projection on the sheet below (blue), an arrow down.
+            const IsoBox sheet{11, 11, 5, 5, 0};
+            put(im, sheet.topFace(), QColor("#EEF3FC"));
+            put(im, sheet.topEdges(), kInk);
+            put(im, unite({iso21(7, 16, 1, -1, 4)}), kBlue.darker(130));
+            put(im, unite({iso21(7, 5, 1, -1, 4), roundDot(7, 5, 3), roundDot(15, 1, 3)}), kInk);
+            put(im, unite({rectPix(11, 5, 11, 10), headDown(11, 12, 3)}), kConstraint);
+            break;
+        }
         case Icon::SketchMeasure: {
             // A ruler (light yellow, ink outline and graduations).
             const Pix body = rectPix(1, 8, 22, 15);

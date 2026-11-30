@@ -24,6 +24,7 @@ QIcon sketch();
 /// measure: the dimension in the measures' gray-blue instead of green.
 QIcon sketchConstraint(int type, bool measure = false);
 QIcon sketchMeasure();
+QIcon sketchProject();  // an edge projected into a sketch
 QIcon sketchAuxiliary();  // a sketch's reference elements  // dimensions that only measure
 QIcon accept();  // a check mark (finish)
 QIcon reject();  // a cross (cancel)

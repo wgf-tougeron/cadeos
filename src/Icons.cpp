@@ -369,6 +369,9 @@ QIcon sketchConstraint(int type, bool measure) {
 QIcon sketchAuxiliary() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::SketchAuxiliary));
 }
+QIcon sketchProject() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::SketchProject));
+}
 QIcon sketchMeasure() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::SketchMeasure));
 }

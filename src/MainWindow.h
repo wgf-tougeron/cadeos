@@ -609,7 +609,7 @@ private:
     // the toolbars; the left button draws, picks or drags on the sketch's plane.
     // The constraint tools are in the order of sketch::Constraint::Type.
     enum class SketchTool {
-        None, Segment, Arc, Circle,
+        None, Segment, Arc, Circle, Project,
         Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal,
         Distance, HorizontalDistance, VerticalDistance, Radius, Angle, Anchor
     };
@@ -644,6 +644,7 @@ private:
     void dragSketch(const QPoint& pixel);
     void sketchEndChain();
     void sketchEscape();
+    void projectIntoSketch(const QPoint& pixel);
     void tryConstraint();
     bool askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure);
     void editSketchConstraint(int index);

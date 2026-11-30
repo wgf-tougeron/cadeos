@@ -8397,6 +8397,7 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::Segment, icons::primitive(PrimKind::Edge), "Segment");
     addTool(SketchTool::Arc, icons::arc(), "Arc");
     addTool(SketchTool::Circle, icons::circle(), "Circle");
+    addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
     // Auxiliary: the new elements are references ("---- - ----"); pressed or
     // released with elements selected, they become references or not.
     mySketchAuxAct = mySketchBar->addAction(icons::sketchAuxiliary(), "Auxiliary");
@@ -8527,6 +8528,9 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
 }
 
 void MainWindow::setSketchTool(SketchTool tool) {
+    // Projecting: the other objects' edges can be picked meanwhile.
+    if (tool == SketchTool::Project) setSubShapeTypes({TopAbs_EDGE});
+    else if (mySketchTool == SketchTool::Project) setSubShapeTypes({});
     mySketchTool = tool;
     mySketchClicks.clear();
     mySketchClickRefs.clear();
@@ -8800,7 +8804,10 @@ void MainWindow::sketchMoved(const QPoint& pixel) {
         }
     }
     gp_Pnt2d p;
-    if (mySketchTool <= SketchTool::Circle && mySketchTool != SketchTool::None) {
+    if (mySketchTool == SketchTool::Project) {
+        mySketchCursor.reset();
+        mySketchHover.reset();
+    } else if (mySketchTool <= SketchTool::Circle && mySketchTool != SketchTool::None) {
         if (sketchPointAt(pixel, p, nullptr)) mySketchCursor = p;
         else mySketchCursor.reset();
         mySketchHover.reset();
@@ -8857,6 +8864,10 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     mySketchDragging = false;
     mySketchPress.reset();
     gp_Pnt2d p;
+    if (mySketchTool == SketchTool::Project) {
+        projectIntoSketch(pixel);
+        return;
+    }
     // Select / drag, or a constraint's picks: what is under the cursor.
     if (mySketchTool == SketchTool::None || mySketchTool >= SketchTool::Coincident) {
         const SketchPick pick = sketchPick(pixel);
@@ -9293,6 +9304,8 @@ void MainWindow::updateSketchDisplay() {
 /// step; nothing if it is empty); the toolbars come back.
 void MainWindow::finishSketch(bool accept) {
     if (!mySketching) return;
+    if (mySketchTool == SketchTool::Project) setSubShapeTypes({});
+    mySketchTool = SketchTool::None;
     mySketching = false;
     mySketchClicks.clear();
     mySketchClickRefs.clear();
@@ -9512,4 +9525,86 @@ Handle(PrsDim_Dimension) MainWindow::sketchDimension(const sketch::Constraint& c
         dim.Nullify();
     }
     return dim;
+}
+
+/// Project an edge: the edge of another object under the cursor, projected
+/// onto the sketch's plane, becomes an element, its points anchored (its
+/// radius fixed for a circle). Straight edges, and circles / arcs parallel to
+/// the plane.
+void MainWindow::projectIntoSketch(const QPoint& pixel) {
+    const auto& ctx = myViewer->context();
+    ctx->MoveTo(pixel.x(), pixel.y(), myViewer->view(), Standard_False);
+    TopoDS_Shape picked;
+    if (ctx->HasDetected())
+        if (const auto brep = Handle(StdSelect_BRepOwner)::DownCast(ctx->DetectedOwner()); !brep.IsNull() && brep->HasShape())
+            picked = brep->Shape();
+    ctx->ClearDetected(Standard_False);
+    if (picked.IsNull() || picked.ShapeType() != TopAbs_EDGE) {
+        statusBar()->showMessage("Project an edge: click an edge of another object.", 4000);
+        return;
+    }
+    using E = sketch::Element;
+    using P = sketch::Ref::Part;
+    BRepAdaptor_Curve curve(TopoDS::Edge(picked));
+    const gp_Dir normal = mySketch.plane.Direction();
+    auto flat = [this](const gp_Pnt& p) { return sketch::toPlane(mySketch, p); };
+    E e;
+    std::vector<P> anchored;
+    bool radius = false;
+    if (curve.GetType() == GeomAbs_Line) {
+        e.type = E::Type::Segment;
+        e.a = flat(curve.Value(curve.FirstParameter()));
+        e.b = flat(curve.Value(curve.LastParameter()));
+        anchored = {P::Start, P::End};
+    } else if (curve.GetType() == GeomAbs_Circle && curve.Circle().Axis().Direction().IsParallel(normal, 1e-9)) {
+        const gp_Circ c = curve.Circle();
+        const bool full = std::abs(curve.LastParameter() - curve.FirstParameter() - 2 * M_PI) < 1e-9;
+        if (full) {
+            e.type = E::Type::Circle;
+            e.c = flat(c.Location());
+            e.r = c.Radius();
+            anchored = {P::Center};
+            radius = true;
+        } else {
+            e.type = E::Type::Arc;
+            e.c = flat(c.Location());
+            gp_Pnt2d from = flat(curve.Value(curve.FirstParameter())), to = flat(curve.Value(curve.LastParameter()));
+            // Counterclockwise on the sketch's plane: reversed if the circle turns the other way.
+            const bool same = c.Axis().Direction().Dot(normal) > 0;
+            const bool forward = same == (picked.Orientation() != TopAbs_REVERSED);
+            e.a = forward ? from : to;
+            e.b = forward ? to : from;
+            if (picked.Orientation() == TopAbs_REVERSED) std::swap(from, to);
+            anchored = {P::Center, P::Start, P::End};
+        }
+    } else {
+        statusBar()->showMessage("Project an edge: only straight edges, and circles or arcs parallel to the sketch, for now.",
+                                 5000);
+        return;
+    }
+    if (sketch::edgeOf(mySketch, e).IsNull()) {
+        statusBar()->showMessage("Project an edge: its projection is a point.", 4000);
+        return;
+    }
+    pushSketchUndo();
+    e.auxiliary = mySketchAuxAct->isChecked();
+    mySketch.elements.push_back(e);
+    const int index = int(mySketch.elements.size()) - 1;
+    for (P part : anchored) {
+        sketch::Constraint c;
+        c.type = sketch::Constraint::Type::Anchor;
+        c.first = sketch::Ref{index, part};
+        c.target = sketch::pointOf(mySketch, c.first);
+        mySketch.constraints.push_back(c);
+    }
+    if (radius) {
+        sketch::Constraint c;
+        c.type = sketch::Constraint::Type::Radius;
+        c.first = sketch::Ref{index, P::Curve};
+        c.value = e.r;
+        mySketch.constraints.push_back(c);
+    }
+    sketch::solve(mySketch);
+    dlog::write("sketch", "edge projected");
+    sketchChanged();
 }
