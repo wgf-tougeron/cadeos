@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <gp_Lin.hxx>
 
 #include <AIS_InteractiveContext.hxx>
@@ -158,6 +159,9 @@ public:
     /// Sketch mode: the left button draws (sketchClicked) instead of selecting;
     /// navigation (wheel, middle, right drag) is unchanged.
     void setSketchMode(bool on) { mySketchMode = on; }
+    /// A right click without drag is first offered to this handler (true: taken,
+    /// no context menu): an operation in progress is cancelled, like Esc.
+    void setRightClickHandler(std::function<bool()> handler) { myRightClickHandler = std::move(handler); }
     bool sketchMode() const { return mySketchMode; }
     /// The line of sight under a pixel (physical pixels); its screen position of a point.
     gp_Lin rayAt(const QPoint& pixel) const;
@@ -209,6 +213,7 @@ private:
     enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick, PendingRightClick };
     bool myLeftDragSelects = true;  // preference: left drag = box / polygon, right drag = rotation
     bool mySketchMode = false;
+    std::function<bool()> myRightClickHandler;
     Qt::MouseButton selectButton() const { return myLeftDragSelects ? Qt::LeftButton : Qt::RightButton; }
     /// Polygon: the other button fixes the vertices.
     Qt::MouseButton vertexButton() const { return myLeftDragSelects ? Qt::RightButton : Qt::LeftButton; }

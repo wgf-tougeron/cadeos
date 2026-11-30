@@ -3905,7 +3905,11 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
         }
         case QEvent::MouseButtonPress: {
             auto* m = static_cast<QMouseEvent*>(event);
-            if (m->button() == Qt::LeftButton || m->button() == Qt::RightButton) endGrab();
+            if (m->button() == Qt::LeftButton) endGrab();
+            if (m->button() == Qt::RightButton) {  // like Esc: back to the start, no undo step
+                endGrab();
+                finishOperation(false);
+            }
             return true;
         }
         case QEvent::MouseButtonRelease:
@@ -7884,7 +7888,16 @@ void MainWindow::connectViewer(Viewer* view) {
     connect(view, &Viewer::pathClicked, this, &MainWindow::selectShortestPath);
     connect(view, &Viewer::sketchMoved, this, &MainWindow::sketchMoved);
     connect(view, &Viewer::sketchClicked, this, &MainWindow::sketchClicked);
-    connect(view, &Viewer::sketchRightClicked, this, &MainWindow::sketchEndChain);
+    connect(view, &Viewer::sketchRightClicked, this, &MainWindow::sketchEscape);
+    // A right click during an operation cancels it, like Esc (no context menu then).
+    view->setRightClickHandler([this] {
+        if (!myPanel) return false;
+        dlog::write("operation", "right click: Cancel");
+        QTimer::singleShot(0, this, [this] {
+            if (myPanel) finishOperation(false);
+        });
+        return true;
+    });
     connect(view, &Viewer::sketchReleased, this, &MainWindow::sketchReleased);
     // New point, live: the point under the cursor fills X, Y, Z; a click fixes it.
     auto fill = [this](const gp_Pnt& point) {
@@ -8849,13 +8862,7 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         return true;
     }
     if (k == Qt::Key_Escape) {
-        if (!mySketchClicks.empty() || !mySketchPicks.empty()) sketchEndChain();
-        else if (mySketchTool != SketchTool::None) setSketchTool(SketchTool::None);
-        else {
-            mySketchSelection.clear();
-            mySketchSelectedConstraints.clear();
-            updateSketchDisplay();
-        }
+        sketchEscape();
     } else if (k == Qt::Key_Return || k == Qt::Key_Enter) {
         QTimer::singleShot(0, this, [this] { finishSketch(true); });
     } else if (k == Qt::Key_Delete) {
@@ -8875,7 +8882,20 @@ bool MainWindow::handleSketchKey(QEvent* event) {
     return true;
 }
 
-/// Esc / right click: the element being drawn (or the line, or the picks) stops.
+/// Esc or a right click: stops what is being drawn (or picked), else leaves the
+/// tool, else empties the selection.
+void MainWindow::sketchEscape() {
+    if (!mySketching) return;
+    if (!mySketchClicks.empty() || !mySketchPicks.empty()) sketchEndChain();
+    else if (mySketchTool != SketchTool::None) setSketchTool(SketchTool::None);
+    else {
+        mySketchSelection.clear();
+        mySketchSelectedConstraints.clear();
+        updateSketchDisplay();
+    }
+}
+
+/// The element being drawn (or the line, or the picks) stops.
 void MainWindow::sketchEndChain() {
     mySketchClicks.clear();
     mySketchClickRefs.clear();

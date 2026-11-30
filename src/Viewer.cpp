@@ -779,7 +779,7 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
     if (myMode == Mode::PendingRightClick && e->button() == Qt::RightButton) {
         myMode = Mode::None;
         if (mySketchMode) emit sketchRightClicked();  // drawing: no context menu
-        else contextClick(myPressPos);
+        else if (!(myRightClickHandler && myRightClickHandler())) contextClick(myPressPos);
         return;
     }
     if (e->button() == selectButton() && myMode == Mode::BoxSelect) {

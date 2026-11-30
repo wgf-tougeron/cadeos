@@ -637,6 +637,7 @@ private:
     void sketchReleased(const QPoint& pixel);
     void dragSketch(const QPoint& pixel);
     void sketchEndChain();
+    void sketchEscape();
     void tryConstraint();
     bool askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure);
     void editSketchConstraint(int index);
