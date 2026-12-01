@@ -29,6 +29,7 @@ QIcon sketchMeasure();
 QIcon sketchFace();
 QIcon saveView();
 QIcon plane();
+QIcon bringToFront();
 QIcon selectInContact();  // New plane  // the view saved as an image  // the view facing the sketch's plane
 QIcon sketchProject();
 QIcon editSketch();

@@ -115,6 +115,7 @@ QJsonObject recipeOf(const Part& p) {
         }
     }
     if (p.transparency != 0) r["transparency"] = p.transparency;
+    if (p.front) r["front"] = true;
     if (p.deflection != 0) r["deflection"] = p.deflection;
     if (p.meshDeflection != 0) r["meshDeflection"] = p.meshDeflection;  // its saved mesh
     if (!p.sketch.isEmpty()) r["sketch"] = p.sketch;  // a sketch's plane and elements
@@ -142,7 +143,8 @@ QJsonObject recipeOf(const Part& p) {
         for (const auto& [view, look] : p.viewLooks)
             views[QString::number(view)] = QJsonObject{{"visible", look.visible},
                                                        {"display", display::id(look.display)},
-                                                       {"transparency", look.transparency}};
+                                                       {"transparency", look.transparency},
+                                                       {"front", look.front}};
         r["views"] = views;
     }
     // [type, index, value]
@@ -186,6 +188,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     }
     p.sourceFile = r["sourceFile"].toString();
     p.transparency = r["transparency"].toDouble(0);
+    p.front = r["front"].toBool(false);
     p.deflection = r["deflection"].toDouble(0);
     p.meshDeflection = r["meshDeflection"].toDouble(0);
     p.sketch = r["sketch"].toObject();
@@ -199,6 +202,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
         int flags = kDefaultDisplay;
         if (display::fromId(v["display"].toString(), flags)) look.display = flags;
         look.transparency = v["transparency"].toDouble(0);
+        look.front = v["front"].toBool(false);
         p.viewLooks[it.key().toInt()] = look;
     }
     if (r.contains("measureType")) p.measureType = Part::MeasureType(r["measureType"].toInt());

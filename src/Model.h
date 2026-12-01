@@ -105,14 +105,16 @@ struct Part {
     /// selectable), or those of faces showing points (see updatePresentation).
     TopoDS_Shape allVertices, someVertices;
     double transparency = 0;  // 0: opaque, 1: invisible faces
+    bool front = false;       // in view 1: drawn over everything else (Bring to front)
     /// Look in the 3D views: `visible`, `display` and `transparency` are the
     /// look in view 1; other views may have their own (view number -> look).
     struct ViewLook {
         bool visible = true;
         int display = kDefaultDisplay;
         double transparency = 0;
+        bool front = false;  // drawn over everything else (Bring to front)
         bool operator==(const ViewLook& o) const {
-            return visible == o.visible && display == o.display && transparency == o.transparency;
+            return visible == o.visible && display == o.display && transparency == o.transparency && front == o.front;
         }
         bool operator!=(const ViewLook& o) const { return !(*this == o); }
     };
@@ -120,18 +122,19 @@ struct Part {
     ViewLook lookIn(int view) const {
         if (view != 1)
             if (auto it = viewLooks.find(view); it != viewLooks.end()) return it->second;
-        return {visible, display, transparency};
+        return {visible, display, transparency, front};
     }
     /// `views`: every view number: the views without a look of their own follow
     /// view 1's, so they get a copy of it before view 1's changes.
     void setLookIn(int view, const ViewLook& look, const std::vector<int>& views) {
         if (view == 1) {
-            const ViewLook before{visible, display, transparency};
+            const ViewLook before{visible, display, transparency, front};
             for (int other : views)
                 if (other != 1 && !viewLooks.count(other)) viewLooks[other] = before;
             visible = look.visible;
             display = look.display;
             transparency = look.transparency;
+            front = look.front;
         } else {
             viewLooks[view] = look;
         }

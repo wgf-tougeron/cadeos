@@ -986,6 +986,13 @@ QImage icon(Icon which) {
             arrow(im, 1, 1);
             sign(im, which == Icon::SelectAdd ? plusSign(18, 18, 4) : minusSign(18, 18, 4), which == Icon::SelectAdd ? kGreen : kRed);
             break;
+        case Icon::BringToFront:
+            // A shape behind (gray), another over it (blue), drawn whole.
+            rect(im, 2, 2, 14, 14, kGrayLeft);
+            frame(im, 2, 2, 14, 14, kHiddenInk);
+            rect(im, 8, 8, 21, 21, kBlue);
+            frame(im, 8, 8, 21, 21, kInk);
+            break;
         case Icon::SelectInContact:
             // Three cells sharing their sides, selected (magenta); a separate one, not.
             for (const QPoint& c : {QPoint(1, 1), QPoint(9, 1), QPoint(1, 9)}) {

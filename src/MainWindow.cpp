@@ -1140,6 +1140,9 @@ void MainWindow::createActions() {
     myConnectionsAct->setCheckable(true);
     myConnectionsAct->setChecked(gShowConnections);
     connect(myConnectionsAct, &QAction::toggled, this, &MainWindow::setShowConnections);
+    // Bring to front: the selected objects drawn over everything else, in the active view.
+    myFrontAct = viewMenu->addAction(icons::bringToFront(), "Bring to front", this, &MainWindow::toggleFront);
+    myFrontAct->setCheckable(true);
     viewMenu->addSeparator();
     myChangeColorAct = viewMenu->addAction(icons::changeColor(), "Change &color", this,
                                            [this] { startOp(Op::ChangeColor); });
@@ -1438,6 +1441,7 @@ void MainWindow::createActions() {
         displayBar->addAction(myDisplayActions[m]);
     displayBar->addSeparator();
     displayBar->addAction(myConnectionsAct);
+    displayBar->addAction(myFrontAct);
     displayBar->addSeparator();
     displayBar->addAction(myChangeColorAct);
     displayBar->addAction(myRandomColorsAct);
@@ -4383,6 +4387,7 @@ void MainWindow::updateVisibility() {
                 if (ctx->IsDisplayed(p->dimension)) ctx->Erase(p->dimension, Standard_False);
             } else {
                 if (!ctx->IsDisplayed(p->dimension)) ctx->Display(p->dimension, 0, interactive ? 0 : -1, Standard_False);
+                if (p->dimension->ZLayer() != Graphic3d_ZLayerId_Top) ctx->SetZLayer(p->dimension, Graphic3d_ZLayerId_Top);  // like the carriers
                 for (Viewer* v : myViews)  // shown or hidden view by view, like every object
                     ctx->SetViewAffinity(p->dimension, v->view(), shownIn(v->id()));
             }
@@ -4408,6 +4413,11 @@ void MainWindow::updateVisibility() {
             // another view makes it active first (application event filter).
             for (Viewer* v : myViews)
                 ctx->SetViewAffinity(p->ais, v->view(), v == myViewer && shownIn(v->id()));
+            // The carrier's layer is its highlight's: "Top" (over the drawings, depth
+            // kept: hidden edges stay hidden), or in front with the drawing (Bring to front).
+            const Graphic3d_ZLayerId layer =
+                p->lookIn(activeViewId()).front ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Top;
+            if (p->ais->ZLayer() != layer) ctx->SetZLayer(p->ais, layer);
         }
         for (const Handle(AIS_Shape)& o : {p->edges, p->vertices, p->junctions, p->wireEnds, p->subEdges, p->subShaded})
             if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);  // drawn by the views' drawings
@@ -6329,6 +6339,25 @@ void MainWindow::addDisplayMenu(QMenu& menu) {
         modes->addSeparator();
         modes->addAction(myResetDisplayAct);
     }
+    if (!selectedObjects().empty()) menu.addAction(myFrontAct);
+}
+
+/// Bring to front: on for the selected objects (off if the first one is in
+/// front already), in the active view.
+void MainWindow::toggleFront() {
+    const auto parts = selectedObjects();
+    if (parts.empty()) return;
+    const int view = activeViewId();
+    const bool on = !parts.front()->lookIn(view).front;
+    for (Part* p : parts) {
+        Part::ViewLook look = p->lookIn(view);
+        if (look.front == on) continue;
+        look.front = on;
+        refreshGeometry(p, [p, look, view, ids = viewIds()] { p->setLookIn(view, look, ids); }, false);
+    }
+    updateVisibility();
+    setModified(true);
+    updateDisplayActions();
 }
 
 /// Frames the selected objects (a collection: its objects) and sub-shapes.
@@ -6362,6 +6391,10 @@ void MainWindow::updateDisplayActions() {
         myDisplayFlagActs[i]->setChecked(current >= 0 && (current & flags[i]));
     }
     if (myResetDisplayAct) myResetDisplayAct->setEnabled(facesOrSolids);
+    if (myFrontAct) {
+        myFrontAct->setEnabled(!parts.empty());
+        myFrontAct->setChecked(!parts.empty() && parts.front()->lookIn(activeViewId()).front);
+    }
 }
 
 void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
@@ -8143,6 +8176,7 @@ static void copyForLook(Part& shadow, const Part& part, const Part::ViewLook& lo
     shadow.visible = look.visible;
     shadow.display = look.display;
     shadow.transparency = look.transparency;
+    shadow.front = look.front;
     shadow.viewLooks.clear();
 }
 
@@ -8277,6 +8311,9 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
     show(p->subEdges, AIS_WireFrame,
          shown && mode != AIS_WireFrame && edgesSelectable && TopoDS_Iterator(p->subEdges->Shape()).More());
     show(p->subShaded, AIS_Shaded, shown && !faces && TopoDS_Iterator(p->subShaded->Shape()).More());
+    const Graphic3d_ZLayerId layer = p->front ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Default;
+    for (const Handle(AIS_Shape)& o : p->presentations())
+        if (!o.IsNull() && ctx->IsDisplayed(o) && o->ZLayer() != layer) ctx->SetZLayer(o, layer);
     show(p->vertices, AIS_WireFrame,
          shown && !onlyPoints &&
              ((p->display & kShowPoints) || verticesSelectable || TopoDS_Iterator(p->someVertices).More()));

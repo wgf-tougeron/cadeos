@@ -128,7 +128,8 @@ Viewer::Viewer(QWidget* parent, Viewer* shared) : QWidget(parent) {
     // Salome-like highlighting: the edges (wireframe presentation) are drawn on top
     // of the object, cyan for hover (pre-selection) and white for selection, even
     // when the object does not normally show its edges. Faces keep their color.
-    // The "Top" layer keeps depth testing, so hidden edges stay hidden.
+    // In the "Top" layer (the carriers' layer), which keeps depth testing, so hidden
+    // edges stay hidden.
     const std::pair<Prs3d_TypeOfHighlight, Quantity_NameOfColor> highlights[] = {
         {Prs3d_TypeOfHighlight_Dynamic, Quantity_NOC_CYAN1},
         {Prs3d_TypeOfHighlight_Selected, Quantity_NOC_WHITE},
@@ -137,7 +138,7 @@ Viewer::Viewer(QWidget* parent, Viewer* shared) : QWidget(parent) {
         const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(type);
         style->SetColor(color);
         style->SetDisplayMode(PartPresentation::kHighlightMode);  // wireframe
-        style->SetZLayer(Graphic3d_ZLayerId_Top);
+        style->SetZLayer(Graphic3d_ZLayerId_UNKNOWN);  // the object's layer: its carrier's ("Top", or in front)
     }
     // Sub-shapes (vertices, edges, faces, solids): same colors, faces filled.
     const std::pair<Prs3d_TypeOfHighlight, Quantity_NameOfColor> localHighlights[] = {
@@ -148,7 +149,7 @@ Viewer::Viewer(QWidget* parent, Viewer* shared) : QWidget(parent) {
         const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(type);
         style->SetColor(color);
         style->SetDisplayMode(AIS_Shaded);
-        style->SetZLayer(Graphic3d_ZLayerId_Top);
+        style->SetZLayer(Graphic3d_ZLayerId_UNKNOWN);  // the object's layer: its carrier's ("Top", or in front)
     }
     setSelectedEdgeWidth(2.5);
     createView(display);

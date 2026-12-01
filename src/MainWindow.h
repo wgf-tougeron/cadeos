@@ -513,6 +513,7 @@ private:
     QAction* myPickCenterAct = nullptr;
     QAction* myResetCenterAct = nullptr;
     QAction* myAroundCursorAct = nullptr;
+    QAction* myFrontAct = nullptr;
     QAction* myAroundViewCenterAct = nullptr;
     QAction* myCircleAct = nullptr;    // counts of the selection's sub-shapes
     std::vector<QLabel*> myInfoValues;
@@ -640,6 +641,7 @@ private:
     void setSketchTool(SketchTool tool);
     void saveViewImage(Viewer* view);
     void selectInContact();
+    void toggleFront();
     void sketchRegion(const std::vector<QPoint>& corners, bool box);
     void applyBackground(Viewer* view);
     void chooseViewBackground(Viewer* view);
