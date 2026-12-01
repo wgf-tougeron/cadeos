@@ -430,7 +430,10 @@ void OpPanel::setFieldShape(const QString& name, const TopoDS_Shape& shape, cons
     f->shapes = {shape};
     f->names = QStringList{label};
     f->ids = {myNextId++};
-    if (myActive == f) activateFirstEmpty();
+    if (myActive == f) {
+        activateFirstEmpty();
+        emit expectedInputChanged();  // the selection mode of the field now active
+    }
     refresh();
     emit inputsChanged();
 }
