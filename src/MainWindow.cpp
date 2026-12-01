@@ -5058,9 +5058,9 @@ void MainWindow::startOp(Op op) {
                 p->addNumber(normal, "normalDistance", "Distance", 0, -1e6, 1e6, 3, 1);
             }
             break;
-        case Op::Split:
-            p->addField(-1, {"shapes", "Shapes", "click the objects to split", K::Set, {},
-                             TopAbs_SHAPE, true});
+        case Op::Split:  // whole objects, or some of their sub-shapes only
+            p->addField(-1, {"shapes", "Shapes", "click the objects (or sub-shapes) to split", K::Set, {},
+                             userMode, true});
             p->addField(-1, {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
             break;
         case Op::Projection: {
@@ -5953,11 +5953,45 @@ void MainWindow::updateOp() {
             break;
         }
         case Op::Split: {
-            if (p->shapes("shapes").empty()) need = "Click the objects to split.";
-            else if (p->shapes("tools").empty()) need = "Click the cutting shapes (tools).";
-            else shape = eachSource([&](const TopoDS_Shape& src) {
-                return build::split(src, p->shapes("tools"), &error);
-            });
+            if (p->shapes("shapes").empty()) {
+                need = "Click the objects (or sub-shapes) to split.";
+                break;
+            }
+            if (p->shapes("tools").empty()) {
+                need = "Click the cutting shapes (tools).";
+                break;
+            }
+            // Each object changed: split whole, or only its sub-shapes in Shapes.
+            myInPlace.clear();
+            std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> owners;  // no sub-shape: whole
+            for (const TopoDS_Shape& src : p->shapes("shapes")) {
+                Part* part = wholePartOf(src);
+                int index = 0;
+                const bool whole = part != nullptr;
+                if (!part) part = subShapeOwner(src, index);
+                if (!part) continue;
+                auto it = std::find_if(owners.begin(), owners.end(), [&](const auto& o) { return o.first == part; });
+                if (it == owners.end()) it = owners.insert(owners.end(), {part, {}});
+                if (whole) {
+                    it->second = {TopoDS_Shape()};  // a null: the whole object
+                } else if (it->second.empty() || !it->second.front().IsNull()) {
+                    it->second.push_back(src);
+                }
+            }
+            std::vector<TopoDS_Shape> results;
+            for (const auto& [part, subs] : owners) {
+                const bool whole = !subs.empty() && subs.front().IsNull();
+                const TopoDS_Shape result = whole ? build::split(part->shape, p->shapes("tools"), &error)
+                                                  : build::splitSubShapes(part->shape, subs, p->shapes("tools"), &error);
+                if (result.IsNull()) {
+                    myInPlace.clear();
+                    results.clear();
+                    break;
+                }
+                myInPlace.emplace_back(part, build::simplest(result));
+                results.push_back(result);
+            }
+            if (!results.empty()) shape = oneOrCompound(results);
             break;
         }
         case Op::Fuse:
@@ -6005,12 +6039,13 @@ void MainWindow::updateOp() {
             break;
     }
     // Modify operations: each object gets its own new shape (on OK).
-    if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach) myInPlace.clear();
+    if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split)
+        myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();
         myInPlaceDeleted.clear();
     }
-    if ((myOp == Op::Scale || myOp == Op::Split) && !shape.IsNull()) {
+    if (myOp == Op::Scale && !shape.IsNull()) {
         const auto sources = p->shapes("shapes");
         std::vector<TopoDS_Shape> results;
         if (sources.size() == 1) results = {shape};

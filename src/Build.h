@@ -84,6 +84,11 @@ TopoDS_Shape scaleAlong(const TopoDS_Shape& shape, const gp_Pnt& center, const g
 /// The shape cut by the tools like with a knife: every piece is kept (nothing
 /// is removed), pieces share their common boundaries.
 TopoDS_Shape split(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& tools, QString* error);
+/// Splits only some sub-shapes of a shape: what the tools cut in them (their
+/// section with faces, edges...; their part inside solids) splits the whole
+/// shape, so that the neighbors stay joined.
+TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
+                            const std::vector<TopoDS_Shape>& tools, QString* error);
 
 enum class BooleanOp { Fuse, Common, Cut };
 /// Fuse / Common: of all the shapes; Cut: the shapes minus the tools.

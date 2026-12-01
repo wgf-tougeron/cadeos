@@ -28,6 +28,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Section.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
@@ -788,6 +789,36 @@ TopoDS_Shape split(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& t
         splitter.Build();
         if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The shape cannot be split.");
         return splitter.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
+                            const std::vector<TopoDS_Shape>& tools, QString* error) {
+    if (tools.empty()) return fail(error, "Select the cutting tools.");
+    try {
+        TopoDS_Compound toolShape, pieces;
+        BRep_Builder b;
+        b.MakeCompound(toolShape);
+        b.MakeCompound(pieces);
+        for (const TopoDS_Shape& t : tools) b.Add(toolShape, t);
+        bool any = false;
+        for (const TopoDS_Shape& sub : subShapes) {
+            TopoDS_Shape cut;
+            if (sub.ShapeType() <= TopAbs_SHELL && TopExp_Explorer(sub, TopAbs_SOLID).More()) {
+                BRepAlgoAPI_Common common(toolShape, sub);  // the tools' part inside the solid
+                if (common.IsDone()) cut = common.Shape();
+            } else {
+                BRepAlgoAPI_Section section(sub, toolShape);  // the curves / points where they meet
+                if (section.IsDone()) cut = section.Shape();
+            }
+            if (cut.IsNull() || !TopExp_Explorer(cut, TopAbs_VERTEX).More()) continue;
+            b.Add(pieces, cut);
+            any = true;
+        }
+        if (!any) return fail(error, "The tools do not cut these sub-shapes.");
+        return split(shape, {pieces}, error);
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }
