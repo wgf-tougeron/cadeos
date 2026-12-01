@@ -6855,8 +6855,13 @@ void MainWindow::applyTheme() {
     for (int i = 0; i < kChannels; ++i)
         if (myChannelActs[i]) myChannelActs[i]->setIcon(icons::channel(i + 1, gTheme.channels[i]));
     const auto& ctx = myViewer->context();
+    // The edges' color on every object: only when it changed (redrawing every
+    // object made undo and channel switches slow with big shapes).
+    static QColor appliedEdges;
+    const bool edgesChanged = appliedEdges != gTheme.edges;
+    appliedEdges = gTheme.edges;
     for (const auto& up : myParts) {
-        if (up->edges.IsNull()) continue;
+        if (up->edges.IsNull() || !edgesChanged) continue;
         up->edges->SetColor(occColor(gTheme.edges));
         up->vertices->SetColor(occColor(gTheme.edges));
         up->vertices->Attributes()->SetPointAspect(pointAspect(occColor(gTheme.edges)));
