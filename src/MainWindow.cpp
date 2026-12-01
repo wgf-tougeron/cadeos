@@ -28,6 +28,8 @@
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <GC_MakeCircle.hxx>
+#include <Geom_Circle.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -9574,35 +9576,76 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
     E e;
     std::vector<P> anchored;
     bool radius = false;
-    if (curve.GetType() == GeomAbs_Line) {
+    // What the curve really is: a B-spline (often so in STEP files) may be a
+    // straight line or a circle; recognized from points along it.
+    GeomAbs_CurveType type = curve.GetType();
+    gp_Circ fitted;
+    if (type != GeomAbs_Line && type != GeomAbs_Circle) {
+        const double t0 = curve.FirstParameter(), t1 = curve.LastParameter();
+        std::vector<gp_Pnt> samples;
+        for (int k = 0; k <= 24; ++k) samples.push_back(curve.Value(t0 + (t1 - t0) * k / 24));
+        const gp_Pnt first = samples.front(), middle = samples[12], last = samples.back();
+        double size = 0;
+        for (const gp_Pnt& q : samples) size = std::max(size, q.Distance(first));
+        const double tolerance = std::max(1e-7, 1e-6 * size);
+        bool straight = first.Distance(last) > tolerance;
+        for (const gp_Pnt& q : samples)
+            if (straight && gp_Lin(first, gp_Dir(gp_Vec(first, last))).Distance(q) > tolerance) straight = false;
+        if (straight) {
+            type = GeomAbs_Line;
+        } else {
+            // A circle through three of its points (a quarter apart when it is closed).
+            const gp_Pnt a = samples[0], b = samples[first.Distance(last) < tolerance ? 8 : 12],
+                         c = samples[first.Distance(last) < tolerance ? 16 : 24];
+            GC_MakeCircle circle(a, b, c);
+            if (circle.IsDone()) {
+                const gp_Circ candidate = circle.Value()->Circ();
+                bool round = true;
+                for (const gp_Pnt& q : samples)
+                    if (std::abs(q.Distance(candidate.Location()) - candidate.Radius()) > tolerance ||
+                        std::abs(gp_Vec(candidate.Location(), q).Dot(gp_Vec(candidate.Axis().Direction()))) > tolerance)
+                        round = false;
+                if (round) {
+                    type = GeomAbs_Circle;
+                    fitted = candidate;
+                    // Its turning sense: that of the curve (the axis follows it).
+                    const gp_Vec turn = gp_Vec(candidate.Location(), samples[0]).Crossed(gp_Vec(candidate.Location(), samples[1]));
+                    if (turn.Dot(gp_Vec(fitted.Axis().Direction())) < 0) fitted.SetAxis(fitted.Axis().Reversed());
+                }
+            }
+        }
+    } else if (type == GeomAbs_Circle) {
+        fitted = curve.Circle();
+    }
+    if (type == GeomAbs_Line) {
         e.type = E::Type::Segment;
         e.a = flat(curve.Value(curve.FirstParameter()));
         e.b = flat(curve.Value(curve.LastParameter()));
         anchored = {P::Start, P::End};
-    } else if (curve.GetType() == GeomAbs_Circle && curve.Circle().Axis().Direction().IsParallel(normal, 1e-9)) {
-        const gp_Circ c = curve.Circle();
-        const bool full = std::abs(curve.LastParameter() - curve.FirstParameter() - 2 * M_PI) < 1e-9;
+    } else if (type == GeomAbs_Circle && fitted.Axis().Direction().IsParallel(normal, 1e-6)) {
+        const gp_Pnt start = curve.Value(curve.FirstParameter()), end = curve.Value(curve.LastParameter());
+        const bool full = start.Distance(end) < 1e-7 * std::max(1.0, fitted.Radius());
         if (full) {
             e.type = E::Type::Circle;
-            e.c = flat(c.Location());
-            e.r = c.Radius();
+            e.c = flat(fitted.Location());
+            e.r = fitted.Radius();
             anchored = {P::Center};
             radius = true;
         } else {
             e.type = E::Type::Arc;
-            e.c = flat(c.Location());
-            gp_Pnt2d from = flat(curve.Value(curve.FirstParameter())), to = flat(curve.Value(curve.LastParameter()));
-            // Counterclockwise on the sketch's plane: reversed if the circle turns the other way.
-            const bool same = c.Axis().Direction().Dot(normal) > 0;
-            const bool forward = same == (picked.Orientation() != TopAbs_REVERSED);
-            e.a = forward ? from : to;
-            e.b = forward ? to : from;
-            if (picked.Orientation() == TopAbs_REVERSED) std::swap(from, to);
+            e.c = flat(fitted.Location());
+            // The curve turns counterclockwise around its axis from start to end: the
+            // same on the sketch's plane if the axis points the same way, else reversed.
+            const bool same = fitted.Axis().Direction().Dot(normal) > 0;
+            e.a = flat(same ? start : end);
+            e.b = flat(same ? end : start);
             anchored = {P::Center, P::Start, P::End};
         }
     } else {
-        statusBar()->showMessage("Project an edge: only straight edges, and circles or arcs parallel to the sketch, for now.",
-                                 5000);
+        const QString why = type == GeomAbs_Circle ? "a circle not parallel to the sketch (its projection is an ellipse)"
+                                                   : "a free curve (only straight edges, and circles or arcs parallel to the sketch, for now)";
+        dlog::write("sketch", "project: refused, " + why);
+        statusBar()->showMessage("Project an edge: " + why + ".", 6000);
         return;
     }
     if (sketch::edgeOf(mySketch, e).IsNull()) {
