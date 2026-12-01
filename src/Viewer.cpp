@@ -1101,7 +1101,23 @@ double closestOnSegment(const gp_XY& a, const gp_XY& b, const gp_XY& c, double& 
 /// touching the selection (modes, tolerance). Keys: none = faces (the face
 /// under the cursor, or the face point nearest to it within the snap distance),
 /// Shift = edges, Ctrl = vertices (the visible one nearest on screen).
+/// The probed point; nothing under the cursor (nor near it): the point of the
+/// plane through the rotation center facing the camera.
 bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
+    if (probeModelAt(pixel, point, verbose)) return true;
+    Standard_Real ox, oy, oz, dx, dy, dz;
+    myView->ConvertWithProj(pixel.x(), pixel.y(), ox, oy, oz, dx, dy, dz);
+    const gp_Vec d(dx, dy, dz);
+    const gp_Vec n(myView->Camera()->Direction());
+    const double along = d.Dot(n);
+    if (std::abs(along) < 1e-12) return false;
+    const gp_Pnt o(ox, oy, oz);
+    point = o.Translated(d * (gp_Vec(o, rotationCenter()).Dot(n) / along));
+    if (verbose) dlog::write("probe", "nothing near the cursor: the plane through the rotation center");
+    return true;
+}
+
+bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
     const bool ctrl = keys & Qt::ControlModifier, shift = keys & Qt::ShiftModifier;
     // Shift: edges; Ctrl: vertices (both: vertices); none: faces.

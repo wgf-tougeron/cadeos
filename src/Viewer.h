@@ -182,7 +182,7 @@ public:
     /// Shift the nearest visible edge point, within snapPixels (false: none).
     bool snapAt(const QPoint& pixel, double snapPixels, gp_Pnt& point) {
         mySnapPixels = snapPixels;
-        return probeAt(pixel, point);
+        return probeModelAt(pixel, point);
     }
     void setCameraState(const QJsonObject& state);
 
@@ -243,6 +243,7 @@ private:
     bool myProbe = false;
     double mySnapPixels = 10;
     bool probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose = false);
+    bool probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose = false);  // on the objects only
     /// Edge polylines for the probe, by TShape (kept alive by the handle).
     std::unordered_map<const void*, std::pair<Handle(Standard_Transient), std::vector<gp_Pnt>>> myProbeCurves;
     const std::vector<gp_Pnt>& probeCurve(const TopoDS_Edge& edge);
