@@ -28,7 +28,8 @@ QIcon sketchConstraint(int type, bool measure = false);
 QIcon sketchMeasure();
 QIcon sketchFace();
 QIcon saveView();
-QIcon plane();  // New plane  // the view saved as an image  // the view facing the sketch's plane
+QIcon plane();
+QIcon selectInContact();  // New plane  // the view saved as an image  // the view facing the sketch's plane
 QIcon sketchProject();
 QIcon editSketch();
 /// Sketch drawing tools: 0 rectangle, 1 ellipse, 2 spline (through points), 3 B-spline (poles).

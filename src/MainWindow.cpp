@@ -1380,6 +1380,8 @@ void MainWindow::createActions() {
     }
     QAction* emptySelectionAct =
         editMenu->addAction(icons::selectionEmpty(), "Empty selection", this, &MainWindow::emptySelection);
+    QAction* inContactAct = editMenu->addAction(icons::selectInContact(), "Select all in contact", this,
+                                                &MainWindow::selectInContact);
     // Circle selection (Blender-like brush, see Viewer::setCircleSelection).
     QAction* circleAct = editMenu->addAction(icons::circleSelection(), "Circle selection");
     circleAct->setCheckable(true);
@@ -1392,6 +1394,7 @@ void MainWindow::createActions() {
     selectActs.push_back(myAddSelectionAct);
     selectActs.push_back(myRemoveSelectionAct);
     selectActs.push_back(emptySelectionAct);
+    selectActs.push_back(inContactAct);
     selectActs.push_back(nullptr);
     selectActs.push_back(circleAct);
 
@@ -3208,6 +3211,94 @@ static gp_Pnt middleOf(const TopoDS_Shape& s) {
 /// selection: vertices along edges, edges through shared vertices, faces
 /// through shared edges, solids through shared faces (lengths between their
 /// middle points). Nothing selected before: the clicked one only.
+/// The neighbors of each sub-shape of a type (by index in `nodes`, from 1):
+/// vertices joined by an edge; other types sharing a sub-shape of the dimension
+/// below (the same one, not a duplicate at the same place).
+static std::vector<std::vector<int>> subShapeNeighbors(const TopoDS_Shape& shape, TopAbs_ShapeEnum type,
+                                                       const TopTools_IndexedMapOfShape& nodes) {
+    std::vector<std::vector<int>> next(nodes.Extent() + 1);
+    if (type == TopAbs_VERTEX) {
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+        for (int e = 1; e <= edges.Extent(); ++e) {
+            TopoDS_Vertex a, b;
+            TopExp::Vertices(TopoDS::Edge(edges(e)), a, b);
+            const int ia = a.IsNull() ? 0 : nodes.FindIndex(a), ib = b.IsNull() ? 0 : nodes.FindIndex(b);
+            if (ia && ib && ia != ib) {
+                next[ia].push_back(ib);
+                next[ib].push_back(ia);
+            }
+        }
+        return next;
+    }
+    const TopAbs_ShapeEnum link = type == TopAbs_EDGE ? TopAbs_VERTEX
+                                  : type == TopAbs_FACE ? TopAbs_EDGE
+                                  : type == TopAbs_SOLID ? TopAbs_FACE
+                                  : type == TopAbs_WIRE  ? TopAbs_VERTEX
+                                                         : TopAbs_EDGE;
+    TopTools_IndexedDataMapOfShapeListOfShape owners;
+    TopExp::MapShapesAndUniqueAncestors(shape, link, type, owners);
+    for (int l = 1; l <= owners.Extent(); ++l) {
+        std::vector<int> around;
+        for (const TopoDS_Shape& s : owners(l))
+            if (const int k = nodes.FindIndex(s)) around.push_back(k);
+        for (int a : around)
+            for (int b : around)
+                if (a != b) next[a].push_back(b);
+    }
+    return next;
+}
+
+/// Select all in contact: every sub-shape connected to a selected one (same
+/// object, same type, through shared sub-shapes), added to the selection.
+void MainWindow::selectInContact() {
+    const auto& ctx = myViewer->context();
+    std::map<Part*, std::map<TopAbs_ShapeEnum, std::vector<TopoDS_Shape>>> seeds;
+    for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
+        const auto o = Handle(StdSelect_BRepOwner)::DownCast(ctx->SelectedOwner());
+        if (o.IsNull() || !o->HasShape() || !o->ComesFromDecomposition()) continue;
+        if (Part* part = partOf(itemOf(Handle(AIS_InteractiveObject)::DownCast(o->Selectable()))))
+            seeds[part][o->Shape().ShapeType()].push_back(o->Shape());
+    }
+    if (seeds.empty()) {
+        statusBar()->showMessage("Select sub-shapes first (vertices, edges, faces or solids).", 3000);
+        return;
+    }
+    std::vector<Handle(SelectMgr_EntityOwner)> owners;
+    for (const auto& [part, byType] : seeds)
+        for (const auto& [type, shapes] : byType) {
+            TopTools_IndexedMapOfShape nodes;
+            TopExp::MapShapes(part->shape, type, nodes);
+            const auto next = subShapeNeighbors(part->shape, type, nodes);
+            std::vector<bool> reached(nodes.Extent() + 1, false);
+            std::vector<int> todo;
+            for (const TopoDS_Shape& s : shapes)
+                if (const int k = nodes.FindIndex(s); k && !reached[k]) {
+                    reached[k] = true;
+                    todo.push_back(k);
+                }
+            while (!todo.empty()) {
+                const int k = todo.back();
+                todo.pop_back();
+                for (int m : next[k])
+                    if (!reached[m]) {
+                        reached[m] = true;
+                        todo.push_back(m);
+                    }
+            }
+            const int mode = AIS_Shape::SelectionMode(type);
+            if (!part->ais->HasSelection(mode)) continue;
+            for (const Handle(SelectMgr_SensitiveEntity)& entity : part->ais->Selection(mode)->Entities()) {
+                const auto o = Handle(StdSelect_BRepOwner)::DownCast(entity->BaseSensitive()->OwnerId());
+                if (o.IsNull() || !o->HasShape()) continue;
+                const int k = nodes.FindIndex(o->Shape());
+                if (k && reached[k] && std::none_of(owners.begin(), owners.end(), [&](const auto& x) { return x == o; }))
+                    owners.push_back(o);
+            }
+        }
+    myViewer->addToSelection(owners);
+}
+
 void MainWindow::selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked) {
     const auto brep = Handle(StdSelect_BRepOwner)::DownCast(clicked);
     Part* part = partOf(itemOf(Handle(AIS_InteractiveObject)::DownCast(clicked->Selectable())));
@@ -3233,39 +3324,8 @@ void MainWindow::selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked
     if (start == 0 || goal == 0) {
         path = {goal};
     } else {
-        // Neighbors: vertices joined by an edge; other types sharing a sub-shape
-        // of the dimension below.
         const int n = nodes.Extent();
-        std::vector<std::vector<int>> next(n + 1);
-        if (type == TopAbs_VERTEX) {
-            TopTools_IndexedMapOfShape edges;
-            TopExp::MapShapes(part->shape, TopAbs_EDGE, edges);
-            for (int e = 1; e <= edges.Extent(); ++e) {
-                TopoDS_Vertex a, b;
-                TopExp::Vertices(TopoDS::Edge(edges(e)), a, b);
-                const int ia = a.IsNull() ? 0 : nodes.FindIndex(a), ib = b.IsNull() ? 0 : nodes.FindIndex(b);
-                if (ia && ib && ia != ib) {
-                    next[ia].push_back(ib);
-                    next[ib].push_back(ia);
-                }
-            }
-        } else {
-            const TopAbs_ShapeEnum link = type == TopAbs_EDGE ? TopAbs_VERTEX
-                                          : type == TopAbs_FACE ? TopAbs_EDGE
-                                          : type == TopAbs_SOLID ? TopAbs_FACE
-                                          : type == TopAbs_WIRE  ? TopAbs_VERTEX
-                                                                 : TopAbs_EDGE;
-            TopTools_IndexedDataMapOfShapeListOfShape owners;
-            TopExp::MapShapesAndUniqueAncestors(part->shape, link, type, owners);
-            for (int l = 1; l <= owners.Extent(); ++l) {
-                std::vector<int> around;
-                for (const TopoDS_Shape& s : owners(l))
-                    if (const int k = nodes.FindIndex(s)) around.push_back(k);
-                for (int a : around)
-                    for (int b : around)
-                        if (a != b) next[a].push_back(b);
-            }
-        }
+        const std::vector<std::vector<int>> next = subShapeNeighbors(part->shape, type, nodes);
         std::vector<gp_Pnt> at(n + 1);
         for (int k = 1; k <= n; ++k) at[k] = middleOf(nodes(k));
         // Dijkstra.

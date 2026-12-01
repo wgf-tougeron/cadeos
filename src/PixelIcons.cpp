@@ -986,6 +986,15 @@ QImage icon(Icon which) {
             arrow(im, 1, 1);
             sign(im, which == Icon::SelectAdd ? plusSign(18, 18, 4) : minusSign(18, 18, 4), which == Icon::SelectAdd ? kGreen : kRed);
             break;
+        case Icon::SelectInContact:
+            // Three cells sharing their sides, selected (magenta); a separate one, not.
+            for (const QPoint& c : {QPoint(1, 1), QPoint(9, 1), QPoint(1, 9)}) {
+                rect(im, c.x(), c.y(), c.x() + 8, c.y() + 8, kMagenta);
+                frame(im, c.x(), c.y(), c.x() + 8, c.y() + 8, kInk);
+            }
+            rect(im, 14, 14, 22, 22, kGrayLeft);
+            frame(im, 14, 14, 22, 22, kInk);
+            break;
         case Icon::SelectEmpty:
             dashedFrame(im, 1, 1, 16, 16, kInk);
             {

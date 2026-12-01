@@ -639,6 +639,7 @@ private:
     void finishSketch(bool accept);
     void setSketchTool(SketchTool tool);
     void saveViewImage(Viewer* view);
+    void selectInContact();
     void applyBackground(Viewer* view);
     void chooseViewBackground(Viewer* view);
     void faceSketchPlane();  // the active view faces the sketch's plane
