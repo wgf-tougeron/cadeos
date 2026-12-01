@@ -9421,6 +9421,7 @@ void MainWindow::finishSketch(bool accept) {
     part->kind = PrimKind::Sketch;
     part->name = QString("Sketch_%1").arg(++myCounters[PrimKind::Sketch]);
     part->color = occColor(gTheme.lines);  // lines, like new edges and wires
+    part->display = kShowPoints | kShowEdges;  // its points (ends, centers) shown too
     part->sketch = sketch::toJson(mySketch);
     part->setShape(shape);
     part->dashedEdges = auxiliary;

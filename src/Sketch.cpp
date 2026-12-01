@@ -131,11 +131,22 @@ TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary)
             builder.Add(compound, edge);
             if (auxiliary && e.auxiliary) auxiliary->push_back(int(edges.size()));
         }
-        if (edges.empty()) {
+        // The centers of arcs and circles: points of the sketch too (vertices).
+        int centers = 0;
+        for (const Element& e : s.elements)
+            if (e.type == Element::Type::Arc || e.type == Element::Type::Circle) {
+                const int before = int(vertices.size());
+                const TopoDS_Vertex v = vertexAt(e.c);
+                if (int(vertices.size()) > before) {  // not already an end of something
+                    builder.Add(compound, v);
+                    ++centers;
+                }
+            }
+        if (edges.empty() && centers == 0) {
             if (error) *error = "The sketch is empty.";
             return TopoDS_Shape();
         }
-        if (edges.size() == 1) return edges.front();
+        if (edges.size() == 1 && centers == 0) return edges.front();
         return compound;
     } catch (const Standard_Failure& e) {
         if (error) *error = QString("OpenCascade error: %1").arg(e.GetMessageString());

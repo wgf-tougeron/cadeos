@@ -98,8 +98,8 @@ gp_Pnt2d pointOn(const Element& element, double t);
 TopoDS_Shape edgeOf(const Sketch& sketch, const Element& element);
 
 /// The shape a sketch makes: its lines as they are (no face), the edges of
-/// coincident ends sharing their vertex; a compound of the edges (one edge:
-/// that edge). `auxiliary`: the indices (from 1, in the shape's edge map) of
+/// coincident ends sharing their vertex, plus the centers of its arcs and
+/// circles (free vertices); a compound (one edge alone: that edge). `auxiliary`: the indices (from 1, in the shape's edge map) of
 /// the auxiliary elements' edges.
 TopoDS_Shape build(const Sketch& sketch, QString* error, std::vector<int>* auxiliary = nullptr);
 
