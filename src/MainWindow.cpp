@@ -29,6 +29,12 @@
 #include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <GC_MakeCircle.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2dConvert.hxx>
+#include <GeomAPI.hxx>
+#include <Geom_Plane.hxx>
+#include <GeomProjLib.hxx>
 #include <Geom_Circle.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
@@ -8639,6 +8645,15 @@ bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::option
                 if (d.SquareMagnitude() < 1e-30) continue;
                 const double t = std::clamp(gp_Vec2d(e.a, cursor).Dot(d) / d.SquareMagnitude(), 0.0, 1.0);
                 on = e.a.Translated(d * t);
+            } else if (e.type == sketch::Element::Type::Curve) {
+                double nearest = 1e300;
+                for (int k = 0; k <= 200; ++k) {
+                    const gp_Pnt2d q = sketch::pointOn(e, k / 200.0);
+                    if (q.Distance(cursor) < nearest) {
+                        nearest = q.Distance(cursor);
+                        on = q;
+                    }
+                }
             } else {
                 const double r = sketch::radiusOf(e);
                 gp_Vec2d d(e.c, cursor);
@@ -8857,6 +8872,7 @@ void MainWindow::dragSketch(const QPoint& pixel) {
     const sketch::Ref ref = *press.pick.ref;
     using P = sketch::Ref::Part;
     if (ref.element < 0) return;  // the origin does not move
+    if (mySketch.elements[ref.element].type == sketch::Element::Type::Curve) return;  // nor a fixed curve
     // From the last solved position (smooth), with the dragged thing at the cursor.
     sketch::Sketch start = mySketch;
     sketch::Element& e = start.elements[ref.element];
@@ -8931,7 +8947,15 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             c.type = sketch::Constraint::Type::Coincident;
             c.first = sketch::Ref{index, part};
             c.second = *ref;
-            if (sketch::fits(mySketch, c)) mySketch.constraints.push_back(c);
+            if (sketch::fits(mySketch, c)) {
+                mySketch.constraints.push_back(c);
+            } else if (ref->part == sketch::Ref::Part::Curve && ref->element >= 0 &&
+                       mySketch.elements[ref->element].type == sketch::Element::Type::Curve) {
+                // On a fixed curve (no "point on curve" for it): anchored where it is.
+                c.type = sketch::Constraint::Type::Anchor;
+                c.target = sketch::pointOf(mySketch, c.first);
+                mySketch.constraints.push_back(c);
+            }
         }
         // Points snapped outside the sketch: anchored where they are.
         for (const auto& [part, at] : anchors) {
@@ -9650,11 +9674,25 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
             anchored = {P::Center, P::Start, P::End};
         }
     } else {
-        const QString why = type == GeomAbs_Circle ? "a circle not parallel to the sketch (its projection is an ellipse)"
-                                                   : "a free curve (only straight edges, and circles or arcs parallel to the sketch, for now)";
-        dlog::write("sketch", "project: refused, " + why);
-        statusBar()->showMessage("Project an edge: " + why + ".", 6000);
-        return;
+        // Any other curve (a free B-spline, a tilted circle...): its exact projection,
+        // a fixed curve of the sketch.
+        try {
+            double first = 0, last = 0;
+            const Handle(Geom_Curve) c3d = BRep_Tool::Curve(TopoDS::Edge(picked), first, last);
+            if (c3d.IsNull()) throw Standard_Failure("no 3D curve");
+            const gp_Pln pln(mySketch.plane);
+            const Handle(Geom_Curve) projected = GeomProjLib::ProjectOnPlane(new Geom_TrimmedCurve(c3d, first, last),
+                                                                             new Geom_Plane(pln), normal, Standard_True);
+            const Handle(Geom2d_Curve) flat2d = GeomAPI::To2d(projected, pln);
+            const Handle(Geom2d_BSplineCurve) spline = Geom2dConvert::CurveToBSplineCurve(flat2d);
+            if (spline.IsNull()) throw Standard_Failure("no B-spline");
+            e = sketch::curveElement(spline);
+        } catch (const Standard_Failure& failure) {
+            dlog::write("sketch", QString("project: failed (%1)").arg(failure.GetMessageString()));
+            statusBar()->showMessage("Project an edge: its projection could not be made.", 5000);
+            return;
+        }
+        anchored.clear();  // a fixed curve: nothing to anchor
     }
     if (sketch::edgeOf(mySketch, e).IsNull()) {
         statusBar()->showMessage("Project an edge: its projection is a point.", 4000);

@@ -5,6 +5,10 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <Geom_Curve.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
+#include <TColgp_Array1OfPnt2d.hxx>
+#include <GeomAPI.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepGProp.hxx>
 #include <BRep_Builder.hxx>
@@ -59,10 +63,22 @@ TopoDS_Shape edgeOf(const Sketch& s, const Element& e) {
                 const gp_Ax2 axis(toSpace(s, e.c), s.plane.Direction(), s.plane.XDirection());
                 return BRepBuilderAPI_MakeEdge(gp_Circ(axis, e.r)).Shape();
             }
+            case Element::Type::Curve:
+                if (e.curve.IsNull()) return TopoDS_Shape();
+                return BRepBuilderAPI_MakeEdge(GeomAPI::To3d(e.curve, gp_Pln(s.plane))).Shape();
         }
     } catch (const Standard_Failure&) {
     }
     return TopoDS_Shape();
+}
+
+Element curveElement(const Handle(Geom2d_BSplineCurve)& curve) {
+    Element e;
+    e.type = Element::Type::Curve;
+    e.curve = curve;
+    e.a = curve->StartPoint();
+    e.b = curve->EndPoint();
+    return e;
 }
 
 TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary) {
@@ -102,6 +118,13 @@ TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary)
                 case Element::Type::Circle:
                     edge = edgeOf(s, e);
                     break;
+                case Element::Type::Curve: {
+                    const TopoDS_Edge free = TopoDS::Edge(edgeOf(s, e));
+                    double first = 0, last = 0;
+                    const Handle(Geom_Curve) curve = BRep_Tool::Curve(free, first, last);
+                    edge = BRepBuilderAPI_MakeEdge(curve, vertexAt(e.a), vertexAt(e.b), first, last).Shape();
+                    break;
+                }
             }
             if (edge.IsNull()) continue;
             edges.push_back(edge);
@@ -129,7 +152,7 @@ std::vector<std::pair<Ref, gp_Pnt2d>> snapPoints(const Sketch& s) {
             points.push_back({Ref{i, P::Start}, e.a});
             points.push_back({Ref{i, P::End}, e.b});
         }
-        if (e.type != Element::Type::Segment) points.push_back({Ref{i, P::Center}, e.c});
+        if (e.type == Element::Type::Arc || e.type == Element::Type::Circle) points.push_back({Ref{i, P::Center}, e.c});
     }
     return points;
 }
@@ -158,7 +181,7 @@ bool arcThrough(const gp_Pnt2d& start, const gp_Pnt2d& end, const gp_Pnt2d& thro
 }
 
 double radiusOf(const Element& e) {
-    return e.type == Element::Type::Circle ? e.r : e.type == Element::Type::Arc ? e.a.Distance(e.c) : 0;
+    return e.type == Element::Type::Circle ? e.r : e.type == Element::Type::Arc ? e.a.Distance(e.c) : 0;  // a curve: 0
 }
 
 gp_Pnt2d pointOf(const Sketch& s, const Ref& r) {
@@ -182,6 +205,9 @@ gp_Pnt2d pointOn(const Element& e, double t) {
             const double u = 2 * M_PI * t;
             return gp_Pnt2d(e.c.X() + e.r * std::cos(u), e.c.Y() + e.r * std::sin(u));
         }
+        case Element::Type::Curve:
+            if (e.curve.IsNull()) return e.a;
+            return e.curve->Value(e.curve->FirstParameter() + (e.curve->LastParameter() - e.curve->FirstParameter()) * t);
     }
     return e.a;
 }
@@ -196,7 +222,7 @@ using T = Element::Type;
 using P = Ref::Part;
 
 bool isRound(const Sketch& s, const Ref& r) {
-    return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type != T::Segment;
+    return r.part == P::Curve && r.element >= 0 && (s.elements[r.element].type == T::Arc || s.elements[r.element].type == T::Circle);
 }
 bool isSegment(const Sketch& s, const Ref& r) {
     return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type == T::Segment;
@@ -208,7 +234,7 @@ bool isValidPoint(const Sketch& s, const Ref& r) {
     switch (r.part) {
         case P::Start:
         case P::End: return t != T::Circle;
-        case P::Center: return t != T::Segment;
+        case P::Center: return t == T::Arc || t == T::Circle;
         case P::Curve: return false;
     }
     return false;
@@ -221,7 +247,7 @@ struct Layout {
     explicit Layout(const Sketch& s) {
         for (const Element& e : s.elements) {
             offset.push_back(size);
-            size += e.type == T::Segment ? 4 : e.type == T::Arc ? 6 : 3;
+            size += e.type == T::Segment ? 4 : e.type == T::Arc ? 6 : e.type == T::Circle ? 3 : 0;  // a curve: fixed
         }
     }
 };
@@ -237,6 +263,7 @@ std::vector<double> pack(const Sketch& s, const Layout& l) {
                 p[0] = e.c.X(), p[1] = e.c.Y(), p[2] = e.a.X(), p[3] = e.a.Y(), p[4] = e.b.X(), p[5] = e.b.Y();
                 break;
             case T::Circle: p[0] = e.c.X(), p[1] = e.c.Y(), p[2] = e.r; break;
+            case T::Curve: break;
         }
     }
     return x;
@@ -250,6 +277,7 @@ void unpack(Sketch& s, const Layout& l, const std::vector<double>& x) {
             case T::Segment: e.a.SetCoord(p[0], p[1]), e.b.SetCoord(p[2], p[3]); break;
             case T::Arc: e.c.SetCoord(p[0], p[1]), e.a.SetCoord(p[2], p[3]), e.b.SetCoord(p[4], p[5]); break;
             case T::Circle: e.c.SetCoord(p[0], p[1]), e.r = std::abs(p[2]); break;
+            case T::Curve: break;
         }
     }
 }
@@ -259,6 +287,7 @@ std::vector<int> unknownsOf(const Sketch& s, const Layout& l, const Ref& r) {
     if (r.element < 0) return {};
     const int o = l.offset[r.element];
     const T t = s.elements[r.element].type;
+    if (t == T::Curve) return {};  // fixed
     switch (r.part) {
         case P::Start: return t == T::Segment ? std::vector<int>{o, o + 1} : std::vector<int>{o + 2, o + 3};
         case P::End: return t == T::Segment ? std::vector<int>{o + 2, o + 3} : std::vector<int>{o + 4, o + 5};
@@ -280,6 +309,7 @@ struct Eval {
         if (r.element < 0) return gp_XY(0, 0);
         const int o = l.offset[r.element];
         const T t = s.elements[r.element].type;
+        if (t == T::Curve) return (r.part == P::End ? s.elements[r.element].b : s.elements[r.element].a).XY();
         int k = 0;
         switch (r.part) {
             case P::Start: k = t == T::Segment ? 0 : 2; break;
@@ -550,7 +580,7 @@ bool solve(Sketch& s, const std::vector<Ref>& held) {
     const double tiny = 1e-7 * scale;
     for (const Element& e : solved.elements) {
         if (e.type == T::Segment && e.a.Distance(e.b) < tiny) return false;
-        if (e.type != T::Segment && radiusOf(e) < tiny) return false;
+        if ((e.type == T::Arc || e.type == T::Circle) && radiusOf(e) < tiny) return false;
         if (e.type == T::Arc && e.a.Distance(e.b) < tiny) return false;
     }
     s.elements = solved.elements;
@@ -754,6 +784,25 @@ QJsonObject toJson(const Sketch& s) {
                 o["radius"] = e.r;
                 break;
         }
+        if (e.type == Element::Type::Curve && !e.curve.IsNull()) {
+            o["type"] = "curve";
+            const Handle(Geom2d_BSplineCurve)& c = e.curve;
+            QJsonArray poles, weights, knots, mults;
+            for (int i = 1; i <= c->NbPoles(); ++i) {
+                poles.append(uv(c->Pole(i)));
+                weights.append(c->Weight(i));
+            }
+            for (int i = 1; i <= c->NbKnots(); ++i) {
+                knots.append(c->Knot(i));
+                mults.append(c->Multiplicity(i));
+            }
+            o["degree"] = c->Degree();
+            o["periodic"] = bool(c->IsPeriodic());
+            o["poles"] = poles;
+            if (c->IsRational()) o["weights"] = weights;
+            o["knots"] = knots;
+            o["multiplicities"] = mults;
+        }
         if (e.auxiliary) o["auxiliary"] = true;
         elements.append(o);
     }
@@ -799,6 +848,26 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
                 e.c = uvOf(o["center"]);
                 e.a = uvOf(o["start"]);
                 e.b = uvOf(o["end"]);
+            }
+        } else if (type == "curve") {
+            const QJsonArray poles = o["poles"].toArray(), weights = o["weights"].toArray(), knots = o["knots"].toArray(),
+                             mults = o["multiplicities"].toArray();
+            if (poles.size() < 2 || knots.size() < 2 || knots.size() != mults.size()) continue;
+            TColgp_Array1OfPnt2d p(1, poles.size());
+            TColStd_Array1OfReal w(1, poles.size()), k(1, knots.size());
+            TColStd_Array1OfInteger m(1, knots.size());
+            for (int i = 0; i < poles.size(); ++i) {
+                p(i + 1) = uvOf(poles[i]);
+                w(i + 1) = weights.isEmpty() ? 1.0 : weights[i].toDouble(1);
+            }
+            for (int i = 0; i < knots.size(); ++i) {
+                k(i + 1) = knots[i].toDouble();
+                m(i + 1) = mults[i].toInt();
+            }
+            try {
+                e = curveElement(new Geom2d_BSplineCurve(p, w, k, m, o["degree"].toInt(), o["periodic"].toBool()));
+            } catch (const Standard_Failure&) {
+                continue;
             }
         } else if (type == "circle") {
             e.type = Element::Type::Circle;

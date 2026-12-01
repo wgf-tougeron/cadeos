@@ -10,6 +10,7 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Pnt2d.hxx>
+#include <Geom2d_BSplineCurve.hxx>
 #include <TopoDS_Shape.hxx>
 #include <QJsonObject>
 #include <QString>
@@ -19,12 +20,14 @@
 namespace sketch {
 
 struct Element {
-    enum class Type { Segment, Arc, Circle };
+    // Curve: a fixed curve (the projection of any edge), from a to b.
+    enum class Type { Segment, Arc, Circle, Curve };
     Type type = Type::Segment;
     // Segment: a -> b. Arc: center c, counterclockwise from a to b (|a - c| is
     // the radius; the solver keeps |b - c| equal). Circle: center c, radius r.
     gp_Pnt2d a, b, c;
     double r = 0;
+    Handle(Geom2d_BSplineCurve) curve;  // Curve: in plane coordinates (never changed)
     bool auxiliary = false;  // a reference: drawn "---- - ----"
 };
 
@@ -77,6 +80,9 @@ double measured(const Sketch& sketch, const Constraint& constraint);
 /// A point of the plane in 3D, and back (the projection of a 3D point).
 gp_Pnt toSpace(const Sketch& sketch, const gp_Pnt2d& p);
 gp_Pnt2d toPlane(const Sketch& sketch, const gp_Pnt& p);
+
+/// A fixed curve element from a curve of the plane (plane coordinates).
+Element curveElement(const Handle(Geom2d_BSplineCurve)& curve);
 
 /// An arc from three points (start, end, a point on it): center form. False
 /// if they are aligned or two of them are the same.
