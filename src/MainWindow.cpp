@@ -5057,6 +5057,8 @@ void MainWindow::startOp(Op op) {
         case Op::Sketch:
             p->addField(-1, single("plane", "Plane", "click a planar face", TopAbs_FACE));
             p->addField(-1, single("origin", "Origin", "click a point", TopAbs_VERTEX));
+            p->addField(-1, single("xdir", "X direction", "optional", TopAbs_EDGE));
+            p->addField(-1, single("ydir", "Y direction", "optional", TopAbs_EDGE));
             break;
         case Op::Normal: {
             p->addField(-1, single("face", "Face", "click a face", TopAbs_FACE));
@@ -5642,7 +5644,24 @@ void MainWindow::updateOp() {
                     const gp_Pln pln(position.Location(), normal);
                     const gp_Pnt o = pointOf(origin);
                     const gp_Pnt onPlane = o.Translated(gp_Vec(normal) * -gp_Vec(position.Location(), o).Dot(gp_Vec(normal)));
-                    const gp_Ax3 plane(onPlane, normal, position.XDirection());
+                    // Its X / Y directions: the face's, or straight edges in the
+                    // plane (one: the other follows; both: perpendicular, their
+                    // order sets the side the sketch faces).
+                    gp_Vec xdir, ydir;
+                    gp_Pnt start;
+                    const bool hasX = !p->shape("xdir").IsNull(), hasY = !p->shape("ydir").IsNull();
+                    if (hasX && !edgeVector(p->shape("xdir"), start, xdir)) error = "The X direction must be a straight edge.";
+                    else if (hasY && !edgeVector(p->shape("ydir"), start, ydir)) error = "The Y direction must be a straight edge.";
+                    auto inPlane = [&](const gp_Vec& v) { return std::abs(v.Normalized().Dot(gp_Vec(normal))) < 1e-6; };
+                    if (error.isEmpty() && hasX && !inPlane(xdir)) error = "The X direction is not in the plane.";
+                    if (error.isEmpty() && hasY && !inPlane(ydir)) error = "The Y direction is not in the plane.";
+                    if (error.isEmpty() && hasX && hasY && std::abs(xdir.Normalized().Dot(ydir.Normalized())) > 1e-6)
+                        error = "The X and Y directions are not perpendicular.";
+                    if (!error.isEmpty()) break;
+                    gp_Ax3 plane(onPlane, normal, position.XDirection());
+                    if (hasX && hasY) plane = gp_Ax3(onPlane, gp_Dir(xdir.Crossed(ydir)), gp_Dir(xdir));
+                    else if (hasX) plane = gp_Ax3(onPlane, normal, gp_Dir(xdir));
+                    else if (hasY) plane = gp_Ax3(onPlane, normal, gp_Dir(ydir.Crossed(gp_Vec(normal))));
                     mySketchPlaneChoice = plane;
                     const double length = prim::baseSize() * 0.4;
                     TopoDS_Compound axes;
