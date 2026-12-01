@@ -8528,9 +8528,16 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
 }
 
 void MainWindow::setSketchTool(SketchTool tool) {
-    // Projecting: the other objects' edges can be picked meanwhile.
-    if (tool == SketchTool::Project) setSubShapeTypes({TopAbs_EDGE});
-    else if (mySketchTool == SketchTool::Project) setSubShapeTypes({});
+    // Projecting: the other objects' edges can be picked meanwhile, within the
+    // snap distance (not the 3 pixels of ordinary clicks), highlighted under the cursor.
+    if (tool == SketchTool::Project) {
+        setSubShapeTypes({TopAbs_EDGE});
+        myViewer->context()->SetPixelTolerance(int(gSnapPixels * myViewer->devicePixelRatioF()));
+    } else if (mySketchTool == SketchTool::Project) {
+        setSubShapeTypes({});
+        myViewer->context()->SetPixelTolerance(3);
+        myViewer->context()->ClearDetected(Standard_True);
+    }
     mySketchTool = tool;
     mySketchClicks.clear();
     mySketchClickRefs.clear();
@@ -8807,6 +8814,8 @@ void MainWindow::sketchMoved(const QPoint& pixel) {
     if (mySketchTool == SketchTool::Project) {
         mySketchCursor.reset();
         mySketchHover.reset();
+        myViewer->context()->MoveTo(pixel.x(), pixel.y(), myViewer->view(), Standard_True);  // the edge highlighted
+        return;
     } else if (mySketchTool <= SketchTool::Circle && mySketchTool != SketchTool::None) {
         if (sketchPointAt(pixel, p, nullptr)) mySketchCursor = p;
         else mySketchCursor.reset();
@@ -9304,7 +9313,11 @@ void MainWindow::updateSketchDisplay() {
 /// step; nothing if it is empty); the toolbars come back.
 void MainWindow::finishSketch(bool accept) {
     if (!mySketching) return;
-    if (mySketchTool == SketchTool::Project) setSubShapeTypes({});
+    if (mySketchTool == SketchTool::Project) {
+        setSubShapeTypes({});
+        myViewer->context()->SetPixelTolerance(3);
+        myViewer->context()->ClearDetected(Standard_False);
+    }
     mySketchTool = SketchTool::None;
     mySketching = false;
     mySketchClicks.clear();
@@ -9538,7 +9551,8 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
     if (ctx->HasDetected())
         if (const auto brep = Handle(StdSelect_BRepOwner)::DownCast(ctx->DetectedOwner()); !brep.IsNull() && brep->HasShape())
             picked = brep->Shape();
-    ctx->ClearDetected(Standard_False);
+    dlog::write("sketch", QString("project at %1,%2: %3").arg(pixel.x()).arg(pixel.y())
+                              .arg(picked.IsNull() ? QString("nothing") : QString("shape type %1").arg(int(picked.ShapeType()))));
     if (picked.IsNull() || picked.ShapeType() != TopAbs_EDGE) {
         statusBar()->showMessage("Project an edge: click an edge of another object.", 4000);
         return;
