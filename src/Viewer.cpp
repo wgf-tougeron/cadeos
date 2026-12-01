@@ -377,7 +377,17 @@ void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle
     myView->Redraw();
 }
 
+/// The user's rotation center is forgotten once it is out of the view.
+void Viewer::dropCenterOutOfView() {
+    if (!myUserCenter) return;
+    Standard_Integer w = 0, h = 0;
+    myView->Window()->Size(w, h);
+    const QPoint at = pixelOf(*myUserCenter);
+    if (at.x() < 0 || at.y() < 0 || at.x() >= w || at.y() >= h) resetRotationCenter();
+}
+
 void Viewer::beginRotation(const QPoint& pixels, bool inPlane) {
+    dropCenterOutOfView();
     myRotInPlane = inPlane;
     myRotLast = pixels;
     if (myRotationStyle == RotationStyle::GravityPoint && !myUserCenter) {
@@ -468,6 +478,7 @@ void Viewer::startPickingRotationCenter() {
     myPickingCenter = true;
     setCursor(Qt::CrossCursor);
     emit message("Click where the rotation center goes.");
+    emit rotationCenterChanged();  // the button pressed until the click
 }
 
 void Viewer::resetRotationCenter() {

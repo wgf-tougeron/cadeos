@@ -1061,7 +1061,7 @@ void MainWindow::createActions() {
     // Rotation center: picked by a click (a ray to the first visible object),
     // or chosen by Cadeos again.
     QAction* pickCenterAct = viewMenu->addAction(icons::rotationCenter(false), "Set rotation center");
-    pickCenterAct->setCheckable(true);  // pressed while a center of the user's is in use
+    pickCenterAct->setCheckable(true);  // pressed until the click giving the center
     QAction* resetCenterAct = viewMenu->addAction(icons::rotationCenter(true), "Reset rotation center");
     resetCenterAct->setEnabled(false);
     connect(pickCenterAct, &QAction::triggered, this, [this, pickCenterAct] {
@@ -6828,6 +6828,7 @@ void MainWindow::navigationTick() {
     double right = 0, yaw = 0, pitch = 0, roll = 0, factor = 1.0;
     if (orbit) {
         if (!myNavOrbiting) {  // same center as the mouse rotation, fixed during the orbit
+            myViewer->dropCenterOutOfView();
             myNavOrbitCenter = myViewer->rotationCenter();
             myNavOrbiting = true;
         }
@@ -8076,11 +8077,11 @@ void MainWindow::updateActiveFrame() {
 
 void MainWindow::updateCenterActions() {
     for (auto& [view, bar] : myViewBars) {
-        bar.pickCenter->setChecked(view->hasUserRotationCenter());
+        bar.pickCenter->setChecked(view->isPickingRotationCenter());  // pressed until the click
         bar.resetCenter->setEnabled(view->hasUserRotationCenter());
     }
     if (!myPickCenterAct) return;
-    myPickCenterAct->setChecked(myViewer->hasUserRotationCenter());
+    myPickCenterAct->setChecked(myViewer->isPickingRotationCenter());
     myResetCenterAct->setEnabled(myViewer->hasUserRotationCenter());
 }
 

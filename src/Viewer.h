@@ -97,6 +97,8 @@ public:
     void startPickingRotationCenter();
     void resetRotationCenter();
     bool hasUserRotationCenter() const { return myUserCenter.has_value(); }
+    bool isPickingRotationCenter() const { return myPickingCenter; }
+    void dropCenterOutOfView();
     /// Preference: a thin black "+" at the user's rotation center (off by default).
     void setRotationCenterShown(bool shown) {
         myShowCenter = shown;
