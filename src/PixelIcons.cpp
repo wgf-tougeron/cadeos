@@ -1415,6 +1415,30 @@ QImage icon(Icon which) {
             put(im, unite({line, roundDot(3, 20, 5), roundDot(20, 3, 5)}), kInk);
             break;
         }
+        case Icon::EditSketch: {
+            // The sketch (a sheet, a blue square on it), a black pencil at 45 degrees over it.
+            const IsoBox sheet{11, 5, 5, 5, 0};
+            put(im, sheet.topFace(), QColor("#EEF3FC"));
+            put(im, sheet.topEdges(), kInk);
+            put(im, IsoBox{11, 7, 3, 3, 0}.topEdges(), kBlue.darker(130));
+            Pix body, gap, tip;
+            for (int k = 0; k <= 11; ++k)
+                for (int w = -1; w <= 1; ++w) body.insert({10 + k + (w > 0 ? 1 : 0), 21 - k + (w < 0 ? -1 : 0)});
+            const Pix outlineWhite = minus(unite({dot(16, 15, 9)}), Pix{});
+            (void)outlineWhite;
+            for (int w = -1; w <= 1; ++w) gap.insert({9 + (w > 0 ? 1 : 0), 22 + (w < 0 ? -1 : 0)});
+            tip = unite({dot(7, 23, 1), dot(8, 23, 1), dot(7, 22, 1)});
+            // A white halo so that the pencil reads over the sheet.
+            Pix halo;
+            for (auto q : unite({body, gap, tip}))
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy) halo.insert({q.first + dx, q.second + dy});
+            put(im, halo, Qt::white);
+            put(im, body, kInk);
+            put(im, gap, QColor("#E3C79A"));
+            put(im, tip, kInk);
+            break;
+        }
         case Icon::SketchProject: {
             // An edge in space (ink), its projection on the sheet below (blue), an arrow down.
             const IsoBox sheet{11, 11, 5, 5, 0};

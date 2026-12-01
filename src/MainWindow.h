@@ -651,6 +651,7 @@ private:
     void editSketchConstraint(int index);
     Handle(PrsDim_Dimension) sketchDimension(const sketch::Constraint& constraint, const Quantity_Color& color);
     QAction* mySketchMeasureAct = nullptr;
+    QAction* myEditSketchAct = nullptr;
     QAction* mySketchAuxAct = nullptr;  // new elements are auxiliary; pressed with a selection: it becomes so  // dimension tools make measures (no constraint)
 
     void deleteSketchSelection();

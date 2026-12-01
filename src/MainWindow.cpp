@@ -1186,10 +1186,10 @@ void MainWindow::createActions() {
     buildMenu->addSeparator();
     buildActs.push_back(nullptr);
     buildActs.push_back(buildMenu->addAction(icons::sketch(), "New sketch", this, [this] { startSketch(); }));
-    buildMenu->addAction("Edit sketch", this, [this] {
-        if (selectedSketch()) editSelectedSketch();
-        else statusBar()->showMessage("Edit sketch: select a sketch.", 4000);
-    });
+    // Edit sketch: enabled while one sketch is selected (updateDisplayActions).
+    myEditSketchAct = buildMenu->addAction(icons::editSketch(), "Edit sketch", this, [this] { editSelectedSketch(); });
+    myEditSketchAct->setEnabled(false);
+    buildActs.push_back(myEditSketchAct);
     buildMenu->addSeparator();
     buildActs.push_back(nullptr);
     QAction* newCollAct = buildMenu->addAction(icons::newFolder(),
@@ -1797,6 +1797,13 @@ void MainWindow::createSidePanel() {
         QTreeWidgetItem* it = myTree->itemAt(pos);
         // On a folder: the new folder goes inside it.
         menu.addAction(folder, "New folder", this, [this, it] { newCollection(isCollection(it) ? it : nullptr); });
+        // On a sketch: edit it (it becomes the selection).
+        if (const Part* p = partOf(it); p && p->kind == PrimKind::Sketch && !p->sketch.isEmpty())
+            menu.addAction(icons::editSketch(), "Edit sketch", this, [this, it] {
+                myTree->clearSelection();
+                it->setSelected(true);
+                editSelectedSketch();
+            });
         if (it && !it->isSelected()) {  // a right click outside the selection: that item
             myTree->clearSelection();
             it->setSelected(true);
@@ -3048,7 +3055,7 @@ void MainWindow::addSelectionActions(QMenu& menu) {
         if (p->hasHiddenSubShapes()) ownerHasHidden = true;
     using ES = icons::EyeState;
     if (selectedSketch()) {
-        menu.addAction(icons::sketch(), "Edit sketch", this, &MainWindow::editSelectedSketch);
+        menu.addAction(icons::editSketch(), "Edit sketch", this, &MainWindow::editSelectedSketch);
         menu.addSeparator();
     }
     if (!parts.empty() || facesOrSolids)
@@ -6155,6 +6162,7 @@ void MainWindow::updateDisplayActions() {
     // T / R / E also take selected sub-shapes (they go into the Shapes field).
     const bool anything = !parts.empty() || !selectedSubShapes().empty();
     for (QAction* a : mySelectionActions) a->setEnabled(a == myExportAct ? !parts.empty() : anything);
+    if (myEditSketchAct) myEditSketchAct->setEnabled(!mySketching && selectedSketch());
     if (myFitSelectionAct)  // objects or sub-shapes (edges, faces...)
         myFitSelectionAct->setEnabled(!parts.empty() || !selectedSubShapes().empty());
     bool facesOrSolids = false;  // display modes also apply to them
