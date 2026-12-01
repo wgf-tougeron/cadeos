@@ -25,6 +25,9 @@
 /// edges: nothing drawn, still selectable).
 class PartPresentation : public AIS_ColoredShape {
 public:
+    /// Auxiliary edges (a sketch's references): 8 on, 3 off, 2 on, 3 off; an edge
+    /// whose own wire aspect has this pattern stays dashed when highlighted.
+    static constexpr uint16_t kAuxiliaryPattern = 0xFF18;
     static constexpr int kHighlightMode = 3;
     static constexpr int kEmptyMode = 4;
     using AIS_ColoredShape::AIS_ColoredShape;
@@ -39,6 +42,8 @@ public:
 protected:
     void Compute(const Handle(PrsMgr_PresentationManager)& manager,
                  const Handle(Prs3d_Presentation)& prs, const Standard_Integer mode) override;
+    /// Auxiliary edges get owners highlighting them dashed.
+    void ComputeSelection(const Handle(SelectMgr_Selection)& selection, const Standard_Integer mode) override;
 };
 
 class Viewer : public QWidget {

@@ -1,4 +1,11 @@
 #include "Viewer.h"
+#include <map>
+#include <AIS_ColoredDrawer.hxx>
+#include <AIS_DataMapOfShapeDrawer.hxx>
+#include <TopTools_MapOfShape.hxx>
+#include <Select3D_SensitiveEntity.hxx>
+#include <SelectMgr_SensitiveEntity.hxx>
+#include <SelectMgr_Selection.hxx>
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <AIS_PointCloud.hxx>
 #include <unordered_map>
@@ -205,10 +212,70 @@ void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager
     myDrawer->SetWireAspect(wider(wire));
     myDrawer->SetFreeBoundaryAspect(wider(free));
     myDrawer->SetUnFreeBoundaryAspect(wider(shared));
-    AIS_Shape::Compute(manager, prs, AIS_WireFrame);
+    // Edges with a style of their own (auxiliary edges: dashed) keep it, wider too.
+    std::vector<std::pair<Handle(AIS_ColoredDrawer), Handle(Prs3d_LineAspect)>> own;
+    for (AIS_DataMapOfShapeDrawer::Iterator it(myShapeColors); it.More(); it.Next())
+        if (it.Value()->HasOwnWireAspect()) {
+            own.push_back({it.Value(), it.Value()->WireAspect()});
+            it.Value()->SetWireAspect(wider(it.Value()->WireAspect()));
+        }
+    if (own.empty()) AIS_Shape::Compute(manager, prs, AIS_WireFrame);
+    else AIS_ColoredShape::Compute(manager, prs, AIS_WireFrame);
+    for (const auto& [drawer, aspect] : own) drawer->SetWireAspect(aspect);
     myDrawer->SetWireAspect(wire);
     myDrawer->SetFreeBoundaryAspect(free);
     myDrawer->SetUnFreeBoundaryAspect(shared);
+}
+
+namespace {
+/// The owner of an auxiliary edge: its highlight dashed like its display.
+class DashedEdgeOwner : public StdSelect_BRepOwner {
+public:
+    using StdSelect_BRepOwner::StdSelect_BRepOwner;
+    void HilightWithColor(const Handle(PrsMgr_PresentationManager)& manager, const Handle(Prs3d_Drawer)& style,
+                          const Standard_Integer mode) override {
+        Handle(Prs3d_Drawer) dashed = new Prs3d_Drawer();
+        dashed->Link(style);
+        dashed->SetColor(style->Color());
+        dashed->SetDisplayMode(style->DisplayMode());
+        dashed->SetZLayer(style->ZLayer());
+        dashed->SetMethod(style->Method());
+        double width = 2;
+        if (style->HasOwnWireAspect()) width = style->WireAspect()->Aspect()->Width();
+        for (auto set : {&Prs3d_Drawer::SetWireAspect, &Prs3d_Drawer::SetLineAspect, &Prs3d_Drawer::SetFreeBoundaryAspect,
+                         &Prs3d_Drawer::SetUnFreeBoundaryAspect}) {
+            Handle(Prs3d_LineAspect) line = new Prs3d_LineAspect(style->Color(), Aspect_TOL_DASH, width);
+            line->Aspect()->SetLinePattern(PartPresentation::kAuxiliaryPattern);
+            (dashed.get()->*set)(line);
+        }
+        StdSelect_BRepOwner::HilightWithColor(manager, dashed, mode);
+    }
+};
+}  // namespace
+
+void PartPresentation::ComputeSelection(const Handle(SelectMgr_Selection)& selection, const Standard_Integer mode) {
+    AIS_ColoredShape::ComputeSelection(selection, mode);
+    if (mode != SelectionMode(TopAbs_EDGE)) return;
+    // The auxiliary edges: those with a dashed wire aspect of their own.
+    TopTools_MapOfShape dashed;
+    for (AIS_DataMapOfShapeDrawer::Iterator it(myShapeColors); it.More(); it.Next())
+        if (it.Key().ShapeType() == TopAbs_EDGE && it.Value()->HasOwnWireAspect() &&
+            it.Value()->WireAspect()->Aspect()->LinePattern() == kAuxiliaryPattern)
+            dashed.Add(it.Key());
+    if (dashed.IsEmpty()) return;
+    std::map<const SelectMgr_EntityOwner*, Handle(SelectMgr_EntityOwner)> replaced;
+    for (const Handle(SelectMgr_SensitiveEntity)& entity : selection->Entities()) {
+        const Handle(Select3D_SensitiveEntity)& sensitive = entity->BaseSensitive();
+        const auto owner = Handle(StdSelect_BRepOwner)::DownCast(sensitive->OwnerId());
+        if (owner.IsNull() || !owner->HasShape() || !dashed.Contains(owner->Shape())) continue;
+        auto it = replaced.find(owner.get());
+        if (it == replaced.end()) {
+            Handle(DashedEdgeOwner) mine = new DashedEdgeOwner(owner->Shape(), this, owner->Priority(), owner->ComesFromDecomposition());
+            if (owner->HasLocation()) mine->SetLocation(owner->Location());
+            it = replaced.emplace(owner.get(), mine).first;
+        }
+        sensitive->Set(it->second);
+    }
 }
 
 QPoint Viewer::toPixels(const QPointF& p) const {

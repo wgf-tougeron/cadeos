@@ -341,8 +341,7 @@ Quantity_Color fromRgb(quint32 c) {
 /// Colors of sub-shapes (faces, edges, vertices, solids) on the object's
 /// presentation; faces in wireframe while the object is shaded: invisible
 /// (fully transparent: still selectable), their edges come from `subEdges`.
-/// Auxiliary edges (a sketch's references): 8 on, 3 off, 2 on, 3 off.
-constexpr uint16_t kAuxiliaryPattern = 0xFF18;
+constexpr uint16_t kAuxiliaryPattern = PartPresentation::kAuxiliaryPattern;
 
 void applySubAppearance(Part& part) {
     auto colored = Handle(AIS_ColoredShape)::DownCast(part.ais);
@@ -9241,17 +9240,20 @@ void MainWindow::updateSketchDisplay() {
     show(drawingAux, occColor(gTheme.lines), 0.5, true);
     show(fixedAux, kSketchFixedColor, 0.5, true);
     // Hover, then the selection / picks over it.
-    if (mySketchHover && mySketchHover->ref) {
-        TopoDS_Compound c = compound();
-        builder.Add(c, shapeOf(*mySketchHover->ref));
-        show(c, occColor(gTheme.hover), 1.5);
-    }
+    // (auxiliary curves stay dashed).
+    auto showRefs = [&](const std::vector<sketch::Ref>& refs, const Quantity_Color& color) {
+        TopoDS_Compound plain = compound(), dashed = compound();
+        for (const sketch::Ref& r : refs) {
+            const bool aux = r.part == sketch::Ref::Part::Curve && r.element >= 0 && mySketch.elements[r.element].auxiliary;
+            const TopoDS_Shape shape = shapeOf(r);
+            if (!shape.IsNull()) builder.Add(aux ? dashed : plain, shape);
+        }
+        show(plain, color, 1.5);
+        show(dashed, color, 1.5, true);
+    };
+    if (mySketchHover && mySketchHover->ref) showRefs({*mySketchHover->ref}, occColor(gTheme.hover));
     const std::vector<sketch::Ref>& chosen = mySketchTool >= SketchTool::Coincident ? mySketchPicks : mySketchSelection;
-    if (!chosen.empty()) {
-        TopoDS_Compound c = compound();
-        for (const sketch::Ref& r : chosen) builder.Add(c, shapeOf(r));
-        show(c, occColor(gTheme.channels[myActiveChannel]), 1.5);
-    }
+    if (!chosen.empty()) showRefs(chosen, occColor(gTheme.channels[myActiveChannel]));
     // The constraints' symbols, next to their curves (a point on a curve: at the point).
     const double step = myViewer->view()->Convert(int(18 * myViewer->devicePixelRatioF()));
     std::map<int, int> count;  // symbols already next to each element
