@@ -644,6 +644,9 @@ private:
     void toggleFront();
     void sketchRegion(const std::vector<QPoint>& corners, bool box);
     void applyBackground(Viewer* view);
+    QJsonObject viewsState() const;
+    void closeExtraViews();
+    void restoreViews(const QJsonObject& state);
     void chooseViewBackground(Viewer* view);
     void faceSketchPlane();  // the active view faces the sketch's plane
     void setSketchAuxiliary(const std::vector<int>& elements);

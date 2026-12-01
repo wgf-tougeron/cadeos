@@ -6473,6 +6473,9 @@ bool MainWindow::maybeSave() {
 void MainWindow::newStudy() {
     if (!maybeSave()) return;
     clearScene();
+    closeExtraViews();  // a new study: one view, plain
+    myViewBackgrounds.clear();
+    applyBackground(myViewer);
     createBaseObjects();
     myStudyPath.clear();
     myModified = false;
@@ -6564,6 +6567,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     content.app["nameCounters"] = names;
     content.app["collectionCounter"] = myCollectionCounter;
     content.app["activeCollection"] = activePath;  // indices from the root; empty: none
+    content.app["views"] = viewsState();
     for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
         content.app[it.key()] = it.value();
 
@@ -6581,6 +6585,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
 
     myLoading = true;
     clearScene();
+    closeExtraViews();  // the study's own views come back below
     std::function<void(study::LoadedEntry&, QTreeWidgetItem*)> add = [&](study::LoadedEntry& entry,
                                                                          QTreeWidgetItem* parent) {
         if (entry.part) {
@@ -6613,16 +6618,20 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     for (auto it = names.begin(); it != names.end(); ++it) myNameCounters[it.key()] = it.value().toInt();
     myCollectionCounter =
         std::max(myCollectionCounter, content.app["collectionCounter"].toInt());
+    restoreViews(content.app["views"].toObject());
     updateVisibility();
     myTree->clearSelection();
     myLoading = false;
 
-    // Restore the camera once the window has its final size.
+    // Restore the camera once the window has its final size (older studies: the
+    // active view's only; otherwise every view's, restoreViews).
     const QJsonObject view = content.view;
-    if (view.isEmpty())
-        QTimer::singleShot(0, myViewer, &Viewer::fitAll);
-    else
-        QTimer::singleShot(0, myViewer, [this, view] { myViewer->setCameraState(view); });
+    if (!content.app.contains("views")) {
+        if (view.isEmpty())
+            QTimer::singleShot(0, myViewer, &Viewer::fitAll);
+        else
+            QTimer::singleShot(0, myViewer, [this, view] { myViewer->setCameraState(view); });
+    }
 
     if (appData) *appData = content.app;
     resetUndo();
@@ -6633,28 +6642,63 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
 // Window layout
 // ---------------------------------------------------------------------------
 
-void MainWindow::restoreLayout() {
-    const auto s = openSettings();
-    restoreGeometry(s->value("window/geometry").toByteArray());
-    restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
-    for (const QString& b : s->value("window/viewBackgrounds").toStringList()) {
-        const QStringList parts = b.split(':');
-        if (parts.size() == 3 && QColor(parts[1]).isValid() && QColor(parts[2]).isValid())
-            myViewBackgrounds[parts[0].toInt()] = {QColor(parts[1]), QColor(parts[2])};
+/// The 3D views of the study: their numbers, layout, cameras, backgrounds.
+QJsonObject MainWindow::viewsState() const {
+    QJsonObject state;
+    QJsonArray ids;
+    QJsonObject cameras, backgrounds;
+    for (Viewer* v : myViews) {
+        ids.append(v->id());
+        cameras[QString::number(v->id())] = v->cameraState();
     }
-    for (Viewer* v : myViews) applyBackground(v);
-    // The views again, with their numbers (looks of objects are kept per number).
-    const QStringList ids = s->value("window/viewIds").toStringList();
-    if (!ids.isEmpty()) {
-        for (const QString& id : ids)
-            if (id.toInt() > 1) addView(id.toInt());
+    for (const auto& [id, colors] : myViewBackgrounds)
+        backgrounds[QString::number(id)] = QJsonArray{colors.first.name(), colors.second.name()};
+    state["ids"] = ids;
+    state["active"] = myViewer->id();
+    state["layout"] = QString::fromLatin1(myViewArea->saveState().toBase64());
+    state["cameras"] = cameras;
+    state["backgrounds"] = backgrounds;
+    return state;
+}
+
+/// Back to the first view only (the others deleted at once).
+void MainWindow::closeExtraViews() {
+    setActiveView(myViews.front());
+    while (myViewDocks.size() > 1) delete myViewDocks.back();  // its destroyed() handler cleans up
+    myViewCounter = 1;
+}
+
+/// The views of a study (older studies: those of the preferences, as before).
+void MainWindow::restoreViews(const QJsonObject& state) {
+    QList<int> ids;
+    QByteArray layout;
+    if (state.isEmpty()) {
+        const auto s = openSettings();
+        for (const QString& id : s->value("window/viewIds").toStringList()) ids << id.toInt();
+        layout = s->value("window/viewArea").toByteArray();
     } else {
-        for (int n = s->value("window/views", 1).toInt(); int(myViews.size()) < n;) addView();
+        for (const QJsonValue& v : state["ids"].toArray()) ids << v.toInt();
+        layout = QByteArray::fromBase64(state["layout"].toString().toLatin1());
     }
-    myViewArea->restoreState(s->value("window/viewArea").toByteArray());
-    // A saved layout may put views out of sight (seen: every view placed outside the
-    // area after views were opened and closed): checked once laid out, and if so,
-    // the views go back side by side.
+    myViewBackgrounds.clear();
+    const QJsonObject backgrounds = state["backgrounds"].toObject();
+    for (auto it = backgrounds.begin(); it != backgrounds.end(); ++it) {
+        const QJsonArray c = it.value().toArray();
+        if (c.size() == 2 && QColor(c[0].toString()).isValid() && QColor(c[1].toString()).isValid())
+            myViewBackgrounds[it.key().toInt()] = {QColor(c[0].toString()), QColor(c[1].toString())};
+    }
+    for (int id : ids)
+        if (id > 1) addView(id);
+    if (!layout.isEmpty()) myViewArea->restoreState(layout);
+    for (Viewer* v : myViews) applyBackground(v);
+    const QJsonObject cameras = state["cameras"].toObject();
+    for (Viewer* v : myViews) {
+        const QJsonObject camera = cameras[QString::number(v->id())].toObject();
+        if (!camera.isEmpty()) QTimer::singleShot(0, v, [v, camera] { v->setCameraState(camera); });
+    }
+    for (Viewer* v : myViews)
+        if (v->id() == state["active"].toInt()) setActiveView(v);
+    // A layout leaving a view out of sight: the views side by side again.
     QTimer::singleShot(0, this, [this] {
         const QRect area = myViewArea->rect();
         for (QDockWidget* d : myViewDocks) {
@@ -6667,6 +6711,12 @@ void MainWindow::restoreLayout() {
             }
         }
     });
+}
+
+void MainWindow::restoreLayout() {
+    const auto s = openSettings();
+    restoreGeometry(s->value("window/geometry").toByteArray());
+    restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
     myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
     setIconSize(s->value("view/iconSize", myIconSize).toInt());
     for (Viewer* v : myViews) v->setRotationZoneRatio(s->value("view/rotationZone", 0.45).toDouble());
@@ -6794,8 +6844,7 @@ void MainWindow::chooseViewBackground(Viewer* view) {
     connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     form->addRow(box);
     if (dialog.exec() != QDialog::Accepted) myViewBackgrounds = saved;
-    applyBackground(view);
-    saveLayout();
+    applyBackground(view);  // saved with the study's views (like their cameras)
 }
 
 void MainWindow::setUnitMeters(bool meters) {
@@ -7019,12 +7068,6 @@ void MainWindow::saveLayout() {
         s->setValue("window/viewIds", ids);
     }
     s->setValue("window/viewArea", myViewArea->saveState());
-    {
-        QStringList backgrounds;  // "view:top:bottom"
-        for (const auto& [id, colors] : myViewBackgrounds)
-            backgrounds << QString("%1:%2:%3").arg(id).arg(colors.first.name(), colors.second.name());
-        s->setValue("window/viewBackgrounds", backgrounds);
-    }
     s->setValue("view/hoverHighlight", myHoverAct->isChecked());
     s->setValue("view/iconSize", myIconSize);
     s->setValue("view/rotationZone", myViewer->rotationZoneRatio());
