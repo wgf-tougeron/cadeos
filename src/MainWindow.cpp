@@ -8412,9 +8412,14 @@ void MainWindow::createSketchBar() {
         mySketchToolActs[t] = a;
         connect(a, &QAction::triggered, this, [this, t, a](bool on) { setSketchTool(on ? t : SketchTool::None); });
     };
+    addTool(SketchTool::Point, icons::primitive(PrimKind::Point), "Point");
     addTool(SketchTool::Segment, icons::primitive(PrimKind::Edge), "Segment");
     addTool(SketchTool::Arc, icons::arc(), "Arc");
     addTool(SketchTool::Circle, icons::circle(), "Circle");
+    addTool(SketchTool::Rectangle, icons::sketchTool(0), "Rectangle");
+    addTool(SketchTool::Ellipse, icons::sketchTool(1), "Ellipse");
+    addTool(SketchTool::Spline, icons::sketchTool(2), "Spline (through points)");
+    addTool(SketchTool::BSpline, icons::sketchTool(3), "B-spline (poles)");
     addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
     // Auxiliary: the new elements are references ("---- - ----"); pressed or
     // released with elements selected, they become references or not.
@@ -8646,7 +8651,10 @@ bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::option
                 if (d.SquareMagnitude() < 1e-30) continue;
                 const double t = std::clamp(gp_Vec2d(e.a, cursor).Dot(d) / d.SquareMagnitude(), 0.0, 1.0);
                 on = e.a.Translated(d * t);
-            } else if (e.type == sketch::Element::Type::Curve) {
+            } else if (e.type == sketch::Element::Type::Point) {
+                continue;
+            } else if (e.type == sketch::Element::Type::Curve || e.type == sketch::Element::Type::Ellipse ||
+                       e.type == sketch::Element::Type::Spline) {
                 double nearest = 1e300;
                 for (int k = 0; k <= 200; ++k) {
                     const gp_Pnt2d q = sketch::pointOn(e, k / 200.0);
@@ -8715,6 +8723,7 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
     best = reach;
     for (int i = 0; i < int(mySketch.elements.size()); ++i) {
         const sketch::Element& e = mySketch.elements[i];
+        if (e.type == sketch::Element::Type::Point) continue;  // picked as a point
         const int samples = e.type == sketch::Element::Type::Segment ? 1 : 96;
         QPointF previous = myViewer->pixelOf(sketch::toSpace(mySketch, sketch::pointOn(e, 0)));
         for (int k = 1; k <= samples; ++k) {
@@ -8846,7 +8855,7 @@ void MainWindow::sketchMoved(const QPoint& pixel) {
         mySketchHover.reset();
         myViewer->context()->MoveTo(pixel.x(), pixel.y(), myViewer->view(), Standard_True);  // the edge highlighted
         return;
-    } else if (mySketchTool <= SketchTool::Circle && mySketchTool != SketchTool::None) {
+    } else if (mySketchTool != SketchTool::None && mySketchTool < SketchTool::Project) {  // drawing
         if (sketchPointAt(pixel, p, nullptr)) mySketchCursor = p;
         else mySketchCursor.reset();
         mySketchHover.reset();
@@ -8879,10 +8888,14 @@ void MainWindow::dragSketch(const QPoint& pixel) {
     sketch::Element& e = start.elements[ref.element];
     const sketch::Element& before = press.before.elements[ref.element];
     const gp_Vec2d delta(press.point, p);
+    const bool spline = e.type == sketch::Element::Type::Spline;
     switch (ref.part) {
-        case P::Start: e.a = p; break;
-        case P::End: e.b = p; break;
+        case P::Start: (spline ? e.points.front() : e.a) = p; break;
+        case P::End: (spline ? e.points.back() : e.b) = p; break;
         case P::Center: e.c = p; break;
+        case P::Pole:
+            if (ref.index >= 0 && ref.index < int(e.points.size())) e.points[ref.index] = p;
+            break;
         case P::Curve:
             if (e.type == sketch::Element::Type::Circle) {
                 e.r = e.c.Distance(p);
@@ -8890,6 +8903,8 @@ void MainWindow::dragSketch(const QPoint& pixel) {
                 e.a = before.a.Translated(delta);
                 e.b = before.b.Translated(delta);
                 e.c = before.c.Translated(delta);
+                for (size_t k = 0; k < e.points.size() && k < before.points.size(); ++k)
+                    e.points[k] = before.points[k].Translated(delta);
             }
             break;
     }
@@ -8934,7 +8949,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     // A new element, coincident with the points it was snapped to.
     auto add = [this](const E& e, const std::vector<std::pair<P, std::optional<sketch::Ref>>>& joins,
                       const std::vector<std::pair<P, gp_Pnt2d>>& anchors = {}) {
-        if (sketch::edgeOf(mySketch, e).IsNull()) {
+        if (e.type != E::Type::Point && sketch::edgeOf(mySketch, e).IsNull()) {
             statusBar()->showMessage("Not drawn: degenerate (zero length, aligned points...).", 4000);
             return false;
         }
@@ -9055,15 +9070,151 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     mySketchClickExternal.clear();
             }
             break;
+        case SketchTool::Point: {
+            E e;
+            e.type = E::Type::Point;
+            e.a = mySketchClicks[0];
+            add(e, {{P::Start, mySketchClickRefs[0]}}, anchorsOf({{P::Start, 0}}));
+            mySketchClicks.clear();
+            mySketchClickRefs.clear();
+            mySketchClickExternal.clear();
+            break;
+        }
+        case SketchTool::Rectangle: {
+            if (mySketchClicks.size() == 1) {
+                mySketchFirstPixel = pixel;
+                break;
+            }
+            // Four segments, corners joined, two horizontal and two vertical.
+            const gp_Pnt2d p0 = mySketchClicks[0], p2 = mySketchClicks[1];
+            const auto refs = mySketchClickRefs;
+            const auto anchors = anchorsOf({{P::Start, 0}, {P::End, 1}});
+            mySketchClicks.clear();
+            mySketchClickRefs.clear();
+            mySketchClickExternal.clear();
+            if (std::abs(p2.X() - p0.X()) < 1e-12 || std::abs(p2.Y() - p0.Y()) < 1e-12) {
+                statusBar()->showMessage("Not drawn: the two corners must differ in both directions.", 4000);
+                break;
+            }
+            pushSketchUndo();
+            const gp_Pnt2d corners[4] = {p0, gp_Pnt2d(p2.X(), p0.Y()), p2, gp_Pnt2d(p0.X(), p2.Y())};
+            const int first = int(mySketch.elements.size());
+            for (int k = 0; k < 4; ++k) {
+                E side;
+                side.a = corners[k];
+                side.b = corners[(k + 1) % 4];
+                side.auxiliary = mySketchAuxAct->isChecked();
+                mySketch.elements.push_back(side);
+            }
+            using C = sketch::Constraint::Type;
+            auto constrain = [this](C type, sketch::Ref a, sketch::Ref b = {}) {
+                sketch::Constraint c;
+                c.type = type;
+                c.first = a;
+                c.second = b;
+                if (sketch::fits(mySketch, c)) mySketch.constraints.push_back(c);
+            };
+            for (int k = 0; k < 4; ++k)
+                constrain(C::Coincident, sketch::Ref{first + k, P::End}, sketch::Ref{first + (k + 1) % 4, P::Start});
+            constrain(C::Horizontal, sketch::Ref{first, P::Curve});
+            constrain(C::Horizontal, sketch::Ref{first + 2, P::Curve});
+            constrain(C::Vertical, sketch::Ref{first + 1, P::Curve});
+            constrain(C::Vertical, sketch::Ref{first + 3, P::Curve});
+            // The clicked corners: joined to what they were snapped to, or anchored.
+            const sketch::Ref clicked[2] = {sketch::Ref{first, P::Start}, sketch::Ref{first + 1, P::End}};
+            for (int k = 0; k < 2; ++k)
+                if (refs[k]) constrain(C::Coincident, clicked[k], *refs[k]);
+            for (const auto& [part, at] : anchors) {
+                sketch::Constraint c;
+                c.type = C::Anchor;
+                c.first = part == P::Start ? clicked[0] : clicked[1];
+                c.target = at;
+                mySketch.constraints.push_back(c);
+            }
+            sketch::solve(mySketch);
+            sketchChanged();
+            break;
+        }
+        case SketchTool::Ellipse:
+            if (mySketchClicks.size() == 3) {
+                // Center, a vertex of one axis, then the other half axis: the third
+                // point's distance to the first axis.
+                E e;
+                e.type = E::Type::Ellipse;
+                e.c = mySketchClicks[0];
+                e.a = mySketchClicks[1];
+                const gp_Vec2d axis(e.c, e.a);
+                if (axis.Magnitude() > 1e-12) e.r = std::abs(axis.Normalized().Crossed(gp_Vec2d(e.c, mySketchClicks[2])));
+                add(e, {{P::Center, mySketchClickRefs[0]}, {P::Start, mySketchClickRefs[1]}},
+                    anchorsOf({{P::Center, 0}, {P::Start, 1}}));
+                mySketchClicks.clear();
+                mySketchClickRefs.clear();
+                mySketchClickExternal.clear();
+            }
+            break;
+        case SketchTool::Spline:
+        case SketchTool::BSpline:
+            // Points until Esc, a right click or Return: then the spline is made.
+            if (mySketchClicks.size() >= 2 && mySketchClicks.back().Distance(mySketchClicks[mySketchClicks.size() - 2]) < 1e-12) {
+                mySketchClicks.pop_back();  // the same point again (a double click)
+                mySketchClickRefs.pop_back();
+                mySketchClickExternal.pop_back();
+            }
+            break;
         default: break;
     }
     updateSketchDisplay();
 }
 
+/// The spline being drawn (its points clicked so far) becomes an element.
+void MainWindow::finishSketchSpline() {
+    if ((mySketchTool != SketchTool::Spline && mySketchTool != SketchTool::BSpline) || mySketchClicks.size() < 2) return;
+    using E = sketch::Element;
+    using P = sketch::Ref::Part;
+    E e;
+    e.type = E::Type::Spline;
+    e.interpolate = mySketchTool == SketchTool::Spline;
+    e.points = mySketchClicks;
+    e.auxiliary = mySketchAuxAct->isChecked();
+    if (sketch::curve2dOf(e).IsNull()) {
+        statusBar()->showMessage("Not drawn: the spline cannot be made through these points.", 4000);
+        return;
+    }
+    pushSketchUndo();
+    mySketch.elements.push_back(e);
+    const int index = int(mySketch.elements.size()) - 1;
+    const int n = int(e.points.size());
+    for (int k = 0; k < n; ++k) {
+        const sketch::Ref here = k == 0 ? sketch::Ref{index, P::Start} : k == n - 1 ? sketch::Ref{index, P::End}
+                                                                           : sketch::Ref{index, P::Pole, k};
+        sketch::Constraint c;
+        if (mySketchClickRefs[k]) {
+            c.type = sketch::Constraint::Type::Coincident;
+            c.first = here;
+            c.second = *mySketchClickRefs[k];
+            if (sketch::fits(mySketch, c)) mySketch.constraints.push_back(c);
+        } else if (mySketchClickExternal[k]) {
+            c.type = sketch::Constraint::Type::Anchor;
+            c.first = here;
+            c.target = e.points[k];
+            mySketch.constraints.push_back(c);
+        }
+    }
+    sketch::solve(mySketch);
+    sketchChanged();
+}
+
 /// Left button released: after a drag, one undo step; otherwise a click selects
 /// what is under the cursor (again: unselects it; in the void: nothing selected).
-void MainWindow::sketchReleased(const QPoint&) {
-    if (!mySketching || !mySketchPress) return;
+void MainWindow::sketchReleased(const QPoint& pixel) {
+    if (!mySketching) return;
+    // Rectangle by a drag: released elsewhere = the opposite corner.
+    if (mySketchTool == SketchTool::Rectangle && mySketchClicks.size() == 1 &&
+        (pixel - mySketchFirstPixel).manhattanLength() > 8) {
+        sketchClicked(pixel);
+        return;
+    }
+    if (!mySketchPress) return;
     const SketchPress press = *mySketchPress;
     mySketchPress.reset();
     if (mySketchDragging) {
@@ -9168,7 +9319,10 @@ bool MainWindow::handleSketchKey(QEvent* event) {
 /// tool, else empties the selection.
 void MainWindow::sketchEscape() {
     if (!mySketching) return;
-    if (!mySketchClicks.empty() || !mySketchPicks.empty()) sketchEndChain();
+    if (!mySketchClicks.empty() || !mySketchPicks.empty()) {
+        finishSketchSpline();  // a spline: made with its points so far
+        sketchEndChain();
+    }
     else if (mySketchTool != SketchTool::None) setSketchTool(SketchTool::None);
     else {
         mySketchSelection.clear();
@@ -9345,6 +9499,43 @@ void MainWindow::updateSketchDisplay() {
             e.c = mySketchClicks[0];
             e.r = mySketchClicks[0].Distance(c);
             element = true;
+        } else if (mySketchTool == SketchTool::Rectangle && mySketchClicks.size() == 1) {
+            const gp_Pnt2d p0 = mySketchClicks[0];
+            const gp_Pnt2d corners[4] = {p0, gp_Pnt2d(c.X(), p0.Y()), c, gp_Pnt2d(p0.X(), c.Y())};
+            for (int k = 0; k < 4; ++k) {
+                E side;
+                side.a = corners[k];
+                side.b = corners[(k + 1) % 4];
+                const TopoDS_Shape edge = sketch::edgeOf(mySketch, side);
+                if (!edge.IsNull()) builder.Add(rubber, edge);
+            }
+        } else if (mySketchTool == SketchTool::Ellipse && mySketchClicks.size() == 1) {
+            e.type = E::Type::Segment;  // the first axis
+            e.a = mySketchClicks[0];
+            e.b = c;
+            element = true;
+        } else if (mySketchTool == SketchTool::Ellipse && mySketchClicks.size() == 2) {
+            e.type = E::Type::Ellipse;
+            e.c = mySketchClicks[0];
+            e.a = mySketchClicks[1];
+            const gp_Vec2d axis(e.c, e.a);
+            if (axis.Magnitude() > 1e-12) e.r = std::abs(axis.Normalized().Crossed(gp_Vec2d(e.c, c)));
+            element = true;
+        } else if ((mySketchTool == SketchTool::Spline || mySketchTool == SketchTool::BSpline) && !mySketchClicks.empty()) {
+            e.type = E::Type::Spline;
+            e.interpolate = mySketchTool == SketchTool::Spline;
+            e.points = mySketchClicks;
+            if (c.Distance(e.points.back()) > 1e-12) e.points.push_back(c);
+            element = e.points.size() >= 2;
+            for (const gp_Pnt2d& q : mySketchClicks) builder.Add(rubber, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, q)).Shape());
+            if (!e.interpolate)  // the control polygon
+                for (size_t k = 1; k < e.points.size(); ++k) {
+                    E side;
+                    side.a = e.points[k - 1];
+                    side.b = e.points[k];
+                    const TopoDS_Shape edge = sketch::edgeOf(mySketch, side);
+                    if (!edge.IsNull()) builder.Add(rubber, edge);
+                }
         }
         if (element) {
             const TopoDS_Shape edge = sketch::edgeOf(mySketch, e);
@@ -9360,6 +9551,7 @@ void MainWindow::updateSketchDisplay() {
 /// step; nothing if it is empty); the toolbars come back.
 void MainWindow::finishSketch(bool accept) {
     if (!mySketching) return;
+    if (accept) finishSketchSpline();  // a spline being drawn is kept
     if (mySketchTool == SketchTool::Project) {
         setSubShapeTypes({});
         myViewer->context()->SetPixelTolerance(3);

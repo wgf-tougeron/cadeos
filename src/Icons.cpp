@@ -519,6 +519,11 @@ QIcon sketchConstraint(int type, bool measure) {
 QIcon sketchAuxiliary() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::SketchAuxiliary));
 }
+QIcon sketchTool(int which) {
+    using I = pixelicons::Icon;
+    const I icons[] = {I::SketchRectangle, I::SketchEllipse, I::SketchSpline, I::SketchBSpline};
+    return renderPixels(pixelicons::icon(icons[which]));
+}
 QIcon editSketch() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::EditSketch));
 }

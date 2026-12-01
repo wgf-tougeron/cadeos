@@ -5,6 +5,10 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <Geom_Curve.hxx>
+#include <TColgp_HArray1OfPnt2d.hxx>
+#include <Geom2d_Circle.hxx>
+#include <Geom2d_Ellipse.hxx>
+#include <Geom2dAPI_Interpolate.hxx>
 #include <TColStd_Array1OfInteger.hxx>
 #include <TColStd_Array1OfReal.hxx>
 #include <TColgp_Array1OfPnt2d.hxx>
@@ -64,12 +68,65 @@ TopoDS_Shape edgeOf(const Sketch& s, const Element& e) {
                 return BRepBuilderAPI_MakeEdge(gp_Circ(axis, e.r)).Shape();
             }
             case Element::Type::Curve:
-                if (e.curve.IsNull()) return TopoDS_Shape();
-                return BRepBuilderAPI_MakeEdge(GeomAPI::To3d(e.curve, gp_Pln(s.plane))).Shape();
+            case Element::Type::Ellipse:
+            case Element::Type::Spline: {
+                const Handle(Geom2d_Curve) c = curve2dOf(e);
+                if (c.IsNull()) return TopoDS_Shape();
+                return BRepBuilderAPI_MakeEdge(GeomAPI::To3d(c, gp_Pln(s.plane))).Shape();
+            }
+            case Element::Type::Point:
+                return TopoDS_Shape();  // a point has no edge (a vertex of the shape)
         }
     } catch (const Standard_Failure&) {
     }
     return TopoDS_Shape();
+}
+
+Handle(Geom2d_Curve) curve2dOf(const Element& e) {
+    const double tiny = 1e-9;
+    try {
+        switch (e.type) {
+            case Element::Type::Curve:
+                return Handle(Geom2d_Curve)(e.curve);
+            case Element::Type::Ellipse: {
+                const double major = e.a.Distance(e.c), minor = e.r;
+                if (major < tiny || minor < tiny) return nullptr;
+                const gp_Dir2d along(gp_Vec2d(e.c, e.a));
+                if (std::abs(major - minor) < tiny) return new Geom2d_Circle(gp_Ax2d(e.c, along), major);
+                if (major >= minor) return new Geom2d_Ellipse(gp_Ax2d(e.c, along), major, minor);
+                // The other axis is the longer one.
+                return new Geom2d_Ellipse(gp_Ax2d(e.c, gp_Dir2d(-along.Y(), along.X())), minor, major);
+            }
+            case Element::Type::Spline: {
+                const int n = int(e.points.size());
+                if (n < 2) return nullptr;
+                for (int i = 1; i < n; ++i)
+                    if (e.points[i].Distance(e.points[i - 1]) < tiny) return nullptr;
+                Handle(TColgp_HArray1OfPnt2d) pts = new TColgp_HArray1OfPnt2d(1, n);
+                for (int i = 0; i < n; ++i) pts->SetValue(i + 1, e.points[i]);
+                if (e.interpolate) {
+                    Geom2dAPI_Interpolate interpolation(pts, Standard_False, 1e-9);
+                    interpolation.Perform();
+                    if (!interpolation.IsDone()) return nullptr;
+                    return Handle(Geom2d_Curve)(interpolation.Curve());
+                }
+                // The points are the poles: a clamped, uniform B-spline (degree 3 at most).
+                const int degree = std::min(3, n - 1);
+                const int nbKnots = n - degree + 1;
+                TColStd_Array1OfReal knots(1, nbKnots);
+                TColStd_Array1OfInteger mults(1, nbKnots);
+                for (int k = 1; k <= nbKnots; ++k) {
+                    knots(k) = double(k - 1) / (nbKnots - 1);
+                    mults(k) = k == 1 || k == nbKnots ? degree + 1 : 1;
+                }
+                return new Geom2d_BSplineCurve(pts->Array1(), knots, mults, degree);
+            }
+            default:
+                return nullptr;
+        }
+    } catch (const Standard_Failure&) {
+        return nullptr;
+    }
 }
 
 Element curveElement(const Handle(Geom2d_BSplineCurve)& curve) {
@@ -86,8 +143,10 @@ TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary)
     try {
         // One vertex per distinct point (coincident ends share it).
         double scale = 1;
-        for (const Element& e : s.elements)
+        for (const Element& e : s.elements) {
             for (const gp_Pnt2d& p : {e.a, e.b, e.c}) scale = std::max({scale, std::abs(p.X()), std::abs(p.Y())});
+            for (const gp_Pnt2d& p : e.points) scale = std::max({scale, std::abs(p.X()), std::abs(p.Y())});
+        }
         const double tolerance = 1e-9 * scale;
         std::vector<std::pair<gp_Pnt2d, TopoDS_Vertex>> vertices;
         auto vertexAt = [&](const gp_Pnt2d& p) {
@@ -102,7 +161,7 @@ TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary)
         builder.MakeCompound(compound);
         std::vector<TopoDS_Shape> edges;
         for (const Element& e : s.elements) {
-            if (edgeOf(s, e).IsNull()) continue;  // degenerate
+            if (e.type == Element::Type::Point || edgeOf(s, e).IsNull()) continue;  // a point, or degenerate
             TopoDS_Shape edge;
             switch (e.type) {
                 case Element::Type::Segment:
@@ -118,11 +177,19 @@ TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary)
                 case Element::Type::Circle:
                     edge = edgeOf(s, e);
                     break;
+                case Element::Type::Point:
+                case Element::Type::Ellipse:
+                    edge = edgeOf(s, e);  // a point: none (below); an ellipse: closed
+                    break;
+                case Element::Type::Spline:
                 case Element::Type::Curve: {
                     const TopoDS_Edge free = TopoDS::Edge(edgeOf(s, e));
                     double first = 0, last = 0;
                     const Handle(Geom_Curve) curve = BRep_Tool::Curve(free, first, last);
-                    edge = BRepBuilderAPI_MakeEdge(curve, vertexAt(e.a), vertexAt(e.b), first, last).Shape();
+                    const bool spline = e.type == Element::Type::Spline;
+                    edge = BRepBuilderAPI_MakeEdge(curve, vertexAt(spline ? e.points.front() : e.a),
+                                                   vertexAt(spline ? e.points.back() : e.b), first, last)
+                               .Shape();
                     break;
                 }
             }
@@ -131,12 +198,14 @@ TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary)
             builder.Add(compound, edge);
             if (auxiliary && e.auxiliary) auxiliary->push_back(int(edges.size()));
         }
-        // The centers of arcs and circles: points of the sketch too (vertices).
+        // The centers of arcs, circles and ellipses, and the points: points of the
+        // sketch too (vertices).
         int centers = 0;
         for (const Element& e : s.elements)
-            if (e.type == Element::Type::Arc || e.type == Element::Type::Circle) {
+            if (e.type == Element::Type::Arc || e.type == Element::Type::Circle || e.type == Element::Type::Ellipse ||
+                e.type == Element::Type::Point) {
                 const int before = int(vertices.size());
-                const TopoDS_Vertex v = vertexAt(e.c);
+                const TopoDS_Vertex v = vertexAt(e.type == Element::Type::Point ? e.a : e.c);
                 if (int(vertices.size()) > before) {  // not already an end of something
                     builder.Add(compound, v);
                     ++centers;
@@ -156,14 +225,38 @@ TopoDS_Shape build(const Sketch& s, QString* error, std::vector<int>* auxiliary)
 
 std::vector<std::pair<Ref, gp_Pnt2d>> snapPoints(const Sketch& s) {
     using P = Ref::Part;
+    using T = Element::Type;
     std::vector<std::pair<Ref, gp_Pnt2d>> points{{Ref{-1, P::Start}, gp_Pnt2d(0, 0)}};  // the plane's origin
     for (int i = 0; i < int(s.elements.size()); ++i) {
         const Element& e = s.elements[i];
-        if (e.type != Element::Type::Circle) {
-            points.push_back({Ref{i, P::Start}, e.a});
-            points.push_back({Ref{i, P::End}, e.b});
+        switch (e.type) {
+            case T::Segment:
+            case T::Curve:
+                points.push_back({Ref{i, P::Start}, e.a});
+                points.push_back({Ref{i, P::End}, e.b});
+                break;
+            case T::Arc:
+                points.push_back({Ref{i, P::Start}, e.a});
+                points.push_back({Ref{i, P::End}, e.b});
+                points.push_back({Ref{i, P::Center}, e.c});
+                break;
+            case T::Circle:
+                points.push_back({Ref{i, P::Center}, e.c});
+                break;
+            case T::Point:
+                points.push_back({Ref{i, P::Start}, e.a});
+                break;
+            case T::Ellipse:
+                points.push_back({Ref{i, P::Center}, e.c});
+                points.push_back({Ref{i, P::Start}, e.a});
+                break;
+            case T::Spline:
+                for (int k = 0; k < int(e.points.size()); ++k) {
+                    const bool first = k == 0, last = k + 1 == int(e.points.size());
+                    points.push_back({first ? Ref{i, P::Start} : last ? Ref{i, P::End} : Ref{i, P::Pole, k}, e.points[k]});
+                }
+                break;
         }
-        if (e.type == Element::Type::Arc || e.type == Element::Type::Circle) points.push_back({Ref{i, P::Center}, e.c});
     }
     return points;
 }
@@ -198,6 +291,11 @@ double radiusOf(const Element& e) {
 gp_Pnt2d pointOf(const Sketch& s, const Ref& r) {
     if (r.element < 0 || r.element >= int(s.elements.size())) return gp_Pnt2d(0, 0);
     const Element& e = s.elements[r.element];
+    if (e.type == Element::Type::Spline && !e.points.empty()) {
+        if (r.part == Ref::Part::Start) return e.points.front();
+        if (r.part == Ref::Part::End) return e.points.back();
+        if (r.part == Ref::Part::Pole && r.index >= 0 && r.index < int(e.points.size())) return e.points[r.index];
+    }
     return r.part == Ref::Part::Start ? e.a : r.part == Ref::Part::End ? e.b : e.c;
 }
 
@@ -216,9 +314,15 @@ gp_Pnt2d pointOn(const Element& e, double t) {
             const double u = 2 * M_PI * t;
             return gp_Pnt2d(e.c.X() + e.r * std::cos(u), e.c.Y() + e.r * std::sin(u));
         }
+        case Element::Type::Point:
+            return e.a;
         case Element::Type::Curve:
-            if (e.curve.IsNull()) return e.a;
-            return e.curve->Value(e.curve->FirstParameter() + (e.curve->LastParameter() - e.curve->FirstParameter()) * t);
+        case Element::Type::Ellipse:
+        case Element::Type::Spline: {
+            const Handle(Geom2d_Curve) c = curve2dOf(e);
+            if (c.IsNull()) return e.type == Element::Type::Spline && !e.points.empty() ? e.points.front() : e.a;
+            return c->Value(c->FirstParameter() + (c->LastParameter() - c->FirstParameter()) * t);
+        }
     }
     return e.a;
 }
@@ -238,27 +342,55 @@ bool isRound(const Sketch& s, const Ref& r) {
 bool isSegment(const Sketch& s, const Ref& r) {
     return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type == T::Segment;
 }
-bool isValidPoint(const Sketch& s, const Ref& r) {
-    if (r.element < 0) return r.part == P::Start;  // the origin
-    if (r.element >= int(s.elements.size())) return false;
-    const T t = s.elements[r.element].type;
-    switch (r.part) {
-        case P::Start:
-        case P::End: return t != T::Circle;
-        case P::Center: return t == T::Arc || t == T::Circle;
-        case P::Curve: return false;
+/// Where a point of an element is among the element's unknowns (x then y);
+/// -1: the element has no such point; -2: a point of a fixed curve (no unknown).
+int slotOf(const Element& e, P part, int index) {
+    switch (e.type) {
+        case T::Segment: return part == P::Start ? 0 : part == P::End ? 2 : -1;
+        case T::Arc: return part == P::Center ? 0 : part == P::Start ? 2 : part == P::End ? 4 : -1;
+        case T::Circle: return part == P::Center ? 0 : -1;
+        case T::Point: return part == P::Start ? 0 : -1;
+        case T::Ellipse: return part == P::Center ? 0 : part == P::Start ? 2 : -1;
+        case T::Curve: return part == P::Start || part == P::End ? -2 : -1;
+        case T::Spline: {
+            const int n = int(e.points.size());
+            if (part == P::Start) return 0;
+            if (part == P::End) return 2 * (n - 1);
+            if (part == P::Pole && index >= 0 && index < n) return 2 * index;
+            return -1;
+        }
     }
-    return false;
+    return -1;
 }
 
-/// The unknowns: segment a, b; arc c, a, b; circle c, r.
+/// The number of unknowns of an element: segment a, b; arc c, a, b; circle c,
+/// r; point a; ellipse c, a, r; spline its points; a fixed curve none.
+int sizeOf(const Element& e) {
+    switch (e.type) {
+        case T::Segment: return 4;
+        case T::Arc: return 6;
+        case T::Circle: return 3;
+        case T::Point: return 2;
+        case T::Ellipse: return 5;
+        case T::Spline: return 2 * int(e.points.size());
+        case T::Curve: return 0;
+    }
+    return 0;
+}
+
+bool isValidPoint(const Sketch& s, const Ref& r) {
+    if (r.element < 0) return r.part == P::Start;  // the origin
+    if (r.element >= int(s.elements.size()) || r.part == P::Curve) return false;
+    return slotOf(s.elements[r.element], r.part, r.index) != -1;
+}
+
 struct Layout {
     std::vector<int> offset;
     int size = 0;
     explicit Layout(const Sketch& s) {
         for (const Element& e : s.elements) {
             offset.push_back(size);
-            size += e.type == T::Segment ? 4 : e.type == T::Arc ? 6 : e.type == T::Circle ? 3 : 0;  // a curve: fixed
+            size += sizeOf(e);
         }
     }
 };
@@ -267,13 +399,18 @@ std::vector<double> pack(const Sketch& s, const Layout& l) {
     std::vector<double> x(l.size);
     for (size_t i = 0; i < s.elements.size(); ++i) {
         const Element& e = s.elements[i];
-        double* p = &x[l.offset[i]];
+        double* p = x.data() + l.offset[i];
         switch (e.type) {
             case T::Segment: p[0] = e.a.X(), p[1] = e.a.Y(), p[2] = e.b.X(), p[3] = e.b.Y(); break;
             case T::Arc:
                 p[0] = e.c.X(), p[1] = e.c.Y(), p[2] = e.a.X(), p[3] = e.a.Y(), p[4] = e.b.X(), p[5] = e.b.Y();
                 break;
             case T::Circle: p[0] = e.c.X(), p[1] = e.c.Y(), p[2] = e.r; break;
+            case T::Point: p[0] = e.a.X(), p[1] = e.a.Y(); break;
+            case T::Ellipse: p[0] = e.c.X(), p[1] = e.c.Y(), p[2] = e.a.X(), p[3] = e.a.Y(), p[4] = e.r; break;
+            case T::Spline:
+                for (size_t k = 0; k < e.points.size(); ++k) p[2 * k] = e.points[k].X(), p[2 * k + 1] = e.points[k].Y();
+                break;
             case T::Curve: break;
         }
     }
@@ -283,11 +420,16 @@ std::vector<double> pack(const Sketch& s, const Layout& l) {
 void unpack(Sketch& s, const Layout& l, const std::vector<double>& x) {
     for (size_t i = 0; i < s.elements.size(); ++i) {
         Element& e = s.elements[i];
-        const double* p = &x[l.offset[i]];
+        const double* p = x.data() + l.offset[i];
         switch (e.type) {
             case T::Segment: e.a.SetCoord(p[0], p[1]), e.b.SetCoord(p[2], p[3]); break;
             case T::Arc: e.c.SetCoord(p[0], p[1]), e.a.SetCoord(p[2], p[3]), e.b.SetCoord(p[4], p[5]); break;
             case T::Circle: e.c.SetCoord(p[0], p[1]), e.r = std::abs(p[2]); break;
+            case T::Point: e.a.SetCoord(p[0], p[1]); break;
+            case T::Ellipse: e.c.SetCoord(p[0], p[1]), e.a.SetCoord(p[2], p[3]), e.r = std::abs(p[4]); break;
+            case T::Spline:
+                for (size_t k = 0; k < e.points.size(); ++k) e.points[k].SetCoord(p[2 * k], p[2 * k + 1]);
+                break;
             case T::Curve: break;
         }
     }
@@ -296,20 +438,16 @@ void unpack(Sketch& s, const Layout& l, const std::vector<double>& x) {
 /// The unknowns of a reference: a point's two, a curve's all.
 std::vector<int> unknownsOf(const Sketch& s, const Layout& l, const Ref& r) {
     if (r.element < 0) return {};
+    const Element& e = s.elements[r.element];
     const int o = l.offset[r.element];
-    const T t = s.elements[r.element].type;
-    if (t == T::Curve) return {};  // fixed
-    switch (r.part) {
-        case P::Start: return t == T::Segment ? std::vector<int>{o, o + 1} : std::vector<int>{o + 2, o + 3};
-        case P::End: return t == T::Segment ? std::vector<int>{o + 2, o + 3} : std::vector<int>{o + 4, o + 5};
-        case P::Center: return {o, o + 1};
-        case P::Curve: {
-            std::vector<int> all;
-            for (int k = 0; k < (t == T::Segment ? 4 : t == T::Arc ? 6 : 3); ++k) all.push_back(o + k);
-            return all;
-        }
+    if (r.part == P::Curve) {
+        std::vector<int> all;
+        for (int k = 0; k < sizeOf(e); ++k) all.push_back(o + k);
+        return all;
     }
-    return {};
+    const int slot = slotOf(e, r.part, r.index);
+    if (slot < 0) return {};
+    return {o + slot, o + slot + 1};
 }
 
 struct Eval {
@@ -318,16 +456,11 @@ struct Eval {
     const std::vector<double>& x;
     gp_XY point(const Ref& r) const {
         if (r.element < 0) return gp_XY(0, 0);
+        const Element& e = s.elements[r.element];
+        const int slot = slotOf(e, r.part, r.index);
+        if (slot < 0) return pointOf(s, r).XY();  // a fixed curve's end (constant)
         const int o = l.offset[r.element];
-        const T t = s.elements[r.element].type;
-        if (t == T::Curve) return (r.part == P::End ? s.elements[r.element].b : s.elements[r.element].a).XY();
-        int k = 0;
-        switch (r.part) {
-            case P::Start: k = t == T::Segment ? 0 : 2; break;
-            case P::End: k = t == T::Segment ? 2 : 4; break;
-            default: k = 0; break;  // center
-        }
-        return gp_XY(x[o + k], x[o + k + 1]);
+        return gp_XY(x[o + slot], x[o + slot + 1]);
     }
     gp_XY a(int i) const { return point(Ref{i, P::Start}); }
     gp_XY b(int i) const { return point(Ref{i, P::End}); }
@@ -592,6 +725,8 @@ bool solve(Sketch& s, const std::vector<Ref>& held) {
     for (const Element& e : solved.elements) {
         if (e.type == T::Segment && e.a.Distance(e.b) < tiny) return false;
         if ((e.type == T::Arc || e.type == T::Circle) && radiusOf(e) < tiny) return false;
+        if (e.type == T::Ellipse && (e.a.Distance(e.c) < tiny || e.r < tiny)) return false;
+        if (e.type == T::Spline && curve2dOf(e).IsNull()) return false;
         if (e.type == T::Arc && e.a.Distance(e.b) < tiny) return false;
     }
     s.elements = solved.elements;
@@ -665,6 +800,9 @@ bool Fixedness::point(const Ref& r) const {
     if (r.element < 0) return true;  // the origin
     if (r.element >= int(points.size())) return false;
     if (r.part == Ref::Part::Curve) return elements[r.element];
+    if (r.part == Ref::Part::Pole)
+        return r.element < int(poles.size()) && r.index >= 0 && r.index < int(poles[r.element].size()) &&
+               poles[r.element][r.index];
     return points[r.element][r.part == Ref::Part::Start ? 0 : r.part == Ref::Part::End ? 1 : 2];
 }
 
@@ -684,10 +822,15 @@ Fixedness fixedness(const Sketch& s) {
     for (int i = 0; i < int(s.elements.size()); ++i) {
         using P = Ref::Part;
         const T t = s.elements[i].type;
+        const Element& e = s.elements[i];
         result.elements.push_back(all(unknownsOf(s, l, Ref{i, P::Curve})));
-        result.points.push_back({t != T::Circle && all(unknownsOf(s, l, Ref{i, P::Start})),
-                                 t != T::Circle && all(unknownsOf(s, l, Ref{i, P::End})),
-                                 t != T::Segment && all(unknownsOf(s, l, Ref{i, P::Center}))});
+        result.points.push_back({slotOf(e, P::Start, 0) != -1 && all(unknownsOf(s, l, Ref{i, P::Start})),
+                                 slotOf(e, P::End, 0) != -1 && all(unknownsOf(s, l, Ref{i, P::End})),
+                                 slotOf(e, P::Center, 0) != -1 && all(unknownsOf(s, l, Ref{i, P::Center}))});
+        std::vector<bool> poles;
+        if (t == T::Spline)
+            for (int k = 0; k < int(e.points.size()); ++k) poles.push_back(all(unknownsOf(s, l, Ref{i, P::Pole, k})));
+        result.poles.push_back(poles);
     }
     return result;
 }
@@ -759,13 +902,15 @@ gp_Pnt2d uvOf(const QJsonValue& v) {
 }
 const QStringList constraintIds{"coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal",
                                 "distance", "horizontalDistance", "verticalDistance", "radius", "angle", "anchor"};
-const QStringList partIds{"start", "end", "center", "curve"};
+const QStringList partIds{"start", "end", "center", "curve", "point"};
 QJsonArray ref(const Ref& r) {
-    return QJsonArray{r.element, partIds[int(r.part)]};
+    QJsonArray a{r.element, partIds[int(r.part)]};
+    if (r.part == Ref::Part::Pole) a.append(r.index);
+    return a;
 }
 Ref refOf(const QJsonValue& v) {
     const QJsonArray a = v.toArray();
-    return Ref{a.at(0).toInt(-1), Ref::Part(std::max(0, int(partIds.indexOf(a.at(1).toString()))))};
+    return Ref{a.at(0).toInt(-1), Ref::Part(std::max(0, int(partIds.indexOf(a.at(1).toString())))), a.at(2).toInt(0)};
 }
 }  // namespace
 
@@ -794,6 +939,22 @@ QJsonObject toJson(const Sketch& s) {
                 o["center"] = uv(e.c);
                 o["radius"] = e.r;
                 break;
+            default: break;  // below
+        }
+        if (e.type == Element::Type::Point) {
+            o["type"] = "point";
+            o["at"] = uv(e.a);
+        } else if (e.type == Element::Type::Ellipse) {
+            o["type"] = "ellipse";
+            o["center"] = uv(e.c);
+            o["vertex"] = uv(e.a);
+            o["otherRadius"] = e.r;
+        } else if (e.type == Element::Type::Spline) {
+            o["type"] = "spline";
+            o["interpolate"] = e.interpolate;
+            QJsonArray points;
+            for (const gp_Pnt2d& q : e.points) points.append(uv(q));
+            o["points"] = points;
         }
         if (e.type == Element::Type::Curve && !e.curve.IsNull()) {
             o["type"] = "curve";
@@ -860,6 +1021,19 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
                 e.a = uvOf(o["start"]);
                 e.b = uvOf(o["end"]);
             }
+        } else if (type == "point") {
+            e.type = Element::Type::Point;
+            e.a = uvOf(o["at"]);
+        } else if (type == "ellipse") {
+            e.type = Element::Type::Ellipse;
+            e.c = uvOf(o["center"]);
+            e.a = uvOf(o["vertex"]);
+            e.r = o["otherRadius"].toDouble();
+        } else if (type == "spline") {
+            e.type = Element::Type::Spline;
+            e.interpolate = o["interpolate"].toBool(true);
+            for (const QJsonValue& q : o["points"].toArray()) e.points.push_back(uvOf(q));
+            if (e.points.size() < 2) continue;
         } else if (type == "curve") {
             const QJsonArray poles = o["poles"].toArray(), weights = o["weights"].toArray(), knots = o["knots"].toArray(),
                              mults = o["multiplicities"].toArray();

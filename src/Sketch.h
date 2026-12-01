@@ -11,6 +11,7 @@
 #include <gp_Pnt.hxx>
 #include <gp_Pnt2d.hxx>
 #include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_Curve.hxx>
 #include <TopoDS_Shape.hxx>
 #include <QJsonObject>
 #include <QString>
@@ -21,12 +22,16 @@ namespace sketch {
 
 struct Element {
     // Curve: a fixed curve (the projection of any edge), from a to b.
-    enum class Type { Segment, Arc, Circle, Curve };
+    enum class Type { Segment, Arc, Circle, Curve, Point, Ellipse, Spline };
     Type type = Type::Segment;
     // Segment: a -> b. Arc: center c, counterclockwise from a to b (|a - c| is
     // the radius; the solver keeps |b - c| equal). Circle: center c, radius r.
+    // Point: a. Ellipse: center c, a vertex of one axis a, the other half axis r.
+    // Spline: through `points` (interpolate) or with them as poles.
     gp_Pnt2d a, b, c;
     double r = 0;
+    std::vector<gp_Pnt2d> points;
+    bool interpolate = true;
     Handle(Geom2d_BSplineCurve) curve;  // Curve: in plane coordinates (never changed)
     bool auxiliary = false;  // a reference: drawn "---- - ----"
 };
@@ -34,11 +39,15 @@ struct Element {
 /// A point or a curve of the sketch: an element's start (a), end (b) or center
 /// (c), or the element itself. Element -1 is the plane's origin (a fixed point).
 struct Ref {
-    enum class Part { Start, End, Center, Curve };
+    // Pole: a spline's point `index` (its first is also Start, its last End).
+    enum class Part { Start, End, Center, Curve, Pole };
     int element = -1;
     Part part = Part::Start;
+    int index = 0;
     bool isPoint() const { return part != Part::Curve; }
-    bool operator==(const Ref& o) const { return element == o.element && part == o.part; }
+    bool operator==(const Ref& o) const {
+        return element == o.element && part == o.part && (part != Part::Pole || index == o.index);
+    }
     bool operator!=(const Ref& o) const { return !(*this == o); }
 };
 
@@ -92,6 +101,9 @@ double radiusOf(const Element& element);
 gp_Pnt2d pointOf(const Sketch& sketch, const Ref& ref);
 /// A point of an element's curve, at a fraction t (0..1) of it.
 gp_Pnt2d pointOn(const Element& element, double t);
+/// The plane curve of an ellipse, a spline or a fixed curve (null otherwise or
+/// if it cannot be made).
+Handle(Geom2d_Curve) curve2dOf(const Element& element);
 
 /// The edge of one element (null if it is degenerate: zero length, three aligned
 /// points...).
@@ -122,6 +134,7 @@ int freedom(const Sketch& sketch);
 struct Fixedness {
     std::vector<bool> elements;  // every point of the element (and its radius)
     std::vector<std::array<bool, 3>> points;  // start, end, center of each element
+    std::vector<std::vector<bool>> poles;     // a spline's points
     bool point(const Ref& ref) const;  // the origin: fixed
 };
 Fixedness fixedness(const Sketch& sketch);

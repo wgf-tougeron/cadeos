@@ -27,7 +27,9 @@ QIcon sketch();
 QIcon sketchConstraint(int type, bool measure = false);
 QIcon sketchMeasure();
 QIcon sketchProject();
-QIcon editSketch();  // the sketch icon, a pencil over it  // an edge projected into a sketch
+QIcon editSketch();
+/// Sketch drawing tools: 0 rectangle, 1 ellipse, 2 spline (through points), 3 B-spline (poles).
+QIcon sketchTool(int which);  // the sketch icon, a pencil over it  // an edge projected into a sketch
 QIcon sketchAuxiliary();  // a sketch's reference elements  // dimensions that only measure
 QIcon accept();  // a check mark (finish)
 QIcon reject();  // a cross (cancel)

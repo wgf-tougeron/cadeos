@@ -1415,6 +1415,48 @@ QImage icon(Icon which) {
             put(im, unite({line, roundDot(3, 20, 5), roundDot(20, 3, 5)}), kInk);
             break;
         }
+        case Icon::SketchEllipse: {
+            const Pix d = ellipse(11.5, 11.5, 10.5, 6.5);
+            put(im, minus(d, erode(erode(d))), kInk);
+            put(im, roundDot(12, 12, 3), kInk);
+            break;
+        }
+        case Icon::SketchRectangle: {
+            const Pix r = rectPix(2, 5, 21, 18);
+            put(im, minus(r, erode(erode(r))), kInk);
+            put(im, unite({roundDot(2, 5, 5), roundDot(21, 18, 5)}), kInk);
+            break;
+        }
+        case Icon::SketchSpline:
+        case Icon::SketchBSpline: {
+            // A smooth curve (a cubic through / with four points).
+            const double px[4] = {2, 7, 15, 21}, py[4] = {18, 3, 20, 6};
+            const bool poles = which == Icon::SketchBSpline;
+            if (poles) {  // the control polygon, light
+                Pix polygon;
+                for (int i = 0; i < 3; ++i) polygon = unite({polygon, seg(QPoint(int(px[i]), int(py[i])), QPoint(int(px[i + 1]), int(py[i + 1])))});
+                put(im, polygon, kHiddenInk);
+            }
+            Pix curve;
+            for (int k = 0; k <= 400; ++k) {
+                const double t = k / 400.0, u = 1 - t;
+                // Bezier with the four points as poles; "through": poles pushed out so it passes near them.
+                double qx[4], qy[4];
+                for (int i = 0; i < 4; ++i) qx[i] = px[i], qy[i] = py[i];
+                if (!poles) qy[1] = 3 - 9, qy[2] = 20 + 9;
+                const double x = u * u * u * qx[0] + 3 * u * u * t * qx[1] + 3 * u * t * t * qx[2] + t * t * t * qx[3];
+                const double y = u * u * u * qy[0] + 3 * u * u * t * qy[1] + 3 * u * t * t * qy[2] + t * t * t * qy[3];
+                for (int dx = 0; dx <= 1; ++dx) curve.insert({int(std::floor(x)) + dx, int(std::floor(y))});
+            }
+            put(im, curve, kInk);
+            for (int i = 0; i < 4; ++i) {
+                if (!poles && (i == 1 || i == 2)) continue;
+                put(im, poles ? rectPix(int(px[i]) - 1, int(py[i]) - 1, int(px[i]) + 1, int(py[i]) + 1) : roundDot(int(px[i]), int(py[i]), 5),
+                    poles ? kConstraint : kInk);
+            }
+            if (poles) put(im, unite({rectPix(6, 2, 8, 4), rectPix(14, 19, 16, 21)}), kConstraint);
+            break;
+        }
         case Icon::EditSketch: {
             // The sketch (a sheet, a blue square on it), a short thick black pencil at 45 degrees over it.
             const IsoBox sheet{11, 5, 5, 5, 0};
