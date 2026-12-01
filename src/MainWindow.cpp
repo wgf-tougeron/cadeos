@@ -4522,8 +4522,9 @@ void MainWindow::resyncSelection(bool redraw) {
     }
     ctx->ClearSelected(Standard_False);
     for (const auto& owner : kept) ctx->AddOrRemoveSelected(owner, Standard_False);
-    // A selected collection highlights all its objects.
-    for (Part* p : selectedObjects())
+    // The objects selected themselves (a selected folder does not select its
+    // content: highlighting every object of a big folder took ages).
+    for (Part* p : selectedParts())
         if (ctx->IsDisplayed(p->ais)) ctx->AddOrRemoveSelected(p->ais, Standard_False);
         else if (!p->dimension.IsNull() && ctx->IsDisplayed(p->dimension))
             ctx->AddOrRemoveSelected(p->dimension, Standard_False);
