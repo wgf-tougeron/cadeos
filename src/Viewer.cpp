@@ -828,7 +828,8 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
 
 void Viewer::mouseMoveEvent(QMouseEvent* e) {
     const QPoint p = toPixels(e->position());
-    if (mySketchMode && !(e->buttons() & (Qt::MiddleButton | Qt::RightButton))) emit sketchMoved(p);
+    const bool region = myMode == Mode::BoxSelect || myMode == Mode::PolygonSelect;
+    if (mySketchMode && !region && !(e->buttons() & (Qt::MiddleButton | Qt::RightButton))) emit sketchMoved(p);
     if (myCameraLocked && (myMode == Mode::PendingRightClick ||
                            (myMode == Mode::PendingClick && !myLeftDragSelects))) {  // no drag-rotation while locked
         myLastPos = p;
@@ -937,6 +938,13 @@ void Viewer::mouseDoubleClickEvent(QMouseEvent* e) {
 }
 
 void Viewer::mouseReleaseEvent(QMouseEvent* e) {
+    if (mySketchMode && (myMode == Mode::BoxSelect || myMode == Mode::PolygonSelect)) {
+        if (e->button() != Qt::LeftButton) return;  // the right button fixes polygon vertices
+        myLastPos = toPixels(e->position());
+        if (myMode == Mode::BoxSelect) finishBoxSelection();
+        else finishPolygonSelection();
+        return;
+    }
     if (mySketchMode && e->button() == Qt::LeftButton) {
         emit sketchReleased(toPixels(e->position()));
         return;
@@ -1675,11 +1683,23 @@ void Viewer::contextClick(const QPoint& a) {
     emit contextMenuRequested(mapToGlobal(QPoint(int(a.x() / r), int(a.y() / r))));
 }
 
+void Viewer::startRegionSelection(const QPoint& from) {
+    myMode = myShiftAtPress ? Mode::PolygonSelect : Mode::BoxSelect;
+    myPolygon = {from};
+    updateSelectionOverlay();
+}
+
 void Viewer::finishBoxSelection() {
     myMode = Mode::None;
     clearOverlay();
     const QPoint a = myPolygon.front(), c = myLastPos;
     myPolygon.clear();
+    if (mySketchMode) {
+        myView->Redraw();
+        if (std::abs(a.x() - c.x()) >= 3 && std::abs(a.y() - c.y()) >= 3)
+            emit sketchRegion({a, QPoint(c.x(), a.y()), c, QPoint(a.x(), c.y())}, true);
+        return;
+    }
     if ((a - c).manhattanLength() < 4) {  // a right click: the context menu
         myView->Redraw();
         contextClick(a);
@@ -1714,6 +1734,11 @@ void Viewer::finishPolygonSelection() {
     if (!isSimplePolygon(polygon)) {
         if (polygon.size() >= 3) emit message("The selection polygon crosses itself: nothing selected.");
         myView->Redraw();
+        return;
+    }
+    if (mySketchMode) {
+        myView->Redraw();
+        if (polygon.size() >= 3) emit sketchRegion(polygon, false);
         return;
     }
     TColgp_Array1OfPnt2d points(1, int(polygon.size()));

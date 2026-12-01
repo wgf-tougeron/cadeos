@@ -8319,6 +8319,7 @@ void MainWindow::connectViewer(Viewer* view) {
     });
     connect(view, &Viewer::sketchReleased, this, &MainWindow::sketchReleased);
     connect(view, &Viewer::sketchDoubleClicked, this, &MainWindow::sketchDoubleClicked);
+    connect(view, &Viewer::sketchRegion, this, &MainWindow::sketchRegion);
     // New point, live: the point under the cursor fills X, Y, Z; a click fixes it.
     auto fill = [this](const gp_Pnt& point) {
         myProbeFilling = true;
@@ -9170,6 +9171,13 @@ void MainWindow::sketchMoved(const QPoint& pixel) {
                              (pressed >= 0 && pressed < int(mySketch.constraints.size()) &&
                               sketch::isDimension(mySketch.constraints[pressed].type));
         if (!mySketchDragging && (pixel - mySketchPress->pixel).manhattanLength() > 4 && movable) mySketchDragging = true;
+        // Dragged from the void (no tool): a box, or a polygon with Shift.
+        if (!movable && mySketchTool == SketchTool::None && (pixel - mySketchPress->pixel).manhattanLength() > 4) {
+            const QPoint from = mySketchPress->pixel;
+            mySketchPress.reset();
+            myViewer->startRegionSelection(from);
+            return;
+        }
         if (mySketchDragging) {
             dragSketch(pixel);
             return;
@@ -9562,6 +9570,40 @@ void MainWindow::sketchReleased(const QPoint& pixel) {
     } else {
         mySketchSelection.clear();
         mySketchSelectedConstraints.clear();
+    }
+    updateSketchDisplay();
+}
+
+/// A box (points and elements entirely inside) or a polygon (inside or
+/// touching) drawn in the sketch: added to the selection.
+void MainWindow::sketchRegion(const std::vector<QPoint>& corners, bool box) {
+    if (!mySketching) return;
+    QPolygonF polygon;
+    for (const QPoint& c : corners) polygon << QPointF(c);
+    auto pixel = [this](const gp_Pnt2d& p) { return QPointF(myViewer->pixelOf(sketch::toSpace(mySketch, p))); };
+    auto inside = [&](const QPointF& q) { return polygon.containsPoint(q, Qt::OddEvenFill); };
+    auto add = [this](const sketch::Ref& r) {
+        if (std::find(mySketchSelection.begin(), mySketchSelection.end(), r) == mySketchSelection.end())
+            mySketchSelection.push_back(r);
+    };
+    for (const auto& [ref, at] : sketch::snapPoints(mySketch))
+        if (ref.element >= 0 && inside(pixel(at))) add(ref);
+    for (int i = 0; i < int(mySketch.elements.size()); ++i) {
+        if (mySketch.elements[i].type == sketch::Element::Type::Point) continue;  // its point: above
+        constexpr int kSamples = 64;
+        std::vector<QPointF> samples;
+        for (int k = 0; k <= kSamples; ++k) samples.push_back(pixel(sketch::pointOn(mySketch.elements[i], double(k) / kSamples)));
+        bool all = true, some = false;
+        for (const QPointF& q : samples) {
+            if (inside(q)) some = true;
+            else all = false;
+        }
+        if (!box && !some)  // a side of the polygon crossing the curve
+            for (int k = 0; k < kSamples && !some; ++k)
+                for (int j = 0; j < polygon.size() && !some; ++j)
+                    some = QLineF(samples[k], samples[k + 1]).intersects(QLineF(polygon[j], polygon[(j + 1) % polygon.size()]),
+                                                                       nullptr) == QLineF::BoundedIntersection;
+        if (box ? all : some) add(sketch::Ref{i, sketch::Ref::Part::Curve});
     }
     updateSketchDisplay();
 }
