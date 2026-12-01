@@ -9,6 +9,7 @@
 
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <QDir>
 #include <QJsonObject>
 #include <QElapsedTimer>
 #include <QMainWindow>
@@ -309,7 +310,8 @@ private:
         bool ascii = false;
         int units = 0;  // model, millimeters, meters
         int compression = 0;  // none, .zip, .tar.gz
-        QString archiveName;  // batch export: the archive's name (without extension)
+        bool archiveEach = true;  // one archive per file (or one for all, named archiveName)
+        QString archiveName;      // the archive for all (without extension)
     };
     struct ExportReport {
         QStringList written, skipped, renamed, holes, failed;
@@ -320,6 +322,7 @@ private:
     void writeExportItem(const QString& path, int format, const ExportItem& item, const ExportChoices& choices,
                          ExportReport& report);
     void showExportReport(const QString& title, const QString& where, const ExportReport& report);
+    void archiveAll(const QDir& dir, const ExportChoices& choices, ExportReport& report);
     // Each 3D view's bar (fit, standard views, rotation center, synchronize).
     struct ViewBar {
         QAction* pickCenter = nullptr;
