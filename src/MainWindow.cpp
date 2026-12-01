@@ -6681,18 +6681,27 @@ QJsonObject MainWindow::viewsState() const {
 /// A view's own size in physical pixels (also the size of its images),
 /// centered in its window; an empty size: the view fills its window.
 void MainWindow::setViewSize(Viewer* view, const QSize& size) {
-    auto* grid = qobject_cast<QGridLayout*>(view->parentWidget()->layout());
+    QWidget* border = view->parentWidget();
+    auto* grid = qobject_cast<QGridLayout*>(border->parentWidget()->layout());
+    constexpr int kBorder = 2;
     if (size.isValid() && !size.isEmpty()) {
         myViewSizes[view->id()] = size;
         const double r = view->devicePixelRatioF();
-        view->setFixedSize(QSize(int(std::lround(size.width() / r)), int(std::lround(size.height() / r))));
-        if (grid) grid->setAlignment(view, Qt::AlignCenter);
+        const QSize logical(int(std::lround(size.width() / r)), int(std::lround(size.height() / r)));
+        view->setFixedSize(logical);
+        border->layout()->setContentsMargins(kBorder, kBorder, kBorder, kBorder);
+        border->setFixedSize(logical + QSize(2 * kBorder, 2 * kBorder));
+        if (grid) grid->setAlignment(border, Qt::AlignCenter);
     } else {
         myViewSizes.erase(view->id());
         view->setMinimumSize(0, 0);
         view->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        if (grid) grid->setAlignment(view, Qt::Alignment());
+        border->layout()->setContentsMargins(0, 0, 0, 0);
+        border->setMinimumSize(0, 0);
+        border->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        if (grid) grid->setAlignment(border, Qt::Alignment());
     }
+    updateActiveFrame();
     view->resizeLater();
 }
 
@@ -8252,16 +8261,26 @@ Viewer* MainWindow::addView(int wantedId) {
     auto* frameLayout = new QVBoxLayout(frame);
     frameLayout->setContentsMargins(2, 2, 2, 2);
     frameLayout->setSpacing(0);  // the blue border only around the view and its bar
-    auto* view = new Viewer(frame, first);
-    view->setId(number);
-    applyBackground(view);
-    frameLayout->addWidget(createViewBar(view, frame));
     // The view fills its holder, or has a size of its own, centered (View size).
+    // The holder's empty space has the bar's color; a view of its own size has its
+    // blue border (active view) just around it (`viewBorder`). Made before the view:
+    // its native window is created where it stays.
     auto* holder = new QWidget(frame);
     holder->setObjectName("viewHolder");
+    holder->setAutoFillBackground(true);
     auto* holderLayout = new QGridLayout(holder);
     holderLayout->setContentsMargins(0, 0, 0, 0);
-    holderLayout->addWidget(view, 0, 0);
+    auto* border = new QWidget(holder);
+    border->setObjectName("viewBorder");
+    border->setAttribute(Qt::WA_StyledBackground);
+    auto* borderLayout = new QVBoxLayout(border);
+    borderLayout->setContentsMargins(0, 0, 0, 0);
+    holderLayout->addWidget(border, 0, 0);
+    auto* view = new Viewer(border, first);
+    view->setId(number);
+    applyBackground(view);
+    borderLayout->addWidget(view);
+    frameLayout->addWidget(createViewBar(view, frame));
     frameLayout->addWidget(holder);
     dock->setWidget(frame);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
@@ -8608,12 +8627,15 @@ void MainWindow::connectViewer(Viewer* view) {
 /// others: the window's background).
 void MainWindow::updateActiveFrame() {
     for (Viewer* v : myViews) {
-        QWidget* frame = v->parentWidget() ? v->parentWidget()->parentWidget() : nullptr;  // the holder's
+        QWidget* border = v->parentWidget();
+        QWidget* frame = border && border->parentWidget() ? border->parentWidget()->parentWidget() : nullptr;
         if (!frame) continue;
         // A style sheet on the frame only (a palette would reach its children:
-        // the separators of the view's bar turned blue).
-        frame->setStyleSheet(myViews.size() > 1 && v == myViewer ? "QWidget#viewFrame { background-color: #2F6FE0; }"
-                                                                  : QString());
+        // the separators of the view's bar turned blue); a view of its own size:
+        // the border just around it, the empty space around it left alone.
+        const bool active = myViews.size() > 1 && v == myViewer, own = myViewSizes.count(v->id()) > 0;
+        frame->setStyleSheet(active && !own ? "QWidget#viewFrame { background-color: #2F6FE0; }" : QString());
+        border->setStyleSheet(active && own ? "QWidget#viewBorder { background-color: #2F6FE0; }" : QString());
     }
 }
 
