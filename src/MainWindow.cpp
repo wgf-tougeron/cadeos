@@ -3996,9 +3996,31 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
             }
             return true;
         }
+        case QEvent::Wheel: {
+            // The view zooms as usual (below); the movement goes on in the new view:
+            // the start is the same 3D point (its pixel moved), a rotation goes
+            // on from the cursor's new angle.
+            std::optional<gp_Pnt> start;
+            if (!myGrabRotation) {
+                const int axis = myGrabAxis;
+                myGrabAxis = -1;  // the point of the plane facing the camera
+                gp_Vec v;
+                if (grabPosition(myGrabStartPixel, v)) start = myGrabCenter.Translated(v);
+                myGrabAxis = axis;
+            }
+            QTimer::singleShot(0, this, [this, start] {
+                if (!myGrabbing) return;
+                if (myGrabRotation) {
+                    myGrabLastAngle = screenAngle(cursorPixel());
+                    return;
+                }
+                if (start) myGrabStartPixel = myViewer->pixelOf(*start);
+                updateGrab(cursorPixel(), QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier);
+            });
+            return false;
+        }
         case QEvent::MouseButtonRelease:
         case QEvent::MouseButtonDblClick:
-        case QEvent::Wheel:
             return true;
         default:
             return false;
