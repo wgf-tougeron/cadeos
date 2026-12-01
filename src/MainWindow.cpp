@@ -971,6 +971,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     if (!restored) {
         createBaseObjects();
         myModified = false;
+        QTimer::singleShot(0, myViewer, &Viewer::fitAll);  // framed on the Origin
     }
     updateTitle();
     resetUndo();
@@ -8500,6 +8501,13 @@ void MainWindow::connectViewer(Viewer* view) {
             const TopoDS_Shape drawn = sketch::build(mySketch, nullptr);
             if (!drawn.IsNull()) BRepBndLib::Add(drawn, box);
         }
+        if (box.IsVoid())  // nothing active: what is shown (a new study: the Origin)
+            for (QTreeWidgetItem* it : partItems()) {
+                const Part* p = partOf(it);
+                if (p && !p->shape.IsNull() && p->kind != PrimKind::Measure && p->lookIn(view->id()).visible &&
+                    ancestorsVisibleIn(it, view->id()))
+                    BRepBndLib::Add(p->shape, box);
+            }
         return box;
     });
     connect(view, &Viewer::selectionChanged, this, &MainWindow::onViewerSelectionChanged);
