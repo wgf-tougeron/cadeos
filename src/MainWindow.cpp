@@ -5125,6 +5125,7 @@ void MainWindow::startOp(Op op) {
         case Op::Translation:
             p->addField(-1, shapesField("click the shapes to move"));
             vectorTabs(p);
+            p->addInteger(-1, "repetitions", "Repetitions", 1);
             break;
         case Op::MoveTo: {
             // The reference point (default: the geometric center) goes to X, Y, Z
@@ -5150,6 +5151,7 @@ void MainWindow::startOp(Op op) {
             p->addNumber(typed, "dirY", "DY", 0, -1e6, 1e6, 3, 1);
             p->addNumber(typed, "dirZ", "DZ", 1, -1e6, 1e6, 3, 1);
             p->addNumber(typed, "dirAngle", "Angle (°)", 0, -360, 360, 3, 1);
+            p->addInteger(-1, "repetitions", "Repetitions", 1);
             break;
         }
         case Op::Duplicate:
@@ -5986,6 +5988,14 @@ void MainWindow::updateTransformOp() {
     }
     if (p->shapes("shapes").empty())
         need = myOp == Op::Rotation ? "Click the shapes to rotate." : "Click the shapes to move.";
+    // Repetitions n: the movement done 1, 2... n times; the objects go to the
+    // first position, copies of them to the others (sub-shapes: copies at all).
+    int repetitions = 1;
+    if (myOp != Op::MoveTo) {
+        const double r = p->number("repetitions");
+        if (r < 1 || r != std::round(r)) error = "Repetitions: a whole number, 1 or more.";
+        else repetitions = int(r);
+    }
 
     // Whole objects of "Shapes" are the moved objects; the others go back.
     std::vector<Part*> parts;
@@ -6014,12 +6024,16 @@ void MainWindow::updateTransformOp() {
             myTransformed.emplace_back(part, part->placement);
     previewTransform(trsf);  // identity while something is missing
 
-    if (!need.isEmpty() || !error.isEmpty() || subShapes.empty()) {
+    if (!need.isEmpty() || !error.isEmpty() || (subShapes.empty() && (parts.empty() || repetitions == 1))) {
         clearOpResult();
     } else {
         std::vector<TopoDS_Shape> moved;
-        for (const TopoDS_Shape& s : subShapes)
-            moved.push_back(BRepBuilderAPI_Transform(s, trsf, Standard_True).Shape());
+        for (int k = 1; k <= repetitions; ++k) {
+            const gp_Trsf t = trsf.Powered(k);
+            for (const TopoDS_Shape& s : subShapes) moved.push_back(BRepBuilderAPI_Transform(s, t, Standard_True).Shape());
+            if (k > 1)
+                for (const Part* part : parts) moved.push_back(BRepBuilderAPI_Transform(part->shape, t, Standard_True).Shape());
+        }
         const TopoDS_Shape result = oneOrCompound(moved);
         setOpResult(kindFor(result),
                     myOp == Op::Translation ? "Translation" : myOp == Op::MoveTo ? "Moved" : "Rotation", result,
