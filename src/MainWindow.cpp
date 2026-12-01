@@ -199,7 +199,7 @@ bool isEmptyShape(const TopoDS_Shape& shape) {
 QIcon treeIcon(const Part& part) {
     static std::map<std::pair<PrimKind, bool>, QIcon> cache;
     PrimKind kind = part.kind;
-    if (kind != PrimKind::Measure && !part.shape.IsNull()) {
+    if (kind != PrimKind::Measure && kind != PrimKind::Sketch && !part.shape.IsNull()) {  // its shape type
         switch (part.shape.ShapeType()) {
             case TopAbs_VERTEX: kind = PrimKind::Point; break;
             case TopAbs_EDGE: kind = PrimKind::Edge; break;

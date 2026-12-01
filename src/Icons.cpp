@@ -4,6 +4,7 @@
 
 #include <QPainter>
 #include <QLinearGradient>
+#include <QRadialGradient>
 #include <QPainterPath>
 #include <QPixmap>
 #include <array>
@@ -303,7 +304,150 @@ QIcon pick() {
     });
 }
 
+// ---------------------------------------------------------------------------
+// Tree icons: the pixel-art designs drawn as vectors, anti-aliased (in the
+// tree they are few and small: crisp pixels are for the toolbars).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// An icon drawn on a 16 x 16 grid, scaled to every size, anti-aliased.
+QIcon smoothTreeIcon(const std::function<void(QPainter&)>& draw) {
+    QIcon icon;
+    for (int size : kIconSizes) {
+        QPixmap pm(size, size);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(size / 16.0, size / 16.0);
+        draw(p);
+        p.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+const QColor kTreeInk("#1E2430");
+const QColor kTreeTop("#E6E6E6"), kTreeLeft("#C8C8C8"), kTreeRight("#A6A6A6");
+
+QPen treePen(double width = 1.0) {
+    QPen pen(kTreeInk, width);
+    pen.setJoinStyle(Qt::RoundJoin);
+    pen.setCapStyle(Qt::RoundCap);
+    return pen;
+}
+
+/// An iso box (2:1 edges): top vertex t, a units along the right-down edge
+/// (2, 1), b along the left-down edge (-2, 1), h high; its three visible faces.
+void treeBox(QPainter& p, QPointF t, double a, double b, double h, const QColor& top, const QColor& left,
+             const QColor& right, double pen = 0.8) {
+    const QPointF R(2 * a, a), L(-2 * b, b), H(0, h);
+    p.setPen(treePen(pen));
+    p.setBrush(left);
+    p.drawPolygon(QPolygonF({t + L, t + R + L, t + R + L + H, t + L + H}));
+    p.setBrush(right);
+    p.drawPolygon(QPolygonF({t + R, t + R + L, t + R + L + H, t + R + H}));
+    p.setBrush(top);
+    p.drawPolygon(QPolygonF({t, t + R, t + R + L, t + L}));
+}
+
+void treeDot(QPainter& p, QPointF c, double r) {
+    p.setPen(Qt::NoPen);
+    p.setBrush(kTreeInk);
+    p.drawEllipse(c, r, r);
+}
+
+}  // namespace
+
+QIcon treeIcon(PrimKind kind) {
+    switch (kind) {
+        case PrimKind::Point:
+            return smoothTreeIcon([](QPainter& p) { treeDot(p, {8, 8}, 3); });
+        case PrimKind::Vector:
+        case PrimKind::Edge:
+            return smoothTreeIcon([](QPainter& p) {
+                p.setPen(treePen(1.1));
+                p.drawLine(QPointF(3, 13), QPointF(13, 3));
+                treeDot(p, {3, 13}, 1.8);
+                treeDot(p, {13, 3}, 1.8);
+            });
+        case PrimKind::Wire:
+            return smoothTreeIcon([](QPainter& p) {
+                const QPolygonF pts({{1.5, 14}, {5.5, 6}, {9.5, 14}, {14.5, 4}});
+                p.setPen(treePen(1.1));
+                p.setBrush(Qt::NoBrush);
+                p.drawPolyline(pts);
+                for (const QPointF& q : pts) treeDot(p, q, 1.6);
+            });
+        case PrimKind::Face:
+            return smoothTreeIcon([](QPainter& p) {
+                p.setPen(treePen(0.9));
+                p.setBrush(QColor("#C8C8C8"));
+                p.drawPolygon(QPolygonF({{8, 4}, {15, 7.5}, {8, 11}, {1, 7.5}}));
+            });
+        case PrimKind::Shell:
+            return smoothTreeIcon([](QPainter& p) {
+                p.setPen(treePen(0.8));
+                p.setBrush(kTreeRight);  // the wall at the back left
+                p.drawPolygon(QPolygonF({{1, 4.5}, {8, 1}, {8, 7}, {1, 10.5}}));
+                p.setBrush(kTreeTop);  // the floor
+                p.drawPolygon(QPolygonF({{8, 7}, {15, 10.5}, {8, 14}, {1, 10.5}}));
+            });
+        case PrimKind::Box:
+        case PrimKind::Cylinder:
+        case PrimKind::Sphere:
+        case PrimKind::Cone:
+        case PrimKind::Torus:
+        case PrimKind::Solid:
+            return smoothTreeIcon([](QPainter& p) { treeBox(p, {8, 1}, 3.5, 3.5, 7, kTreeTop, kTreeLeft, kTreeRight); });
+        case PrimKind::CompSolid:
+            return smoothTreeIcon([](QPainter& p) {
+                // A cube cut in two along its right edges: a gray half, a blue half in front.
+                treeBox(p, {8, 1}, 1.75, 3.5, 7, kTreeTop, kTreeLeft, kTreeRight);
+                treeBox(p, {11.5, 2.75}, 1.75, 3.5, 7, QColor("#C9D7F7"), QColor("#7E9FE8"), QColor("#5B86F0"));
+            });
+        case PrimKind::Measure:
+            return smoothTreeIcon([](QPainter& p) {
+                p.setPen(treePen(1));
+                p.drawLine(QPointF(1, 3), QPointF(1, 13));
+                p.drawLine(QPointF(15, 3), QPointF(15, 13));
+                const QColor blue("#1A3A8F");
+                p.setPen(QPen(blue, 1));
+                p.drawLine(QPointF(3, 8), QPointF(13, 8));
+                p.setPen(Qt::NoPen);
+                p.setBrush(blue);
+                p.drawPolygon(QPolygonF({{2, 8}, {5, 6}, {5, 10}}));
+                p.drawPolygon(QPolygonF({{14, 8}, {11, 6}, {11, 10}}));
+            });
+        case PrimKind::Sketch:
+            return smoothTreeIcon([](QPainter& p) {  // a sheet lying flat, a square drawn on it
+                p.setPen(treePen(0.9));
+                p.setBrush(QColor("#EEF3FC"));
+                p.drawPolygon(QPolygonF({{8, 2.5}, {15.5, 6.25}, {8, 10}, {0.5, 6.25}}));
+                p.setPen(QPen(QColor("#5B86F0").darker(130), 1.1));
+                p.setBrush(Qt::NoBrush);
+                p.drawPolygon(QPolygonF({{8, 4.25}, {12, 6.25}, {8, 8.25}, {4, 6.25}}));
+            });
+        case PrimKind::Compound:
+        case PrimKind::Imported:
+            break;
+    }
+    return smoothTreeIcon([](QPainter& p) {  // a box and a ball
+        treeBox(p, {6, 0.5}, 3, 3, 6.5, kTreeTop, kTreeLeft, kTreeRight);
+        QRadialGradient shade(QPointF(10.3, 10.3), 4.5);
+        shade.setColorAt(0, QColor("#D8D8D8"));
+        shade.setColorAt(1, QColor("#8C8C8C"));
+        p.setPen(treePen(0.8));
+        p.setBrush(shade);
+        p.drawEllipse(QPointF(11.5, 11.5), 3.8, 3.8);
+    });
+}
+
 QIcon shapeType(PrimKind kind) {
+    return treeIcon(kind);
+}
+
+QIcon pixelShapeType(PrimKind kind) {
     using S = pixelicons::Small;
     S which = S::Compound;
     switch (kind) {
@@ -357,7 +501,13 @@ QIcon measure(int type) {
     return renderPixels(pixelicons::icon(type == 1 ? I::Angle : type == 2 ? I::Radius : I::Distance));
 }
 QIcon folder() {
-    return renderSmallPixels(pixelicons::small(pixelicons::Small::Folder));
+    return smoothTreeIcon([](QPainter& p) {
+        p.setPen(treePen(0.9));
+        p.setBrush(QColor("#D4A94A"));  // the tab
+        p.drawRoundedRect(QRectF(1, 2.5, 6, 3), 0.8, 0.8);
+        p.setBrush(QColor("#E8C46A"));
+        p.drawRoundedRect(QRectF(1, 4.5, 14, 9.5), 1, 1);
+    });
 }
 QIcon sketch() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Sketch));
