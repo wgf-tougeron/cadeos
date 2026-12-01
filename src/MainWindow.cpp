@@ -2936,6 +2936,15 @@ void MainWindow::setActiveChannel(int channel) {
         return;
     }
     myChannels[myActiveChannel] = captureSelection();
+    // The channel left: unselected first, so that it never shows the new color.
+    mySyncing = true;
+    {
+        QSignalBlocker block(myTree);
+        myTree->clearSelection();
+    }
+    myKeptSubShapes.clear();
+    myViewer->context()->ClearSelected(Standard_False);
+    mySyncing = false;
     myActiveChannel = channel;
     applyTheme();  // its highlight color
     restoreSelection(myChannels[channel]);
