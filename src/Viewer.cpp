@@ -305,6 +305,13 @@ void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Colo
 }
 
 void Viewer::fitAll() {
+    if (myFitAllBox) {
+        const Bnd_Box box = myFitAllBox();
+        if (!box.IsVoid()) {
+            fitBox(box);
+            return;
+        }
+    }
     // Twice: screen-size texts (measures) take their size from the current zoom.
     myView->FitAll(0.1, false);
     myView->FitAll(0.1, false);

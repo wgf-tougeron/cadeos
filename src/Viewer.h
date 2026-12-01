@@ -64,6 +64,8 @@ public:
     const Handle(V3d_View)& view() const { return myView; }
 
     void fitAll();
+    /// What "fit all" frames (void: everything displayed).
+    void setFitAllBox(std::function<Bnd_Box()> box) { myFitAllBox = std::move(box); }
     /// Frames the given box (with a margin).
     void fitBox(const Bnd_Box& box);
 
@@ -300,6 +302,7 @@ private:
     double myRotationZoneRatio = 0.45;
     RotationStyle myRotationStyle = RotationStyle::GravityPoint;
     std::optional<gp_Pnt> myUserCenter;
+    std::function<Bnd_Box()> myFitAllBox;
     bool myPickingCenter = false;
     bool myShowCenter = false;
     Handle(AIS_InteractiveObject) myCenterMarker;

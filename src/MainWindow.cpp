@@ -8014,6 +8014,24 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
 }
 
 void MainWindow::connectViewer(Viewer* view) {
+    // Fit all: the objects shown in that view and active (selectable), the
+    // preview, the sketch being drawn; none of them: everything shown.
+    view->setFitAllBox([this, view] {
+        Bnd_Box box;
+        for (QTreeWidgetItem* it : partItems()) {
+            const Part* p = partOf(it);
+            if (!p || p->shape.IsNull() || p == mySketchEdited) continue;
+            if (!p->lookIn(view->id()).visible || !ancestorsVisibleIn(it, view->id())) continue;
+            if (!p->selectable || !ancestorsSelectable(it)) continue;
+            BRepBndLib::Add(p->shape, box);
+        }
+        if (myOpResult && !myOpResult->shape.IsNull()) BRepBndLib::Add(myOpResult->shape, box);
+        if (mySketching) {
+            const TopoDS_Shape drawn = sketch::build(mySketch, nullptr);
+            if (!drawn.IsNull()) BRepBndLib::Add(drawn, box);
+        }
+        return box;
+    });
     connect(view, &Viewer::selectionChanged, this, &MainWindow::onViewerSelectionChanged);
     connect(view, &Viewer::labelMoved, this, &MainWindow::moveMeasureLabel);
     connect(view, &Viewer::contextMenuRequested, this, &MainWindow::showContextMenu);
