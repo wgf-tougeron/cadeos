@@ -1,4 +1,5 @@
 #include "PixelIcons.h"
+#include "IconPixels.h"
 
 #include <QPainter>
 #include <QPolygon>
@@ -671,85 +672,35 @@ QImage hover() {
     return im;
 }
 
-QImage turnView(bool clockwise) {
+/// An icon drawn by hand (tools/png_to_icon_pixels.py: src/IconPixels.h).
+QImage handDrawn(const std::uint32_t* pixels) {
     QImage im = blank();
-    // The screen: a blue square, an arrow over it along a half circle.
-    const Pix screen = rectPix(8, 11, 15, 18);
-    put(im, screen, kBlue);
-    put(im, minus(screen, erode(screen)), kInk);
-    const int cx = 12, cy = 13, d = 20;
-    Pix arc;
-    for (auto [x, y] : outline(roundDisk(cx, cy, d)))
-        if (y <= cy - 1) arc.insert({x, y});
-    // The arrowhead at the end of the half circle, pointing down.
-    const int end = clockwise ? cx + d / 2 - 1 : cx - d / 2;
-    for (int k = 0; k <= 3; ++k)
-        for (int x = end - 3 + k; x <= end + 3 - k; ++x) arc.insert({x, cy - 1 + k});
-    put(im, arc, kInk);
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) im.setPixel(x, y, pixels[y * N + x]);
     return im;
 }
 
-/// The rotation center icon's circular arrow (clockwise, head at the top).
-void rotationRing(QImage& im, int cx, int cy, int d) {
-    for (auto [x, y] : outline(roundDisk(cx, cy, d))) {
-        const double a = std::atan2(cy - (y + 0.5), (x + 0.5) - cx) * 180 / M_PI;
-        if (x >= cx && a > 45 && a <= 90) continue;  // the gap, right of the arrowhead
-        px(im, x, y, kInk);
-    }
-    const int top = cy - d / 2, first = top - 3, last = top + 3;
-    for (int y = first; y <= last; ++y)
-        for (int k = 0; k <= std::min(y - first, last - y); ++k) px(im, cx + k, y, kInk);
+QImage turnView(bool clockwise) {
+    return handDrawn(clockwise ? iconpixels::kTurnClockwise : iconpixels::kTurnCounterclockwise);
 }
 
 QImage rotationMode(int mode) {
-    QImage im = blank();
-    const int cx = 12, cy = 13;
-    rotationRing(im, cx, cy, 20);
-    if (mode == 0) {  // automatic: around the scene (a small gray shape)
-        const Pix scene = rectPix(cx - 4, cy - 3, cx + 3, cy + 4);
-        put(im, scene, kGrayLeft);
-        put(im, minus(scene, erode(scene)), kInk);
-    } else if (mode == 2) {  // the view (a small screen), its center marked
-        const Pix screen = rectPix(cx - 5, cy - 4, cx + 4, cy + 4);
-        put(im, screen, kBlue);
-        put(im, minus(screen, erode(screen)), kInk);
-        put(im, unite({rectPix(cx - 2, cy, cx + 1, cy), rectPix(cx - 1, cy - 2, cx - 1, cy + 2)}), Qt::white);
-        put(im, rectPix(cx - 1, cy, cx - 1, cy), Qt::white);
-    } else {  // a small arrow cursor pointing at the center
-        static const char* const small[] = {"B",     "BB",     "BWB",     "BWWB",   "BWWWB",
-                                            "BWWWWB", "BWWBBB", "BBBWB",   "B..BWB", "....BB"};
-        for (int r = 0; r < 10; ++r)
-            for (int c = 0; small[r][c]; ++c)
-                if (small[r][c] != '.') px(im, cx - 1 + c, cy - 5 + r, small[r][c] == 'B' ? kInk : QColor(Qt::white));
-    }
-    return im;
+    using namespace iconpixels;
+    return handDrawn(mode == 0 ? kRotationAutomatic : mode == 1 ? kRotationAroundCursor : kRotationAroundViewCenter);
 }
 
 QImage rotationCenter(bool reset) {
+    if (!reset) return handDrawn(iconpixels::kSetRotationCenter);
     QImage im = blank();
-    if (reset) {
-        const int c = 12;
-        put(im, roundDisk(c, c, 6), kInk);
-        const Pix sign = roundDisk(c, c, 20);
-        put(im, minus(sign, erode(erode(sign))), kRed);  // a 2-pixel ring
-        for (int k = 5; k <= 18; ++k) {  // the bar: 45 degrees, 3 pixels across
-            px(im, k, k, kRed);
-            px(im, k + 1, k, kRed);
-            px(im, k, k + 1, kRed);
-        }
-        return im;
+    const int c = 12;
+    put(im, roundDisk(c, c, 6), kInk);
+    const Pix sign = roundDisk(c, c, 20);
+    put(im, minus(sign, erode(erode(sign))), kRed);  // a 2-pixel ring
+    for (int k = 5; k <= 18; ++k) {  // the bar: 45 degrees, 3 pixels across
+        px(im, k, k, kRed);
+        px(im, k + 1, k, kRed);
+        px(im, k, k + 1, kRed);
     }
-    const int cx = 12, cy = 13, d = 18;
-    for (auto [x, y] : outline(roundDisk(cx, cy, d))) {
-        const double a = std::atan2(cy - (y + 0.5), (x + 0.5) - cx) * 180 / M_PI;
-        if (x >= cx && a > 45 && a <= 90) continue;  // the gap, right of the arrowhead
-        px(im, x, y, kInk);
-    }
-    // Arrowhead at the top, pointing right (clockwise), symmetric about the ring.
-    const int top = cy - d / 2, first = top - 3, last = top + 3;
-    for (int y = first; y <= last; ++y)
-        for (int k = 0; k <= std::min(y - first, last - y); ++k) px(im, cx + k, y, kInk);
-    put(im, roundDisk(cx, cy, 6), kInk);
     return im;
 }
 
