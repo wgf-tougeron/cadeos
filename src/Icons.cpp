@@ -199,6 +199,9 @@ QIcon circleSelection() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::CircleSelection));
 }
 
+QIcon turnView(bool clockwise) {
+    return renderPixels(pixelicons::turnView(clockwise));
+}
 QIcon rotationCenter(bool reset) {
     return renderPixels(pixelicons::rotationCenter(reset));
 }

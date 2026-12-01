@@ -671,6 +671,24 @@ QImage hover() {
     return im;
 }
 
+QImage turnView(bool clockwise) {
+    QImage im = blank();
+    // The screen: a blue square, an arrow over it along a half circle.
+    const Pix screen = rectPix(8, 11, 15, 18);
+    put(im, screen, kBlue);
+    put(im, minus(screen, erode(screen)), kInk);
+    const int cx = 12, cy = 13, d = 20;
+    Pix arc;
+    for (auto [x, y] : outline(roundDisk(cx, cy, d)))
+        if (y <= cy - 1) arc.insert({x, y});
+    // The arrowhead at the end of the half circle, pointing down.
+    const int end = clockwise ? cx + d / 2 - 1 : cx - d / 2;
+    for (int k = 0; k <= 3; ++k)
+        for (int x = end - 3 + k; x <= end + 3 - k; ++x) arc.insert({x, cy - 1 + k});
+    put(im, arc, kInk);
+    return im;
+}
+
 QImage rotationCenter(bool reset) {
     QImage im = blank();
     if (reset) {

@@ -1056,6 +1056,8 @@ void MainWindow::createActions() {
         a->setText(a->text() + "\t" + keyText);
         myKeypadViews.push_back({v.key, v.keyNoLock, v.ctrl, a});
     }
+    viewMenu->addAction(icons::turnView(false), "Turn 90° counterclockwise", this, [this] { myViewer->turnView(false); });
+    viewMenu->addAction(icons::turnView(true), "Turn 90° clockwise", this, [this] { myViewer->turnView(true); });
     viewMenu->addSeparator();
     // Toggle button: stays pressed while hover highlighting is active.
     // Rotation center: picked by a click (a ray to the first visible object),
@@ -8110,6 +8112,8 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
             const V3d_TypeOfOrientation o = v.orientation;
             add(icons::view(o), QString(v.label) + " view", [view, o] { view->setStandardView(o); });
         }
+    add(icons::turnView(false), "Turn 90° counterclockwise", [view] { view->turnView(false); });
+    add(icons::turnView(true), "Turn 90° clockwise", [view] { view->turnView(true); });
     bar->addSeparator();
     ViewBar vb;
     vb.pickCenter = add(icons::rotationCenter(false), "Set rotation center", [view] { view->startPickingRotationCenter(); });

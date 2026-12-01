@@ -120,6 +120,7 @@ public:
     /// a mouse rotation / pan / zoom in progress is stopped.
     void setCameraLocked(bool locked);
     void setStandardView(V3d_TypeOfOrientation orientation);
+    void turnView(bool clockwise);
     /// Highlight colors: hover, selected objects, selected sub-shapes.
     void setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
                             const Quantity_Color& subSelected);

@@ -40,6 +40,8 @@
 #include <Aspect_DisplayConnection.hxx>
 #include <Aspect_Window.hxx>
 #include <Graphic3d_Camera.hxx>
+#include <gp.hxx>
+#include <gp_Ax1.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <Graphic3d_TransformPers.hxx>
@@ -532,6 +534,18 @@ void Viewer::setCameraLocked(bool locked) {
 void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
     myView->SetProj(orientation);
     fitAll();
+}
+
+/// The view turned by 90 degrees about its axis: the scene turns clockwise or
+/// counterclockwise on the screen.
+void Viewer::turnView(bool clockwise) {
+    const Handle(Graphic3d_Camera)& cam = myView->Camera();
+    gp_Dir up = cam->Up();
+    // Turning the up direction about the viewing direction (away from the
+    // viewer) turns it clockwise on the screen: the scene turns the other way.
+    up.Rotate(gp_Ax1(gp::Origin(), cam->Direction()), clockwise ? -M_PI / 2 : M_PI / 2);
+    cam->SetUp(up);
+    myView->Redraw();
 }
 
 void Viewer::setHoverEnabled(bool enabled) {
