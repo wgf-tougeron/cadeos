@@ -47,6 +47,12 @@
 #include <BRepTools_WireExplorer.hxx>
 #include <GProp_GProps.hxx>
 #include <BRepGProp.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <BRepTools.hxx>
+#include <Geom_Plane.hxx>
+#include <ShapeFix_Face.hxx>
+#include <gp_Pln.hxx>
+#include <algorithm>
 #include <TopoDS_Solid.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <Geom_BSplineCurve.hxx>
@@ -1268,6 +1274,74 @@ QString inputHint(PrimKind kind) {
     }
 }
 
+/// Planar faces inside others of the same plane: a face inside an odd number of
+/// them is a hole in the smallest one, inside an even number a face of its own.
+static std::vector<TopoDS_Shape> withHoles(const std::vector<TopoDS_Shape>& faces) {
+    struct Planar {
+        TopoDS_Face face;
+        gp_Pln plane;
+        double area;
+    };
+    std::vector<Planar> planar;
+    std::vector<TopoDS_Shape> result;
+    for (const TopoDS_Shape& f : faces) {
+        const TopoDS_Face face = TopoDS::Face(f);
+        Handle(Geom_Plane) plane = Handle(Geom_Plane)::DownCast(BRep_Tool::Surface(face));
+        if (plane.IsNull()) {
+            result.push_back(f);
+            continue;
+        }
+        GProp_GProps props;
+        BRepGProp::SurfaceProperties(face, props);
+        planar.push_back({face, plane->Pln(), std::abs(props.Mass())});
+    }
+    std::sort(planar.begin(), planar.end(), [](const Planar& x, const Planar& y) { return x.area > y.area; });
+    auto inside = [](const Planar& inner, const Planar& outer) {
+        if (!inner.plane.Axis().IsParallel(outer.plane.Axis(), 1e-6)) return false;
+        const TopExp_Explorer v(inner.face, TopAbs_VERTEX);
+        if (!v.More()) return false;
+        const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(v.Current()));
+        if (outer.plane.Distance(p) > kTolerance) return false;
+        BRepClass_FaceClassifier classifier(outer.face, p, kTolerance);
+        return classifier.State() == TopAbs_IN;
+    };
+    std::vector<int> parent(planar.size(), -1), depth(planar.size(), 0);
+    for (size_t i = 0; i < planar.size(); ++i)
+        for (size_t j = 0; j < i; ++j)  // bigger ones first
+            if (inside(planar[i], planar[j])) {
+                ++depth[i];
+                parent[i] = int(j);  // the last (smallest) container
+            }
+    for (size_t i = 0; i < planar.size(); ++i) {
+        if (depth[i] % 2 == 1) continue;  // a hole
+        const TopoDS_Face outer = TopoDS::Face(planar[i].face.Oriented(TopAbs_FORWARD));
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(outer);
+        auto signedArea = [&](const TopoDS_Wire& w) {  // the side the wire turns, on this surface
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(BRepBuilderAPI_MakeFace(surface, w, Standard_True).Face(), props);
+            return props.Mass();
+        };
+        const double outerArea = signedArea(BRepTools::OuterWire(outer));
+        BRepBuilderAPI_MakeFace maker(outer);
+        bool holes = false;
+        for (size_t k = 0; k < planar.size(); ++k)
+            if (parent[k] == int(i) && depth[k] % 2 == 1) {
+                TopoDS_Wire w = BRepTools::OuterWire(planar[k].face);
+                if (signedArea(w) * outerArea > 0) w.Reverse();  // a hole turns the other way
+                maker.Add(w);
+                holes = true;
+            }
+        if (!holes || !maker.IsDone()) {
+            result.push_back(planar[i].face);
+            continue;
+        }
+        ShapeFix_Face fix(maker.Face());  // the holes' orientation
+        fix.Perform();
+        result.push_back(fix.Face());
+    }
+    return result;
+}
+
 TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QString* error) {
     if (inputs.empty())
         return fail(error, "Select the input shapes first: " + inputHint(kind) + ".");
@@ -1308,7 +1382,8 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                 }
                 if (!allOfTypes(inputs, {TopAbs_EDGE, TopAbs_WIRE}))
                     return fail(error, "Select edges (or a wire), or three points or more.");
-                // One face per closed contour (several: all of them).
+                // One face per closed contour (several: all of them); a planar
+                // contour inside others is a hole (see withHoles).
                 const auto wires = connectEdges(collect(inputs, TopAbs_EDGE));
                 std::vector<TopoDS_Shape> pieces;
                 for (int i = 1; i <= wires->Length(); ++i) {
@@ -1318,7 +1393,7 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                     if (face.IsNull()) return face;
                     pieces.push_back(face);
                 }
-                return piecesOf(pieces);
+                return piecesOf(withHoles(pieces));
             }
             case PrimKind::Shell: {
                 if (!allOfTypes(inputs, {TopAbs_FACE, TopAbs_SHELL}))
