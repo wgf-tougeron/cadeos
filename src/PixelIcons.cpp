@@ -1416,26 +1416,33 @@ QImage icon(Icon which) {
             break;
         }
         case Icon::EditSketch: {
-            // The sketch (a sheet, a blue square on it), a black pencil at 45 degrees over it.
+            // The sketch (a sheet, a blue square on it), a short thick black pencil at 45 degrees over it.
             const IsoBox sheet{11, 5, 5, 5, 0};
             put(im, sheet.topFace(), QColor("#EEF3FC"));
             put(im, sheet.topEdges(), kInk);
             put(im, IsoBox{11, 7, 3, 3, 0}.topEdges(), kBlue.darker(130));
-            Pix body, gap, tip;
-            for (int k = 0; k <= 11; ++k)
-                for (int w = -1; w <= 1; ++w) body.insert({10 + k + (w > 0 ? 1 : 0), 21 - k + (w < 0 ? -1 : 0)});
-            const Pix outlineWhite = minus(unite({dot(16, 15, 9)}), Pix{});
-            (void)outlineWhite;
-            for (int w = -1; w <= 1; ++w) gap.insert({9 + (w > 0 ? 1 : 0), 22 + (w < 0 ? -1 : 0)});
-            tip = unite({dot(7, 23, 1), dot(8, 23, 1), dot(7, 22, 1)});
-            // A white halo so that the pencil reads over the sheet.
+            // Diagonal bands along (1, -1): a band is the pixels whose x - y differs by little from the axis.
+            auto band = [](int x0, int y0, int length, int width) {
+                Pix p;
+                for (int k = 0; k < length; ++k)
+                    for (int w = 0; w < width; ++w) {
+                        p.insert({x0 + k + w, y0 - k});
+                        p.insert({x0 + k + w + 1, y0 - k});
+                    }
+                return p;
+            };
+            const Pix body = band(10, 19, 9, 3);  // 4 pixels across a row
+            Pix wood;  // the sharpened end, narrowing
+            for (int w = 0; w < 4; ++w) wood.insert({8 + w, 20});
+            for (int w = 0; w < 3; ++w) wood.insert({7 + w, 21});
+            const Pix tip = unite({Pix{{6, 22}, {7, 22}}, Pix{{6, 23}}});
             Pix halo;
-            for (auto q : unite({body, gap, tip}))
+            for (auto q : unite({body, wood, tip}))
                 for (int dx = -1; dx <= 1; ++dx)
                     for (int dy = -1; dy <= 1; ++dy) halo.insert({q.first + dx, q.second + dy});
             put(im, halo, Qt::white);
             put(im, body, kInk);
-            put(im, gap, QColor("#E3C79A"));
+            put(im, wood, QColor("#E3C79A"));
             put(im, tip, kInk);
             break;
         }

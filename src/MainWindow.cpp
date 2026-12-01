@@ -1800,15 +1800,17 @@ void MainWindow::createSidePanel() {
         QMenu menu;
         const QIcon folder = icons::newFolder();
         QTreeWidgetItem* it = myTree->itemAt(pos);
-        // On a folder: the new folder goes inside it.
-        menu.addAction(folder, "New folder", this, [this, it] { newCollection(isCollection(it) ? it : nullptr); });
-        // On a sketch: edit it (it becomes the selection).
-        if (const Part* p = partOf(it); p && p->kind == PrimKind::Sketch && !p->sketch.isEmpty())
+        // On a sketch: edit it (it becomes the selection), first.
+        if (const Part* p = partOf(it); p && p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {
             menu.addAction(icons::editSketch(), "Edit sketch", this, [this, it] {
                 myTree->clearSelection();
                 it->setSelected(true);
                 editSelectedSketch();
             });
+            menu.addSeparator();
+        }
+        // On a folder: the new folder goes inside it.
+        menu.addAction(folder, "New folder", this, [this, it] { newCollection(isCollection(it) ? it : nullptr); });
         if (it && !it->isSelected()) {  // a right click outside the selection: that item
             myTree->clearSelection();
             it->setSelected(true);
