@@ -34,6 +34,9 @@ TopoDS_Shape polyline(const std::vector<gp_Pnt>& points, bool closed, QString* e
 
 /// Point on an edge at a fraction t of its length (0: start, 1: end).
 bool pointOnEdge(const TopoDS_Shape& edge, double t, gp_Pnt& point);
+/// Point on connected edges (in order; wires: their edges) at a fraction t of
+/// their total length (0: start of the first, 1: end of the last).
+bool pointOnEdges(const std::vector<TopoDS_Shape>& edges, double t, gp_Pnt& point, QString* error);
 /// Point on a face at relative positions (u, v) in its UV bounds (0..1).
 bool pointOnFace(const TopoDS_Shape& face, double u, double v, gp_Pnt& point);
 

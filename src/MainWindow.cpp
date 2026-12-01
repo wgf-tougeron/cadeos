@@ -4959,7 +4959,8 @@ void MainWindow::startOp(Op op) {
                         for (Viewer* v : myViews) v->setPointProbe(false);
                     });
             const int onEdge = p->addTab("On edge");
-            p->addField(onEdge, single("edge", "Edge", "click an edge", TopAbs_EDGE));
+            p->addField(onEdge, {"edges", "Edges", "click connected edges (in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
+                                 TopAbs_EDGE});
             p->addNumber(onEdge, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
             const int onFace = p->addTab("On face");
             p->addField(onFace, single("face", "Face", "click a face", TopAbs_FACE));
@@ -5412,8 +5413,8 @@ void MainWindow::updateOp() {
                 ok = true;
                 if (myPointLive) extra << "(hover a shape: Shift an edge, Ctrl a vertex; click to fix)";
             } else if (tab == 1) {
-                if (p->shape("edge").IsNull()) need = "Click an edge.";
-                else ok = build::pointOnEdge(p->shape("edge"), p->number("position"), point);
+                if (p->shapes("edges").empty()) need = "Click an edge (or connected edges, in order).";
+                else ok = build::pointOnEdges(p->shapes("edges"), p->number("position"), point, &error);
                 extra << QString("(at %1)").arg(p->number("position"));
             } else {
                 if (p->shape("face").IsNull()) need = "Click a face.";

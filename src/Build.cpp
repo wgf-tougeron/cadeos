@@ -374,6 +374,82 @@ bool pointOnEdge(const TopoDS_Shape& edge, double t, gp_Pnt& point) {
     }
 }
 
+bool pointOnEdges(const std::vector<TopoDS_Shape>& inputs, double t, gp_Pnt& point, QString* error) {
+    std::vector<TopoDS_Edge> edges;
+    for (const TopoDS_Shape& s : inputs) {
+        if (s.ShapeType() == TopAbs_EDGE) edges.push_back(TopoDS::Edge(s));
+        else if (s.ShapeType() == TopAbs_WIRE)
+            for (BRepTools_WireExplorer ex(TopoDS::Wire(s)); ex.More(); ex.Next()) edges.push_back(ex.Current());
+    }
+    if (edges.empty()) {
+        if (error) *error = "Select edges.";
+        return false;
+    }
+    if (edges.size() == 1) return pointOnEdge(edges[0], t, point);
+    try {
+        // Each edge run from the end of the one before (the first: towards the second).
+        struct Run {
+            BRepAdaptor_Curve curve;
+            bool reversed;
+            double length;
+        };
+        std::vector<Run> runs;
+        auto ends = [](const TopoDS_Edge& e) {
+            BRepAdaptor_Curve c(e);
+            return std::make_pair(c.Value(c.FirstParameter()), c.Value(c.LastParameter()));
+        };
+        auto near = [](const gp_Pnt& a, const gp_Pnt& b, const TopoDS_Edge& e1, const TopoDS_Edge& e2) {
+            const double tol = std::max({kTolerance, BRep_Tool::MaxTolerance(e1, TopAbs_VERTEX),
+                                         BRep_Tool::MaxTolerance(e2, TopAbs_VERTEX)});
+            return a.Distance(b) <= 2 * tol;
+        };
+        gp_Pnt at;  // the end reached so far
+        for (size_t i = 0; i < edges.size(); ++i) {
+            const auto [a, b] = ends(edges[i]);
+            bool reversed = false;
+            if (i == 0) {
+                const auto [c, d] = ends(edges[1]);
+                if (near(a, c, edges[0], edges[1]) || near(a, d, edges[0], edges[1])) reversed = true;
+                else if (!near(b, c, edges[0], edges[1]) && !near(b, d, edges[0], edges[1])) {
+                    if (error) *error = "Edges 1 and 2 are not connected.";
+                    return false;
+                }
+            } else if (near(at, a, edges[i - 1], edges[i])) {
+                reversed = false;
+            } else if (near(at, b, edges[i - 1], edges[i])) {
+                reversed = true;
+            } else {
+                if (error) *error = QString("Edge %1 is not connected to edge %2.").arg(i + 1).arg(i);
+                return false;
+            }
+            at = reversed ? a : b;
+            BRepAdaptor_Curve curve(edges[i]);
+            runs.push_back({curve, reversed, GCPnts_AbscissaPoint::Length(curve)});
+        }
+        double total = 0;
+        for (const Run& r : runs) total += r.length;
+        double rest = std::clamp(t, 0.0, 1.0) * total;
+        for (size_t i = 0; i < runs.size(); ++i) {
+            const Run& r = runs[i];
+            if (rest > r.length && i + 1 < runs.size()) {
+                rest -= r.length;
+                continue;
+            }
+            const double along = std::min(rest, r.length);
+            const double param =
+                r.length <= 0 ? r.curve.FirstParameter()
+                : r.reversed  ? GCPnts_AbscissaPoint(r.curve, -along, r.curve.LastParameter()).Parameter()
+                              : GCPnts_AbscissaPoint(r.curve, along, r.curve.FirstParameter()).Parameter();
+            point = r.curve.Value(param);
+            return true;
+        }
+        return false;
+    } catch (const Standard_Failure&) {
+        if (error) *error = "No point there.";
+        return false;
+    }
+}
+
 bool pointOnFace(const TopoDS_Shape& face, double u, double v, gp_Pnt& point) {
     if (face.IsNull() || face.ShapeType() != TopAbs_FACE) return false;
     try {
