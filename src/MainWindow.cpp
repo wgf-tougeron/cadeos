@@ -177,6 +177,8 @@ struct Theme {
     // Selection channels 1 to 4 (objects and sub-shapes).
     QColor channels[4] = {QColor("#dd6625"), QColor("#1f9e3a"), QColor("#2f6fe0"), QColor("#c9a400")};
     QColor preview{"#ff00ff"};      // what an operation is making; inputs picked in lists
+    QColor backgroundTop{"#cddbff"};     // the 3D views' background, top to bottom
+    QColor backgroundBottom{"#698fff"};
 };
 Theme gTheme;
 
@@ -3045,7 +3047,10 @@ void MainWindow::showContextMenu(const QPoint& globalPos) {
     if (myPanel || myGrabbing) return;  // during an operation, clicks belong to it
     QMenu menu;
     addSelectionActions(menu);
-    if (menu.isEmpty()) return;
+    if (menu.isEmpty()) {  // nothing selected: the view's own settings
+        Viewer* view = myViewer;
+        menu.addAction("Background color...", this, [this, view] { chooseViewBackground(view); });
+    }
     menu.exec(globalPos);
 }
 
@@ -6420,6 +6425,12 @@ void MainWindow::restoreLayout() {
     const auto s = openSettings();
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
+    for (const QString& b : s->value("window/viewBackgrounds").toStringList()) {
+        const QStringList parts = b.split(':');
+        if (parts.size() == 3 && QColor(parts[1]).isValid() && QColor(parts[2]).isValid())
+            myViewBackgrounds[parts[0].toInt()] = {QColor(parts[1]), QColor(parts[2])};
+    }
+    for (Viewer* v : myViews) applyBackground(v);
     // The views again, with their numbers (looks of objects are kept per number).
     const QStringList ids = s->value("window/viewIds").toStringList();
     if (!ids.isEmpty()) {
@@ -6470,7 +6481,8 @@ void MainWindow::loadTheme() {
     const std::pair<QColor*, const char*> colors[] = {
         {&gTheme.object, "object"}, {&gTheme.lines, "lines"}, {&gTheme.edges, "edges"},
         {&gTheme.hover, "hover"}, {&gTheme.channels[0], "channel1"}, {&gTheme.channels[1], "channel2"},
-        {&gTheme.channels[2], "channel3"}, {&gTheme.channels[3], "channel4"}, {&gTheme.preview, "preview"}};
+        {&gTheme.channels[2], "channel3"}, {&gTheme.channels[3], "channel4"}, {&gTheme.preview, "preview"},
+        {&gTheme.backgroundTop, "backgroundTop"}, {&gTheme.backgroundBottom, "backgroundBottom"}};
     for (const auto& [color, key] : colors) {
         const QColor saved(s->value(QString("theme/") + key).toString());
         if (saved.isValid()) *color = saved;
@@ -6485,6 +6497,8 @@ void MainWindow::saveTheme() {
     s->setValue("theme/hover", gTheme.hover.name());
     for (int i = 0; i < 4; ++i) s->setValue(QString("theme/channel%1").arg(i + 1), gTheme.channels[i].name());
     s->setValue("theme/preview", gTheme.preview.name());
+    s->setValue("theme/backgroundTop", gTheme.backgroundTop.name());
+    s->setValue("theme/backgroundBottom", gTheme.backgroundBottom.name());
 }
 
 /// The theme's colors on the view (highlights, edges); objects keep their own
@@ -6515,6 +6529,61 @@ void MainWindow::applyTheme() {
         syncShadows(up.get());  // the views' drawings
     }
     ctx->UpdateCurrentViewer();
+    for (Viewer* v : myViews) applyBackground(v);
+}
+
+/// A view's background: its own colors, or the theme's.
+void MainWindow::applyBackground(Viewer* view) {
+    const auto own = myViewBackgrounds.find(view->id());
+    const bool mine = own != myViewBackgrounds.end();
+    view->setBackground(occColor(mine ? own->second.first : gTheme.backgroundTop),
+                        occColor(mine ? own->second.second : gTheme.backgroundBottom));
+}
+
+/// Background colors of one view (top and bottom of its gradient), live; Default:
+/// the preferences' again.
+void MainWindow::chooseViewBackground(Viewer* view) {
+    const auto saved = myViewBackgrounds;
+    std::pair<QColor, QColor> colors{gTheme.backgroundTop, gTheme.backgroundBottom};
+    if (auto it = myViewBackgrounds.find(view->id()); it != myViewBackgrounds.end()) colors = it->second;
+    QDialog dialog(this);
+    dialog.setWindowTitle(QString("Background of 3D view %1").arg(view->id()));
+    auto* form = new QFormLayout(&dialog);
+    QPushButton* buttons[2] = {new QPushButton, new QPushButton};
+    auto paint = [&] {
+        for (int i = 0; i < 2; ++i) {
+            const QColor& c = i == 0 ? colors.first : colors.second;
+            buttons[i]->setText(c.name());
+            buttons[i]->setStyleSheet(QString("background-color: %1; color: %2").arg(c.name(), c.lightness() > 128 ? "black" : "white"));
+        }
+    };
+    paint();
+    for (int i = 0; i < 2; ++i) {
+        connect(buttons[i], &QPushButton::clicked, &dialog, [&, i] {
+            QColor& c = i == 0 ? colors.first : colors.second;
+            const QColor chosen = QColorDialog::getColor(c, &dialog, "Color");
+            if (!chosen.isValid()) return;
+            c = chosen;
+            myViewBackgrounds[view->id()] = colors;
+            paint();
+            applyBackground(view);
+        });
+        form->addRow(i == 0 ? "Top" : "Bottom", buttons[i]);
+    }
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    QPushButton* reset = box->addButton("Default", QDialogButtonBox::ResetRole);
+    connect(reset, &QPushButton::clicked, &dialog, [&] {
+        myViewBackgrounds.erase(view->id());
+        colors = {gTheme.backgroundTop, gTheme.backgroundBottom};
+        paint();
+        applyBackground(view);
+    });
+    connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(box);
+    if (dialog.exec() != QDialog::Accepted) myViewBackgrounds = saved;
+    applyBackground(view);
+    saveLayout();
 }
 
 void MainWindow::setUnitMeters(bool meters) {
@@ -6701,7 +6770,8 @@ void MainWindow::showPreferences() {
         {&gTheme.edges, "Edges over shaded objects"}, {&gTheme.hover, "Pre-selection (hover)"},
         {&gTheme.channels[0], "Selection channel 1"}, {&gTheme.channels[1], "Selection channel 2"},
         {&gTheme.channels[2], "Selection channel 3"}, {&gTheme.channels[3], "Selection channel 4"},
-        {&gTheme.preview, "Preview of operations"}};
+        {&gTheme.preview, "Preview of operations"},
+        {&gTheme.backgroundTop, "View background (top)"}, {&gTheme.backgroundBottom, "View background (bottom)"}};
     for (const auto& [color, label] : colors) {
         auto* button = new QPushButton(color->name());
         auto paint = [button, color = color] {
@@ -6737,6 +6807,12 @@ void MainWindow::saveLayout() {
         s->setValue("window/viewIds", ids);
     }
     s->setValue("window/viewArea", myViewArea->saveState());
+    {
+        QStringList backgrounds;  // "view:top:bottom"
+        for (const auto& [id, colors] : myViewBackgrounds)
+            backgrounds << QString("%1:%2:%3").arg(id).arg(colors.first.name(), colors.second.name());
+        s->setValue("window/viewBackgrounds", backgrounds);
+    }
     s->setValue("view/hoverHighlight", myHoverAct->isChecked());
     s->setValue("view/iconSize", myIconSize);
     s->setValue("view/rotationZone", myViewer->rotationZoneRatio());
@@ -7800,6 +7876,7 @@ Viewer* MainWindow::addView(int wantedId) {
     frameLayout->setSpacing(0);  // the blue border only around the view and its bar
     auto* view = new Viewer(frame, first);
     view->setId(number);
+    applyBackground(view);
     frameLayout->addWidget(createViewBar(view, frame));
     frameLayout->addWidget(view);
     dock->setWidget(frame);
@@ -7830,6 +7907,7 @@ Viewer* MainWindow::addView(int wantedId) {
             myViewDocks.erase(std::remove(myViewDocks.begin(), myViewDocks.end(), dock), myViewDocks.end());
             myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
             myViewBars.erase(view);
+            myViewBackgrounds.erase(number);
             for (auto it = mySyncPairs.begin(); it != mySyncPairs.end();)
                 it = it->first == number || it->second == number ? mySyncPairs.erase(it) : std::next(it);
             mySyncKeys.erase(number);

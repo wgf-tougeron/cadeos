@@ -123,7 +123,8 @@ public:
     void setCameraLocked(bool locked);
     void setStandardView(V3d_TypeOfOrientation orientation);
     void turnView(bool clockwise);
-    QImage image() const;  // what it shows (an empty image on failure)
+    QImage image() const;
+    void setBackground(const Quantity_Color& top, const Quantity_Color& bottom);  // a vertical gradient  // what it shows (an empty image on failure)
     /// Highlight colors: hover, selected objects, selected sub-shapes.
     void setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
                             const Quantity_Color& subSelected);

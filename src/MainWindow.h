@@ -482,6 +482,7 @@ private:
     // 3D views (docks in myViewArea); myViewer: the active one.
     QMainWindow* myViewArea = nullptr;
     std::vector<Viewer*> myViews;
+    std::map<int, std::pair<QColor, QColor>> myViewBackgrounds;  // views with their own background (top, bottom)
     std::vector<QDockWidget*> myViewDocks;
     int myViewCounter = 0;
     Viewer* addView(int wantedId = 0);
@@ -634,6 +635,8 @@ private:
     void finishSketch(bool accept);
     void setSketchTool(SketchTool tool);
     void saveViewImage(Viewer* view);
+    void applyBackground(Viewer* view);
+    void chooseViewBackground(Viewer* view);
     void faceSketchPlane();  // the active view faces the sketch's plane
     void setSketchAuxiliary(const std::vector<int>& elements);
     bool sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const;

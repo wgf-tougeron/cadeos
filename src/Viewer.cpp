@@ -177,7 +177,7 @@ void Viewer::createView(const Handle(Aspect_DisplayConnection)& display) {
     myView->SetWindow(window);
     if (!window->IsMapped()) window->Map();
 
-    // Salome's default background (light blue to blue).
+    // Salome's default background (light blue to blue); the theme's is set later.
     Quantity_Color top, bottom;
     Quantity_Color::ColorFromHex("#cddbff", top);
     Quantity_Color::ColorFromHex("#698fff", bottom);
@@ -543,6 +543,11 @@ void Viewer::setCameraLocked(bool locked) {
 void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
     myView->SetProj(orientation);
     fitAll();
+}
+
+void Viewer::setBackground(const Quantity_Color& top, const Quantity_Color& bottom) {
+    myView->SetBgGradientColors(top, bottom, Aspect_GradientFillMethod_Vertical, false);
+    myView->Redraw();
 }
 
 /// What the view shows, as an image of its size (physical pixels).
