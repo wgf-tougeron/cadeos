@@ -84,6 +84,7 @@
 #include <QSpinBox>
 #include <QJsonArray>
 #include <QHeaderView>
+#include <QTableWidget>
 #include <QLabel>
 #include <QToolButton>
 #include <QScopedValueRollback>
@@ -1273,6 +1274,7 @@ void MainWindow::createActions() {
     QAction* scaleAct = modifyMenu->addAction(icons::scale(), "Scale", this,
                                               [this] { startOp(Op::Scale); });
     modifyActs.push_back(scaleAct);
+    modifyActs.push_back(modifyMenu->addAction(icons::fillet(), "Fillet", this, [this] { startOp(Op::Fillet); }));
     modifyMenu->addSeparator();
     QAction* removeSubAct = modifyMenu->addAction(icons::removeSubShapes(), "Remove sub-shapes", this,
                                                   [this] { startOp(Op::RemoveSubShapes); });
@@ -3256,6 +3258,124 @@ static std::vector<std::vector<int>> subShapeNeighbors(const TopoDS_Shape& shape
     return next;
 }
 
+/// The colors of the fillet contours (tables and marks).
+static QColor filletColor(int i) {
+    static const QColor colors[] = {QColor("#E0301E"), QColor("#1E8E3E"), QColor("#1F5FD6"), QColor("#E08A00"),
+                                    QColor("#9B30C8"), QColor("#00939C"), QColor("#C2185B"), QColor("#6D8B00")};
+    return colors[i % 8];
+}
+
+/// Variable radius: a table per contour (its color, its edges), one point per row:
+/// its position along the contour (0..1) and the radius there. Rows typed are kept
+/// for the contours still there.
+void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<QString>& titles) {
+    myFilletKeys = keys;
+    if (!myFilletTables) return;
+    QLayout* layout = myFilletTables->layout();
+    while (QLayoutItem* item = layout->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    const double radius = myOpPanel ? myOpPanel->number("radius") : prim::baseSize() / 10;
+    for (int i = 0; i < keys.size(); ++i) {
+        const QString key = keys[i];
+        auto& rows = myFilletRows[key];
+        if (rows.empty())
+            rows = {{"0", NumberEdit::format(radius)}, {"1", NumberEdit::format(radius)}};
+        auto* box = new QWidget;
+        auto* v = new QVBoxLayout(box);
+        v->setContentsMargins(0, 4, 0, 4);
+        auto* title = new QLabel(QString("<span style=\"color:%1\">&#9632;</span> Contour %2 (%3)")
+                                     .arg(filletColor(i).name()).arg(i + 1).arg(titles[size_t(i)]));
+        v->addWidget(title);
+        auto* table = new QTableWidget(int(rows.size()), 2);
+        table->setHorizontalHeaderLabels({"Position (0..1)", "Radius"});
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        table->verticalHeader()->hide();
+        for (int r = 0; r < int(rows.size()); ++r) {
+            table->setItem(r, 0, new QTableWidgetItem(rows[size_t(r)].first));
+            table->setItem(r, 1, new QTableWidgetItem(rows[size_t(r)].second));
+        }
+        table->setMinimumHeight(table->verticalHeader()->defaultSectionSize() * 4);
+        auto readBack = [this, key, table] {
+            auto& rows = myFilletRows[key];
+            rows.clear();
+            for (int r = 0; r < table->rowCount(); ++r)
+                rows.push_back({table->item(r, 0) ? table->item(r, 0)->text() : QString(),
+                                table->item(r, 1) ? table->item(r, 1)->text() : QString()});
+            QTimer::singleShot(0, this, [this] {
+                if (myOp == Op::Fillet && myOpPanel) updateOp();
+            });
+        };
+        connect(table, &QTableWidget::itemChanged, this, readBack);
+        v->addWidget(table);
+        auto* buttons = new QHBoxLayout;
+        auto* add = new QPushButton("Add point");
+        auto* remove = new QPushButton("Remove point");
+        connect(add, &QPushButton::clicked, this, [table, readBack] {
+            const int r = table->rowCount();
+            QSignalBlocker block(table);
+            table->insertRow(r);
+            table->setItem(r, 0, new QTableWidgetItem("0.5"));
+            table->setItem(r, 1, new QTableWidgetItem(r > 0 && table->item(r - 1, 1) ? table->item(r - 1, 1)->text() : "1"));
+            readBack();
+        });
+        connect(remove, &QPushButton::clicked, this, [table, readBack] {
+            std::set<int> chosen;
+            for (QTableWidgetItem* it : table->selectedItems()) chosen.insert(it->row());
+            if (chosen.empty() && table->rowCount() > 0) chosen.insert(table->rowCount() - 1);
+            QSignalBlocker block(table);
+            for (auto it = chosen.rbegin(); it != chosen.rend(); ++it)
+                if (table->rowCount() > 1) table->removeRow(*it);
+            readBack();
+        });
+        buttons->addWidget(add);
+        buttons->addWidget(remove);
+        v->addLayout(buttons);
+        layout->addWidget(box);
+    }
+    if (keys.isEmpty()) layout->addWidget(new QLabel("Click the edges to round."));
+}
+
+/// The contours in their colors in the active view and, for a variable radius,
+/// each point of their law (on top of everything; never selectable).
+void MainWindow::showFilletMarks(const std::vector<build::FilletContour>& contours,
+                                 const std::vector<std::vector<std::pair<double, double>>>& laws, bool points) {
+    clearFilletMarks();
+    const auto& ctx = myViewer->context();
+    for (size_t i = 0; i < contours.size(); ++i) {
+        const Quantity_Color color = occColor(filletColor(int(i)));
+        TopoDS_Compound edges;
+        BRep_Builder b;
+        b.MakeCompound(edges);
+        for (const TopoDS_Shape& e : contours[i].edges) b.Add(edges, e);
+        Handle(AIS_Shape) line = new AIS_Shape(edges);
+        line->SetColor(color);
+        line->SetWidth(gEdgeWidth + 2);
+        ctx->Display(line, AIS_WireFrame, -1, Standard_False);
+        ctx->SetZLayer(line, Graphic3d_ZLayerId_Topmost);
+        myViewer->showOnlyHere(line);
+        myFilletMarks.push_back(line);
+        if (!points || i >= laws.size()) continue;
+        TopoDS_Compound marks;
+        b.MakeCompound(marks);
+        for (const auto& [pos, radius] : laws[i]) b.Add(marks, BRepBuilderAPI_MakeVertex(build::pointOnContour(contours[i], pos)).Shape());
+        Handle(AIS_Shape) dots = new AIS_Shape(marks);
+        dots->SetColor(color);
+        dots->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_BALL, color, 3.0));
+        ctx->Display(dots, AIS_WireFrame, -1, Standard_False);
+        ctx->SetZLayer(dots, Graphic3d_ZLayerId_Topmost);
+        myViewer->showOnlyHere(dots);
+        myFilletMarks.push_back(dots);
+    }
+    ctx->UpdateCurrentViewer();
+}
+
+void MainWindow::clearFilletMarks() {
+    for (const auto& m : myFilletMarks) myViewer->context()->Remove(m, Standard_False);
+    myFilletMarks.clear();
+}
+
 /// Select all in contact: every sub-shape connected to a selected one (same
 /// object, same type, through shared sub-shapes), added to the selection.
 void MainWindow::selectInContact() {
@@ -3619,6 +3739,8 @@ void MainWindow::restoreColors() {
 
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 void MainWindow::finishOperation(bool accept) {
+    clearFilletMarks();
+    myFilletTables = nullptr;  // deleted with the panel
     if (!myPanel) return;
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
@@ -4966,7 +5088,7 @@ void MainWindow::startOp(Op op) {
         {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
         {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"},
-        {Op::Split, "Split"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
+        {Op::Split, "Split"}, {Op::Fillet, "Fillet"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
         {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"},
         {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
@@ -5078,6 +5200,19 @@ void MainWindow::startOp(Op op) {
                 p->addNumber(normal, "normalDistance", "Distance", 0, -1e6, 1e6, 3, 1);
             }
             break;
+        case Op::Fillet: {  // in place; a radius for all, or along each contour
+            p->addField(-1, {"edges", "Edges", "click the edges to round", K::Set, {TopAbs_EDGE}, TopAbs_EDGE, true});
+            const int uniform = p->addTab("Uniform radius");
+            p->addNumber(uniform, "radius", "Radius", prim::baseSize() / 10, 1e-9, 1e9, 4, prim::baseSize() / 100);
+            const int variable = p->addTab("Variable radius");
+            myFilletTables = new QWidget;
+            new QVBoxLayout(myFilletTables);
+            myFilletTables->layout()->setContentsMargins(0, 0, 0, 0);
+            p->addWidget(variable, myFilletTables);
+            myFilletKeys.clear();
+            myFilletRows.clear();
+            break;
+        }
         case Op::Split:  // whole objects, or some of their sub-shapes only
             p->addField(-1, {"shapes", "Shapes", "click the objects (or sub-shapes) to split", K::Set, {},
                              userMode, true});
@@ -5315,7 +5450,7 @@ void MainWindow::startOp(Op op) {
     // Every operation that can make a new object (or folder): its name can be
     // given (translation / rotation: copies of sub-shapes; Detach: the detached
     // object). Only those changing objects in place have none.
-    const bool onlyChangesObjects = op == Op::Scale || op == Op::Split || op == Op::RemoveSubShapes ||
+    const bool onlyChangesObjects = op == Op::Scale || op == Op::Split || op == Op::Fillet || op == Op::RemoveSubShapes ||
                                     op == Op::AddSubShapes || op == Op::ChangeColor ||
                                     op == Op::Transparency || op == Op::Deflection;
     if (!onlyChangesObjects) p->addNameField();
@@ -5973,6 +6108,69 @@ void MainWindow::updateOp() {
             }
             break;
         }
+        case Op::Fillet: {
+            myInPlace.clear();
+            clearFilletMarks();
+            const auto edges = p->shapes("edges");
+            if (edges.empty()) {
+                need = "Click the edges to round.";
+                rebuildFilletTables({}, {});
+                break;
+            }
+            // The edges of one object.
+            int index = 0;
+            Part* owner = subShapeOwner(edges.front(), index);
+            for (const TopoDS_Shape& e : edges) {
+                int i = 0;
+                if (subShapeOwner(e, i) != owner) owner = nullptr;
+            }
+            if (!owner) {
+                error = "The edges must all belong to one object.";
+                break;
+            }
+            const auto contours = build::filletContours(owner->shape, edges, &error);
+            if (contours.empty()) break;
+            QStringList keys;
+            std::vector<QString> titles;
+            for (const auto& c : contours) {
+                keys << QString::number(subShapeMap(owner, TopAbs_EDGE).FindIndex(c.edges.front()));
+                titles.push_back(QString("%1 edge%2%3").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : "")
+                                     .arg(c.closed ? ", closed" : ""));
+            }
+            if (keys != myFilletKeys) rebuildFilletTables(keys, titles);
+            std::vector<std::vector<std::pair<double, double>>> laws;
+            if (tab == 0) {
+                laws = {{{0.0, p->number("radius")}}};
+            } else {
+                for (int i = 0; i < keys.size() && error.isEmpty(); ++i) {
+                    std::vector<std::pair<double, double>> law;
+                    for (const auto& [ptext, rtext] : myFilletRows[keys[i]]) {
+                        double pos = 0, radius = 0;
+                        if (!NumberEdit::parse(ptext, pos) || !NumberEdit::parse(rtext, radius)) {
+                            error = QString("Contour %1: \"%2\" / \"%3\" is not a number.").arg(i + 1).arg(ptext, rtext);
+                            break;
+                        }
+                        if (pos < 0 || pos > 1) {
+                            error = QString("Contour %1: the positions go from 0 to 1.").arg(i + 1);
+                            break;
+                        }
+                        law.push_back({pos, radius});
+                    }
+                    std::sort(law.begin(), law.end());
+                    for (size_t k = 1; k < law.size() && error.isEmpty(); ++k)
+                        if (law[k].first == law[k - 1].first) error = QString("Contour %1: two points at the same position.").arg(i + 1);
+                    if (law.empty() && error.isEmpty()) error = QString("Contour %1: no point.").arg(i + 1);
+                    laws.push_back(law);
+                }
+            }
+            showFilletMarks(contours, laws, tab == 1 && error.isEmpty());
+            if (!error.isEmpty()) break;
+            const TopoDS_Shape result = build::fillet(owner->shape, contours, laws, &error);
+            if (result.IsNull()) break;
+            myInPlace.emplace_back(owner, build::simplest(result));
+            shape = result;
+            break;
+        }
         case Op::Split: {
             if (p->shapes("shapes").empty()) {
                 need = "Click the objects (or sub-shapes) to split.";
@@ -6078,7 +6276,8 @@ void MainWindow::updateOp() {
             break;
     }
     // Modify operations: each object gets its own new shape (on OK).
-    if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split)
+    if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
+        myOp != Op::Fillet)
         myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();

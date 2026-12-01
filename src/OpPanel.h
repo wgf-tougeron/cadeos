@@ -77,6 +77,7 @@ public:
     void addInteger(int tab, const QString& name, const QString& label, int value);
     /// A line of text for information (setNote changes it).
     void addNote(int tab, const QString& name);
+    void addWidget(int tab, QWidget* widget);  // a widget of the caller's (a row of its own)
     void setNote(const QString& name, const QString& text);
     void addChoice(int tab, const QString& name, const QString& label, const QStringList& items);
     void addOption(int tab, const QString& name, const QString& text, bool checked = false);

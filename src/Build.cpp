@@ -29,6 +29,8 @@
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Section.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
+#include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
@@ -789,6 +791,99 @@ TopoDS_Shape split(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& t
         splitter.Build();
         if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The shape cannot be split.");
         return splitter.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+std::vector<FilletContour> filletContours(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
+                                          QString* error) {
+    std::vector<FilletContour> contours;
+    try {
+        BRepFilletAPI_MakeFillet maker(shape);
+        for (const TopoDS_Shape& e : edges)
+            if (e.ShapeType() == TopAbs_EDGE && maker.Contour(TopoDS::Edge(e)) == 0) maker.Add(1.0, TopoDS::Edge(e));
+        for (int ic = 1; ic <= maker.NbContours(); ++ic) {
+            FilletContour c;
+            for (int j = 1; j <= maker.NbEdges(ic); ++j) c.edges.push_back(maker.Edge(ic, j));
+            const TopoDS_Vertex first = maker.FirstVertex(ic);
+            if (!first.IsNull()) c.start = BRep_Tool::Pnt(first);
+            c.closed = maker.Closed(ic);
+            c.length = maker.Length(ic);
+            if (!c.edges.empty()) contours.push_back(c);
+        }
+    } catch (const Standard_Failure& e) {
+        if (error) *error = QString("OpenCascade error: %1").arg(e.GetMessageString());
+        return {};
+    }
+    if (contours.empty() && error) *error = "These edges cannot be filleted (edges between two faces only).";
+    return contours;
+}
+
+gp_Pnt pointOnContour(const FilletContour& contour, double t) {
+    // Each edge run from the end reached so far (the first from the contour's start).
+    std::vector<std::pair<BRepAdaptor_Curve, bool>> runs;  // curve, reversed
+    std::vector<double> lengths;
+    double total = 0;
+    gp_Pnt at = contour.start;
+    for (const TopoDS_Shape& e : contour.edges) {
+        BRepAdaptor_Curve c(TopoDS::Edge(e));
+        const gp_Pnt a = c.Value(c.FirstParameter()), b = c.Value(c.LastParameter());
+        const bool reversed = at.Distance(b) < at.Distance(a);
+        at = reversed ? a : b;
+        const double l = GCPnts_AbscissaPoint::Length(c);
+        runs.emplace_back(c, reversed);
+        lengths.push_back(l);
+        total += l;
+    }
+    double rest = std::clamp(t, 0.0, 1.0) * total;
+    for (size_t i = 0; i < runs.size(); ++i) {
+        if (rest > lengths[i] && i + 1 < runs.size()) {
+            rest -= lengths[i];
+            continue;
+        }
+        const auto& [c, reversed] = runs[i];
+        const double along = std::min(rest, lengths[i]);
+        if (lengths[i] <= 0) return c.Value(c.FirstParameter());
+        const double param = reversed ? GCPnts_AbscissaPoint(c, -along, c.LastParameter()).Parameter()
+                                      : GCPnts_AbscissaPoint(c, along, c.FirstParameter()).Parameter();
+        return c.Value(param);
+    }
+    return contour.start;
+}
+
+TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours,
+                    const std::vector<std::vector<std::pair<double, double>>>& laws, QString* error) {
+    if (contours.empty()) return fail(error, "Select the edges to fillet.");
+    try {
+        BRepFilletAPI_MakeFillet maker(shape);
+        for (size_t i = 0; i < contours.size(); ++i) {
+            const auto& law = laws[std::min(i, laws.size() - 1)];
+            if (law.empty()) return fail(error, QString("Contour %1: no radius.").arg(i + 1));
+            for (const auto& [p, r] : law)
+                if (!(r > 0)) return fail(error, QString("Contour %1: a radius is not positive.").arg(i + 1));
+            const TopoDS_Edge& edge = TopoDS::Edge(contours[i].edges.front());
+            if (law.size() == 1) {
+                maker.Add(law.front().second, edge);
+                continue;
+            }
+            // The law over the whole contour: its ends held (the nearest radius), a closed
+            // contour ending where it starts.
+            std::vector<std::pair<double, double>> points = law;
+            if (points.front().first > 0) points.insert(points.begin(), {0.0, points.front().second});
+            if (points.back().first < 1) points.push_back({1.0, contours[i].closed ? points.front().second : points.back().second});
+            if (contours[i].closed) points.back().second = points.front().second;
+            TColgp_Array1OfPnt2d uAndR(1, int(points.size()));
+            for (size_t k = 0; k < points.size(); ++k) uAndR.SetValue(int(k) + 1, gp_Pnt2d(points[k].first, points[k].second));
+            maker.Add(uAndR, edge);
+        }
+        maker.Build();
+        if (!maker.IsDone()) {
+            if (maker.NbFaultyContours() > 0)
+                return fail(error, QString("The fillet fails on contour %1 (radius too big?).").arg(maker.FaultyContour(1)));
+            return fail(error, "The fillet cannot be made (radius too big?).");
+        }
+        return maker.Shape();
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Archive.h"
+#include "Build.h"
 #include "MeshExport.h"
 #include "Model.h"
 #include "ShapeIO.h"
@@ -226,7 +227,7 @@ private:
                     Extrusion, Translation, Rotation, Duplicate, Scale, Split, Fuse, Common,
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
-                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane };
+                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet };
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {
@@ -650,6 +651,15 @@ private:
     void setSketchTool(SketchTool tool);
     void saveViewImage(Viewer* view);
     void selectInContact();
+    // Fillet: the contours' tables (variable radius) and their marks in the view.
+    QWidget* myFilletTables = nullptr;
+    QStringList myFilletKeys;  // the contours shown (first edge's index)
+    std::map<QString, std::vector<std::pair<QString, QString>>> myFilletRows;  // contour -> (position, radius) texts
+    std::vector<Handle(AIS_InteractiveObject)> myFilletMarks;
+    void rebuildFilletTables(const QStringList& keys, const std::vector<QString>& titles);
+    void showFilletMarks(const std::vector<build::FilletContour>& contours,
+                         const std::vector<std::vector<std::pair<double, double>>>& laws, bool points);
+    void clearFilletMarks();
     std::optional<gp_Pnt> grabAnchor();
     void reanchorGrab(const std::optional<gp_Pnt>& start);
     std::optional<gp_Pnt> myGrabPanAnchor;

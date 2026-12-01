@@ -177,6 +177,10 @@ void OpPanel::addInteger(int tab, const QString& name, const QString& label, int
     myValues.push_back({name, tab, edit, double(value)});
 }
 
+void OpPanel::addWidget(int tab, QWidget* widget) {
+    form(tab)->addRow(widget);
+}
+
 void OpPanel::addNote(int tab, const QString& name) {
     auto* note = new QLabel;
     note->setObjectName(name);

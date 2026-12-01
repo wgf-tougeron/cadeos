@@ -110,6 +110,7 @@ QIcon projection();
 QIcon normal();
 QIcon closestPoints();
 QIcon split();
+QIcon fillet();
 QIcon removeSubShapes();
 QIcon addSubShapes();
 QIcon fuse();

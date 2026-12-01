@@ -1186,6 +1186,17 @@ QImage icon(Icon which) {
         }
 
         // --- Modify ----------------------------------------------------------------------
+        case Icon::Fillet: {
+            // A block seen from the front, its top right corner rounded.
+            Pix block;
+            const double cx = 13.5, cy = 10.5, radius = 8;
+            for (int y = 3; y <= 20; ++y)
+                for (int x = 3; x <= 20; ++x)
+                    if (!(x > cx && y < cy) || std::hypot(x + 0.5 - (cx + 0.5), y + 0.5 - (cy + 0.5)) <= radius) block.insert({x, y});
+            put(im, block, kGrayLeft);
+            put(im, minus(block, erode(block)), kInk);
+            break;
+        }
         case Icon::Split:
             rect(im, 1, 5, 22, 18, kGrayLeft);
             frame(im, 1, 5, 22, 18, kInk);

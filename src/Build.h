@@ -87,6 +87,26 @@ TopoDS_Shape split(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& t
 /// Splits only some sub-shapes of a shape: what the tools cut in them (their
 /// section with faces, edges...; their part inside solids) splits the whole
 /// shape, so that the neighbors stay joined.
+/// A fillet contour: tangent edges one after the other (the fillet follows them
+/// all), from `start`.
+struct FilletContour {
+    std::vector<TopoDS_Shape> edges;  // in order along the contour
+    gp_Pnt start;                     // where its relative position 0 is
+    bool closed = false;
+    double length = 0;
+};
+/// The contours of a shape's edges to fillet (an edge's tangent neighbors join
+/// its contour); none if the edges cannot be filleted.
+std::vector<FilletContour> filletContours(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
+                                          QString* error);
+/// The point of a contour at a relative position t (0..1).
+gp_Pnt pointOnContour(const FilletContour& contour, double t);
+/// Fillets on edges of a shape: one radius for all, or for each contour its
+/// radius law (relative position 0..1 along the contour, radius), sorted by
+/// position; a law with one point is a constant radius.
+TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours,
+                    const std::vector<std::vector<std::pair<double, double>>>& laws, QString* error);
+
 /// The shapes of a compound cut one another (no tools): a compound of the
 /// pieces, sharing what they share.
 TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error);
