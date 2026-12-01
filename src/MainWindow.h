@@ -633,6 +633,7 @@ private:
     Part* mySketchEdited = nullptr;  // a sketch object edited again (hidden meanwhile)
     void finishSketch(bool accept);
     void setSketchTool(SketchTool tool);
+    void saveViewImage(Viewer* view);
     void faceSketchPlane();  // the active view faces the sketch's plane
     void setSketchAuxiliary(const std::vector<int>& elements);
     bool sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const;

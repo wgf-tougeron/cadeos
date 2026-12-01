@@ -1332,6 +1332,20 @@ QImage icon(Icon which) {
             put(im, arrows, kGreen);
             break;
         }
+        case Icon::SaveView: {
+            // A camera: its body, the viewfinder on top, the lens.
+            rect(im, 1, 7, 22, 20, QColor("#9AA3B2"));
+            frame(im, 1, 7, 22, 20, kInk);
+            rect(im, 5, 4, 10, 6, kInk);
+            {
+                const Pix lens = roundDisk(12, 14, 12);
+                put(im, lens, kInk);
+                put(im, erode(lens), kGlass);
+                put(im, rectPix(9, 11, 10, 11), Qt::white);
+                px(im, 9, 12, Qt::white);
+            }
+            break;
+        }
         case Icon::Sketch: {
             // A sheet lying flat (an iso square), a square drawn on it in blue.
             const IsoBox sheet{11, 5, 5, 5, 0};

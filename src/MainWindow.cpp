@@ -1056,6 +1056,7 @@ void MainWindow::createActions() {
         a->setText(a->text() + "\t" + keyText);
         myKeypadViews.push_back({v.key, v.keyNoLock, v.ctrl, a});
     }
+    viewMenu->addAction(icons::saveView(), "Save image of the view...", this, [this] { saveViewImage(myViewer); });
     viewMenu->addAction(icons::turnView(false), "Turn 90° counterclockwise", this, [this] { myViewer->turnView(false); });
     viewMenu->addAction(icons::turnView(true), "Turn 90° clockwise", this, [this] { myViewer->turnView(true); });
     viewMenu->addSeparator();
@@ -7519,6 +7520,30 @@ void MainWindow::showExportReport(const QString& title, const QString& where, co
     QMessageBox::information(this, title, text);
 }
 
+/// The image of a view (its size), in a file whose format is its extension
+/// (PNG by default; JPEG, BMP...).
+void MainWindow::saveViewImage(Viewer* view) {
+    const auto settings = openSettings();
+    const QString dir = settings->value("image/lastDir", QDir::homePath()).toString();
+    QString suffix = settings->value("image/lastSuffix", "png").toString();
+    QString file = QFileDialog::getSaveFileName(this, "Save image of the view", QDir(dir).filePath("view." + suffix),
+                                                "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
+    if (file.isEmpty()) return;
+    if (QFileInfo(file).suffix().isEmpty()) file += ".png";
+    settings->setValue("image/lastDir", QFileInfo(file).absolutePath());
+    settings->setValue("image/lastSuffix", QFileInfo(file).suffix().toLower());
+    const QImage im = view->image();
+    if (im.isNull()) {
+        QMessageBox::warning(this, "Save image", "The view could not be read.");
+        return;
+    }
+    if (!im.save(file)) {
+        QMessageBox::warning(this, "Save image", "Cannot write " + file + " (unknown format or no permission).");
+        return;
+    }
+    statusBar()->showMessage(QString("Saved %1 (%2 x %3).").arg(file).arg(im.width()).arg(im.height()), 5000);
+}
+
 /// File > Export: each selected object or folder in a file of its own, its name
 /// asked (the item's name by default); the mesh options (STL, VTK) asked once.
 void MainWindow::exportShapes() {
@@ -8154,6 +8179,8 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         }
     add(icons::turnView(false), "Turn 90° counterclockwise", [view] { view->turnView(false); });
     add(icons::turnView(true), "Turn 90° clockwise", [view] { view->turnView(true); });
+    bar->addSeparator();
+    add(icons::saveView(), "Save image of the view", [this, view] { saveViewImage(view); });
     bar->addSeparator();
     ViewBar vb;
     vb.pickCenter = add(icons::rotationCenter(false), "Set rotation center", [view] { view->startPickingRotationCenter(); });

@@ -40,6 +40,8 @@
 #include <Aspect_DisplayConnection.hxx>
 #include <Aspect_Window.hxx>
 #include <Graphic3d_Camera.hxx>
+#include <Image_PixMap.hxx>
+#include <QImage>
 #include <gp.hxx>
 #include <gp_Ax1.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -541,6 +543,24 @@ void Viewer::setCameraLocked(bool locked) {
 void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
     myView->SetProj(orientation);
     fitAll();
+}
+
+/// What the view shows, as an image of its size (physical pixels).
+QImage Viewer::image() const {
+    Standard_Integer w = 0, h = 0;
+    myView->Window()->Size(w, h);
+    Image_PixMap pix;
+    if (w <= 0 || h <= 0 || !myView->ToPixMap(pix, w, h, Graphic3d_BT_RGB)) return QImage();
+    QImage im(int(pix.Width()), int(pix.Height()), QImage::Format_RGB32);
+    for (int y = 0; y < im.height(); ++y)
+        for (int x = 0; x < im.width(); ++x) {
+            const Quantity_ColorRGBA c = pix.PixelColor(x, y);
+            const Quantity_Color& rgb = c.GetRGB();
+            im.setPixel(x, y,  // rows counted from the top, whatever the memory order
+                        qRgb(int(std::lround(rgb.Red() * 255)), int(std::lround(rgb.Green() * 255)),
+                             int(std::lround(rgb.Blue() * 255))));
+        }
+    return im;
 }
 
 /// The view turned by 90 degrees about its axis: the scene turns clockwise or
