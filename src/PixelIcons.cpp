@@ -1026,7 +1026,7 @@ QImage icon(Icon which) {
             break;
         case Icon::NewCompSolid:
             IsoBox{11, 0, 5, 2, 12}.draw(im, kGray);
-            IsoBox{15, 2, 5, 3, 12}.draw(im, tones(kBlue));
+            IsoBox{15, 2, 5, 3, 12}.draw(im, kGray);  // the same gray as the other solid
             break;
         case Icon::NewCompound:
             // The box drawn exactly (2:1 edges); the sphere ray cast against it, only
