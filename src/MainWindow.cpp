@@ -4728,12 +4728,14 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
                      : withEdges && (flags & kShowFaces) ? AIS_Shaded
                      : (flags & kShowEdges)  ? AIS_WireFrame
                                              : PartPresentation::kEmptyMode;
-    if (!ctx->IsDisplayed(myOpResult->ais))
+    // Always computed again: DisplayMode() says -1 after Display(..., mode, ...), and
+    // SetDisplayMode alone kept the previous shape (a second face of New shell missing).
+    if (!ctx->IsDisplayed(myOpResult->ais)) {
         ctx->Display(myOpResult->ais, mode, -1, Standard_False);
-    else if (myOpResult->ais->DisplayMode() != mode)
-        ctx->SetDisplayMode(myOpResult->ais, mode, Standard_False);
-    else
+    } else {
+        if (myOpResult->ais->DisplayMode() != mode) ctx->SetDisplayMode(myOpResult->ais, mode, Standard_False);
         ctx->Redisplay(myOpResult->ais, Standard_False);
+    }
     const bool showVertices = (flags & kShowPoints) && !onlyPoints;
     if (showVertices && ctx->IsDisplayed(myOpResult->vertices))
         ctx->Redisplay(myOpResult->vertices, Standard_False);
