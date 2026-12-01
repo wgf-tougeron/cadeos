@@ -3069,6 +3069,7 @@ void MainWindow::showContextMenu(const QPoint& globalPos) {
     if (menu.isEmpty()) {  // nothing selected: the view's own settings
         Viewer* view = myViewer;
         menu.addAction("Background color...", this, [this, view] { chooseViewBackground(view); });
+        menu.addAction("View size...", this, [this, view] { chooseViewSize(view); });
     }
     menu.exec(globalPos);
 }
@@ -6476,6 +6477,7 @@ void MainWindow::newStudy() {
     closeExtraViews();  // a new study: one view, plain
     myViewBackgrounds.clear();
     applyBackground(myViewer);
+    setViewSize(myViewer, QSize());
     createBaseObjects();
     myStudyPath.clear();
     myModified = false;
@@ -6658,7 +6660,66 @@ QJsonObject MainWindow::viewsState() const {
     state["layout"] = QString::fromLatin1(myViewArea->saveState().toBase64());
     state["cameras"] = cameras;
     state["backgrounds"] = backgrounds;
+    QJsonObject sizes;
+    for (const auto& [id, size] : myViewSizes) sizes[QString::number(id)] = QJsonArray{size.width(), size.height()};
+    state["sizes"] = sizes;
     return state;
+}
+
+/// A view's own size in physical pixels (also the size of its images),
+/// centered in its window; an empty size: the view fills its window.
+void MainWindow::setViewSize(Viewer* view, const QSize& size) {
+    auto* grid = qobject_cast<QGridLayout*>(view->parentWidget()->layout());
+    if (size.isValid() && !size.isEmpty()) {
+        myViewSizes[view->id()] = size;
+        const double r = view->devicePixelRatioF();
+        view->setFixedSize(QSize(int(std::lround(size.width() / r)), int(std::lround(size.height() / r))));
+        if (grid) grid->setAlignment(view, Qt::AlignCenter);
+    } else {
+        myViewSizes.erase(view->id());
+        view->setMinimumSize(0, 0);
+        view->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        if (grid) grid->setAlignment(view, Qt::Alignment());
+    }
+    view->resizeLater();
+}
+
+/// View size: width and height in pixels, or the whole window.
+void MainWindow::chooseViewSize(Viewer* view) {
+    QDialog dialog(this);
+    dialog.setWindowTitle(QString("Size of 3D view %1").arg(view->id()));
+    auto* form = new QFormLayout(&dialog);
+    Standard_Integer w = 0, h = 0;
+    view->view()->Window()->Size(w, h);
+    auto* width = new NumberEdit(w);
+    auto* height = new NumberEdit(h);
+    width->setIntegerOnly(true);
+    height->setIntegerOnly(true);
+    form->addRow("Width (pixels)", width);
+    form->addRow("Height (pixels)", height);
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    QPushButton* fill = box->addButton("Fill the window", QDialogButtonBox::ResetRole);
+    bool filling = false;
+    connect(fill, &QPushButton::clicked, &dialog, [&] {
+        filling = true;
+        dialog.accept();
+    });
+    connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(box);
+    while (dialog.exec() == QDialog::Accepted) {
+        if (filling) {
+            setViewSize(view, QSize());
+            return;
+        }
+        bool okW = false, okH = false;
+        const double vw = width->value(&okW), vh = height->value(&okH);
+        if (okW && okH && vw >= 1 && vh >= 1 && vw == std::round(vw) && vh == std::round(vh)) {
+            setViewSize(view, QSize(int(vw), int(vh)));
+            return;
+        }
+        QMessageBox::warning(&dialog, "View size", "Width and height: whole numbers of pixels, 1 or more.");
+    }
 }
 
 /// Back to the first view only (the others deleted at once).
@@ -6691,6 +6752,11 @@ void MainWindow::restoreViews(const QJsonObject& state) {
         if (id > 1) addView(id);
     if (!layout.isEmpty()) myViewArea->restoreState(layout);
     for (Viewer* v : myViews) applyBackground(v);
+    const QJsonObject sizes = state["sizes"].toObject();
+    for (Viewer* v : myViews) {
+        const QJsonArray size = sizes[QString::number(v->id())].toArray();
+        setViewSize(v, size.size() == 2 ? QSize(size[0].toInt(), size[1].toInt()) : QSize());
+    }
     const QJsonObject cameras = state["cameras"].toObject();
     for (Viewer* v : myViews) {
         const QJsonObject camera = cameras[QString::number(v->id())].toObject();
@@ -8133,7 +8199,13 @@ Viewer* MainWindow::addView(int wantedId) {
     view->setId(number);
     applyBackground(view);
     frameLayout->addWidget(createViewBar(view, frame));
-    frameLayout->addWidget(view);
+    // The view fills its holder, or has a size of its own, centered (View size).
+    auto* holder = new QWidget(frame);
+    holder->setObjectName("viewHolder");
+    auto* holderLayout = new QGridLayout(holder);
+    holderLayout->setContentsMargins(0, 0, 0, 0);
+    holderLayout->addWidget(view, 0, 0);
+    frameLayout->addWidget(holder);
     dock->setWidget(frame);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
                       (first ? QDockWidget::DockWidgetClosable : QDockWidget::NoDockWidgetFeatures));
@@ -8163,6 +8235,7 @@ Viewer* MainWindow::addView(int wantedId) {
             myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
             myViewBars.erase(view);
             myViewBackgrounds.erase(number);
+            myViewSizes.erase(number);
             for (auto it = mySyncPairs.begin(); it != mySyncPairs.end();)
                 it = it->first == number || it->second == number ? mySyncPairs.erase(it) : std::next(it);
             mySyncKeys.erase(number);
@@ -8471,7 +8544,7 @@ void MainWindow::connectViewer(Viewer* view) {
 /// others: the window's background).
 void MainWindow::updateActiveFrame() {
     for (Viewer* v : myViews) {
-        QWidget* frame = v->parentWidget();
+        QWidget* frame = v->parentWidget() ? v->parentWidget()->parentWidget() : nullptr;  // the holder's
         if (!frame) continue;
         // A style sheet on the frame only (a palette would reach its children:
         // the separators of the view's bar turned blue).

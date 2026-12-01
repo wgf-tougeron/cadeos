@@ -484,7 +484,8 @@ private:
     // 3D views (docks in myViewArea); myViewer: the active one.
     QMainWindow* myViewArea = nullptr;
     std::vector<Viewer*> myViews;
-    std::map<int, std::pair<QColor, QColor>> myViewBackgrounds;  // views with their own background (top, bottom)
+    std::map<int, std::pair<QColor, QColor>> myViewBackgrounds;
+    std::map<int, QSize> myViewSizes;  // views with a size of their own (physical pixels)  // views with their own background (top, bottom)
     std::vector<QDockWidget*> myViewDocks;
     int myViewCounter = 0;
     Viewer* addView(int wantedId = 0);
@@ -646,6 +647,8 @@ private:
     void applyBackground(Viewer* view);
     QJsonObject viewsState() const;
     void closeExtraViews();
+    void setViewSize(Viewer* view, const QSize& size);
+    void chooseViewSize(Viewer* view);
     void restoreViews(const QJsonObject& state);
     void chooseViewBackground(Viewer* view);
     void faceSketchPlane();  // the active view faces the sketch's plane

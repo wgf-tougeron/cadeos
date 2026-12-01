@@ -130,6 +130,7 @@ public:
     /// button held; given back by sketchRegion.
     void startRegionSelection(const QPoint& from);
     QImage image() const;
+    void resizeLater();  // the window's new size read again a bit later (X applies it late)
     void setBackground(const Quantity_Color& top, const Quantity_Color& bottom);  // a vertical gradient  // what it shows (an empty image on failure)
     /// Highlight colors: hover, selected objects, selected sub-shapes.
     void setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
@@ -248,7 +249,6 @@ private:
     /// Polygon: the other button fixes the vertices.
     Qt::MouseButton vertexButton() const { return myLeftDragSelects || mySketchMode ? Qt::RightButton : Qt::LeftButton; }
     void contextClick(const QPoint& pixel);
-    void resizeLater();
     bool myProbe = false;
     double mySnapPixels = 10;
     bool probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose = false);
