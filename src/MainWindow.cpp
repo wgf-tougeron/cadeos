@@ -3585,10 +3585,14 @@ void MainWindow::finishOperation(bool accept) {
     updateVisibility();
     setSubShapeTypes({});  // back to "no filter": whole objects
     logSelectionModes("end of the operation");
-    if (accept) {  // new objects, and the objects changed in place
-        std::vector<QTreeWidgetItem*> result;
+    if (accept) {  // the new objects; none: the objects changed in place
+        std::vector<QTreeWidgetItem*> made, result;
         for (QTreeWidgetItem* it : partItems())
-            if (const Part* p = partOf(it); p && (!before.count(p->id) || changed.count(p->id))) result.push_back(it);
+            if (const Part* p = partOf(it)) {
+                if (!before.count(p->id)) made.push_back(it);
+                else if (changed.count(p->id)) result.push_back(it);
+            }
+        if (!made.empty()) result = made;
         if (!result.empty()) {
             {
                 QSignalBlocker block(myTree);
