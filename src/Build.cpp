@@ -1118,6 +1118,13 @@ TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error) {
     }
 }
 
+TopoDS_Shape plane(const gp_Pnt& center, const gp_Vec& normal, double size, QString* error) {
+    if (normal.Magnitude() < 1e-12) return fail(error, "The normal is null.");
+    if (!(size > 0)) return fail(error, "The size must be positive.");
+    const gp_Pln pln(gp_Ax3(center, gp_Dir(normal)));
+    return BRepBuilderAPI_MakeFace(pln, -size / 2, size / 2, -size / 2, size / 2).Shape();
+}
+
 TopoDS_Shape rectangle(const gp_Pnt& at, int plane, double width, double height, bool centered,
                        QString* error) {
     if (width <= 0 || height <= 0) return fail(error, "The sizes must be positive.");

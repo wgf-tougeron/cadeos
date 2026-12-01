@@ -224,7 +224,7 @@ private:
                     Extrusion, Translation, Rotation, Duplicate, Scale, Split, Fuse, Common,
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
-                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch };
+                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane };
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {

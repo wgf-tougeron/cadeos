@@ -1288,6 +1288,11 @@ QImage icon(Icon which) {
             put(im, unite({diag(2, 21, 1, -1, 12, 2), slenderHead(23, 1, 11, 3.2)}), kInk);
             break;
         }
+        case Icon::Plane:
+            // A square lying flat, its center marked.
+            IsoBox{11, 7, 5, 5, 0}.draw(im, kGray);
+            put(im, roundDot(11, 12, 3), kBlue.darker(130));
+            break;
         case Icon::Rectangle:
             rect(im, 1, 5, 22, 18, kGrayLeft);
             frame(im, 1, 5, 22, 18, kInk);

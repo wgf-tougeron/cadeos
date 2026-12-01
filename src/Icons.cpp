@@ -533,6 +533,9 @@ QIcon sketchTool(int which) {
 QIcon editSketch() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::EditSketch));
 }
+QIcon plane() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Plane));
+}
 QIcon saveView() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::SaveView));
 }

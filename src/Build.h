@@ -132,6 +132,8 @@ TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& 
 /// The face inside a closed edge or wire (a disk from a circle).
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
 /// Rectangle face in a plane (0: XY, 1: YZ, 2: ZX) from a corner (or its center).
+/// A square face of side `size` centered on a point, normal to a vector.
+TopoDS_Shape plane(const gp_Pnt& center, const gp_Vec& normal, double size, QString* error);
 TopoDS_Shape rectangle(const gp_Pnt& at, int plane, double width, double height, bool centered,
                        QString* error);
 

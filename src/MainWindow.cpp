@@ -1176,6 +1176,7 @@ void MainWindow::createActions() {
     primActs.push_back(createMenu->addAction(icons::rectangle(), "Rectangle", this,
                                              [this] { startOp(Op::Rectangle); }));
     primActs.push_back(createMenu->addAction(icons::disk(), "Disk", this, [this] { startOp(Op::Disk); }));
+    primActs.push_back(createMenu->addAction(icons::plane(), "Plane", this, [this] { startOp(Op::Plane); }));
     for (PrimKind k : kPrimitives)
         if (k != PrimKind::Point && k != PrimKind::Vector) addPrimitive(k);
 
@@ -4873,7 +4874,7 @@ void MainWindow::startOp(Op op) {
         {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
-        {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::ChangeColor, "Change color"},
+        {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
         {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Sketch, "New sketch"}};
     const QString title = op == Op::Primitive ? "New " + prim::kindName(myPrimKind).toLower() : titles.at(op);
     auto* p = new OpPanel(title, [this] {
@@ -5053,6 +5054,17 @@ void MainWindow::startOp(Op op) {
             p->addField(c, single("center", "Center", "click the center", TopAbs_VERTEX));
             p->addField(c, single("from", "Start", "click the start point", TopAbs_VERTEX));
             p->addField(c, single("to", "Towards", "click a point giving the end direction", TopAbs_VERTEX));
+            break;
+        }
+        case Op::Plane: {
+            // A square face: centered on a point, normal to a vector; or on a face
+            // (its center, its normal).
+            const int byNormal = p->addTab("Point + normal");
+            p->addField(byNormal, single("point", "Point", "origin", TopAbs_VERTEX));
+            p->addField(byNormal, single("normal", "Normal", "click a straight edge", TopAbs_EDGE));
+            const int onFace = p->addTab("On a face");
+            p->addField(onFace, single("face", "Face", "click a face", TopAbs_FACE));
+            p->addNumber(-1, "size", "Size", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
             break;
         }
         case Op::Rectangle: {
@@ -5670,6 +5682,25 @@ void MainWindow::updateOp() {
             if (pts.size() < 3) need = "Click the three points.";
             else shape = tab == 0 ? build::arc3(pts[0], pts[1], pts[2], &error)
                                   : build::arcCenter(pts[0], pts[1], pts[2], &error);
+            break;
+        }
+        case Op::Plane: {
+            kind = PrimKind::Face;
+            baseName = "Plane";
+            gp_Pnt center;
+            gp_Vec normal;
+            if (tab == 0) {
+                center = p->shape("point").IsNull() ? gp::Origin() : pointOf(p->shape("point"));
+                gp_Pnt start;
+                if (p->shape("normal").IsNull()) need = "Click the normal (a straight edge).";
+                else if (!edgeVector(p->shape("normal"), start, normal)) error = "The normal must be a straight edge.";
+            } else if (p->shape("face").IsNull()) {
+                need = "Click a face.";
+            } else {
+                gp_Dir n;
+                if (build::faceNormal(p->shape("face"), nullptr, center, n, &error)) normal = gp_Vec(n);
+            }
+            if (need.isEmpty() && error.isEmpty()) shape = build::plane(center, normal, p->number("size"), &error);
             break;
         }
         case Op::Rectangle: {
