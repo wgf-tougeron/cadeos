@@ -5046,7 +5046,8 @@ void MainWindow::startOp(Op op) {
         case Op::Split:  // whole objects, or some of their sub-shapes only
             p->addField(-1, {"shapes", "Shapes", "click the objects (or sub-shapes) to split", K::Set, {},
                              userMode, true});
-            p->addField(-1, {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
+            p->addField(p->addTab("With tools"), {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
+            p->addTab("Between their parts");  // each compound: its shapes cut one another
             break;
         case Op::Projection: {
             p->addField(-1, {"shapes", "Shapes", "click the vertices / edges to project", K::Set,
@@ -5940,6 +5941,24 @@ void MainWindow::updateOp() {
         case Op::Split: {
             if (p->shapes("shapes").empty()) {
                 need = "Click the objects (or sub-shapes) to split.";
+                break;
+            }
+            myInPlace.clear();
+            if (tab == 1) {  // each object: its parts cut one another
+                std::vector<TopoDS_Shape> results;
+                for (const TopoDS_Shape& src : p->shapes("shapes")) {
+                    Part* part = wholePartOf(src);
+                    if (!part) {
+                        error = "Between their parts: whole objects (compounds) only.";
+                        break;
+                    }
+                    const TopoDS_Shape result = build::splitBetweenParts(part->shape, &error);
+                    if (result.IsNull()) break;
+                    myInPlace.emplace_back(part, result);
+                    results.push_back(result);
+                }
+                if (!error.isEmpty()) myInPlace.clear();
+                else shape = oneOrCompound(results);
                 break;
             }
             if (p->shapes("tools").empty()) {

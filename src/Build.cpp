@@ -794,6 +794,32 @@ TopoDS_Shape split(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& t
     }
 }
 
+TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error) {
+    // Its shapes (a compound holding a single compound: that one's).
+    TopoDS_Shape c = compound;
+    while (c.ShapeType() == TopAbs_COMPOUND) {
+        TopoDS_Iterator it(c);
+        if (!it.More()) break;
+        const TopoDS_Shape first = it.Value();
+        it.Next();
+        if (it.More() || first.ShapeType() != TopAbs_COMPOUND) break;
+        c = first;
+    }
+    std::vector<TopoDS_Shape> parts;
+    if (c.ShapeType() == TopAbs_COMPOUND)
+        for (TopoDS_Iterator it(c); it.More(); it.Next()) parts.push_back(it.Value());
+    if (parts.size() < 2) return fail(error, "Between their parts: a compound of two shapes or more.");
+    try {
+        BRepAlgoAPI_Splitter splitter;
+        splitter.SetArguments(listOf(parts));  // the arguments split one another
+        splitter.Build();
+        if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The parts cannot be split.");
+        return splitter.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
 TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
                             const std::vector<TopoDS_Shape>& tools, QString* error) {
     if (tools.empty()) return fail(error, "Select the cutting tools.");

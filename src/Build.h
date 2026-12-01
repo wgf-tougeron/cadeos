@@ -87,6 +87,9 @@ TopoDS_Shape split(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& t
 /// Splits only some sub-shapes of a shape: what the tools cut in them (their
 /// section with faces, edges...; their part inside solids) splits the whole
 /// shape, so that the neighbors stay joined.
+/// The shapes of a compound cut one another (no tools): a compound of the
+/// pieces, sharing what they share.
+TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error);
 TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
                             const std::vector<TopoDS_Shape>& tools, QString* error);
 
