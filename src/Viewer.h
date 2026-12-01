@@ -100,6 +100,9 @@ public:
     void resetRotationCenter();
     bool hasUserRotationCenter() const { return myUserCenter.has_value(); }
     bool isPickingRotationCenter() const { return myPickingCenter; }
+    enum class CenterMode { Auto, Cursor, ViewCenter };
+    void setCenterMode(CenterMode mode);
+    CenterMode centerMode() const { return myCenterMode; }
     void dropCenterOutOfView();
     /// Preference: a thin black "+" at the user's rotation center (off by default).
     void setRotationCenterShown(bool shown) {
@@ -305,6 +308,8 @@ private:
     double myRotationZoneRatio = 0.45;
     RotationStyle myRotationStyle = RotationStyle::GravityPoint;
     std::optional<gp_Pnt> myUserCenter;
+    CenterMode myCenterMode = CenterMode::Auto;
+    bool myRotAroundGravity = false;  // the rotation going on: OpenCascade's own
     std::function<Bnd_Box()> myFitAllBox;
     bool myPickingCenter = false;
     bool myShowCenter = false;

@@ -18,6 +18,8 @@ QImage fit(bool selection);
 QImage hover();
 /// A black dot in a clockwise circular arrow; reset: the dot under a "no" sign.
 QImage rotationCenter(bool reset);
+/// Rotation around the point under the cursor, or under the view's center.
+QImage rotationMode(bool viewCenter);
 /// Turning the view by 90 degrees (the scene turns clockwise or counterclockwise).
 QImage turnView(bool clockwise);
 /// Display toggles: flag = 1 points, 2 edges, 4 faces (an iso square).

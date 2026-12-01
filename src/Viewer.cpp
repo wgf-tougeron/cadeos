@@ -401,15 +401,36 @@ void Viewer::beginRotation(const QPoint& pixels, bool inPlane) {
     dropCenterOutOfView();
     myRotInPlane = inPlane;
     myRotLast = pixels;
-    if (myRotationStyle == RotationStyle::GravityPoint && !myUserCenter) {
+    // Around the point under the cursor / under the view's center (the nearest
+    // object hit there), when that mode is on and there is one.
+    std::optional<gp_Pnt> picked;
+    if (!myUserCenter && myCenterMode != CenterMode::Auto) {
+        Standard_Integer w = 0, h = 0;
+        myView->Window()->Size(w, h);
+        const QPoint at = myCenterMode == CenterMode::Cursor ? pixels : QPoint(w / 2, h / 2);
+        const Handle(StdSelect_ViewerSelector3d)& selector = myContext->MainSelector();
+        selector->Pick(at.x(), at.y(), myView);
+        if (selector->NbPicked() > 0) picked = selector->PickedPoint(1);
+    }
+    myRotAroundGravity = myRotationStyle == RotationStyle::GravityPoint && !myUserCenter && !picked;
+    if (myRotAroundGravity) {
         myView->StartRotation(pixels.x(), pixels.y(), inPlane ? kAlwaysInPlane : 0.0);
         return;
     }
-    myRotCenter = rotationCenter();
+    myRotCenter = picked ? *picked : rotationCenter();
+}
+
+/// The rotation center chosen at each rotation: Cadeos's (or the user's), the
+/// point under the cursor, or the one under the view's center. Choosing one
+/// drops the user's center.
+void Viewer::setCenterMode(CenterMode mode) {
+    myCenterMode = mode;
+    if (mode != CenterMode::Auto && (myUserCenter || myPickingCenter)) resetRotationCenter();
+    emit rotationCenterChanged();
 }
 
 void Viewer::rotateTo(const QPoint& pixels) {
-    if (myRotationStyle == RotationStyle::GravityPoint && !myUserCenter) {
+    if (myRotAroundGravity) {
         myView->Rotation(pixels.x(), pixels.y());
         return;
     }
@@ -745,6 +766,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
             selector->Pick(p.x(), p.y(), myView);
             if (selector->NbPicked() > 0) {
                 myUserCenter = selector->PickedPoint(1);
+                myCenterMode = CenterMode::Auto;
                 showCenterMarker();
                 emit message("Rotation center set.");
             } else {
