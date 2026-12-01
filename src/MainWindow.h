@@ -649,6 +649,9 @@ private:
     void setSketchTool(SketchTool tool);
     void saveViewImage(Viewer* view);
     void selectInContact();
+    std::optional<gp_Pnt> grabAnchor();
+    void reanchorGrab(const std::optional<gp_Pnt>& start);
+    std::optional<gp_Pnt> myGrabPanAnchor;
     void toggleTreeColumn(QTreeWidgetItem* item, int column);
     void toggleFront();
     void sketchRegion(const std::vector<QPoint>& corners, bool box);

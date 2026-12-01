@@ -4071,6 +4071,7 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
     switch (event->type()) {
         case QEvent::MouseMove: {
             auto* m = static_cast<QMouseEvent*>(event);
+            if (m->buttons() & Qt::MiddleButton) return false;  // the view pans meanwhile
             const double r = myViewer->devicePixelRatioF();
             updateGrab(QPoint(int(m->position().x() * r), int(m->position().y() * r)),
                        m->modifiers() & Qt::ControlModifier);
@@ -4078,6 +4079,10 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
         }
         case QEvent::MouseButtonPress: {
             auto* m = static_cast<QMouseEvent*>(event);
+            if (m->button() == Qt::MiddleButton) {  // a pan, as usual; the movement goes on after it
+                myGrabPanAnchor = grabAnchor();
+                return false;
+            }
             if (m->button() == Qt::LeftButton) endGrab();
             if (m->button() == Qt::RightButton) {  // like Esc: back to the start, no undo step
                 endGrab();
@@ -4086,34 +4091,48 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
             return true;
         }
         case QEvent::Wheel: {
-            // The view zooms as usual (below); the movement goes on in the new view:
-            // the start is the same 3D point (its pixel moved), a rotation goes
-            // on from the cursor's new angle.
-            std::optional<gp_Pnt> start;
-            if (!myGrabRotation) {
-                const int axis = myGrabAxis;
-                myGrabAxis = -1;  // the point of the plane facing the camera
-                gp_Vec v;
-                if (grabPosition(myGrabStartPixel, v)) start = myGrabCenter.Translated(v);
-                myGrabAxis = axis;
-            }
-            QTimer::singleShot(0, this, [this, start] {
-                if (!myGrabbing) return;
-                if (myGrabRotation) {
-                    myGrabLastAngle = screenAngle(cursorPixel());
-                    return;
-                }
-                if (start) myGrabStartPixel = myViewer->pixelOf(*start);
-                updateGrab(cursorPixel(), QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier);
-            });
+            // The view zooms as usual (below); the movement goes on in the new view.
+            const std::optional<gp_Pnt> start = grabAnchor();
+            QTimer::singleShot(0, this, [this, start] { reanchorGrab(start); });
             return false;
         }
         case QEvent::MouseButtonRelease:
+            if (static_cast<QMouseEvent*>(event)->button() == Qt::MiddleButton) {
+                const std::optional<gp_Pnt> start = myGrabPanAnchor;
+                QTimer::singleShot(0, this, [this, start] { reanchorGrab(start); });
+                return false;
+            }
+            return true;
         case QEvent::MouseButtonDblClick:
             return true;
         default:
             return false;
     }
+}
+
+/// The movement's start as a 3D point (its pixel changes when the view zooms or
+/// pans during the movement); none for a rotation.
+std::optional<gp_Pnt> MainWindow::grabAnchor() {
+    if (myGrabRotation) return std::nullopt;
+    const int axis = myGrabAxis;
+    myGrabAxis = -1;  // the point of the plane facing the camera
+    gp_Vec v;
+    std::optional<gp_Pnt> start;
+    if (grabPosition(myGrabStartPixel, v)) start = myGrabCenter.Translated(v);
+    myGrabAxis = axis;
+    return start;
+}
+
+/// After a zoom or a pan: the movement goes on from the same start (a rotation:
+/// from the cursor's new angle).
+void MainWindow::reanchorGrab(const std::optional<gp_Pnt>& start) {
+    if (!myGrabbing) return;
+    if (myGrabRotation) {
+        myGrabLastAngle = screenAngle(cursorPixel());
+        return;
+    }
+    if (start) myGrabStartPixel = myViewer->pixelOf(*start);
+    updateGrab(cursorPixel(), QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier);
 }
 
 /// Applies a new color (the geometry is unchanged).
