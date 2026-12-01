@@ -6709,25 +6709,21 @@ QJsonObject MainWindow::viewsState() const {
 void MainWindow::setViewSize(Viewer* view, const QSize& size) {
     QWidget* border = view->parentWidget();
     auto* grid = qobject_cast<QGridLayout*>(border->parentWidget()->layout());
-    constexpr int kBorder = 2;
     if (size.isValid() && !size.isEmpty()) {
         myViewSizes[view->id()] = size;
         const double r = view->devicePixelRatioF();
         const QSize logical(int(std::lround(size.width() / r)), int(std::lround(size.height() / r)));
         view->setFixedSize(logical);
-        border->layout()->setContentsMargins(kBorder, kBorder, kBorder, kBorder);
-        border->setFixedSize(logical + QSize(2 * kBorder, 2 * kBorder));
+        border->setFixedSize(logical);
         if (grid) grid->setAlignment(border, Qt::AlignCenter);
     } else {
         myViewSizes.erase(view->id());
         view->setMinimumSize(0, 0);
         view->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        border->layout()->setContentsMargins(0, 0, 0, 0);
         border->setMinimumSize(0, 0);
         border->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
         if (grid) grid->setAlignment(border, Qt::Alignment());
     }
-    updateActiveFrame();
     view->resizeLater();
 }
 
@@ -7470,7 +7466,17 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     // The active 3D view: the last one clicked, scrolled or focused.
     if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::Wheel ||
         event->type() == QEvent::FocusIn)
-        if (auto* view = qobject_cast<Viewer*>(watched)) setActiveView(view);
+        if (auto* view = qobject_cast<Viewer*>(watched)) {
+            setActiveView(view);
+        } else if (event->type() == QEvent::MouseButtonPress) {
+            // Anywhere in a view's frame (its bar, the empty space around a view of
+            // its own size): that view.
+            for (auto* w = qobject_cast<QWidget*>(watched); w; w = w->parentWidget())
+                if (w->objectName() == "viewFrame") {
+                    if (auto* view = w->findChild<Viewer*>()) setActiveView(view);
+                    break;
+                }
+        }
     // Undo / redo also work while a numeric field has the focus: the field must
     // not take Ctrl+Z for its own text (it is then handled by the Edit actions).
     if (event->type() == QEvent::ShortcutOverride) {
@@ -8288,9 +8294,9 @@ Viewer* MainWindow::addView(int wantedId) {
     frameLayout->setContentsMargins(2, 2, 2, 2);
     frameLayout->setSpacing(0);  // the blue border only around the view and its bar
     // The view fills its holder, or has a size of its own, centered (View size).
-    // The holder's empty space has the bar's color; a view of its own size has its
-    // blue border (active view) just around it (`viewBorder`). Made before the view:
-    // its native window is created where it stays.
+    // The holder's empty space has the bar's color (the active view's blue border
+    // goes around the whole frame). Made before the view: its native window is
+    // created where it stays.
     auto* holder = new QWidget(frame);
     holder->setObjectName("viewHolder");
     holder->setAutoFillBackground(true);
@@ -8657,11 +8663,10 @@ void MainWindow::updateActiveFrame() {
         QWidget* frame = border && border->parentWidget() ? border->parentWidget()->parentWidget() : nullptr;
         if (!frame) continue;
         // A style sheet on the frame only (a palette would reach its children:
-        // the separators of the view's bar turned blue); a view of its own size:
-        // the border just around it, the empty space around it left alone.
-        const bool active = myViews.size() > 1 && v == myViewer, own = myViewSizes.count(v->id()) > 0;
-        frame->setStyleSheet(active && !own ? "QWidget#viewFrame { background-color: #2F6FE0; }" : QString());
-        border->setStyleSheet(active && own ? "QWidget#viewBorder { background-color: #2F6FE0; }" : QString());
+        // the separators of the view's bar turned blue). The holder has its own
+        // background: the empty space around a view of its own size stays gray.
+        frame->setStyleSheet(myViews.size() > 1 && v == myViewer ? "QWidget#viewFrame { background-color: #2F6FE0; }"
+                                                                  : QString());
     }
 }
 
