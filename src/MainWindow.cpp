@@ -9853,6 +9853,12 @@ void MainWindow::sketchReleased(const QPoint& pixel) {
         sketchChanged();
         return;
     }
+    // Shift: added to (or removed from) the selection; otherwise it is the selection.
+    const bool adding = QGuiApplication::queryKeyboardModifiers() & Qt::ShiftModifier;
+    if ((press.pick.ref || press.pick.constraint >= 0) && !adding) {
+        mySketchSelection.clear();
+        mySketchSelectedConstraints.clear();
+    }
     if (press.pick.ref) {
         auto it = std::find(mySketchSelection.begin(), mySketchSelection.end(), *press.pick.ref);
         if (it != mySketchSelection.end()) mySketchSelection.erase(it);
@@ -9868,9 +9874,11 @@ void MainWindow::sketchReleased(const QPoint& pixel) {
 }
 
 /// A box (points and elements entirely inside) or a polygon (inside or
-/// touching) drawn in the sketch: added to the selection.
+/// touching) drawn in the sketch: the new selection.
 void MainWindow::sketchRegion(const std::vector<QPoint>& corners, bool box) {
     if (!mySketching) return;
+    mySketchSelection.clear();
+    mySketchSelectedConstraints.clear();
     QPolygonF polygon;
     for (const QPoint& c : corners) polygon << QPointF(c);
     auto pixel = [this](const gp_Pnt2d& p) { return QPointF(myViewer->pixelOf(sketch::toSpace(mySketch, p))); };
