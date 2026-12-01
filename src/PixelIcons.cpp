@@ -1494,37 +1494,8 @@ QImage icon(Icon which) {
             if (poles) put(im, unite({rectPix(6, 2, 8, 4), rectPix(14, 19, 16, 21)}), kConstraint);
             break;
         }
-        case Icon::EditSketch: {
-            // The sketch (a sheet, a blue square on it), a short thick black pencil at 45 degrees over it.
-            const IsoBox sheet{11, 5, 5, 5, 0};
-            put(im, sheet.topFace(), QColor("#EEF3FC"));
-            put(im, sheet.topEdges(), kInk);
-            put(im, IsoBox{11, 7, 3, 3, 0}.topEdges(), kBlue.darker(130));
-            // Diagonal bands along (1, -1): a band is the pixels whose x - y differs by little from the axis.
-            auto band = [](int x0, int y0, int length, int width) {
-                Pix p;
-                for (int k = 0; k < length; ++k)
-                    for (int w = 0; w < width; ++w) {
-                        p.insert({x0 + k + w, y0 - k});
-                        p.insert({x0 + k + w + 1, y0 - k});
-                    }
-                return p;
-            };
-            const Pix body = band(10, 19, 9, 3);  // 4 pixels across a row
-            Pix wood;  // the sharpened end, narrowing
-            for (int w = 0; w < 4; ++w) wood.insert({8 + w, 20});
-            for (int w = 0; w < 3; ++w) wood.insert({7 + w, 21});
-            const Pix tip = unite({Pix{{6, 22}, {7, 22}}, Pix{{6, 23}}});
-            Pix halo;
-            for (auto q : unite({body, wood, tip}))
-                for (int dx = -1; dx <= 1; ++dx)
-                    for (int dy = -1; dy <= 1; ++dy) halo.insert({q.first + dx, q.second + dy});
-            put(im, halo, Qt::white);
-            put(im, body, kInk);
-            put(im, wood, QColor("#E3C79A"));
-            put(im, tip, kInk);
-            break;
-        }
+        case Icon::EditSketch:  // drawn by hand
+            return handDrawn(iconpixels::kEditSketch);
         case Icon::SketchProject: {
             // An edge in space (ink), its projection on the sheet below (blue), an arrow down.
             const IsoBox sheet{11, 11, 5, 5, 0};
