@@ -641,6 +641,7 @@ private:
     void sketchMoved(const QPoint& pixel);
     void sketchClicked(const QPoint& pixel);
     void sketchReleased(const QPoint& pixel);
+    void sketchDoubleClicked(const QPoint& pixel);
     void dragSketch(const QPoint& pixel);
     void sketchEndChain();
     void sketchEscape();
@@ -651,8 +652,7 @@ private:
     Handle(PrsDim_Dimension) sketchDimension(const sketch::Constraint& constraint, const Quantity_Color& color);
     QAction* mySketchMeasureAct = nullptr;
     QAction* mySketchAuxAct = nullptr;  // new elements are auxiliary; pressed with a selection: it becomes so  // dimension tools make measures (no constraint)
-    int mySketchLastClicked = -1;           // double click on a dimension: edit it
-    qint64 mySketchLastClickTime = 0;
+
     void deleteSketchSelection();
     void pushSketchUndo();
     void sketchChanged();

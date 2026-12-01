@@ -204,6 +204,7 @@ signals:
     void sketchClicked(const QPoint& pixel);
     void sketchRightClicked();
     void sketchReleased(const QPoint& pixel);
+    void sketchDoubleClicked(const QPoint& pixel);
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -211,6 +212,7 @@ protected:
     void showEvent(QShowEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
+    void mouseDoubleClickEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
     void keyReleaseEvent(QKeyEvent*) override;

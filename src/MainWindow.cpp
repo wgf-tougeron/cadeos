@@ -8007,6 +8007,7 @@ void MainWindow::connectViewer(Viewer* view) {
         return true;
     });
     connect(view, &Viewer::sketchReleased, this, &MainWindow::sketchReleased);
+    connect(view, &Viewer::sketchDoubleClicked, this, &MainWindow::sketchDoubleClicked);
     // New point, live: the point under the cursor fills X, Y, Z; a click fixes it.
     auto fill = [this](const gp_Pnt& point) {
         myProbeFilling = true;
@@ -8660,12 +8661,23 @@ bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::option
     return true;
 }
 
-/// What is under a pixel: a point (ends, centers, the origin) first, else the
-/// nearest constraint symbol or curve, within the snap distance.
+/// What is under a pixel: a constraint's symbol or a dimension's value first,
+/// else a point (ends, centers, the origin), else a curve, within the snap distance.
 MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
     SketchPick pick;
-    const double reach = gSnapPixels * myViewer->devicePixelRatioF();
-    double best = reach;
+    const double ratio = myViewer->devicePixelRatioF(), reach = gSnapPixels * ratio;
+    // The constraints' symbols and the dimensions' values first: drawn over the
+    // rest, they are picked first (a value is wider than a point: a larger reach).
+    double best = std::max(reach, 16 * ratio);
+    for (const auto& [index, at] : mySketchLabelPixels) {
+        const double d = std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
+        if (d <= best) {
+            best = d;
+            pick.constraint = index;
+        }
+    }
+    if (pick.constraint >= 0) return pick;
+    best = reach;
     for (const auto& [ref, p] : sketch::snapPoints(mySketch)) {
         const double d = sketchPixelDistance(p, pixel);
         if (d <= best) {
@@ -8675,13 +8687,6 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
     }
     if (pick.ref) return pick;
     best = reach;
-    for (const auto& [index, at] : mySketchLabelPixels) {
-        const double d = std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
-        if (d <= best) {
-            best = d;
-            pick.constraint = index;
-        }
-    }
     for (int i = 0; i < int(mySketch.elements.size()); ++i) {
         const sketch::Element& e = mySketch.elements[i];
         const int samples = e.type == sketch::Element::Type::Segment ? 1 : 96;
@@ -8694,10 +8699,9 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
             const double t = length2 > 0 ? std::clamp(QPointF::dotProduct(v, d) / length2, 0.0, 1.0) : 0.0;
             const QPointF closest = previous + d * t;
             const double dist = std::hypot(closest.x() - pixel.x(), closest.y() - pixel.y());
-            if (dist < best) {  // nearer than the symbols too
+            if (dist <= best) {
                 best = dist;
                 pick.ref = sketch::Ref{i, sketch::Ref::Part::Curve};
-                pick.constraint = -1;
             }
             previous = next;
         }
@@ -9038,15 +9042,6 @@ void MainWindow::sketchReleased(const QPoint&) {
         if (it != mySketchSelection.end()) mySketchSelection.erase(it);
         else mySketchSelection.push_back(*press.pick.ref);
     } else if (press.pick.constraint >= 0) {
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (press.pick.constraint == mySketchLastClicked && now - mySketchLastClickTime < QApplication::doubleClickInterval()) {
-            mySketchLastClicked = -1;
-            mySketchSelectedConstraints.erase(press.pick.constraint);
-            editSketchConstraint(press.pick.constraint);  // a double click
-            return;
-        }
-        mySketchLastClicked = press.pick.constraint;
-        mySketchLastClickTime = now;
         if (!mySketchSelectedConstraints.erase(press.pick.constraint))
             mySketchSelectedConstraints.insert(press.pick.constraint);
     } else {
@@ -9054,6 +9049,20 @@ void MainWindow::sketchReleased(const QPoint&) {
         mySketchSelectedConstraints.clear();
     }
     updateSketchDisplay();
+}
+
+/// Double click (no tool) on a dimension's value or an anchor's symbol: edited.
+void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
+    if (!mySketching || mySketchTool != SketchTool::None) {
+        sketchClicked(pixel);  // a click like the others for the tools
+        return;
+    }
+    mySketchPress.reset();
+    const SketchPick pick = sketchPick(pixel);
+    if (pick.constraint < 0) return;
+    mySketchSelectedConstraints.clear();
+    dlog::write("sketch", QString("double click on constraint %1").arg(pick.constraint));
+    editSketchConstraint(pick.constraint);
 }
 
 /// Del: the selected elements go (with their constraints), and the selected

@@ -776,6 +776,14 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
     myLastPos = p;
 }
 
+void Viewer::mouseDoubleClickEvent(QMouseEvent* e) {
+    if (mySketchMode && e->button() == Qt::LeftButton) {
+        emit sketchDoubleClicked(toPixels(e->position()));
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(e);  // a press, as before
+}
+
 void Viewer::mouseReleaseEvent(QMouseEvent* e) {
     if (mySketchMode && e->button() == Qt::LeftButton) {
         emit sketchReleased(toPixels(e->position()));
