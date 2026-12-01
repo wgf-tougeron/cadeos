@@ -8,6 +8,7 @@
 #include <PrsDim_Dimension.hxx>
 
 #include <TopAbs_ShapeEnum.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <QJsonObject>
 #include <QElapsedTimer>
 #include <QMainWindow>
@@ -261,6 +262,12 @@ private:
     void restoreColors();
     /// The object holding a sub-shape (displayed, in its maps), and its index.
     Part* subShapeOwner(const TopoDS_Shape& sub, int& index) const;
+    struct SubShapeMap {
+        TopoDS_Shape of;  // the shape mapped
+        TopTools_IndexedMapOfShape map;
+    };
+    mutable std::map<std::pair<const Part*, int>, SubShapeMap> mySubShapeMaps;
+    const TopTools_IndexedMapOfShape& subShapeMap(const Part* part, TopAbs_ShapeEnum type) const;
     void showContextMenu(const QPoint& globalPos);
     /// Context menu entries acting on the selection (3D view and tree).
     void addSelectionActions(QMenu& menu);

@@ -2635,6 +2635,7 @@ void MainWindow::collectionToCompound() {
 /// Removes everything from the scene (before loading or creating a study).
 void MainWindow::clearScene() {
     finishOperation();
+    mySubShapeMaps.clear();
     const auto& ctx = myViewer->context();
     for (const auto& p : myParts) {
         ctx->Remove(p->ais, Standard_False);
@@ -2983,9 +2984,7 @@ std::vector<std::pair<TopoDS_Shape, QString>> MainWindow::channelInputs(const Ch
         for (const auto& up : myParts)
             if (up->id == k.partId) part = up.get();
         if (!part) continue;
-        TopTools_IndexedMapOfShape own;
-        TopExp::MapShapes(part->shape, k.shape.ShapeType(), own);
-        if (own.Contains(k.shape)) inputs.emplace_back(k.shape, k.name);
+        if (subShapeMap(part, k.shape.ShapeType()).Contains(k.shape)) inputs.emplace_back(k.shape, k.name);
     }
     return inputs;
 }
@@ -3128,14 +3127,28 @@ void MainWindow::addSelectionActions(QMenu& menu) {
 }
 
 /// The object holding a sub-shape (displayed, in its maps), and its index.
+/// The sub-shapes of a type of an object, numbered (from 1), kept until its
+/// shape changes: mapping a big shape at each selection change made selecting
+/// slower and slower.
+const TopTools_IndexedMapOfShape& MainWindow::subShapeMap(const Part* part, TopAbs_ShapeEnum type) const {
+    const auto key = std::make_pair(part, int(type));
+    auto it = mySubShapeMaps.find(key);
+    if (it != mySubShapeMaps.end() && it->second.of.IsSame(part->shape) && it->second.of.IsEqual(part->shape))
+        return it->second.map;
+    if (it == mySubShapeMaps.end() && mySubShapeMaps.size() > 8 * myParts.size() + 64) mySubShapeMaps.clear();
+    SubShapeMap& m = mySubShapeMaps[key];
+    m.of = part->shape;
+    m.map.Clear();
+    TopExp::MapShapes(part->shape, type, m.map);
+    return m.map;
+}
+
 Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
     index = 0;
     if (sub.IsNull()) return nullptr;
     for (const auto& up : myParts) {
         if (up->kind == PrimKind::Measure || up->shape.IsNull()) continue;
-        TopTools_IndexedMapOfShape map;
-        TopExp::MapShapes(up->shape, sub.ShapeType(), map);
-        if (const int i = map.FindIndex(sub)) {
+        if (const int i = subShapeMap(up.get(), sub.ShapeType()).FindIndex(sub)) {
             index = i;
             return up.get();
         }
@@ -4181,9 +4194,7 @@ bool MainWindow::hideSelectedFaces() {
         if (!s.part) continue;
         const TopAbs_ShapeEnum type = s.shape.ShapeType();
         if (type != TopAbs_FACE && type != TopAbs_SOLID) continue;
-        TopTools_IndexedMapOfShape map;
-        TopExp::MapShapes(s.part->shape, type, map);
-        if (const int index = map.FindIndex(s.shape))
+        if (const int index = subShapeMap(s.part, type).FindIndex(s.shape))
             (type == TopAbs_FACE ? byPart[s.part].first : byPart[s.part].second).insert(index);
     }
     if (byPart.empty()) return false;
@@ -4527,8 +4538,7 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
         Part* p = partOf(itemOf(ctx->SelectedInteractive()));
         if (!p) continue;
         TopoDS_Shape sub = brep->Shape();
-        TopTools_IndexedMapOfShape own;
-        TopExp::MapShapes(p->shape, sub.ShapeType(), own);
+        const TopTools_IndexedMapOfShape& own = subShapeMap(p, sub.ShapeType());
         int index = own.FindIndex(sub);
         if (index == 0 && sub.ShapeType() == TopAbs_VERTEX) {
             // A vertex of a display decoration (the tip of a vector's arrow head):
@@ -4561,9 +4571,7 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
         for (const auto& up : myParts)
             if (up->id == k.partId) part = up.get();
         if (!part) continue;
-        TopTools_IndexedMapOfShape own;
-        TopExp::MapShapes(part->shape, k.shape.ShapeType(), own);
-        if (!own.Contains(k.shape)) continue;
+        if (!subShapeMap(part, k.shape.ShapeType()).Contains(k.shape)) continue;
         if (std::none_of(result.begin(), result.end(), [&](const SubShape& r) { return r.shape.IsSame(k.shape); }))
             result.push_back({part, k.shape, k.name});
     }
