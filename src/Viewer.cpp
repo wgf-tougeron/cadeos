@@ -421,12 +421,11 @@ void Viewer::beginRotation(const QPoint& pixels, bool inPlane) {
     myRotCenter = picked ? *picked : rotationCenter();
 }
 
-/// The rotation center chosen at each rotation: Cadeos's (or the user's), the
-/// point under the cursor, or the one under the view's center. Choosing one
-/// drops the user's center.
+/// The rotation mode: the center chosen at each rotation is Cadeos's, the point
+/// under the cursor, or the one under the view's center; a center set by a click
+/// (Set rotation center) overrides it until Reset or until it leaves the view.
 void Viewer::setCenterMode(CenterMode mode) {
-    myCenterMode = mode;
-    if (mode != CenterMode::Auto && (myUserCenter || myPickingCenter)) resetRotationCenter();
+    myCenterMode = mode;  // a center set by a click stays above it
     emit rotationCenterChanged();
 }
 
@@ -766,8 +765,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
             const Handle(StdSelect_ViewerSelector3d)& selector = myContext->MainSelector();
             selector->Pick(p.x(), p.y(), myView);
             if (selector->NbPicked() > 0) {
-                myUserCenter = selector->PickedPoint(1);
-                myCenterMode = CenterMode::Auto;
+                myUserCenter = selector->PickedPoint(1);  // over the mode's center, until Reset / out of view
                 showCenterMarker();
                 emit message("Rotation center set.");
             } else {

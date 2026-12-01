@@ -60,7 +60,7 @@ QIcon detach();
 QIcon channel(int number, const QColor& color);  // selection channel button
 QIcon rotationCenter(bool reset);
 QIcon turnView(bool clockwise);
-QIcon rotationMode(bool viewCenter);
+QIcon rotationMode(int mode);
 QIcon selectionAdd();
 QIcon selectionRemove();
 QIcon selectionEmpty();

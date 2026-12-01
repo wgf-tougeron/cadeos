@@ -324,8 +324,7 @@ private:
     struct ViewBar {
         QAction* pickCenter = nullptr;
         QAction* resetCenter = nullptr;
-        QAction* aroundCursor = nullptr;      // rotations around the point under the cursor
-        QAction* aroundViewCenter = nullptr;  // ... under the view's center
+        std::vector<QAction*> modes;  // the rotation modes: automatic, around the cursor, the view's center
     };
     std::map<Viewer*, ViewBar> myViewBars;
     QToolBar* createViewBar(Viewer* view, QWidget* parent);
@@ -520,9 +519,8 @@ private:
     void logSelectionModes(const QString& why);
     QAction* myPickCenterAct = nullptr;
     QAction* myResetCenterAct = nullptr;
-    QAction* myAroundCursorAct = nullptr;
+    std::vector<QAction*> myCenterModeActs;  // View menu: the rotation modes
     QAction* myFrontAct = nullptr;
-    QAction* myAroundViewCenterAct = nullptr;
     QAction* myCircleAct = nullptr;    // counts of the selection's sub-shapes
     std::vector<QLabel*> myInfoValues;
     QLabel* myInfoDetails = nullptr;  // points / vectors: coordinates

@@ -701,11 +701,15 @@ void rotationRing(QImage& im, int cx, int cy, int d) {
         for (int k = 0; k <= std::min(y - first, last - y); ++k) px(im, cx + k, y, kInk);
 }
 
-QImage rotationMode(bool viewCenter) {
+QImage rotationMode(int mode) {
     QImage im = blank();
     const int cx = 12, cy = 13;
     rotationRing(im, cx, cy, 20);
-    if (viewCenter) {  // the view (a small screen), its center marked
+    if (mode == 0) {  // automatic: around the scene (a small gray shape)
+        const Pix scene = rectPix(cx - 4, cy - 3, cx + 3, cy + 4);
+        put(im, scene, kGrayLeft);
+        put(im, minus(scene, erode(scene)), kInk);
+    } else if (mode == 2) {  // the view (a small screen), its center marked
         const Pix screen = rectPix(cx - 5, cy - 4, cx + 4, cy + 4);
         put(im, screen, kBlue);
         put(im, minus(screen, erode(screen)), kInk);

@@ -1063,9 +1063,24 @@ void MainWindow::createActions() {
     viewMenu->addAction(icons::turnView(false), "Turn 90° counterclockwise", this, [this] { myViewer->turnView(false); });
     viewMenu->addAction(icons::turnView(true), "Turn 90° clockwise", this, [this] { myViewer->turnView(true); });
     viewMenu->addSeparator();
-    // Toggle button: stays pressed while hover highlighting is active.
-    // Rotation center: picked by a click (a ray to the first visible object),
-    // or chosen by Cadeos again.
+    // Rotation: one of three modes (automatic, around the cursor, around the
+    // view's center), always one; a center set by a click overrides it until
+    // Reset or until it leaves the view.
+    {
+        using CM = Viewer::CenterMode;
+        const std::tuple<CM, int, const char*> modes[] = {{CM::Auto, 0, "Automatic rotation center"},
+                                                          {CM::Cursor, 1, "Rotate around the cursor"},
+                                                          {CM::ViewCenter, 2, "Rotate around the view's center"}};
+        for (const auto& [mode, icon, label] : modes) {
+            const CM m = mode;
+            QAction* a = viewMenu->addAction(icons::rotationMode(icon), label, this, [this, m] {
+                myViewer->setCenterMode(m);
+                updateCenterActions();
+            });
+            a->setCheckable(true);
+            myCenterModeActs.push_back(a);
+        }
+    }
     QAction* pickCenterAct = viewMenu->addAction(icons::rotationCenter(false), "Set rotation center");
     pickCenterAct->setCheckable(true);  // pressed until the click giving the center
     QAction* resetCenterAct = viewMenu->addAction(icons::rotationCenter(true), "Reset rotation center");
@@ -1077,17 +1092,6 @@ void MainWindow::createActions() {
     connect(resetCenterAct, &QAction::triggered, this, [this] { myViewer->resetRotationCenter(); });
     myPickCenterAct = pickCenterAct;
     myResetCenterAct = resetCenterAct;
-    {
-        using CM = Viewer::CenterMode;
-        myAroundCursorAct = viewMenu->addAction(icons::rotationMode(false), "Rotate around the cursor", this, [this] {
-            myViewer->setCenterMode(myViewer->centerMode() == CM::Cursor ? CM::Auto : CM::Cursor);
-        });
-        myAroundViewCenterAct = viewMenu->addAction(icons::rotationMode(true), "Rotate around the view's center", this, [this] {
-            myViewer->setCenterMode(myViewer->centerMode() == CM::ViewCenter ? CM::Auto : CM::ViewCenter);
-        });
-        myAroundCursorAct->setCheckable(true);
-        myAroundViewCenterAct->setCheckable(true);
-    }
     // Fit, standard views and rotation center stay available in sketch mode.
     for (QAction* a : viewMenu->actions()) mySketchKeptActs.push_back(a);
     QAction* hoverAct = viewMenu->addAction(icons::hover(), "&Highlight under cursor");
@@ -8663,14 +8667,12 @@ void MainWindow::updateCenterActions() {
     for (auto& [view, bar] : myViewBars) {
         bar.pickCenter->setChecked(view->isPickingRotationCenter());  // pressed until the click
         bar.resetCenter->setEnabled(view->hasUserRotationCenter());
-        bar.aroundCursor->setChecked(view->centerMode() == Viewer::CenterMode::Cursor);
-        bar.aroundViewCenter->setChecked(view->centerMode() == Viewer::CenterMode::ViewCenter);
+        for (size_t i = 0; i < bar.modes.size(); ++i) bar.modes[i]->setChecked(int(view->centerMode()) == int(i));
     }
     if (!myPickCenterAct) return;
     myPickCenterAct->setChecked(myViewer->isPickingRotationCenter());
     myResetCenterAct->setEnabled(myViewer->hasUserRotationCenter());
-    myAroundCursorAct->setChecked(myViewer->centerMode() == Viewer::CenterMode::Cursor);
-    myAroundViewCenterAct->setChecked(myViewer->centerMode() == Viewer::CenterMode::ViewCenter);
+    for (size_t i = 0; i < myCenterModeActs.size(); ++i) myCenterModeActs[i]->setChecked(int(myViewer->centerMode()) == int(i));
 }
 
 /// The bar of buttons of a 3D view: what acts on that view's camera (fit,
@@ -8704,20 +8706,26 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     add(icons::saveView(), "Save image of the view", [this, view] { saveViewImage(view); });
     bar->addSeparator();
     ViewBar vb;
+    {
+        using CM = Viewer::CenterMode;
+        const std::tuple<CM, int, const char*> modes[] = {{CM::Auto, 0, "Automatic rotation center"},
+                                                          {CM::Cursor, 1, "Rotate around the cursor"},
+                                                          {CM::ViewCenter, 2, "Rotate around the view's center"}};
+        for (const auto& [mode, icon, label] : modes) {
+            const CM m = mode;
+            QAction* a = add(icons::rotationMode(icon), label, [this, view, m] {
+                view->setCenterMode(m);
+                updateCenterActions();
+            });
+            a->setCheckable(true);
+            vb.modes.push_back(a);
+        }
+    }
     vb.pickCenter = add(icons::rotationCenter(false), "Set rotation center", [view] { view->startPickingRotationCenter(); });
     vb.pickCenter->setCheckable(true);
     connect(vb.pickCenter, &QAction::triggered, vb.pickCenter, [a = vb.pickCenter] { a->setChecked(true); });  // pressed while picking
     vb.resetCenter = add(icons::rotationCenter(true), "Reset rotation center", [view] { view->resetRotationCenter(); });
     vb.resetCenter->setEnabled(false);
-    using CM = Viewer::CenterMode;
-    vb.aroundCursor = add(icons::rotationMode(false), "Rotate around the cursor", [view] {
-        view->setCenterMode(view->centerMode() == CM::Cursor ? CM::Auto : CM::Cursor);
-    });
-    vb.aroundViewCenter = add(icons::rotationMode(true), "Rotate around the view's center", [view] {
-        view->setCenterMode(view->centerMode() == CM::ViewCenter ? CM::Auto : CM::ViewCenter);
-    });
-    vb.aroundCursor->setCheckable(true);
-    vb.aroundViewCenter->setCheckable(true);
     bar->addSeparator();
     // Synchronize: the other views, checked = moved together with this one.
     auto* sync = new QToolButton(bar);
@@ -8740,6 +8748,7 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     });
     bar->addWidget(sync);
     myViewBars[view] = vb;
+    QTimer::singleShot(0, this, &MainWindow::updateCenterActions);  // its rotation mode pressed (the menu's too)
     return bar;
 }
 
