@@ -527,6 +527,9 @@ QIcon sketchTool(int which) {
 QIcon editSketch() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::EditSketch));
 }
+QIcon sketchFace() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::SketchFace));
+}
 QIcon sketchProject() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::SketchProject));
 }

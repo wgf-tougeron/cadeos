@@ -610,7 +610,7 @@ private:
     // The constraint tools are in the order of sketch::Constraint::Type.
     enum class SketchTool {
         None, Point, Segment, Arc, Circle, Rectangle, Ellipse, Spline, BSpline,  // drawing tools
-        Project,
+        Project, Auxiliary,
         Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal,
         Distance, HorizontalDistance, VerticalDistance, Radius, Angle, Anchor
     };
@@ -634,6 +634,7 @@ private:
     void finishSketch(bool accept);
     void setSketchTool(SketchTool tool);
     void faceSketchPlane();  // the active view faces the sketch's plane
+    void setSketchAuxiliary(const std::vector<int>& elements);
     bool sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const;
     double sketchPixelDistance(const gp_Pnt2d& p, const QPoint& pixel) const;
     /// external: the point was snapped to something outside the sketch.
@@ -653,7 +654,6 @@ private:
     Handle(PrsDim_Dimension) sketchDimension(const sketch::Constraint& constraint, const Quantity_Color& color);
     QAction* mySketchMeasureAct = nullptr;
     QAction* myEditSketchAct = nullptr;
-    QAction* mySketchAuxAct = nullptr;  // new elements are auxiliary; pressed with a selection: it becomes so  // dimension tools make measures (no constraint)
 
     void deleteSketchSelection();
     void pushSketchUndo();

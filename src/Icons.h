@@ -26,6 +26,7 @@ QIcon sketch();
 /// measure: the dimension in the measures' gray-blue instead of green.
 QIcon sketchConstraint(int type, bool measure = false);
 QIcon sketchMeasure();
+QIcon sketchFace();  // the view facing the sketch's plane
 QIcon sketchProject();
 QIcon editSketch();
 /// Sketch drawing tools: 0 rectangle, 1 ellipse, 2 spline (through points), 3 B-spline (poles).

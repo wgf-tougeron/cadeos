@@ -8421,19 +8421,10 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::Spline, icons::sketchTool(2), "Spline (through points)");
     addTool(SketchTool::BSpline, icons::sketchTool(3), "B-spline (poles)");
     addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
-    // Auxiliary: the new elements are references ("---- - ----"); pressed or
-    // released with elements selected, they become references or not.
-    mySketchAuxAct = mySketchBar->addAction(icons::sketchAuxiliary(), "Auxiliary");
-    mySketchAuxAct->setCheckable(true);
-    connect(mySketchAuxAct, &QAction::triggered, this, [this](bool on) {
-        std::vector<int> chosen;
-        for (const sketch::Ref& r : mySketchSelection)
-            if (r.part == sketch::Ref::Part::Curve && r.element >= 0) chosen.push_back(r.element);
-        if (chosen.empty()) return;
-        pushSketchUndo();
-        for (int i : chosen) mySketch.elements[i].auxiliary = on;
-        sketchChanged();
-    });
+    // Auxiliary: like the constraint tools, it takes the selection (all become
+    // references "---- - ----", or all plain again if they all were), then each
+    // clicked element changes.
+    addTool(SketchTool::Auxiliary, icons::sketchAuxiliary(), "Auxiliary");
     mySketchBar->addSeparator();
     using C = sketch::Constraint::Type;
     for (C c : {C::Coincident, C::Horizontal, C::Vertical, C::Parallel, C::Perpendicular, C::Tangent, C::Equal})
@@ -8449,6 +8440,8 @@ void MainWindow::createSketchBar() {
             mySketchToolActs[SketchTool(int(SketchTool::Coincident) + int(c))]->setIcon(icons::sketchConstraint(int(c), measure));
     });
     addTool(SketchTool::Anchor, icons::sketchConstraint(int(C::Anchor)), constraintName(C::Anchor));
+    mySketchBar->addSeparator();
+    mySketchBar->addAction(icons::sketchFace(), "Face the sketch", this, [this] { faceSketchPlane(); });
     mySketchBar->addSeparator();
     mySketchBar->addAction(icons::accept(), "Finish sketch", this, [this] { finishSketch(true); });
     mySketchBar->addAction(icons::reject(), "Cancel sketch", this, [this] { finishSketch(false); });
@@ -8544,7 +8537,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
         v->setHoverEnabled(false);
     }
     setSketchTool(edited ? SketchTool::None : SketchTool::Segment);
-    faceSketchPlane();
+    if (!edited) faceSketchPlane();  // edited: the camera stays where it is
     if (edited) updateVisibility();  // the object hidden while it is edited
     dlog::write("sketch", edited ? "edit " + edited->name : QString("start"));
     sketchChanged();
@@ -8567,8 +8560,16 @@ void MainWindow::setSketchTool(SketchTool tool) {
     mySketchClickExternal.clear();
     mySketchChainStart.reset();
     for (const auto& [t, a] : mySketchToolActs) a->setChecked(t == tool);
-    // A constraint tool takes what is selected first.
-    if (tool >= SketchTool::Coincident) {
+    // Auxiliary and the constraint tools take what is selected first.
+    if (tool == SketchTool::Auxiliary) {
+        std::vector<int> chosen;
+        for (const sketch::Ref& r : mySketchSelection)
+            if (r.part == sketch::Ref::Part::Curve && r.element >= 0) chosen.push_back(r.element);
+        mySketchPicks.clear();
+        mySketchSelection.clear();
+        mySketchSelectedConstraints.clear();
+        setSketchAuxiliary(chosen);
+    } else if (tool >= SketchTool::Coincident) {
         mySketchPicks = mySketchSelection;
         mySketchSelection.clear();
         mySketchSelectedConstraints.clear();
@@ -8588,6 +8589,20 @@ void MainWindow::faceSketchPlane() {
     myViewer->view()->SetUp(up.X(), up.Y(), up.Z());
     myViewer->fitAll();
     updateSketchDisplay();
+}
+
+/// Elements become auxiliary (references), or plain again if they all were.
+void MainWindow::setSketchAuxiliary(const std::vector<int>& elements) {
+    std::vector<int> chosen;
+    for (int i : elements)
+        if (i >= 0 && i < int(mySketch.elements.size()) && mySketch.elements[i].type != sketch::Element::Type::Point)
+            chosen.push_back(i);
+    if (chosen.empty()) return;
+    bool all = true;
+    for (int i : chosen) all = all && mySketch.elements[i].auxiliary;
+    pushSketchUndo();
+    for (int i : chosen) mySketch.elements[i].auxiliary = !all;
+    sketchChanged();
 }
 
 /// The point of the sketch's plane under a pixel (false: the plane is seen edge on).
@@ -8924,8 +8939,14 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
         return;
     }
     // Select / drag, or a constraint's picks: what is under the cursor.
-    if (mySketchTool == SketchTool::None || mySketchTool >= SketchTool::Coincident) {
+    if (mySketchTool == SketchTool::None || mySketchTool >= SketchTool::Auxiliary) {
         const SketchPick pick = sketchPick(pixel);
+        if (mySketchTool == SketchTool::Auxiliary) {
+            if (pick.ref && pick.ref->part == sketch::Ref::Part::Curve && pick.ref->element >= 0)
+                setSketchAuxiliary({pick.ref->element});
+            updateSketchDisplay();
+            return;
+        }
         if (mySketchTool >= SketchTool::Coincident) {
             if (pick.ref) {
                 auto it = std::find(mySketchPicks.begin(), mySketchPicks.end(), *pick.ref);
@@ -8956,7 +8977,6 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
         pushSketchUndo();
         mySketch.elements.push_back(e);
         const int index = int(mySketch.elements.size()) - 1;
-        mySketch.elements[index].auxiliary = mySketchAuxAct->isChecked();
         for (const auto& [part, ref] : joins) {
             if (!ref) continue;
             sketch::Constraint c;
@@ -9103,7 +9123,6 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 E side;
                 side.a = corners[k];
                 side.b = corners[(k + 1) % 4];
-                side.auxiliary = mySketchAuxAct->isChecked();
                 mySketch.elements.push_back(side);
             }
             using C = sketch::Constraint::Type;
@@ -9175,7 +9194,6 @@ void MainWindow::finishSketchSpline() {
     e.type = E::Type::Spline;
     e.interpolate = mySketchTool == SketchTool::Spline;
     e.points = mySketchClicks;
-    e.auxiliary = mySketchAuxAct->isChecked();
     if (sketch::curve2dOf(e).IsNull()) {
         statusBar()->showMessage("Not drawn: the spline cannot be made through these points.", 4000);
         return;
@@ -9896,7 +9914,6 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
         return;
     }
     pushSketchUndo();
-    e.auxiliary = mySketchAuxAct->isChecked();
     mySketch.elements.push_back(e);
     const int index = int(mySketch.elements.size()) - 1;
     for (P part : anchored) {

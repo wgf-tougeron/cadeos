@@ -1421,6 +1421,15 @@ QImage icon(Icon which) {
             put(im, roundDot(12, 12, 3), kInk);
             break;
         }
+        case Icon::SketchFace: {
+            // The sketch's sheet seen face on: a light square, the blue square drawn on it.
+            const Pix sheet = rectPix(2, 2, 21, 21);
+            put(im, sheet, QColor("#EEF3FC"));
+            put(im, minus(sheet, erode(sheet)), kInk);
+            const Pix drawn = rectPix(7, 7, 16, 16);
+            put(im, minus(drawn, erode(drawn)), kBlue.darker(130));
+            break;
+        }
         case Icon::SketchRectangle: {
             const Pix r = rectPix(2, 5, 21, 18);
             put(im, minus(r, erode(erode(r))), kInk);
