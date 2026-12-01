@@ -9770,8 +9770,14 @@ Handle(PrsDim_Dimension) MainWindow::sketchDimension(const sketch::Constraint& c
                 if (std::abs(den) < 1e-12 * d1.Magnitude() * d2.Magnitude()) return dim;  // parallel
                 const double t = gp_Vec2d(e1.a, e2.a).Crossed(d2) / den;
                 const gp_Pnt2d corner = e1.a.Translated(d1 * t);
-                const gp_Pnt2d f1 = corner.Distance(e1.a) > corner.Distance(e1.b) ? e1.a : e1.b;
-                const gp_Pnt2d f2 = corner.Distance(e2.a) > corner.Distance(e2.b) ? e2.a : e2.b;
+                // The first segment's far end; the second's direction as the
+                // constraint takes it (the angle shown is the one constrained).
+                const bool firstFromB = corner.Distance(e1.b) >= corner.Distance(e1.a);
+                const gp_Pnt2d f1 = firstFromB ? e1.b : e1.a;
+                gp_Vec2d u2 = c.reversed ? d2.Reversed() : d2;
+                if (!firstFromB) u2.Reverse();  // the first taken backwards: the second too
+                const double reach = std::max(corner.Distance(e2.a), corner.Distance(e2.b));
+                const gp_Pnt2d f2 = corner.Translated(u2.Normalized() * reach);
                 if (corner.Distance(f1) < 1e-12 || corner.Distance(f2) < 1e-12) return dim;
                 dim = new PrsDim_AngleDimension(space(f1), space(corner), space(f2));
                 break;

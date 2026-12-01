@@ -69,6 +69,9 @@ struct Constraint {
     double sign = 1;
     double value = 0;      // dimensions (length, degrees)
     bool measure = false;  // a dimension that measures only
+    // Angle: the second segment taken backwards, so that the angle is the one
+    // between the two far ends as seen from where the lines cross.
+    bool reversed = false;
     gp_Pnt2d target;       // Anchor: where the point is
     bool hasText = false;  // a dimension's value placed by the user...
     gp_Pnt2d textAt;       // ...there

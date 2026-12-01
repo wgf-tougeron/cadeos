@@ -539,7 +539,7 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                 break;
             case Constraint::Type::Angle: {
                 if (c.measure) break;
-                const gp_XY d1 = e.b(i) - e.a(i), d2 = e.b(j) - e.a(j);
+                const gp_XY d1 = e.b(i) - e.a(i), d2 = (e.b(j) - e.a(j)) * (c.reversed ? -1 : 1);
                 double r = std::atan2(d1.Crossed(d2), d1.Dot(d2)) - c.sign * c.value * M_PI / 180;
                 while (r > M_PI) r -= 2 * M_PI;
                 while (r < -M_PI) r += 2 * M_PI;
@@ -644,7 +644,16 @@ bool fits(const Sketch& s, Constraint& c) {
             if (!isSegment(s, c.first) || !isSegment(s, c.second) || c.first == c.second) return false;
             const Element& e1 = s.elements[c.first.element];
             const Element& e2 = s.elements[c.second.element];
-            const gp_XY d1 = e1.b.XY() - e1.a.XY(), d2 = e2.b.XY() - e2.a.XY();
+            gp_XY d1 = e1.b.XY() - e1.a.XY(), d2 = e2.b.XY() - e2.a.XY();
+            // The angle between the far ends, seen from where the lines cross.
+            c.reversed = false;
+            const double den = d1.Crossed(d2);
+            if (std::abs(den) > 1e-12 * d1.Modulus() * d2.Modulus()) {
+                const double t1 = (e2.a.XY() - e1.a.XY()).Crossed(d2) / den;
+                const double t2 = (e2.a.XY() - e1.a.XY()).Crossed(d1) / den;
+                c.reversed = (t1 > 0.5) != (t2 > 0.5);  // the far end of one is its start, not of the other
+            }
+            if (c.reversed) d2 = -d2;
             c.sign = d1.Crossed(d2) >= 0 ? 1 : -1;
             return true;
         }
@@ -863,7 +872,7 @@ double measured(const Sketch& s, const Constraint& c) {
         case C::Angle: {
             const Element& e1 = element(c.first);
             const Element& e2 = element(c.second);
-            const gp_XY d1 = e1.b.XY() - e1.a.XY(), d2 = e2.b.XY() - e2.a.XY();
+            const gp_XY d1 = e1.b.XY() - e1.a.XY(), d2 = (e2.b.XY() - e2.a.XY()) * (c.reversed ? -1 : 1);
             return std::abs(std::atan2(d1.Crossed(d2), d1.Dot(d2))) * 180 / M_PI;
         }
         default: return 0;
@@ -988,6 +997,7 @@ QJsonObject toJson(const Sketch& s) {
         if (c.sign != 1) o["sign"] = c.sign;
         if (isDimension(c.type)) o["value"] = c.value;
         if (c.measure) o["measure"] = true;
+        if (c.reversed) o["reversed"] = true;
         if (c.type == Constraint::Type::Anchor) o["target"] = uv(c.target);
         if (c.hasText) o["text"] = uv(c.textAt);
         constraints.append(o);
@@ -1076,6 +1086,7 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
         c.sign = o["sign"].toDouble(1);
         c.value = o["value"].toDouble(0);
         c.measure = o["measure"].toBool(false);
+        c.reversed = o["reversed"].toBool(false);
         if (o.contains("target")) c.target = uvOf(o["target"]);
         c.hasText = o.contains("text");
         if (c.hasText) c.textAt = uvOf(o["text"]);
