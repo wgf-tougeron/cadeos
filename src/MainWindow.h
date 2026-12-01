@@ -649,6 +649,7 @@ private:
     void setSketchTool(SketchTool tool);
     void saveViewImage(Viewer* view);
     void selectInContact();
+    void toggleTreeColumn(QTreeWidgetItem* item, int column);
     void toggleFront();
     void sketchRegion(const std::vector<QPoint>& corners, bool box);
     void applyBackground(Viewer* view);

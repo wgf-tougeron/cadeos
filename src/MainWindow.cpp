@@ -1790,32 +1790,7 @@ void MainWindow::createSidePanel() {
             myKeptSubShapes.clear();  // a new selection
     });
     connect(myTree, &QTreeWidget::itemChanged, this, &MainWindow::onItemChanged);
-    // Click on the eye: show / hide the object.
-    connect(myTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
-        if (column == kColSel) {  // check mark: selectable in the 3D view or not
-            if (isCollection(item))
-                item->setData(kColName, kRoleCollSelectable, !isCollectionSelectable(item));
-            else if (Part* p = partOf(item))
-                p->selectable = !p->selectable;
-            updateVisibility();
-            resyncSelection();
-            setModified(true);
-            return;
-        }
-        if (column != kColEye) return;
-        if (isCollection(item)) {
-            setCollectionVisibleIn(item, activeViewId(), !collectionVisibleIn(item, activeViewId()));
-            updateVisibility();
-            setModified(true);
-            return;
-        }
-        Part* p = partOf(item);
-        if (!p) return;
-        setPartVisible(p, !p->lookIn(activeViewId()).visible);
-        updateVisibility();
-        onTreeSelectionChanged();  // a shown object may need its selection highlight
-        setModified(true);
-    });
+    // The eye and the check mark: handled on the press (eventFilter), never selecting.
     // After a drag and drop, visibility depends on the new collection.
     connect(myTree->model(), &QAbstractItemModel::rowsInserted, this, [this] {
         QTimer::singleShot(0, this, &MainWindow::updateVisibility);
@@ -7380,7 +7355,47 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
     return false;
 }
 
+/// A click on the eye (shown / hidden) or the check mark (active or not) of a
+/// tree item: the selection does not change.
+void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
+    if (column == kColSel) {  // check mark: selectable in the 3D view or not
+        if (isCollection(item))
+            item->setData(kColName, kRoleCollSelectable, !isCollectionSelectable(item));
+        else if (Part* p = partOf(item))
+            p->selectable = !p->selectable;
+        updateVisibility();
+        resyncSelection();
+        setModified(true);
+        return;
+    }
+    if (column != kColEye) return;
+    if (isCollection(item)) {
+        setCollectionVisibleIn(item, activeViewId(), !collectionVisibleIn(item, activeViewId()));
+        updateVisibility();
+        setModified(true);
+        return;
+    }
+    Part* p = partOf(item);
+    if (!p) return;
+    setPartVisible(p, !p->lookIn(activeViewId()).visible);
+    updateVisibility();
+    onTreeSelectionChanged();  // a shown object may need its selection highlight
+    setModified(true);
+}
+
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    // The tree's eye and check mark columns: a press toggles, without selecting.
+    if (myTree && watched == myTree->viewport() &&
+        (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
+         event->type() == QEvent::MouseButtonDblClick)) {
+        auto* m = static_cast<QMouseEvent*>(event);
+        const QModelIndex index = myTree->indexAt(m->position().toPoint());
+        if (index.isValid() && (index.column() == kColEye || index.column() == kColSel)) {
+            if (event->type() == QEvent::MouseButtonPress && m->button() == Qt::LeftButton)
+                if (QTreeWidgetItem* item = myTree->itemFromIndex(index)) toggleTreeColumn(item, index.column());
+            return true;
+        }
+    }
     // Point probe: Ctrl / Shift change what the point goes on (no mouse move needed).
     if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) &&
         (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Control ||
