@@ -7606,7 +7606,7 @@ void MainWindow::showMouseControls() {
         "<tr><td><b>Middle drag</b></td><td>Pan</td></tr>"
         "<tr><td><b>Wheel</b></td><td>Zoom towards the cursor</td></tr>"
         "<tr><td colspan=2><br><i>Alternative mouse controls</i></td></tr>"
-        "<tr><td><b>Ctrl + Left drag</b></td><td>Zoom</td></tr>"
+        "<tr><td><b>Ctrl + Left drag</b></td><td>Zoom (down: in, up: out)</td></tr>"
         "<tr><td><b>Ctrl + Middle drag</b></td><td>Pan</td></tr>"
         "<tr><td><b>Ctrl + Right drag</b></td><td>Rotate</td></tr>"
         "<tr><td colspan=2><br></td></tr>"

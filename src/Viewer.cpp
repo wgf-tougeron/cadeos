@@ -817,9 +817,15 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         case Mode::Pan:
             myView->Pan(p.x() - myLastPos.x(), myLastPos.y() - p.y());
             break;
-        case Mode::Zoom:
-            myView->Zoom(myLastPos.x(), myLastPos.y(), p.x(), p.y());
+        case Mode::Zoom: {
+            // Down: in, up: out; sideways moves do nothing.
+            const int dy = p.y() - myLastPos.y();
+            if (dy != 0) {
+                const double coef = 1.0 + std::abs(dy) / 100.0;
+                myView->SetZoom(dy > 0 ? coef : 1.0 / coef);
+            }
             break;
+        }
         case Mode::None:
             if (myProbe) {
                 gp_Pnt point;
