@@ -636,6 +636,21 @@ OperationPanel::Pick OpPanel::takeSelection() {
     }
     const auto picks = myPicksOverride ? *myPicksOverride : myPick();
     if (picks.empty()) return Pick::None;
+    // A click without Shift: the active Set / List gets only what it brings (it
+    // is given back if the click brings nothing it takes).
+    struct Saved {
+        std::vector<TopoDS_Shape> shapes;
+        QStringList names;
+        std::vector<int> ids;
+    };
+    std::optional<Saved> saved;
+    if (myReplacing && !myPicksOverride && myActive && myActive->spec.kind != FieldKind::Single) {
+        saved = Saved{myActive->shapes, myActive->names, myActive->ids};
+        myActive->shapes.clear();
+        myActive->names.clear();
+        myActive->ids.clear();
+    }
+    Field* const replaced = saved ? myActive : nullptr;
     bool any = false;
     std::vector<TopoDS_Shape> seen;  // an object may come both as a whole and as its vertex
     for (const auto& [shape, name] : picks) {
@@ -710,11 +725,30 @@ OperationPanel::Pick OpPanel::takeSelection() {
                 break;
             }
     }
-    if (!any) return Pick::None;
+    if (!any) {
+        if (replaced) {
+            replaced->shapes = saved->shapes;
+            replaced->names = saved->names;
+            replaced->ids = saved->ids;
+        }
+        return Pick::None;
+    }
     refresh();
     emit expectedInputChanged();
     emitAllChanged();
     return Pick::Taken;
+}
+
+bool OpPanel::clearActiveField() {
+    if (!myActive || myActive->spec.kind == FieldKind::Single || myActive->spec.manual || myActive->shapes.empty())
+        return false;
+    myActive->shapes.clear();
+    myActive->names.clear();
+    myActive->ids.clear();
+    refresh();
+    emit expectedInputChanged();
+    emitAllChanged();
+    return true;
 }
 
 TopoDS_Shape OpPanel::inputsShape() const {

@@ -135,6 +135,8 @@ public:
     void resetParameters() override;
     void selectTabFor(TopAbs_ShapeEnum type) override;
     bool consumesSelection() const override { return !(myActive && myActive->spec.manual); }
+    void setReplacing(bool on) override { myReplacing = on; }
+    bool clearActiveField() override;
     /// The shapes selected before went to the first field (the shapes to
     /// process): the next empty field becomes active (axis, points...).
     void initialSelectionTaken() override;
@@ -177,6 +179,7 @@ private:
 
     InputsPicker myPick;
     std::optional<std::vector<std::pair<TopoDS_Shape, QString>>> myPicksOverride;
+    bool myReplacing = false;  // a click without Shift: the active Set / List gets only what it brings
     QVBoxLayout* myLayout = nullptr;
     QWidget* myCommon = nullptr;
     QTabWidget* myTabs = nullptr;

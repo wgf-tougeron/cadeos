@@ -3766,7 +3766,14 @@ void MainWindow::applyPanelSelectionMode() {
 /// one undo step).
 void MainWindow::onUserSelectionChanged() {
     if (!myPanel || myGrabbing) return;
-    if (myPanel->takeSelection() != OperationPanel::Pick::None) {
+    // Shift (or Ctrl, or the Add / Remove selection modes): the active Set / List
+    // field gets more (or less); otherwise only what was clicked.
+    const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
+    myPanel->setReplacing(!(keys & (Qt::ShiftModifier | Qt::ControlModifier)) &&
+                          myViewer->selectionScheme() == AIS_SelectionScheme_Replace);
+    const OperationPanel::Pick pick = myPanel->takeSelection();
+    myPanel->setReplacing(false);
+    if (pick != OperationPanel::Pick::None) {
         if (myPanel->consumesSelection())
             clearSelectionQuietly();  // the inputs are drawn in white; every click toggles one
         return;
@@ -3776,6 +3783,7 @@ void MainWindow::onUserSelectionChanged() {
     // as an arrow head) leaves the operation open.
     const bool hitSomething = myViewer->context()->NbSelected() > 0 || !myTree->selectedItems().isEmpty();
     if (!hitSomething) {
+        if (myPanel->clearActiveField()) return;  // a Set / List holding shapes: emptied
         finishOperation();
         return;
     }

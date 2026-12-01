@@ -53,6 +53,12 @@ public:
     /// True if the selection is emptied after each input taken (inputs are then
     /// toggled one click at a time, see OpPanel).
     virtual bool consumesSelection() const { return false; }
+    /// The next clicks replace what the active field holds (no Shift), or add
+    /// to it / remove from it (Shift).
+    virtual void setReplacing(bool) {}
+    /// Empties the active field if it holds several shapes' kind (Set / List)
+    /// and something; false otherwise.
+    virtual bool clearActiveField() { return false; }
 
 signals:
     /// A new input replaces the previous one: what was done so far is a
