@@ -1471,6 +1471,7 @@ void MainWindow::createActions() {
                                                   [this] { startOp(Op::Rotation); });
     QAction* moveToAct = transformMenu->addAction(icons::moveTo(), "&Move to", this,
                                                   [this] { startOp(Op::MoveTo); });
+    QAction* mirrorAct = transformMenu->addAction(icons::mirror(), "M&irror", this, [this] { startOp(Op::Mirror); });
     transformMenu->addSeparator();
     QAction* grabAct = transformMenu->addAction("Move with the mouse", this, &MainWindow::startGrab);
     grabAct->setShortcut(Qt::Key_T);
@@ -1646,6 +1647,7 @@ void MainWindow::createActions() {
     transformBar->addAction(translateAct);
     transformBar->addAction(rotateAct);
     transformBar->addAction(moveToAct);
+    transformBar->addAction(mirrorAct);
 
     QToolBar* modifyBar = addToolBar("Modify");
     modifyBar->setObjectName("ModifyToolbar");
@@ -4591,7 +4593,7 @@ void MainWindow::finishOperation(bool accept) {
         myInPlaceDeleted.clear();
         myInPlaceCopies.Nullify();
     }
-    if (accept && myOp == Op::Scale && !myInPlaceCopies.IsNull()) {
+    if (accept && (myOp == Op::Scale || myOp == Op::Mirror) && !myInPlaceCopies.IsNull()) {
         // The scaled copies of sub-shapes: a new object (the preview reduced to them).
         if (myOpResult) {
             myOpResult->setShape(myInPlaceCopies);
@@ -6000,7 +6002,8 @@ void MainWindow::startOp(Op op) {
     finishOperation();  // another operation starts
     // An operation that would change locked objects of the selection does not start.
     {
-        const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale;
+        const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale ||
+                           op == Op::Mirror;
         const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes ||
                              op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
         const bool copies = gOptions.copy && op != Op::Detach && op != Op::ChangeColor;  // "Make a copy" checked at start
@@ -6052,7 +6055,7 @@ void MainWindow::startOp(Op op) {
         {Op::CompSolid, "New compsolid"},
         {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
         {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
-        {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"},
+        {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
         {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"},
@@ -6352,6 +6355,17 @@ void MainWindow::startOp(Op op) {
             p->addNumber(along, "axisFactor", "Factor", 1, -1e6, 1e6, 4, 0.1);
             break;
         }
+        case Op::Mirror: {
+            // Whole objects: mirrored in place; sub-shapes: mirrored copies (a new object).
+            p->addField(-1, {"shapes", "Shapes", "click the shapes to mirror", K::Set, {}, userMode, true});
+            const int plane = p->addTab("Plane");
+            p->addField(plane, single("plane", "Plane", "click a planar face", TopAbs_FACE));
+            const int axis = p->addTab("Axis");
+            p->addField(axis, single("axis", "Axis", "click a straight edge", TopAbs_EDGE));
+            const int point = p->addTab("Point");
+            p->addField(point, single("point", "Point", "click a point", TopAbs_VERTEX));
+            break;
+        }
         case Op::Translation:
             p->addField(-1, shapesField("click the shapes to move"));
             vectorTabs(p);
@@ -6431,14 +6445,14 @@ void MainWindow::startOp(Op op) {
     // Every operation that can make a new object (or folder): its name can be
     // given (translation / rotation: copies of sub-shapes; Detach: the detached
     // object). Only those changing objects in place have none.
-    const bool onlyChangesObjects = op == Op::Scale || op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes ||
+    const bool onlyChangesObjects = op == Op::Scale || op == Op::Mirror || op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes ||
                                     op == Op::AddSubShapes || op == Op::ChangeColor ||
                                     op == Op::Transparency || op == Op::Deflection;
     if (!onlyChangesObjects) p->addNameField();
     // In place by default: "Make a copy" leaves the objects as they are, the result
     // is a new object (moves: the objects stay, copies move).
-    if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Split ||
-        op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes || op == Op::AddSubShapes)
+    if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||
+        op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes || op == Op::AddSubShapes)
         p->addOption(-1, "copy", "Make a copy", gOptions.copy);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
@@ -6811,6 +6825,41 @@ void MainWindow::updateOp() {
                     return build::scaleAlong(src, centerOf(src), gp_Dir(direction), f, &error);
                 });
             }
+            if (!shape.IsNull()) kind = kindFor(shape);
+            break;
+        }
+        case Op::Mirror: {
+            baseName = "Mirror";
+            myInPlaceCopies.Nullify();
+            gp_Trsf mirror;
+            if (p->shapes("shapes").empty()) need = "Click the shapes to mirror.";
+            else if (tab == 0) {
+                const TopoDS_Shape face = p->shape("plane");
+                if (face.IsNull()) need = "Click the plane (a planar face).";
+                else {
+                    BRepAdaptor_Surface surface(TopoDS::Face(face));
+                    if (surface.GetType() != GeomAbs_Plane) error = "The face is not planar.";
+                    else mirror.SetMirror(surface.Plane().Position().Ax2());
+                }
+            } else if (tab == 1) {
+                gp_Pnt start;
+                gp_Vec direction;
+                if (p->shape("axis").IsNull()) need = "Click the axis (a straight edge).";
+                else if (!edgeVector(p->shape("axis"), start, direction)) error = "The axis must be a straight edge.";
+                else mirror.SetMirror(gp_Ax1(start, gp_Dir(direction)));
+            } else {
+                if (p->shape("point").IsNull()) need = "Click the point.";
+                else mirror.SetMirror(pointOf(p->shape("point")));
+            }
+            if (!need.isEmpty() || !error.isEmpty()) break;
+            shape = eachSource([&](const TopoDS_Shape& src) {
+                try {
+                    return BRepBuilderAPI_Transform(src, mirror, Standard_True).Shape();
+                } catch (const Standard_Failure& e) {
+                    error = QString("OpenCascade error: %1").arg(e.GetMessageString());
+                    return TopoDS_Shape();
+                }
+            });
             if (!shape.IsNull()) kind = kindFor(shape);
             break;
         }
@@ -7375,7 +7424,7 @@ void MainWindow::updateOp() {
             removeSources(sources, nullptr);
         }
     }
-    if (myOp == Op::Scale && !shape.IsNull()) {
+    if ((myOp == Op::Scale || myOp == Op::Mirror) && !shape.IsNull()) {
         const auto sources = p->shapes("shapes");
         std::vector<TopoDS_Shape> results;
         if (sources.size() == 1) results = {shape};

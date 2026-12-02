@@ -566,6 +566,22 @@ QIcon batchExport() {
 QIcon synchronize() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Synchronize));
 }
+QIcon mirror() {
+    // A shape and its mirror image across a dashed plane.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 3, Qt::DashLine, Qt::FlatCap));
+        p.drawLine(QPointF(32, 4), QPointF(32, 60));
+        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(150, 155, 165));
+        const QPointF left[] = {{26, 14}, {26, 50}, {6, 50}};
+        p.drawPolygon(left, 3);
+        p.setBrush(QColor(210, 63, 210));
+        const QPointF right[] = {{38, 14}, {38, 50}, {58, 50}};
+        p.drawPolygon(right, 3);
+    }, true);
+}
+
 QIcon selectContent() {
     // A folder and, one level below it, its items selected (magenta).
     return render([](QPainter& p) {
