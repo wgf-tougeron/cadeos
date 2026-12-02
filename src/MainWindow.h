@@ -750,6 +750,15 @@ private:
     bool handleSketchKey(QEvent* event);
     bool mySketching = false;
     sketch::Sketch mySketch;
+    QTreeWidget* mySketchTree = nullptr;  // the sketch's elements and constraints, while sketching
+    QWidget* myTreeButtons = nullptr;     // New folder, New label (hidden while sketching)
+    QString mySketchTreeKey;              // what the sketch's tree shows (rebuilt when it changes)
+    void syncSketchTree();
+    void sketchTreeSelectionChanged();
+    void sketchTreeClicked(QTreeWidgetItem* item);
+    sketch::Ref sketchTreeRef(QTreeWidgetItem* item) const;
+    QString sketchElementName(int element) const;
+    QString sketchRefName(const sketch::Ref& ref) const;
     std::vector<sketch::Sketch> mySketchUndo;  // Ctrl+Z inside the sketch
     int mySketchFreedom = 0;
     sketch::Fixedness mySketchFixed;  // what is drawn green

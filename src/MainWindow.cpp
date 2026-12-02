@@ -180,6 +180,25 @@ protected:
     }
 };
 
+/// The sketch's tree: tells when the cursor leaves it (the hover in the view ends).
+class SketchTreeWidget : public QTreeWidget {
+public:
+    std::function<void()> onLeave;
+
+protected:
+    void leaveEvent(QEvent* event) override {
+        QTreeWidget::leaveEvent(event);
+        if (onLeave) onLeave();
+    }
+};
+
+// Sketch tree item data.
+constexpr int kSkKind = Qt::UserRole;            // 0: a point or a curve, 1: a constraint, 2: a heading
+constexpr int kSkElement = Qt::UserRole + 1;
+constexpr int kSkPart = Qt::UserRole + 2;
+constexpr int kSkIndex = Qt::UserRole + 3;       // a pole's index
+constexpr int kSkConstraint = Qt::UserRole + 4;
+
 // Physical keys used for keyboard navigation (X11 / evdev key codes): the keys
 // labelled W, A, S, D on a QWERTY keyboard (Z, Q, S, D on AZERTY).
 // Keyboard navigation roles (keys: Edit > Keyboard shortcuts, none by default).
@@ -2050,11 +2069,44 @@ void MainWindow::createSidePanel() {
     auto* treeBox = new QWidget;
     auto* treeLayout = new QVBoxLayout(treeBox);
     treeLayout->setContentsMargins(0, 0, 0, 0);
-    auto* treeButtons = new QHBoxLayout;
+    myTreeButtons = new QWidget;
+    auto* treeButtons = new QHBoxLayout(myTreeButtons);
+    treeButtons->setContentsMargins(0, 0, 0, 0);
     treeButtons->addWidget(newColl);
     treeButtons->addWidget(newLabelButton);
-    treeLayout->addLayout(treeButtons);
+    treeLayout->addWidget(myTreeButtons);
     treeLayout->addWidget(myTree);
+    // While sketching, the sketch's own tree takes the place of the study's.
+    auto* sketchTree = new SketchTreeWidget;
+    mySketchTree = sketchTree;
+    mySketchTree->setHeaderHidden(true);
+    mySketchTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    mySketchTree->setMouseTracking(true);
+    mySketchTree->setExpandsOnDoubleClick(false);
+    mySketchTree->hide();
+    treeLayout->addWidget(mySketchTree);
+    connect(mySketchTree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::sketchTreeSelectionChanged);
+    connect(mySketchTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item) { sketchTreeClicked(item); });
+    connect(mySketchTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
+        if (item->data(0, kSkKind).toInt() != 1) return;
+        const int index = item->data(0, kSkConstraint).toInt();
+        if (index >= 0 && index < int(mySketch.constraints.size()) &&
+            mySketch.constraints[index].type >= sketch::Constraint::Type::Distance)
+            editSketchConstraint(index);  // a dimension's value, an anchor's position
+    });
+    connect(mySketchTree, &QTreeWidget::itemEntered, this, [this](QTreeWidgetItem* item) {
+        SketchPick pick;
+        if (item->data(0, kSkKind).toInt() == 0) pick.ref = sketchTreeRef(item);
+        else if (item->data(0, kSkKind).toInt() == 1) pick.constraint = item->data(0, kSkConstraint).toInt();
+        else return;
+        mySketchHover = pick;
+        updateSketchDisplay();
+    });
+    sketchTree->onLeave = [this] {
+        if (!mySketching || !mySketchHover) return;
+        mySketchHover.reset();
+        updateSketchDisplay();
+    };
 
     // --- Properties of the selected object ---
     myProps = new QWidget;
@@ -10516,7 +10568,11 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
         a->setEnabled(false);
         mySketchDisabledActs.push_back(a);
     }
-    myTree->setEnabled(false);
+    myTree->hide();
+    myTreeButtons->hide();
+    mySketchTreeKey.clear();
+    mySketchTree->setPalette(myTree->palette());  // the selection in the active channel's color
+    mySketchTree->show();
     for (Viewer* v : myViews) {
         v->setSketchMode(true);
         v->setHoverEnabled(false);
@@ -11334,6 +11390,204 @@ void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
 
 /// Del: the selected elements go (with their constraints), and the selected
 /// constraints; a selected point loses its coincidences.
+/// A sketch element's name: its type and its number among those of its type.
+QString MainWindow::sketchElementName(int element) const {
+    if (element < 0) return "Origin";
+    if (element >= int(mySketch.elements.size())) return QString();
+    using T = sketch::Element::Type;
+    const T type = mySketch.elements[element].type;
+    int number = 0;
+    for (int i = 0; i <= element; ++i)
+        if (mySketch.elements[i].type == type) ++number;
+    QString name;
+    switch (type) {
+        case T::Segment: name = "Segment"; break;
+        case T::Arc: name = "Arc"; break;
+        case T::Circle: name = "Circle"; break;
+        case T::Curve: name = "Projected curve"; break;
+        case T::Point: name = "Point"; break;
+        case T::Ellipse: name = "Ellipse"; break;
+        case T::Spline: name = mySketch.elements[element].interpolate ? "Spline" : "B-spline"; break;
+    }
+    return QString("%1 %2").arg(name).arg(number);
+}
+
+/// A point's or a curve's name ("Segment 1 end").
+QString MainWindow::sketchRefName(const sketch::Ref& ref) const {
+    if (ref.element < 0) return "Origin";
+    const QString element = sketchElementName(ref.element);
+    const bool point = ref.element < int(mySketch.elements.size()) &&
+                       mySketch.elements[ref.element].type == sketch::Element::Type::Point;
+    switch (ref.part) {
+        case sketch::Ref::Part::Curve: return element;
+        case sketch::Ref::Part::Start: return point ? element : element + (mySketch.elements[ref.element].type ==
+                                                                          sketch::Element::Type::Ellipse ? " vertex" : " start");
+        case sketch::Ref::Part::End: return element + " end";
+        case sketch::Ref::Part::Center: return element + " center";
+        case sketch::Ref::Part::Pole: return element + QString(" point %1").arg(ref.index + 1);
+    }
+    return element;
+}
+
+sketch::Ref MainWindow::sketchTreeRef(QTreeWidgetItem* item) const {
+    sketch::Ref ref;
+    ref.element = item->data(0, kSkElement).toInt();
+    ref.part = sketch::Ref::Part(item->data(0, kSkPart).toInt());
+    ref.index = item->data(0, kSkIndex).toInt();
+    return ref;
+}
+
+/// The sketch's tree: rebuilt when the sketch's elements or constraints change,
+/// its selection following the sketch's (or the constraint tool's picks).
+void MainWindow::syncSketchTree() {
+    if (!mySketchTree || !mySketching) return;
+    using C = sketch::Constraint::Type;
+    using T = sketch::Element::Type;
+    using P = sketch::Ref::Part;
+    auto constraintText = [this](int i) {
+        const sketch::Constraint& c = mySketch.constraints[i];
+        QStringList refs{sketchRefName(c.first)};
+        if (constraintArity(c.type) > 1) refs << sketchRefName(c.second);
+        QString text = constraintName(c.type);
+        if (c.type >= C::Distance && c.type <= C::Angle)
+            text += " " + NumberEdit::format(c.value) + (c.type == C::Angle ? QString("°") : QString());
+        if (c.type == C::Anchor)
+            text += QString(" (%1, %2)").arg(NumberEdit::format(c.target.X()), NumberEdit::format(c.target.Y()));
+        text += ": " + refs.join(", ");
+        if (c.measure) text += " (measure)";
+        return text;
+    };
+    // Rebuilt only when what it shows changes.
+    QString key;
+    for (int i = 0; i < int(mySketch.elements.size()); ++i) {
+        const auto& e = mySketch.elements[i];
+        key += QString("e%1,%2,%3,%4;").arg(int(e.type)).arg(e.auxiliary).arg(e.points.size()).arg(e.interpolate);
+    }
+    for (int i = 0; i < int(mySketch.constraints.size()); ++i) key += constraintText(i) + ";";
+    const QSignalBlocker block(mySketchTree);
+    if (key != mySketchTreeKey) {
+        mySketchTreeKey = key;
+        std::set<int> expanded;  // elements whose points are shown
+        for (int i = 0; i < mySketchTree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem* group = mySketchTree->topLevelItem(i);
+            for (int j = 0; j < group->childCount(); ++j)
+                if (group->child(j)->isExpanded()) expanded.insert(group->child(j)->data(0, kSkElement).toInt());
+        }
+        mySketchTree->clear();
+        auto refItem = [this](QTreeWidgetItem* parent, const sketch::Ref& ref, const QString& text) {
+            auto* item = new QTreeWidgetItem(parent, {text});
+            item->setData(0, kSkKind, 0);
+            item->setData(0, kSkElement, ref.element);
+            item->setData(0, kSkPart, int(ref.part));
+            item->setData(0, kSkIndex, ref.index);
+            return item;
+        };
+        auto group = [this](const QString& text) {
+            auto* item = new QTreeWidgetItem(mySketchTree, {text});
+            item->setData(0, kSkKind, 2);
+            item->setFlags(Qt::ItemIsEnabled);
+            QFont f = item->font(0);
+            f.setBold(true);
+            item->setFont(0, f);
+            item->setExpanded(true);
+            return item;
+        };
+        QTreeWidgetItem* elements = group("Elements");
+        refItem(elements, sketch::Ref{-1, P::Start, 0}, "Origin")->setIcon(0, icons::shapeType(PrimKind::Point));
+        for (int i = 0; i < int(mySketch.elements.size()); ++i) {
+            const auto& e = mySketch.elements[i];
+            const bool point = e.type == T::Point;
+            QTreeWidgetItem* item = refItem(elements, sketch::Ref{i, point ? P::Start : P::Curve, 0},
+                                            sketchElementName(i) + (e.auxiliary ? " (auxiliary)" : ""));
+            item->setIcon(0, icons::shapeType(point ? PrimKind::Point : PrimKind::Edge));
+            std::vector<sketch::Ref> points;
+            switch (e.type) {
+                case T::Segment:
+                case T::Curve: points = {{i, P::Start, 0}, {i, P::End, 0}}; break;
+                case T::Arc: points = {{i, P::Center, 0}, {i, P::Start, 0}, {i, P::End, 0}}; break;
+                case T::Circle: points = {{i, P::Center, 0}}; break;
+                case T::Ellipse: points = {{i, P::Center, 0}, {i, P::Start, 0}}; break;
+                case T::Spline:
+                    for (int k = 0; k < int(e.points.size()); ++k)
+                        points.push_back(k == 0 ? sketch::Ref{i, P::Start, 0}
+                                         : k + 1 == int(e.points.size()) ? sketch::Ref{i, P::End, 0}
+                                                                         : sketch::Ref{i, P::Pole, k});
+                    break;
+                case T::Point: break;
+            }
+            for (const sketch::Ref& r : points) {
+                QString name = sketchRefName(r);
+                name = name.mid(sketchElementName(i).size() + 1);  // "end", "center"...
+                refItem(item, r, name.isEmpty() ? sketchRefName(r) : name)->setIcon(0, icons::shapeType(PrimKind::Point));
+            }
+            item->setExpanded(expanded.count(i) > 0);
+        }
+        QTreeWidgetItem* constraints = group("Constraints");
+        QTreeWidgetItem* dimensions = group("Dimensions");
+        for (int i = 0; i < int(mySketch.constraints.size()); ++i) {
+            const C type = mySketch.constraints[i].type;
+            const bool dimension = type >= C::Distance && type <= C::Angle;
+            auto* item = new QTreeWidgetItem(dimension ? dimensions : constraints, {constraintText(i)});
+            item->setData(0, kSkKind, 1);
+            item->setData(0, kSkConstraint, i);
+            item->setForeground(0, mySketch.constraints[i].measure ? QColor(90, 110, 140) : QColor(20, 110, 40));
+        }
+        constraints->setHidden(constraints->childCount() == 0);
+        dimensions->setHidden(dimensions->childCount() == 0);
+    }
+    // The selection: the sketch's, or the constraint tool's picks.
+    const bool picking = mySketchTool >= SketchTool::Coincident;
+    const std::vector<sketch::Ref>& refs = picking ? mySketchPicks : mySketchSelection;
+    std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+        const int kind = it->data(0, kSkKind).toInt();
+        bool selected = false;
+        if (kind == 0) selected = std::find(refs.begin(), refs.end(), sketchTreeRef(it)) != refs.end();
+        else if (kind == 1) selected = !picking && mySketchSelectedConstraints.count(it->data(0, kSkConstraint).toInt());
+        if (it->isSelected() != selected) it->setSelected(selected);
+        for (int k = 0; k < it->childCount(); ++k) walk(it->child(k));
+    };
+    for (int i = 0; i < mySketchTree->topLevelItemCount(); ++i) walk(mySketchTree->topLevelItem(i));
+}
+
+/// Selected in the sketch's tree (no tool): the sketch's selection.
+void MainWindow::sketchTreeSelectionChanged() {
+    if (!mySketching || mySketchTool != SketchTool::None) return;  // tools: sketchTreeClicked
+    mySketchSelection.clear();
+    mySketchSelectedConstraints.clear();
+    for (QTreeWidgetItem* it : mySketchTree->selectedItems()) {
+        const int kind = it->data(0, kSkKind).toInt();
+        if (kind == 0) {
+            const sketch::Ref ref = sketchTreeRef(it);
+            if (std::find(mySketchSelection.begin(), mySketchSelection.end(), ref) == mySketchSelection.end())
+                mySketchSelection.push_back(ref);
+        } else if (kind == 1) {
+            mySketchSelectedConstraints.insert(it->data(0, kSkConstraint).toInt());
+        }
+    }
+    updateSketchDisplay();
+}
+
+/// A click in the sketch's tree with a tool: like a click on that point or curve
+/// in the view (a constraint's pick, auxiliary).
+void MainWindow::sketchTreeClicked(QTreeWidgetItem* item) {
+    if (!mySketching || mySketchTool == SketchTool::None) return;
+    if (item->data(0, kSkKind).toInt() != 0) {
+        updateSketchDisplay();
+        return;
+    }
+    const sketch::Ref ref = sketchTreeRef(item);
+    if (mySketchTool == SketchTool::Auxiliary) {
+        if (ref.part == sketch::Ref::Part::Curve && ref.element >= 0) setSketchAuxiliary({ref.element});
+    } else if (mySketchTool >= SketchTool::Coincident) {
+        auto it = std::find(mySketchPicks.begin(), mySketchPicks.end(), ref);
+        if (it != mySketchPicks.end()) mySketchPicks.erase(it);
+        else mySketchPicks.push_back(ref);
+        updateSketchStatus();
+        tryConstraint();
+    }
+    updateSketchDisplay();
+}
+
 void MainWindow::deleteSketchSelection() {
     DLOG_SLOW("MainWindow::deleteSketchSelection");
     if (mySketchSelection.empty() && mySketchSelectedConstraints.empty()) return;
@@ -11432,6 +11686,7 @@ void MainWindow::sketchEndChain() {
 /// color), what is under the cursor (hover color).
 void MainWindow::updateSketchDisplay() {
     DLOG_SLOW("MainWindow::updateSketchDisplay");
+    syncSketchTree();
     const auto& ctx = myViewer->context();
     for (Handle(AIS_InteractiveObject)& o : mySketchShown) ctx->Remove(o, Standard_False);
     mySketchShown.clear();
@@ -11678,7 +11933,10 @@ void MainWindow::finishSketch(bool accept) {
     mySketchHiddenBars.clear();
     for (QAction* a : mySketchDisabledActs) a->setEnabled(true);
     mySketchDisabledActs.clear();
-    myTree->setEnabled(true);
+    mySketchTree->hide();
+    mySketchTree->clear();
+    myTree->show();
+    myTreeButtons->show();
     updateDisplayActions();
     statusBar()->clearMessage();
     dlog::write("sketch", QString("finish (%1, %2 elements, %3 constraints)")
