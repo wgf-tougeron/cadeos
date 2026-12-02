@@ -499,6 +499,7 @@ private:
     static Part* partOf(QTreeWidgetItem* item);
     static bool isCollection(QTreeWidgetItem* item);
     static bool isLabel(QTreeWidgetItem* item);
+    void flattenFolderFlags();
     QTreeWidgetItem* addLabel(const QString& text, const QString& style, QTreeWidgetItem* parent, int index = -1);
     QTreeWidgetItem* newLabel(QTreeWidgetItem* at);
     bool askLabelStyle(QJsonObject& style, bool own);

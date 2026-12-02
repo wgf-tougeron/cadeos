@@ -2479,6 +2479,49 @@ void MainWindow::setCollectionViews(QTreeWidgetItem* collection, const std::map<
     collection->setData(kColName, kRoleCollViews, map);
 }
 
+/// Folders have no visibility, activation or lock of their own any more (the
+/// tree's eyes, check marks and padlocks are on objects only): what a folder
+/// hid, deactivated or locked (older studies, pasted folders) goes to the objects
+/// inside it, and the folder becomes neutral.
+void MainWindow::flattenFolderFlags() {
+    std::set<int> views;
+    for (int id : viewIds()) views.insert(id);
+    views.insert(1);
+    for (QTreeWidgetItem* c : collectionItems())
+        for (const auto& [view, visible] : collectionViews(c)) views.insert(view);
+    const std::vector<int> ids(views.begin(), views.end());
+    bool changed = false;
+    for (QTreeWidgetItem* it : partItems()) {
+        Part* p = partOf(it);
+        for (int view : ids)
+            if (!ancestorsVisibleIn(it, view) && p->lookIn(view).visible) {
+                Part::ViewLook look = p->lookIn(view);
+                look.visible = false;
+                p->setLookIn(view, look, viewIds());
+                changed = true;
+            }
+        if (!ancestorsSelectable(it) && p->selectable) {
+            p->selectable = false;
+            changed = true;
+        }
+        bool lockedAbove = false;
+        for (QTreeWidgetItem* up = it->parent(); up; up = up->parent())
+            lockedAbove = lockedAbove || up->data(kColName, kRoleCollLocked).toBool();
+        if (lockedAbove && !p->locked) {
+            p->locked = true;
+            changed = true;
+        }
+    }
+    QSignalBlocker block(myTree);
+    for (QTreeWidgetItem* c : collectionItems()) {
+        c->setData(kColName, kRoleCollVisible, true);
+        c->setData(kColName, kRoleCollViews, QVariantMap());
+        c->setData(kColName, kRoleCollSelectable, true);
+        c->setData(kColName, kRoleCollLocked, false);
+    }
+    if (changed) dlog::write("study", "folder flags moved to their objects");
+}
+
 /// A folder's own visibility in a view: view 1's is the base, the other views
 /// may have their own (like the objects' looks).
 bool MainWindow::collectionVisibleIn(QTreeWidgetItem* collection, int view) const {
@@ -2526,10 +2569,6 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bo
     item->setData(kColName, kRoleIsColl, true);
     item->setData(kColName, kRoleCollVisible, visible);
     item->setData(kColName, kRoleCollSelectable, selectable);
-    item->setIcon(kColEye, icons::eye(visible ? icons::EyeState::Visible : icons::EyeState::Hidden));
-    item->setIcon(kColSel, icons::check(selectable ? icons::EyeState::Visible : icons::EyeState::Hidden));
-    item->setToolTip(kColEye, "Show / hide");
-    item->setToolTip(kColSel, "Selectable");
     // A collection is a folder: it holds objects and collections (any depth)
     // and can be dropped into another one. Hiding it hides its content. It is
     // not the target when created.
@@ -2880,6 +2919,7 @@ void MainWindow::pasteClipboard() {
                 place(item);
                 pasted.push_back(item);
             }
+            flattenFolderFlags();
         } else {
             std::vector<QTreeWidgetItem*> moving;
             for (const auto& path : myCutFolders)
@@ -5091,7 +5131,7 @@ void MainWindow::recolor(Part* part) {
 void MainWindow::createBaseObjects() {
     DLOG_SLOW("MainWindow::createBaseObjects");
     // Visible but not selectable: a reference that clicks should not pick by accident.
-    QTreeWidgetItem* coll = addCollection("Origin", true, false);
+    QTreeWidgetItem* coll = addCollection("Origin", true, true);
     --myCollectionCounter;  // not counted when naming new collections
     auto make = [&](PrimKind kind, const QString& name, std::array<double, 3> params,
                     const char* hexColor) {
@@ -5100,6 +5140,7 @@ void MainWindow::createBaseObjects() {
         part->name = name;
         part->params = params;
         Quantity_Color::ColorFromHex(hexColor, part->color);
+        part->selectable = false;
         part->setShape(part->buildShape());
         insertPart(std::move(part), coll);
     };
@@ -5118,6 +5159,7 @@ void MainWindow::createBaseObjects() {
         part->color = defaultColor(PrimKind::Face);
         part->display = kShowEdges;
         part->visible = false;
+        part->selectable = false;
         part->inputs = QStringList{"base plane"};
         part->setShape(BRepBuilderAPI_MakeFace(gp_Pln(gp::Origin(), normal), -b / 2, b / 2, -b / 2, b / 2).Shape());
         insertPart(std::move(part), coll);
@@ -5194,17 +5236,11 @@ void MainWindow::showAllFaces() {
 void MainWindow::toggleSelectionVisibility() {
     DLOG_SLOW("MainWindow::toggleSelectionVisibility");
     if (hideSelectedFaces()) return;  // H on sub-faces: hides them
-    const auto parts = selectedParts();
-    std::vector<QTreeWidgetItem*> collections;
-    for (QTreeWidgetItem* it : myTree->selectedItems())
-        if (isCollection(it)) collections.push_back(it);
-    if (parts.empty() && collections.empty()) return;
+    const auto parts = selectedObjects();  // a folder: what it holds
+    if (parts.empty()) return;
     const bool anyVisible =
-        std::any_of(parts.begin(), parts.end(), [this](const Part* p) { return p->lookIn(activeViewId()).visible; }) ||
-        std::any_of(collections.begin(), collections.end(),
-                    [this](QTreeWidgetItem* c) { return collectionVisibleIn(c, activeViewId()); });
+        std::any_of(parts.begin(), parts.end(), [this](const Part* p) { return p->lookIn(activeViewId()).visible; });
     for (Part* p : parts) setPartVisible(p, !anyVisible);
-    for (QTreeWidgetItem* c : collections) setCollectionVisibleIn(c, activeViewId(), !anyVisible);
     updateVisibility();
     onTreeSelectionChanged();  // shown objects get their selection highlight back
     setModified(true);
@@ -5221,11 +5257,6 @@ void MainWindow::showOnlySelection() {
         Part* p = partOf(it);
         setPartVisible(p, std::find(shown.begin(), shown.end(), p) != shown.end());
     }
-    for (QTreeWidgetItem* c : collectionItems()) {
-        const auto below = partsBelow(c);
-        setCollectionVisibleIn(c, activeViewId(),
-                               std::any_of(below.begin(), below.end(), [this](const Part* p) { return p->lookIn(activeViewId()).visible; }));
-    }
     updateVisibility();
     onTreeSelectionChanged();  // shown objects get their selection highlight
     setModified(true);
@@ -5235,14 +5266,9 @@ void MainWindow::showOnlySelection() {
 /// collections (setVisible: visibility; setSelectable: the check mark).
 void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable) {
     DLOG_SLOW("MainWindow::setSelectionFlags");
-    for (QTreeWidgetItem* it : myTree->selectedItems()) {
-        if (isCollection(it)) {
-            if (setVisible) setCollectionVisibleIn(it, activeViewId(), visible);
-            if (setSelectable) it->setData(kColName, kRoleCollSelectable, selectable);
-        } else if (Part* p = partOf(it)) {
-            if (setVisible) setPartVisible(p, visible);
-            if (setSelectable) p->selectable = selectable;
-        }
+    for (Part* p : selectedObjects()) {  // a folder: what it holds
+        if (setVisible) setPartVisible(p, visible);
+        if (setSelectable) p->selectable = selectable;
     }
     updateVisibility();
     resyncSelection();
@@ -5274,16 +5300,10 @@ void MainWindow::ungroupCollection(QTreeWidgetItem* collection) {
 /// 3D view), or activates them if they are all inactive.
 void MainWindow::toggleSelectionSelectable() {
     DLOG_SLOW("MainWindow::toggleSelectionSelectable");
-    const auto parts = selectedParts();
-    std::vector<QTreeWidgetItem*> collections;
-    for (QTreeWidgetItem* it : myTree->selectedItems())
-        if (isCollection(it)) collections.push_back(it);
-    if (parts.empty() && collections.empty()) return;
-    const bool anyActive =
-        std::any_of(parts.begin(), parts.end(), [](const Part* p) { return p->selectable; }) ||
-        std::any_of(collections.begin(), collections.end(), isCollectionSelectable);
+    const auto parts = selectedObjects();  // a folder: what it holds
+    if (parts.empty()) return;
+    const bool anyActive = std::any_of(parts.begin(), parts.end(), [](const Part* p) { return p->selectable; });
     for (Part* p : parts) p->selectable = !anyActive;
-    for (QTreeWidgetItem* c : collections) c->setData(kColName, kRoleCollSelectable, !anyActive);
     updateVisibility();
     resyncSelection();
     setModified(true);
@@ -5299,11 +5319,6 @@ void MainWindow::selectableOnlySelection() {
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
         p->selectable = std::find(active.begin(), active.end(), p) != active.end();
-    }
-    for (QTreeWidgetItem* c : collectionItems()) {
-        const auto below = partsBelow(c);
-        c->setData(kColName, kRoleCollSelectable,
-                   std::any_of(below.begin(), below.end(), [](const Part* p) { return p->selectable; }));
     }
     updateVisibility();
     resyncSelection();
@@ -5323,19 +5338,9 @@ void MainWindow::updateVisibility() {
         return !own ? icons::EyeState::Hidden
                     : above ? icons::EyeState::Visible : icons::EyeState::HiddenByParent;
     };
-    for (QTreeWidgetItem* c : collectionItems()) {
-        // Folder: as it is = shown and active, faded = inactive, grayed = hidden.
-        const bool folderShown = collectionVisibleIn(c, activeViewId()) && ancestorsVisibleIn(c, activeViewId());
-        const bool folderActive = isCollectionSelectable(c) && ancestorsSelectable(c);
-        setIconIfNew(c, kColName, iconVariant(icons::folder(), !folderShown ? 3 : folderActive ? 0 : 2));
-        setIconIfNew(c, kColEye, icons::eye(state(collectionVisibleIn(c, activeViewId()), ancestorsVisibleIn(c, activeViewId()))));
-        setIconIfNew(c, kColSel, icons::check(state(isCollectionSelectable(c), ancestorsSelectable(c))));
-        {
-            bool above = false;
-            for (QTreeWidgetItem* up = c->parent(); up; up = up->parent()) above = above || up->data(kColName, kRoleCollLocked).toBool();
-            setIconIfNew(c, kColLock, icons::lock(c->data(kColName, kRoleCollLocked).toBool() ? icons::EyeState::Visible
-                                                  : above ? icons::EyeState::HiddenByParent : icons::EyeState::Hidden));
-        }
+    for (QTreeWidgetItem* c : collectionItems()) {  // a folder: no eye, check mark or padlock of its own
+        setIconIfNew(c, kColName, icons::folder());
+        for (int column : {kColEye, kColSel, kColLock}) setIconIfNew(c, column, QIcon());
     }
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
@@ -7889,6 +7894,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     myCollectionCounter =
         std::max(myCollectionCounter, content.app["collectionCounter"].toInt());
     restoreViews(content.app["views"].toObject());
+    flattenFolderFlags();  // older studies: what their folders hid, deactivated or locked
     updateVisibility();
     myTree->clearSelection();
     myLoading = false;
@@ -8701,7 +8707,7 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 /// A click on the eye (shown / hidden) or the check mark (active or not) of a
 /// tree item: the selection does not change.
 void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
-    if (isLabel(item)) return;  // a label has no eye, check mark or padlock
+    if (isLabel(item) || isCollection(item)) return;  // labels, folders: no eye, check mark or padlock
     if (column == kColLock) {  // padlock: locked or not (display stays free)
         if (isCollection(item)) item->setData(kColName, kRoleCollLocked, !item->data(kColName, kRoleCollLocked).toBool());
         else if (Part* p = partOf(item)) p->locked = !p->locked;

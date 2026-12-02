@@ -665,10 +665,11 @@ QIcon eye(EyeState state) {
 QIcon check(EyeState state) {
     auto paint = [](const QColor& c) {
         return render([c](QPainter& p) {
-            p.setPen(QPen(c, 7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p.setBrush(Qt::NoBrush);
-            const QPointF tick[] = {{12, 34}, {26, 48}, {54, 20}};  // both strokes at 45 degrees
-            p.drawPolyline(tick, 3);
+            // A mouse pointer: the object can be clicked in the 3D view.
+            p.setPen(QPen(c, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(c);
+            const QPointF arrow[] = {{20, 6}, {20, 50}, {30, 40}, {37, 56}, {45, 52}, {38, 37}, {51, 37}};
+            p.drawPolygon(arrow, 7);
         }, true);
     };
     static const QIcon on = paint(QColor(40, 40, 40));
