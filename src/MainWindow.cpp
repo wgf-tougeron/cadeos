@@ -1,3 +1,4 @@
+#include "CadeosVersion.h"
 #include "MainWindow.h"
 #include "Log.h"
 #include <limits>

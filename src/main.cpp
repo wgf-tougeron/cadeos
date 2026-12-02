@@ -1,3 +1,4 @@
+#include "CadeosVersion.h"
 #include "Icons.h"
 #include "MainWindow.h"
 #include "Splash.h"

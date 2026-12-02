@@ -45,8 +45,15 @@ add_executable(cadeos
   src/NumberEdit.cpp src/NumberEdit.h src/Palette.h src/Log.cpp src/Log.h src/Splash.cpp src/Splash.h
   src/OperationPanel.h
 )
-# The version shown by the application (splash screen, About).
-target_compile_definitions(cadeos PRIVATE CADEOS_VERSION="${PROJECT_VERSION}")
+# The version shown by the application (splash screen, About, --version): the date of
+# the last commit and its hash, worked out again at every build (cmake/Version.cmake).
+add_custom_target(cadeos_version
+  COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DOUTPUT=${CMAKE_BINARY_DIR}/generated/CadeosVersion.h
+          -P ${CMAKE_SOURCE_DIR}/cmake/Version.cmake
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/CadeosVersion.h
+  COMMENT "Version")
+add_dependencies(cadeos cadeos_version)
+target_include_directories(cadeos PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 target_include_directories(cadeos SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
 
