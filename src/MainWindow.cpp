@@ -565,6 +565,10 @@ void tint(Part& part, bool preview) {
     const Quantity_Color c = previewColor();
     if (auto colored = Handle(AIS_ColoredShape)::DownCast(part.ais)) colored->ClearCustomAspects();
     part.ais->SetColor(c);
+    // Matte: a face seen straight on reflected the light and looked white.
+    Graphic3d_MaterialAspect matte = part.ais->Attributes()->ShadingAspect()->Material();
+    matte.SetSpecularColor(Quantity_Color(0, 0, 0, Quantity_TOC_RGB));
+    part.ais->SetMaterial(matte);
     part.ais->Attributes()->SetPointAspect(pointAspect(c));
 }
 
