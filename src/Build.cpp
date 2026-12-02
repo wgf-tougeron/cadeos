@@ -854,8 +854,62 @@ gp_Pnt pointOnContour(const FilletContour& contour, double t) {
     return contour.start;
 }
 
+namespace {
+
+/// A shape scaled up for fillets / chamfers (they often fail on small shapes:
+/// a model in meters). The last one is kept: the preview of an operation
+/// computes again and again on the same shape, scaled once.
+struct ScaledShape {
+    TopoDS_Shape original;
+    double factor = 1;
+    std::shared_ptr<BRepBuilderAPI_Transform> transform;
+};
+
+const ScaledShape& scaledUp(const TopoDS_Shape& shape, double factor) {
+    static ScaledShape cache;
+    if (!cache.transform || !cache.original.IsEqual(shape) || cache.factor != factor) {
+        gp_Trsf t;
+        t.SetScale(gp::Origin(), factor);
+        cache.transform = std::make_shared<BRepBuilderAPI_Transform>(shape, t, Standard_True);
+        cache.original = shape;
+        cache.factor = factor;
+    }
+    return cache;
+}
+
+/// The contours on the scaled shape (same edges, scaled).
+std::vector<FilletContour> scaledContours(const ScaledShape& scaled, const std::vector<FilletContour>& contours) {
+    std::vector<FilletContour> result = contours;
+    for (FilletContour& c : result) {
+        for (TopoDS_Shape& e : c.edges) e = scaled.transform->ModifiedShape(e);
+        c.start.Scale(gp::Origin(), scaled.factor);
+        c.length *= scaled.factor;
+    }
+    return result;
+}
+
+TopoDS_Shape scaledDown(const TopoDS_Shape& shape, double factor) {
+    if (shape.IsNull()) return shape;
+    gp_Trsf t;
+    t.SetScale(gp::Origin(), 1 / factor);
+    return BRepBuilderAPI_Transform(shape, t, Standard_True).Shape();
+}
+
+}  // namespace
+
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours,
-                    const std::vector<std::vector<std::pair<double, double>>>& laws, QString* error) {
+                    const std::vector<std::vector<std::pair<double, double>>>& laws, QString* error, double scale) {
+    if (scale != 1 && !contours.empty()) {
+        try {
+            const ScaledShape& scaled = scaledUp(shape, scale);
+            auto bigLaws = laws;
+            for (auto& law : bigLaws)
+                for (auto& point : law) point.second *= scale;
+            return scaledDown(fillet(scaled.transform->Shape(), scaledContours(scaled, contours), bigLaws, error, 1), scale);
+        } catch (const Standard_Failure& e) {
+            return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+        }
+    }
     if (contours.empty()) return fail(error, "Select the edges to fillet.");
     try {
         BRepFilletAPI_MakeFillet maker(shape);
@@ -932,7 +986,22 @@ std::vector<TopoDS_Shape> contourFaces(const TopoDS_Shape& shape, const FilletCo
 
 TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours, int mode,
                      const std::vector<std::pair<double, double>>& values, const std::vector<bool>& swapped,
-                     QString* error) {
+                     QString* error, double scale) {
+    if (scale != 1 && !contours.empty()) {
+        try {
+            const ScaledShape& scaled = scaledUp(shape, scale);
+            auto bigValues = values;
+            for (auto& [a, b] : bigValues) {
+                a *= scale;
+                if (mode == 1) b *= scale;  // mode 2: b is an angle
+            }
+            return scaledDown(chamfer(scaled.transform->Shape(), scaledContours(scaled, contours), mode, bigValues, swapped,
+                                      error, 1),
+                              scale);
+        } catch (const Standard_Failure& e) {
+            return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+        }
+    }
     if (contours.empty()) return fail(error, "Select the edges to chamfer.");
     if (values.size() < contours.size()) return fail(error, "A contour has no values.");
     try {

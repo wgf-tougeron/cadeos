@@ -104,8 +104,11 @@ gp_Pnt pointOnContour(const FilletContour& contour, double t);
 /// Fillets on edges of a shape: one radius for all, or for each contour its
 /// radius law (relative position 0..1 along the contour, radius), sorted by
 /// position; a law with one point is a constant radius.
+/// scale: the shape is scaled up by it for OpenCascade (fillets often fail on
+/// small shapes, e.g. a model in meters: 100 works best), the result scaled back.
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours,
-                    const std::vector<std::vector<std::pair<double, double>>>& laws, QString* error);
+                    const std::vector<std::vector<std::pair<double, double>>>& laws, QString* error,
+                    double scale = 1);
 
 /// The two faces along a contour (those of its first edge); the first is the
 /// reference face of an asymmetric chamfer unless `swapped`.
@@ -115,7 +118,7 @@ std::vector<TopoDS_Shape> contourFaces(const TopoDS_Shape& shape, const FilletCo
 /// reference face) and angle b in degrees.
 TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours, int mode,
                      const std::vector<std::pair<double, double>>& values, const std::vector<bool>& swapped,
-                     QString* error);
+                     QString* error, double scale = 1);
 
 /// The shapes of a compound cut one another (no tools): a compound of the
 /// pieces, sharing what they share.

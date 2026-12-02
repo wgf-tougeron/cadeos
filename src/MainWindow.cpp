@@ -3090,6 +3090,12 @@ QStringList MainWindow::lockedTouched() const {
     return lockedAmong(parts);
 }
 
+/// Fillets and chamfers are made on the shape scaled up 100 times when the model
+/// is in meters (OpenCascade often fails on small shapes; 100 works best).
+double MainWindow::filletScale() const {
+    return myUnitMeters ? 100.0 : 1.0;
+}
+
 /// Locked: itself, or a folder above it.
 bool MainWindow::isLocked(const Part* part) const {
     if (!part) return false;
@@ -7136,7 +7142,7 @@ void MainWindow::updateOp() {
                     myViewer->showOnlyHere(face);
                     myFilletMarks.push_back(face);
                 }
-            const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, values, swapped, &error);
+            const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, values, swapped, &error, filletScale());
             if (result.IsNull()) break;
             myInPlace.emplace_back(owner, build::simplest(result));
             shape = result;
@@ -7199,7 +7205,7 @@ void MainWindow::updateOp() {
             }
             showFilletMarks(contours, laws, tab == 1 && error.isEmpty());
             if (!error.isEmpty()) break;
-            const TopoDS_Shape result = build::fillet(owner->shape, contours, laws, &error);
+            const TopoDS_Shape result = build::fillet(owner->shape, contours, laws, &error, filletScale());
             if (result.IsNull()) break;
             myInPlace.emplace_back(owner, build::simplest(result));
             shape = result;

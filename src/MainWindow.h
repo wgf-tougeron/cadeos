@@ -691,6 +691,7 @@ private:
     QStringList lockedAmong(const std::vector<Part*>& parts) const;
     QStringList lockedTouched() const;
     bool refuseLocked();
+    double filletScale() const;
     void importFiles(const QStringList& files);
     bool myComputeOnOk = false;  // the preview off: the result computed for OK
     void removeSources(const std::vector<TopoDS_Shape>& sources, Part* keep);
