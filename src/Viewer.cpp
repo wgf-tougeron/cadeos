@@ -163,16 +163,19 @@ Viewer::~Viewer() {
 }
 
 bool Viewer::visibleHere(const Handle(AIS_InteractiveObject)& object) const {
+    DLOG_SLOW("Viewer::visibleHere");
     const Handle(Graphic3d_NMapOfTransient)& hidden = myView->View()->HiddenObjects();
     return hidden.IsNull() || !hidden->Contains(object.get());
 }
 
 void Viewer::onlyHere(const Handle(AIS_InteractiveObject)& object) {
+    DLOG_SLOW("Viewer::onlyHere");
     for (V3d_ListOfViewIterator it = myViewer->DefinedViewIterator(); it.More(); it.Next())
         myContext->SetViewAffinity(object, it.Value(), it.Value() == myView);
 }
 
 void Viewer::createView(const Handle(Aspect_DisplayConnection)& display) {
+    DLOG_SLOW("Viewer::createView");
     myView = myViewer->CreateView();
     Handle(Xw_Window) window = new Xw_Window(display, (Aspect_Drawable)winId());
     myView->SetWindow(window);
@@ -284,11 +287,13 @@ void PartPresentation::ComputeSelection(const Handle(SelectMgr_Selection)& selec
 }
 
 QPoint Viewer::toPixels(const QPointF& p) const {
+    DLOG_SLOW("Viewer::toPixels");
     const double r = devicePixelRatioF();
     return QPoint(int(p.x() * r), int(p.y() * r));
 }
 
 void Viewer::setSelectedEdgeWidth(double width) {
+    DLOG_SLOW("Viewer::setSelectedEdgeWidth");
     // Selected sub-shape edges: seen even over an identical edge drawn in front.
     const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalSelected);
     const Quantity_Color color = style->Color();
@@ -300,6 +305,7 @@ void Viewer::setSelectedEdgeWidth(double width) {
 
 void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
                                 const Quantity_Color& subSelected) {
+    DLOG_SLOW("Viewer::setHighlightColors");
     myContext->HighlightStyle(Prs3d_TypeOfHighlight_Dynamic)->SetColor(hover);
     myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalDynamic)->SetColor(hover);
     myContext->HighlightStyle(Prs3d_TypeOfHighlight_Selected)->SetColor(selected);
@@ -308,6 +314,7 @@ void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Colo
 }
 
 void Viewer::fitAll() {
+    DLOG_SLOW("Viewer::fitAll");
     if (myFitAllBox) {
         const Bnd_Box box = myFitAllBox();
         if (!box.IsVoid()) {
@@ -325,6 +332,7 @@ void Viewer::fitAll() {
 }
 
 void Viewer::fitBox(const Bnd_Box& box) {
+    DLOG_SLOW("Viewer::fitBox");
     if (box.IsVoid()) return;
     Bnd_Box framed = box;
     // A point or a flat box cannot be framed as is: give it some extent.
@@ -340,6 +348,7 @@ void Viewer::fitBox(const Bnd_Box& box) {
 void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle,
                         double pitchAngle, double rollAngle, const gp_Pnt& orbitCenter,
                         const std::optional<QPoint>& zoomAnchor) {
+    DLOG_SLOW("Viewer::moveCamera");
     const Handle(Graphic3d_Camera)& cam = myView->Camera();
     if (rightPixels != 0) {
         Standard_Integer w = 0, h = 0;
@@ -391,6 +400,7 @@ void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle
 
 /// The user's rotation center is forgotten once it is out of the view.
 void Viewer::dropCenterOutOfView() {
+    DLOG_SLOW("Viewer::dropCenterOutOfView");
     if (!myUserCenter) return;
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
@@ -399,6 +409,7 @@ void Viewer::dropCenterOutOfView() {
 }
 
 void Viewer::beginRotation(const QPoint& pixels, bool inPlane) {
+    DLOG_SLOW("Viewer::beginRotation");
     dropCenterOutOfView();
     myRotInPlane = inPlane;
     myRotLast = pixels;
@@ -425,11 +436,13 @@ void Viewer::beginRotation(const QPoint& pixels, bool inPlane) {
 /// under the cursor, or the one under the view's center; a center set by a click
 /// (Set rotation center) overrides it until Reset or until it leaves the view.
 void Viewer::setCenterMode(CenterMode mode) {
+    DLOG_SLOW("Viewer::setCenterMode");
     myCenterMode = mode;  // a center set by a click stays above it
     emit rotationCenterChanged();
 }
 
 void Viewer::rotateTo(const QPoint& pixels) {
+    DLOG_SLOW("Viewer::rotateTo");
     if (myRotAroundGravity) {
         myView->Rotation(pixels.x(), pixels.y());
         return;
@@ -460,12 +473,14 @@ void Viewer::rotateTo(const QPoint& pixels) {
 }
 
 double Viewer::rotationZoneRadius() const {
+    DLOG_SLOW("Viewer::rotationZoneRadius");
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
     return myRotationZoneRatio * (w + h) / 2.0;
 }
 
 bool Viewer::inScreenPlaneRotationZone(const QPoint& position) const {
+    DLOG_SLOW("Viewer::inScreenPlaneRotationZone");
     const QPoint p = toPixels(position);
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
@@ -475,10 +490,12 @@ bool Viewer::inScreenPlaneRotationZone(const QPoint& position) const {
 }
 
 void Viewer::setRotationZoneRatio(double ratio) {
+    DLOG_SLOW("Viewer::setRotationZoneRatio");
     myRotationZoneRatio = std::clamp(ratio, 0.05, 2.0);
 }
 
 void Viewer::setRotationZoneVisible(bool visible) {
+    DLOG_SLOW("Viewer::setRotationZoneVisible");
     if (!myZoneCircle.IsNull()) {
         myContext->Remove(myZoneCircle, Standard_False);
         myZoneCircle.Nullify();
@@ -507,6 +524,7 @@ void Viewer::setRotationZoneVisible(bool visible) {
 }
 
 void Viewer::startPickingRotationCenter() {
+    DLOG_SLOW("Viewer::startPickingRotationCenter");
     myPickingCenter = true;
     setCursor(Qt::CrossCursor);
     emit message("Click where the rotation center goes.");
@@ -514,6 +532,7 @@ void Viewer::startPickingRotationCenter() {
 }
 
 void Viewer::resetRotationCenter() {
+    DLOG_SLOW("Viewer::resetRotationCenter");
     myPickingCenter = false;
     unsetCursor();
     myUserCenter.reset();
@@ -523,6 +542,7 @@ void Viewer::resetRotationCenter() {
 
 /// A thin black "+" at the user's rotation center, always on top (if wanted).
 void Viewer::showCenterMarker() {
+    DLOG_SLOW("Viewer::showCenterMarker");
     if (!myCenterMarker.IsNull()) {
         myContext->Remove(myCenterMarker, Standard_False);
         myCenterMarker.Nullify();
@@ -542,6 +562,7 @@ void Viewer::showCenterMarker() {
 }
 
 gp_Pnt Viewer::rotationCenter() const {
+    DLOG_SLOW("Viewer::rotationCenter");
     if (myUserCenter) return *myUserCenter;
     if (myRotationStyle == RotationStyle::GravityPoint) return myView->GravityPoint();
     // The center of what is displayed (infinite objects, like the origin axes,
@@ -554,6 +575,7 @@ gp_Pnt Viewer::rotationCenter() const {
 }
 
 void Viewer::setCameraLocked(bool locked) {
+    DLOG_SLOW("Viewer::setCameraLocked");
     myCameraLocked = locked;
     if (locked && myMode != Mode::None && myMode != Mode::PendingClick) {
         if (myMode == Mode::Rotate) setRotationZoneVisible(false);
@@ -562,17 +584,20 @@ void Viewer::setCameraLocked(bool locked) {
 }
 
 void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
+    DLOG_SLOW("Viewer::setStandardView");
     myView->SetProj(orientation);
     fitAll();
 }
 
 void Viewer::setBackground(const Quantity_Color& top, const Quantity_Color& bottom) {
+    DLOG_SLOW("Viewer::setBackground");
     myView->SetBgGradientColors(top, bottom, Aspect_GradientFillMethod_Vertical, false);
     myView->Redraw();
 }
 
 /// What the view shows, as an image of its size (physical pixels).
 QImage Viewer::image() const {
+    DLOG_SLOW("Viewer::image");
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
     Image_PixMap pix;
@@ -592,6 +617,7 @@ QImage Viewer::image() const {
 /// The view turned by 90 degrees about its axis: the scene turns clockwise or
 /// counterclockwise on the screen.
 void Viewer::turnView(bool clockwise) {
+    DLOG_SLOW("Viewer::turnView");
     const Handle(Graphic3d_Camera)& cam = myView->Camera();
     gp_Dir up = cam->Up();
     // Turning the up direction about the viewing direction (away from the
@@ -602,6 +628,7 @@ void Viewer::turnView(bool clockwise) {
 }
 
 void Viewer::setHoverEnabled(bool enabled) {
+    DLOG_SLOW("Viewer::setHoverEnabled");
     myHoverEnabled = enabled;
     if (!enabled) myContext->ClearDetected(Standard_True);  // remove current hover highlight
 }
@@ -619,6 +646,7 @@ bool fromArray(const QJsonValue& value, gp_XYZ& v) {
 }  // namespace
 
 QJsonObject Viewer::cameraState() const {
+    DLOG_SLOW("Viewer::cameraState");
     const Handle(Graphic3d_Camera)& cam = myView->Camera();
     QJsonObject s;
     s["eye"] = toArray(cam->Eye().XYZ());
@@ -630,6 +658,7 @@ QJsonObject Viewer::cameraState() const {
 }
 
 void Viewer::setCameraState(const QJsonObject& s) {
+    DLOG_SLOW("Viewer::setCameraState");
     gp_XYZ eye, center, up;
     if (!fromArray(s["eye"], eye) || !fromArray(s["center"], center) || !fromArray(s["up"], up) ||
         s["scale"].toDouble() <= 0 || (eye - center).Modulus() < 1e-12 || up.Modulus() < 1e-12)
@@ -646,18 +675,21 @@ void Viewer::setCameraState(const QJsonObject& s) {
 }
 
 gp_Lin Viewer::rayAt(const QPoint& pixel) const {
+    DLOG_SLOW("Viewer::rayAt");
     Standard_Real x, y, z, dx, dy, dz;
     myView->ConvertWithProj(pixel.x(), pixel.y(), x, y, z, dx, dy, dz);
     return gp_Lin(gp_Pnt(x, y, z), gp_Dir(dx, dy, dz));
 }
 
 QPoint Viewer::pixelOf(const gp_Pnt& point) const {
+    DLOG_SLOW("Viewer::pixelOf");
     Standard_Integer x = 0, y = 0;
     myView->Convert(point.X(), point.Y(), point.Z(), x, y);
     return QPoint(x, y);
 }
 
 std::array<double, 10> Viewer::cameraKey() const {
+    DLOG_SLOW("Viewer::cameraKey");
     const Handle(Graphic3d_Camera)& c = myView->Camera();
     const gp_Pnt e = c->Eye(), m = c->Center();
     const gp_Dir u = c->Up();
@@ -665,6 +697,7 @@ std::array<double, 10> Viewer::cameraKey() const {
 }
 
 void Viewer::copyCameraFrom(const Viewer& other) {
+    DLOG_SLOW("Viewer::copyCameraFrom");
     const Handle(Graphic3d_Camera)& from = other.myView->Camera();
     const Handle(Graphic3d_Camera)& to = myView->Camera();
     to->SetProjectionType(from->ProjectionType());
@@ -677,15 +710,18 @@ void Viewer::copyCameraFrom(const Viewer& other) {
 }
 
 void Viewer::paintEvent(QPaintEvent*) {
+    DLOG_SLOW("Viewer::paintEvent");
     myView->Redraw();
 }
 
 void Viewer::resizeEvent(QResizeEvent*) {
+    DLOG_SLOW("Viewer::resizeEvent");
     myView->MustBeResized();
     resizeLater();
 }
 
 void Viewer::showEvent(QShowEvent*) {
+    DLOG_SLOW("Viewer::showEvent");
     resizeLater();
 }
 
@@ -694,6 +730,7 @@ void Viewer::showEvent(QShowEvent*) {
 /// image small in a corner). So the size is read again a little later, and the
 /// view redrawn.
 void Viewer::resizeLater() {
+    DLOG_SLOW("Viewer::resizeLater");
     for (int delay : {0, 50, 250})
         QTimer::singleShot(delay, this, [this] {
             if (myView.IsNull()) return;
@@ -711,6 +748,7 @@ void Viewer::resizeLater() {
 // ---------------------------------------------------------------------------
 
 void Viewer::mousePressEvent(QMouseEvent* e) {
+    DLOG_SLOW("Viewer::mousePressEvent");
     const QPoint p = toPixels(e->position());
     myPressPos = myLastPos = p;
     myShiftAtPress = e->modifiers() & Qt::ShiftModifier;
@@ -826,6 +864,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
 }
 
 void Viewer::mouseMoveEvent(QMouseEvent* e) {
+    DLOG_SLOW("Viewer::mouseMoveEvent");
     const QPoint p = toPixels(e->position());
     const bool region = myMode == Mode::BoxSelect || myMode == Mode::PolygonSelect;
     if (mySketchMode && !region && !(e->buttons() & (Qt::MiddleButton | Qt::RightButton))) emit sketchMoved(p);
@@ -929,6 +968,7 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void Viewer::mouseDoubleClickEvent(QMouseEvent* e) {
+    DLOG_SLOW("Viewer::mouseDoubleClickEvent");
     if (mySketchMode && e->button() == Qt::LeftButton) {
         emit sketchDoubleClicked(toPixels(e->position()));
         return;
@@ -937,6 +977,7 @@ void Viewer::mouseDoubleClickEvent(QMouseEvent* e) {
 }
 
 void Viewer::mouseReleaseEvent(QMouseEvent* e) {
+    DLOG_SLOW("Viewer::mouseReleaseEvent");
     if (mySketchMode && (myMode == Mode::BoxSelect || myMode == Mode::PolygonSelect)) {
         if (e->button() != Qt::LeftButton) return;  // the right button fixes polygon vertices
         myLastPos = toPixels(e->position());
@@ -1022,6 +1063,7 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void Viewer::wheelEvent(QWheelEvent* e) {
+    DLOG_SLOW("Viewer::wheelEvent");
     const QPoint p = toPixels(e->position());
     if (myCircleMode && !(e->modifiers() & Qt::ControlModifier)) {  // the circle's radius
         const double notches = e->angleDelta().y() / 120.0;
@@ -1038,6 +1080,7 @@ void Viewer::wheelEvent(QWheelEvent* e) {
 }
 
 void Viewer::leaveEvent(QEvent* e) {
+    DLOG_SLOW("Viewer::leaveEvent");
     if (myCircleMode && myMode != Mode::CirclePaint) {  // no circle left behind
         clearOverlay();
         myView->Redraw();
@@ -1046,6 +1089,7 @@ void Viewer::leaveEvent(QEvent* e) {
 }
 
 void Viewer::setCircleSelection(bool on) {
+    DLOG_SLOW("Viewer::setCircleSelection");
     if (on == myCircleMode) return;
     if (!on && myMode == Mode::CirclePaint) finishCircleStroke();
     myCircleMode = on;
@@ -1074,6 +1118,7 @@ std::vector<QPoint> circlePoints(const QPoint& c, double r, int n) {
 }  // namespace
 
 void Viewer::showCircle(const QPoint& center) {
+    DLOG_SLOW("Viewer::showCircle");
     clearOverlay();
     addOverlay(circlePoints(center, myCircleRadius, 48), Quantity_NOC_WHITE, false);
     myView->Redraw();
@@ -1081,6 +1126,7 @@ void Viewer::showCircle(const QPoint& center) {
 
 
 void Viewer::setPointProbe(bool on, double snapPixels) {
+    DLOG_SLOW("Viewer::setPointProbe");
     mySnapPixels = snapPixels;
     if (on == myProbe) return;
     myProbe = on;
@@ -1095,6 +1141,7 @@ void Viewer::setPointProbe(bool on, double snapPixels) {
 }
 
 void Viewer::refreshProbe() {
+    DLOG_SLOW("Viewer::refreshProbe");
     if (!myProbe || myMode != Mode::None) return;
     const QPoint cursor = mapFromGlobal(QCursor::pos());
     if (!rect().contains(cursor)) return;
@@ -1133,6 +1180,7 @@ double closestOnSegment(const gp_XY& a, const gp_XY& b, const gp_XY& c, double& 
 /// The probed point; nothing under the cursor (nor near it): the point of the
 /// plane through the rotation center facing the camera.
 bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
+    DLOG_SLOW("Viewer::probeAt");
     if (probeModelAt(pixel, point, verbose)) return true;
     Standard_Real ox, oy, oz, dx, dy, dz;
     myView->ConvertWithProj(pixel.x(), pixel.y(), ox, oy, oz, dx, dy, dz);
@@ -1147,6 +1195,7 @@ bool Viewer::probeAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
 }
 
 bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
+    DLOG_SLOW("Viewer::probeModelAt");
     const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
     const bool ctrl = keys & Qt::ControlModifier, shift = keys & Qt::ShiftModifier;
     // Shift: edges; Ctrl: vertices (both: vertices); none: faces.
@@ -1349,6 +1398,7 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
 /// The polyline of an edge for the probe: its display polygon when there is one
 /// (on a face's triangulation, or 3D), otherwise a discretization (cached).
 const std::vector<gp_Pnt>& Viewer::probeCurve(const TopoDS_Edge& edge) {
+    DLOG_SLOW("Viewer::probeCurve");
     auto it = myProbeCurves.find(edge.TShape().get());
     if (it != myProbeCurves.end()) return it->second.second;
     std::vector<gp_Pnt> points;
@@ -1383,6 +1433,7 @@ const std::vector<gp_Pnt>& Viewer::probeCurve(const TopoDS_Edge& edge) {
 }
 
 void Viewer::setOccluders(bool on) {
+    DLOG_SLOW("Viewer::setOccluders");
     const int faceMode = AIS_Shape::SelectionMode(TopAbs_FACE);
     if (!on) {
         for (const auto& obj : myOccluders)
@@ -1409,6 +1460,7 @@ void Viewer::setOccluders(bool on) {
 /// What the circle touches (inside or crossing it) and can be seen there is
 /// added / removed: something hidden behind a face is left alone.
 void Viewer::paintCircle(const QPoint& center) {
+    DLOG_SLOW("Viewer::paintCircle");
     const std::vector<QPoint> ring = circlePoints(center, myCircleRadius, 24);
     TColgp_Array1OfPnt2d points(1, 24);
     for (int i = 0; i < 24; ++i) points.SetValue(i + 1, gp_Pnt2d(ring[i].x(), ring[i].y()));
@@ -1493,6 +1545,7 @@ void Viewer::paintCircle(const QPoint& center) {
 }
 
 void Viewer::addToSelection(const std::vector<Handle(SelectMgr_EntityOwner)>& owners) {
+    DLOG_SLOW("Viewer::addToSelection");
     for (const auto& owner : owners)
         if (!owner->IsSelected()) myContext->AddOrRemoveSelected(owner, Standard_False);
     myContext->UpdateCurrentViewer();
@@ -1501,6 +1554,7 @@ void Viewer::addToSelection(const std::vector<Handle(SelectMgr_EntityOwner)>& ow
 }
 
 void Viewer::finishCircleStroke() {
+    DLOG_SLOW("Viewer::finishCircleStroke");
     myMode = Mode::None;
     setOccluders(false);
     if (!myCircleChanged) return;
@@ -1509,6 +1563,7 @@ void Viewer::finishCircleStroke() {
 }
 
 void Viewer::keyReleaseEvent(QKeyEvent* e) {
+    DLOG_SLOW("Viewer::keyReleaseEvent");
     if (e->key() == Qt::Key_Shift && myMode == Mode::PolygonSelect) {
         finishPolygonSelection();
         return;
@@ -1544,6 +1599,7 @@ bool segmentsIntersect(const QPoint& a, const QPoint& b, const QPoint& c, const 
 }  // namespace
 
 bool Viewer::crossesChain(const QPoint& a, const QPoint& b, const std::vector<QPoint>& chain) {
+    DLOG_SLOW("Viewer::crossesChain");
     for (size_t i = 0; i + 1 < chain.size(); ++i) {
         const QPoint& c = chain[i];
         const QPoint& d = chain[i + 1];
@@ -1565,6 +1621,7 @@ bool Viewer::crossesChain(const QPoint& a, const QPoint& b, const std::vector<QP
 }
 
 bool Viewer::isSimplePolygon(const std::vector<QPoint>& polygon) {
+    DLOG_SLOW("Viewer::isSimplePolygon");
     const size_t n = polygon.size();
     if (n < 3) return false;
     for (size_t i = 0; i < n; ++i) {
@@ -1581,6 +1638,7 @@ bool Viewer::isSimplePolygon(const std::vector<QPoint>& polygon) {
 }
 
 void Viewer::clearOverlay() {
+    DLOG_SLOW("Viewer::clearOverlay");
     for (const auto& ais : myOverlay) myContext->Remove(ais, Standard_False);
     myOverlay.clear();
     for (const auto& ais : myOverlayClouds) myContext->Remove(ais, Standard_False);
@@ -1590,6 +1648,7 @@ void Viewer::clearOverlay() {
 /// A polyline in physical pixels (from the top left corner), drawn on top of
 /// the view.
 void Viewer::addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor color, bool dashed) {
+    DLOG_SLOW("Viewer::addOverlay");
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
     // A 1-pixel line through pixel centers (overlay: y goes up), shifted by (dx, dy) pixels.
@@ -1648,6 +1707,7 @@ void Viewer::addOverlay(const std::vector<QPoint>& points, Quantity_NameOfColor 
 }
 
 void Viewer::updateSelectionOverlay() {
+    DLOG_SLOW("Viewer::updateSelectionOverlay");
     clearOverlay();
     const QPoint c = myLastPos;
     if (myMode == Mode::BoxSelect) {
@@ -1667,6 +1727,7 @@ void Viewer::updateSelectionOverlay() {
 /// A right click without drag: what is under it gets selected (if it is not
 /// already), then the context menu.
 void Viewer::contextClick(const QPoint& a) {
+    DLOG_SLOW("Viewer::contextClick");
     // On something not selected: it becomes the selection (like in the tree).
     myContext->MoveTo(a.x(), a.y(), myView, Standard_False);
     if (myContext->HasDetected() && !myContext->DetectedOwner()->IsSelected()) {
@@ -1683,12 +1744,14 @@ void Viewer::contextClick(const QPoint& a) {
 }
 
 void Viewer::startRegionSelection(const QPoint& from) {
+    DLOG_SLOW("Viewer::startRegionSelection");
     myMode = myShiftAtPress ? Mode::PolygonSelect : Mode::BoxSelect;
     myPolygon = {from};
     updateSelectionOverlay();
 }
 
 void Viewer::finishBoxSelection() {
+    DLOG_SLOW("Viewer::finishBoxSelection");
     myMode = Mode::None;
     clearOverlay();
     const QPoint a = myPolygon.front(), c = myLastPos;
@@ -1721,6 +1784,7 @@ void Viewer::finishBoxSelection() {
 /// result does not cross itself, otherwise without it) and selects what is
 /// inside or touches it.
 void Viewer::finishPolygonSelection() {
+    DLOG_SLOW("Viewer::finishPolygonSelection");
     myMode = Mode::None;
     clearOverlay();
     std::vector<QPoint> polygon = myPolygon;
@@ -1753,6 +1817,7 @@ void Viewer::finishPolygonSelection() {
 
 /// Where the cursor points, at the depth of the dragged dimension's label.
 bool Viewer::labelPosition(const QPoint& pixel, gp_Pnt& position) const {
+    DLOG_SLOW("Viewer::labelPosition");
     if (myDraggedDimension.IsNull()) return false;
     Standard_Real x, y, z, vx, vy, vz;
     myView->ConvertWithProj(pixel.x(), pixel.y(), x, y, z, vx, vy, vz);

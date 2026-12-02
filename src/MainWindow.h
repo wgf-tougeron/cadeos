@@ -19,6 +19,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <set>
 #include <memory>
 #include <optional>
@@ -483,6 +484,12 @@ private:
     static Part* partOf(QTreeWidgetItem* item);
     static bool isCollection(QTreeWidgetItem* item);
     QTreeWidgetItem* itemOf(const Handle(AIS_InteractiveObject)& obj) const;
+    QTreeWidgetItem* itemFor(const Part* part) const;  // the object's tree item
+    void buildItemIndex() const;
+    mutable std::unordered_map<const Part*, QTreeWidgetItem*> myItemOfPart;
+    mutable std::unordered_map<const void*, QTreeWidgetItem*> myItemOfAis;
+    mutable bool myItemIndexValid = false;
+    bool myVisibilityQueued = false;  // an update of the visibility is on its way
 
     Viewer* myViewer = nullptr;
     QTreeWidget* myTree = nullptr;

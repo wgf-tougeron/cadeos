@@ -29,4 +29,19 @@ void write(const QString& category, const QString& message) {
         gFile->flush();
     }
 }
+
+namespace {
+int gSlowDepth = 0;
+}
+
+SlowCall::SlowCall(const char* what) : myWhat(what), myDepth(gSlowDepth++) {
+    myTimer.start();
+}
+
+SlowCall::~SlowCall() {
+    --gSlowDepth;
+    const qint64 ms = myTimer.elapsed();
+    if (ms >= 50) write("slow", QString(myDepth * 2, ' ') + QString("%1: %2 ms").arg(myWhat).arg(ms));
+}
+
 }  // namespace dlog

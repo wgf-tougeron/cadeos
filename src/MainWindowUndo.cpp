@@ -11,6 +11,7 @@
 // T grab) is one step from its start to its end. Consecutive changes of the
 // same field (myMergeKey) also make one step.
 
+#include "Log.h"
 #include "MainWindow.h"
 
 #include <QScopedValueRollback>
@@ -63,6 +64,7 @@ Part dataOf(const Part& p) {
 }  // namespace
 
 MainWindow::SceneState MainWindow::captureScene() const {
+    DLOG_SLOW("MainWindow::captureScene");
     std::function<SceneState::Entry(QTreeWidgetItem*)> entryOf = [&](QTreeWidgetItem* it) {
         SceneState::Entry entry;
         if (const Part* p = partOf(it)) {
@@ -89,6 +91,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
 }
 
 void MainWindow::restoreScene(const SceneState& state) {
+    DLOG_SLOW("MainWindow::restoreScene");
     const QScopedValueRollback keep(myKeepLooks, true);  // restored objects keep their looks
     myLoading = true;  // no modification tracking while restoring
     const auto& ctx = myViewer->context();
@@ -202,6 +205,7 @@ void MainWindow::restoreScene(const SceneState& state) {
 }
 
 void MainWindow::noteChange() {
+    DLOG_SLOW("MainWindow::noteChange");
     if (myLoading || myUndoGroup > 0 || myCommitPending) return;
     myCommitPending = true;
     QTimer::singleShot(0, this, [this] {
@@ -211,6 +215,7 @@ void MainWindow::noteChange() {
 }
 
 bool MainWindow::sameSceneContent(const SceneState& a, const SceneState& b) {
+    DLOG_SLOW("MainWindow::sameSceneContent");
     std::function<bool(const std::vector<SceneState::Entry>&, const std::vector<SceneState::Entry>&)>
         sameEntries = [&](const auto& x, const auto& y) {
             if (x.size() != y.size()) return false;
@@ -231,6 +236,7 @@ bool MainWindow::sameSceneContent(const SceneState& a, const SceneState& b) {
 }
 
 void MainWindow::commitUndoStep() {
+    DLOG_SLOW("MainWindow::commitUndoStep");
     SceneState now = captureScene();
     const auto sameScene = [&](const SceneState& a, const SceneState& b) {
         if (!sameSceneContent(a, b) || a.activeChannel != b.activeChannel) return false;
@@ -256,6 +262,7 @@ void MainWindow::commitUndoStep() {
 
 /// Starts an operation session: everything until endUndoGroup() is one step.
 void MainWindow::beginUndoGroup() {
+    DLOG_SLOW("MainWindow::beginUndoGroup");
     if (myUndoGroup++ == 0) {
         commitUndoStep();  // what was done before is a separate step
         myLastMergeKey.clear();
@@ -263,6 +270,7 @@ void MainWindow::beginUndoGroup() {
 }
 
 void MainWindow::endUndoGroup() {
+    DLOG_SLOW("MainWindow::endUndoGroup");
     if (myUndoGroup == 0 || --myUndoGroup > 0) return;
     myMergeKey.clear();
     myLastMergeKey.clear();
@@ -272,6 +280,7 @@ void MainWindow::endUndoGroup() {
 
 /// Forgets the history (new or opened study).
 void MainWindow::resetUndo() {
+    DLOG_SLOW("MainWindow::resetUndo");
     myUndoSteps.clear();
     myRedoSteps.clear();
     myUndoBase = captureScene();
@@ -281,6 +290,7 @@ void MainWindow::resetUndo() {
 }
 
 void MainWindow::undo() {
+    DLOG_SLOW("MainWindow::undo");
     // Inside an operation (transformation panel, T): undo what it did so far,
     // but stay in it (same objects, same inputs). Once nothing is left to undo
     // in it, Ctrl+Z closes it and undoes the previous step.
@@ -311,6 +321,7 @@ void MainWindow::undo() {
 }
 
 void MainWindow::redo() {
+    DLOG_SLOW("MainWindow::redo");
     finishOperation();
     if (myCommitPending) commitUndoStep();
     if (myRedoSteps.empty()) {
@@ -329,6 +340,7 @@ void MainWindow::redo() {
 
 /// The actions stay enabled (a step may be pending); their text shows the counts.
 void MainWindow::updateUndoActions() {
+    DLOG_SLOW("MainWindow::updateUndoActions");
     if (myUndoAct) myUndoAct->setText(QString("&Undo (%1)").arg(myUndoSteps.size()));
     if (myRedoAct) myRedoAct->setText(QString("&Redo (%1)").arg(myRedoSteps.size()));
 }

@@ -123,6 +123,8 @@ constexpr int kRoleCollVisible = Qt::UserRole + 2;  // collection: its own visib
 constexpr int kRoleCollSelectable = Qt::UserRole + 3;  // collection: its own selectability
 constexpr int kRoleCut = Qt::UserRole + 4;  // waiting to be moved by Ctrl+V (name grayed)
 constexpr int kRoleCollViews = Qt::UserRole + 5;  // collection: its visibility in views other than 1 (QVariantMap)
+constexpr int kRoleShownIcon = Qt::UserRole + 6;  // the icon set in that column (its cache key): set again only if it changes
+constexpr int kRoleOwnerMark = Qt::UserRole + 7;  // its background marks an owner of selected sub-shapes
 
 /// Tree names: cut items (Ctrl+X) half way to the background, selected or not.
 class CutItemDelegate : public QStyledItemDelegate {
@@ -469,6 +471,7 @@ void meshSubDeflection(Part& part) {
 /// presentations would mesh it on one); faces with a precision of their own:
 /// meshSubDeflection. Marks the geometry to be saved again with its mesh.
 void meshForDisplay(Part& part) {
+    DLOG_SLOW("meshForDisplay");
     if (part.shape.IsNull() || part.ais.IsNull() || !part.subDeflection.empty()) return;
     if (!TopExp_Explorer(part.shape, TopAbs_FACE).More()) return;
     const Handle(Prs3d_Drawer)& drawer = part.ais->Attributes();
@@ -486,6 +489,7 @@ void meshForDisplay(Part& part) {
 
 /// Color, line width, isolines and point marker of a part.
 void applyAppearance(Part& part) {
+    DLOG_SLOW("applyAppearance");
     part.ais->SetColor(part.color);
     part.ais->SetWidth(gEdgeWidth);  // wireframe mode and edge highlighting
     const Handle(Prs3d_Drawer)& drawer = part.ais->Attributes();
@@ -709,6 +713,7 @@ void updateDimension(Part& part, const Quantity_Color& color) {
 }
 
 void updatePresentation(Part& part) {
+    DLOG_SLOW("updatePresentation");
     const TopoDS_Shape shown = part.displayShape();
     // Vertices of the geometry itself (not of display decorations); a point
     // object already shows its vertex.
@@ -984,6 +989,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
 // ---------------------------------------------------------------------------
 
 void MainWindow::createActions() {
+    DLOG_SLOW("MainWindow::createActions");
     // --- File ---
     QMenu* fileMenu = menuBar()->addMenu("&File");
     QAction* newAct = fileMenu->addAction(icons::newStudy(), "&New study",
@@ -1532,6 +1538,7 @@ QString cleanText(const QString& text) {
 /// Every menu entry (with the menu it is in), plus the keys without a menu
 /// entry: the click key and keyboard navigation (no key by default).
 void MainWindow::buildShortcutRegistry() {
+    DLOG_SLOW("MainWindow::buildShortcutRegistry");
     myShortcuts.clear();
     std::function<void(QMenu*, const QString&)> walk = [&](QMenu* menu, const QString& path) {
         for (QAction* a : menu->actions()) {
@@ -1570,6 +1577,7 @@ void MainWindow::buildShortcutRegistry() {
 
 /// The keys saved in the preferences (or the defaults) on the actions.
 void MainWindow::applyShortcuts() {
+    DLOG_SLOW("MainWindow::applyShortcuts");
     const auto settings = openSettings();
     settings->beginGroup("shortcuts");
     myNavKeys.clear();
@@ -1589,6 +1597,7 @@ void MainWindow::applyShortcuts() {
 
 /// Tooltips: the name, and the shortcut if any (nothing more).
 void MainWindow::refreshTooltips() {
+    DLOG_SLOW("MainWindow::refreshTooltips");
     for (QAction* a : findChildren<QAction*>()) {
         QString tip = cleanText(a->text());
         if (!a->shortcut().isEmpty()) tip += " (" + a->shortcut().toString(QKeySequence::NativeText) + ")";
@@ -1599,6 +1608,7 @@ void MainWindow::refreshTooltips() {
 /// Edit > Keyboard shortcuts: one row per menu entry and key, grouped by menu;
 /// conflicts are shown in red and must be solved before OK.
 void MainWindow::showShortcuts() {
+    DLOG_SLOW("MainWindow::showShortcuts");
     QDialog dialog(this);
     dialog.setWindowTitle("Keyboard shortcuts");
     dialog.resize(560, 640);
@@ -1762,6 +1772,7 @@ void MainWindow::showShortcuts() {
 }
 
 void MainWindow::createSidePanel() {
+    DLOG_SLOW("MainWindow::createSidePanel");
     // --- Object tree (collections / objects, Blender-like) ---
     myTree = new SceneTree([this](const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent) {
         return canDrop(moved, parent);
@@ -1771,8 +1782,13 @@ void MainWindow::createSidePanel() {
     myTree->setHeaderHidden(true);
     myTree->header()->setStretchLastSection(false);
     myTree->header()->setSectionResizeMode(kColName, QHeaderView::Stretch);
-    myTree->header()->setSectionResizeMode(kColEye, QHeaderView::ResizeToContents);
-    myTree->header()->setSectionResizeMode(kColSel, QHeaderView::ResizeToContents);
+    // Fixed widths (the icons' size): "resize to contents" measured every row again
+    // at each icon set, seconds per update with thousands of objects.
+    const int iconColumn = myTree->style()->pixelMetric(QStyle::PM_SmallIconSize) + 10;
+    for (int column : {kColEye, kColSel}) {
+        myTree->header()->setSectionResizeMode(column, QHeaderView::Fixed);
+        myTree->header()->resizeSection(column, iconColumn);
+    }
     // The eye and check columns are shown first (left), the names keep the tree
     // indentation.
     myTree->header()->moveSection(kColEye, 0);
@@ -1800,10 +1816,23 @@ void MainWindow::createSidePanel() {
     connect(myTree, &QTreeWidget::itemChanged, this, &MainWindow::onItemChanged);
     // The eye and the check mark: handled on the press (eventFilter), never selecting.
     // After a drag and drop, visibility depends on the new collection.
+    // One update for many insertions (an import, a study opened: thousands of
+    // objects inserted one by one each asked for one, seconds each).
     connect(myTree->model(), &QAbstractItemModel::rowsInserted, this, [this] {
-        QTimer::singleShot(0, this, &MainWindow::updateVisibility);
+        myItemIndexValid = false;
+        if (!myVisibilityQueued) {
+            myVisibilityQueued = true;
+            QTimer::singleShot(0, this, [this] {
+                myVisibilityQueued = false;
+                updateVisibility();
+            });
+        }
         if (!myLoading) setModified(true);
     });
+    connect(myTree->model(), &QAbstractItemModel::rowsRemoved, this, [this] { myItemIndexValid = false; });
+    connect(myTree->model(), &QAbstractItemModel::rowsMoved, this, [this] { myItemIndexValid = false; });
+    connect(myTree->model(), &QAbstractItemModel::modelReset, this, [this] { myItemIndexValid = false; });
+    connect(myTree->model(), &QAbstractItemModel::layoutChanged, this, [this] { myItemIndexValid = false; });
     connect(myTree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu menu;
         const QIcon folder = icons::newFolder();
@@ -1999,10 +2028,12 @@ void walk(QTreeWidgetItem* item, const std::function<void(QTreeWidgetItem*)>& vi
 /// Drag and drop rules in the tree: objects go to the root or into
 /// collections, never under an object.
 bool MainWindow::canDrop(const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent) const {
+    DLOG_SLOW("MainWindow::canDrop");
     return !moved.isEmpty() && (!parent || isCollection(parent));
 }
 
 std::vector<QTreeWidgetItem*> MainWindow::partItems() const {
+    DLOG_SLOW("MainWindow::partItems");
     std::vector<QTreeWidgetItem*> items;
     for (int i = 0; i < myTree->topLevelItemCount(); ++i)
         walk(myTree->topLevelItem(i), [&](QTreeWidgetItem* it) {
@@ -2012,6 +2043,7 @@ std::vector<QTreeWidgetItem*> MainWindow::partItems() const {
 }
 
 std::vector<QTreeWidgetItem*> MainWindow::collectionItems() const {
+    DLOG_SLOW("MainWindow::collectionItems");
     std::vector<QTreeWidgetItem*> items;
     for (int i = 0; i < myTree->topLevelItemCount(); ++i)
         walk(myTree->topLevelItem(i), [&](QTreeWidgetItem* it) {
@@ -2021,6 +2053,7 @@ std::vector<QTreeWidgetItem*> MainWindow::collectionItems() const {
 }
 
 std::vector<Part*> MainWindow::partsBelow(QTreeWidgetItem* item) const {
+    DLOG_SLOW("MainWindow::partsBelow");
     std::vector<Part*> parts;
     walk(item, [&](QTreeWidgetItem* it) {
         if (Part* p = partOf(it)) parts.push_back(p);
@@ -2041,12 +2074,14 @@ bool MainWindow::ancestorsSelectable(QTreeWidgetItem* item) {
 }
 
 bool MainWindow::ancestorSelected(QTreeWidgetItem* item) {
+    DLOG_SLOW("MainWindow::ancestorSelected");
     for (QTreeWidgetItem* c = item->parent(); c; c = c->parent())
         if (isCollection(c) && c->isSelected()) return true;
     return false;
 }
 
 void MainWindow::removeCollectionItem(QTreeWidgetItem* collection) {
+    DLOG_SLOW("MainWindow::removeCollectionItem");
     while (collection->childCount() > 0) {
         QTreeWidgetItem* child = collection->child(0);
         if (isCollection(child)) removeCollectionItem(child);
@@ -2057,10 +2092,52 @@ void MainWindow::removeCollectionItem(QTreeWidgetItem* collection) {
     delete collection;
 }
 
+/// Sets an item's icon only if it is another one: each change makes the view
+/// work, thousands of rows at every update otherwise.
+static void setIconIfNew(QTreeWidgetItem* item, int column, const QIcon& icon) {
+    const qint64 key = icon.cacheKey();
+    if (item->data(column, kRoleShownIcon).toLongLong() == key) return;
+    item->setIcon(column, icon);
+    item->setData(column, kRoleShownIcon, key);
+}
+
+/// The tree items of the objects, by object and by presentation: built again
+/// only after the tree changed (looking for an item through the whole tree for
+/// each object made everything quadratic: 2000 objects, seconds per update).
+void MainWindow::buildItemIndex() const {
+    myItemOfPart.clear();
+    myItemOfAis.clear();
+    for (QTreeWidgetItem* it : partItems()) {
+        const Part* p = partOf(it);
+        myItemOfPart[p] = it;
+        if (!p->ais.IsNull()) myItemOfAis[p->ais.get()] = it;
+        if (!p->dimension.IsNull()) myItemOfAis[p->dimension.get()] = it;
+    }
+    myItemIndexValid = true;
+}
+
+QTreeWidgetItem* MainWindow::itemFor(const Part* part) const {
+    if (!part) return nullptr;
+    if (!myItemIndexValid) buildItemIndex();
+    auto found = myItemOfPart.find(part);
+    if (found != myItemOfPart.end() && partOf(found->second) == part) return found->second;
+    buildItemIndex();  // stale (an item made or moved without a structural signal yet)
+    found = myItemOfPart.find(part);
+    return found != myItemOfPart.end() ? found->second : nullptr;
+}
+
 QTreeWidgetItem* MainWindow::itemOf(const Handle(AIS_InteractiveObject)& obj) const {
-    for (QTreeWidgetItem* it : partItems())
-        if (partOf(it)->ais == obj || (!obj.IsNull() && partOf(it)->dimension == obj)) return it;
-    return nullptr;
+    if (obj.IsNull()) return nullptr;
+    auto matches = [&](QTreeWidgetItem* it) {
+        const Part* p = partOf(it);
+        return p && (p->ais == obj || p->dimension == obj);
+    };
+    if (!myItemIndexValid) buildItemIndex();
+    auto found = myItemOfAis.find(obj.get());
+    if (found != myItemOfAis.end() && matches(found->second)) return found->second;
+    buildItemIndex();
+    found = myItemOfAis.find(obj.get());
+    return found != myItemOfAis.end() && matches(found->second) ? found->second : nullptr;
 }
 
 std::map<int, bool> MainWindow::collectionViews(QTreeWidgetItem* collection) {
@@ -2071,6 +2148,7 @@ std::map<int, bool> MainWindow::collectionViews(QTreeWidgetItem* collection) {
 }
 
 void MainWindow::setCollectionViews(QTreeWidgetItem* collection, const std::map<int, bool>& views) {
+    DLOG_SLOW("MainWindow::setCollectionViews");
     QVariantMap map;
     for (const auto& [view, visible] : views) map[QString::number(view)] = visible;
     collection->setData(kColName, kRoleCollViews, map);
@@ -2088,6 +2166,7 @@ bool MainWindow::collectionVisibleIn(QTreeWidgetItem* collection, int view) cons
 }
 
 void MainWindow::setCollectionVisibleIn(QTreeWidgetItem* collection, int view, bool visible) {
+    DLOG_SLOW("MainWindow::setCollectionVisibleIn");
     auto views = collectionViews(collection);
     if (view == 1) {
         // The views following view 1 keep what they show.
@@ -2107,13 +2186,13 @@ bool MainWindow::isCollectionSelectable(QTreeWidgetItem* collection) {
 
 bool MainWindow::isSelectableInView(const Part* p) const {
     if (!p || !p->selectable) return false;
-    for (QTreeWidgetItem* it : partItems())
-        if (partOf(it) == p) return ancestorsSelectable(it);
-    return true;
+    QTreeWidgetItem* it = itemFor(p);
+    return it ? ancestorsSelectable(it) : true;
 }
 
 QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bool selectable,
                                            QTreeWidgetItem* parent) {
+    DLOG_SLOW("MainWindow::addCollection");
     ++myCollectionCounter;
     QSignalBlocker block(myTree);
     auto* item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(myTree);
@@ -2136,6 +2215,7 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bo
 }
 
 QTreeWidgetItem* MainWindow::newCollection(QTreeWidgetItem* parent) {
+    DLOG_SLOW("MainWindow::newCollection");
     QTreeWidgetItem* c = addCollection(QString("Folder %1").arg(myCollectionCounter + 1), true, true, parent);
     if (parent) parent->setExpanded(true);
     myTree->setCurrentItem(c);
@@ -2145,6 +2225,7 @@ QTreeWidgetItem* MainWindow::newCollection(QTreeWidgetItem* parent) {
 /// At most one collection is active (shown in bold): new objects are added to
 /// it, or to the root of the tree when none is active.
 void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
+    DLOG_SLOW("MainWindow::setActiveCollection");
     QSignalBlocker block(myTree);
     for (QTreeWidgetItem* c : {myActiveCollection, collection}) {
         if (!c) continue;
@@ -2162,6 +2243,7 @@ void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
 /// Creates the presentation and the tree item of a part (display happens in
 /// updateVisibility()).
 QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* coll) {
+    DLOG_SLOW("MainWindow::insertPart");
     if (part->id == 0) part->id = myNextPartId++;
     myNextPartId = std::max(myNextPartId, part->id + 1);
     // A new object appears in the active view only (hidden in the other views),
@@ -2184,6 +2266,7 @@ QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetI
 
 /// Tree item of an object, at the root (collection null) or in a collection.
 QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
+    DLOG_SLOW("MainWindow::createPartItem");
     QSignalBlocker block(myTree);
     auto* item = coll ? new QTreeWidgetItem(coll) : new QTreeWidgetItem(myTree);
     item->setText(kColName, part->name);
@@ -2200,6 +2283,7 @@ QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
 /// Adds a new part created by the user to the active collection (or the root)
 /// and selects it.
 void MainWindow::addPart(std::unique_ptr<Part> part) {
+    DLOG_SLOW("MainWindow::addPart");
     finishOperation();  // another operation starts
     part->color = defaultColor(part->kind);
     if (part->shape.IsNull()) part->setShape(part->buildShape());
@@ -2213,6 +2297,7 @@ void MainWindow::addPart(std::unique_ptr<Part> part) {
 }
 
 void MainWindow::addPrimitive(PrimKind kind) {
+    DLOG_SLOW("MainWindow::addPrimitive");
     auto part = std::make_unique<Part>();
     part->kind = kind;
     part->name = QString("%1_%2").arg(prim::kindName(kind)).arg(++myCounters[kind]);
@@ -2224,6 +2309,7 @@ void MainWindow::addPrimitive(PrimKind kind) {
 /// Del with sub-shapes selected: they leave their objects at once, like Remove
 /// sub-shapes without its panel (one undo step). False when none is selected.
 bool MainWindow::removeSelectedSubShapes() {
+    DLOG_SLOW("MainWindow::removeSelectedSubShapes");
     const std::vector<SubShape> selected = selectedSubShapes();
     if (selected.empty()) return false;
     std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byPart;
@@ -2253,6 +2339,7 @@ bool MainWindow::removeSelectedSubShapes() {
 }
 
 void MainWindow::deleteSelection() {
+    DLOG_SLOW("MainWindow::deleteSelection");
     // Inputs selected in a list of the operation panel: Del removes them from it.
     if (myOpPanel && myOpPanel->removeHighlighted()) return;
     finishOperation();  // the panel may refer to the objects being deleted
@@ -2307,6 +2394,7 @@ static std::vector<QTreeWidgetItem*> topSelected(QTreeWidget* tree) {
 }
 
 void MainWindow::copySelection() {
+    DLOG_SLOW("MainWindow::copySelection");
     finishOperation();
     const auto items = topSelected(myTree);
     if (items.empty()) return;
@@ -2335,6 +2423,7 @@ void MainWindow::copySelection() {
 }
 
 void MainWindow::cutSelection() {
+    DLOG_SLOW("MainWindow::cutSelection");
     finishOperation();
     const auto items = topSelected(myTree);
     if (items.empty()) return;
@@ -2352,6 +2441,7 @@ void MainWindow::cutSelection() {
 /// The names of the objects and folders waiting to be moved by Ctrl+V (and of
 /// what is inside such folders) are gray.
 void MainWindow::updateCutMarks() {
+    DLOG_SLOW("MainWindow::updateCutMarks");
     std::set<QTreeWidgetItem*> cutFolders;
     for (const auto& path : myCutFolders)
         if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it)) cutFolders.insert(it);
@@ -2369,6 +2459,7 @@ void MainWindow::updateCutMarks() {
 /// Pasted below the item selected in the tree (same folder), or at the end
 /// of the selected folder; nothing selected: at the end of the tree.
 void MainWindow::pasteClipboard() {
+    DLOG_SLOW("MainWindow::pasteClipboard");
     finishOperation();
     if (myClipboard.empty() && myCutParts.empty() && myCutFolders.empty()) return;
     QTreeWidgetItem* at = myTree->currentItem();
@@ -2463,6 +2554,7 @@ void MainWindow::pasteClipboard() {
 }
 
 void MainWindow::removePartItem(QTreeWidgetItem* it) {
+    DLOG_SLOW("MainWindow::removePartItem");
     Part* p = partOf(it);
     if (!p) return;
     while (it->childCount() > 0) removePartItem(it->child(0));  // its groups
@@ -2488,6 +2580,7 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
 /// New collection holding the selected objects (moved into it); an empty one
 /// when nothing is selected.
 void MainWindow::groupIntoCollection() {
+    DLOG_SLOW("MainWindow::groupIntoCollection");
     finishOperation();
     // The selected objects and collections (not those inside a selected one),
     // in tree order; the new collection takes the place of the first one.
@@ -2522,6 +2615,7 @@ void MainWindow::groupIntoCollection() {
 /// Each selected compound becomes a collection holding its elements (one
 /// object each, same color and display mode); the compound itself is removed.
 void MainWindow::compoundToCollection() {
+    DLOG_SLOW("MainWindow::compoundToCollection");
     finishOperation();
     std::vector<QTreeWidgetItem*> compounds;
     for (QTreeWidgetItem* it : myTree->selectedItems())
@@ -2569,6 +2663,7 @@ void MainWindow::compoundToCollection() {
 /// Each selected collection becomes one compound object of the same name,
 /// replacing the collection and its objects.
 void MainWindow::collectionToCompound() {
+    DLOG_SLOW("MainWindow::collectionToCompound");
     finishOperation();
     std::vector<QTreeWidgetItem*> collections;
     for (QTreeWidgetItem* it : myTree->selectedItems())
@@ -2618,6 +2713,7 @@ void MainWindow::collectionToCompound() {
 
 /// Removes everything from the scene (before loading or creating a study).
 void MainWindow::clearScene() {
+    DLOG_SLOW("MainWindow::clearScene");
     finishOperation();
     mySubShapeMaps.clear();
     const auto& ctx = myViewer->context();
@@ -2647,6 +2743,7 @@ void MainWindow::clearScene() {
 
 /// Rebuilds the geometry of a part after its parameters changed.
 void MainWindow::rebuild(Part* part) {
+    DLOG_SLOW("MainWindow::rebuild");
     TopoDS_Shape shape = part->buildShape();
     if (shape.IsNull()) return;  // invalid parameters: keep the previous shape
     refreshGeometry(part, [&] { part->setShape(shape); });
@@ -2655,6 +2752,7 @@ void MainWindow::rebuild(Part* part) {
 
 /// Applies a change of geometry or placement (`change`) and updates the 3D view.
 void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change, bool updateView) {
+    DLOG_SLOW("MainWindow::refreshGeometry");
     const auto& ctx = myViewer->context();
 
     // The selection entries of the old geometry become invalid when it is
@@ -2713,6 +2811,7 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
 /// one undo step (or several, see newOperation), the selection mode follows the
 /// expected input, the relevant tab is chosen from what is selected.
 void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum selectedType) {
+    DLOG_SLOW("MainWindow::openOperationPanel");
     myPanel = panel;
     connect(panel, &OperationPanel::expectedInputChanged, this,
             &MainWindow::applyPanelSelectionMode);
@@ -2772,12 +2871,14 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
 }
 
 TopAbs_ShapeEnum MainWindow::selectedInputType() const {
+    DLOG_SLOW("MainWindow::selectedInputType");
     for (const SubShape& s : selectedSubShapes()) return s.shape.ShapeType();
     for (Part* p : selectedParts()) return p->shape.ShapeType();
     return TopAbs_SHAPE;
 }
 
 bool MainWindow::transformInProgress() const {
+    DLOG_SLOW("MainWindow::transformInProgress");
     const gp_Trsf identity;
     for (int row = 1; row <= 3; ++row)
         for (int col = 1; col <= 4; ++col)
@@ -2790,6 +2891,7 @@ bool MainWindow::transformInProgress() const {
 /// whole (display transformation, nothing recomputed) and the view is redrawn
 /// once, so that several objects move smoothly together, even large ones.
 void MainWindow::setTinted(Part* part, bool tinted) {
+    DLOG_SLOW("MainWindow::setTinted");
     if (tinted == (myTinted.count(part) > 0)) return;
     tint(*part, tinted);
     myViewer->context()->Redisplay(part->ais, Standard_False);
@@ -2801,6 +2903,7 @@ void MainWindow::setTinted(Part* part, bool tinted) {
 }
 
 void MainWindow::previewTransform(const gp_Trsf& delta) {
+    DLOG_SLOW("MainWindow::previewTransform");
     myTransformDelta = delta;
     const auto& ctx = myViewer->context();
     const bool identity = !transformInProgress();
@@ -2833,6 +2936,7 @@ void MainWindow::previewTransform(const gp_Trsf& delta) {
 /// End of an operation: the previewed transformation becomes the objects'
 /// placement (their geometry is placed once), and the preview is cleared.
 void MainWindow::bakeTransform() {
+    DLOG_SLOW("MainWindow::bakeTransform");
     if (!transformInProgress()) return;
     const auto& ctx = myViewer->context();
     for (auto& [part, start] : myTransformed) {
@@ -2852,6 +2956,7 @@ void MainWindow::bakeTransform() {
 /// starts again from where the objects now are; New group: its list is emptied).
 /// The name goes back to automatic.
 void MainWindow::okAndContinue() {
+    DLOG_SLOW("MainWindow::okAndContinue");
     OpPanel* p = myOpPanel;
     if (!p) return;
     if (!myInPlace.empty()) {  // the objects themselves change: their inputs would be stale
@@ -2877,6 +2982,7 @@ void MainWindow::okAndContinue() {
 }
 
 std::vector<int> MainWindow::itemPath(QTreeWidgetItem* item) const {
+    DLOG_SLOW("MainWindow::itemPath");
     std::vector<int> path;
     for (QTreeWidgetItem* it = item; it; it = it->parent())
         path.insert(path.begin(), it->parent() ? it->parent()->indexOfChild(it) : myTree->indexOfTopLevelItem(it));
@@ -2884,6 +2990,7 @@ std::vector<int> MainWindow::itemPath(QTreeWidgetItem* item) const {
 }
 
 QTreeWidgetItem* MainWindow::itemAtPath(const std::vector<int>& path) const {
+    DLOG_SLOW("MainWindow::itemAtPath");
     QTreeWidgetItem* it = nullptr;
     for (size_t i = 0; i < path.size(); ++i) {
         it = i == 0 ? myTree->topLevelItem(path[0]) : (it ? it->child(path[i]) : nullptr);
@@ -2893,6 +3000,7 @@ QTreeWidgetItem* MainWindow::itemAtPath(const std::vector<int>& path) const {
 }
 
 bool MainWindow::sameChannel(const Channel& a, const Channel& b) {
+    DLOG_SLOW("MainWindow::sameChannel");
     if (a.parts != b.parts || a.collections != b.collections || a.subShapes.size() != b.subShapes.size())
         return false;
     for (size_t i = 0; i < a.subShapes.size(); ++i)
@@ -2902,6 +3010,7 @@ bool MainWindow::sameChannel(const Channel& a, const Channel& b) {
 }
 
 MainWindow::Channel MainWindow::captureSelection() const {
+    DLOG_SLOW("MainWindow::captureSelection");
     Channel c;
     for (QTreeWidgetItem* it : myTree->selectedItems()) {
         if (const Part* p = partOf(it)) c.parts.push_back(p->id);
@@ -2913,6 +3022,7 @@ MainWindow::Channel MainWindow::captureSelection() const {
 }
 
 void MainWindow::restoreSelection(const Channel& c) {
+    DLOG_SLOW("MainWindow::restoreSelection");
     const auto& ctx = myViewer->context();
     mySyncing = true;
     {
@@ -2937,6 +3047,7 @@ void MainWindow::restoreSelection(const Channel& c) {
 /// channel chosen becomes the selection, in its color. Visibility and display
 /// modes do not change.
 void MainWindow::setActiveChannel(int channel) {
+    DLOG_SLOW("MainWindow::setActiveChannel");
     if (channel == myActiveChannel || channel < 0 || channel >= kChannels) return;
     if (myPanel) {  // during an operation, clicks belong to it
         myChannelActs[myActiveChannel]->setChecked(true);
@@ -2962,6 +3073,7 @@ void MainWindow::setActiveChannel(int channel) {
 }
 
 std::vector<std::pair<TopoDS_Shape, QString>> MainWindow::channelInputs(const Channel& c) const {
+    DLOG_SLOW("MainWindow::channelInputs");
     std::vector<std::pair<TopoDS_Shape, QString>> inputs;
     std::set<int> seen;
     auto addPart = [&](const Part* p) {
@@ -2983,6 +3095,7 @@ std::vector<std::pair<TopoDS_Shape, QString>> MainWindow::channelInputs(const Ch
 }
 
 bool MainWindow::fillFieldsFromChannels(OperationPanel* panel) {
+    DLOG_SLOW("MainWindow::fillFieldsFromChannels");
     auto* op = qobject_cast<OpPanel*>(panel);
     if (!op) return false;
     std::array<Channel, kChannels> all = myChannels;
@@ -2998,6 +3111,7 @@ bool MainWindow::fillFieldsFromChannels(OperationPanel* panel) {
 }
 
 void MainWindow::setSelectMode(SelectMode mode) {
+    DLOG_SLOW("MainWindow::setSelectMode");
     for (Viewer* v : myViews) v->setSelectionScheme(mode == SelectMode::Add      ? AIS_SelectionScheme_Add
                                  : mode == SelectMode::Remove ? AIS_SelectionScheme_Remove
                                                               : AIS_SelectionScheme_Replace);
@@ -3008,6 +3122,7 @@ void MainWindow::setSelectMode(SelectMode mode) {
 
 /// Nothing selected any more (hidden things included).
 void MainWindow::emptySelection() {
+    DLOG_SLOW("MainWindow::emptySelection");
     myKeptSubShapes.clear();
     clearSelectionNow();
     noteChange();
@@ -3016,6 +3131,7 @@ void MainWindow::emptySelection() {
 }
 
 void MainWindow::keepSubShapes(const std::vector<SubShape>& subs) {
+    DLOG_SLOW("MainWindow::keepSubShapes");
     for (const SubShape& s : subs) {
         if (!s.part) continue;
         const bool known = std::any_of(myKeptSubShapes.begin(), myKeptSubShapes.end(), [&](const KeptSubShape& k) {
@@ -3026,6 +3142,7 @@ void MainWindow::keepSubShapes(const std::vector<SubShape>& subs) {
 }
 
 void MainWindow::reviveKeptSelection() {
+    DLOG_SLOW("MainWindow::reviveKeptSelection");
     if (myKeptSubShapes.empty()) return;
     const auto& ctx = myViewer->context();
     bool changed = false;
@@ -3055,6 +3172,7 @@ void MainWindow::reviveKeptSelection() {
 
 /// Right click in the 3D view (what was under the cursor is selected).
 void MainWindow::showContextMenu(const QPoint& globalPos) {
+    DLOG_SLOW("MainWindow::showContextMenu");
     if (myPanel || myGrabbing) return;  // during an operation, clicks belong to it
     QMenu menu;
     addSelectionActions(menu);
@@ -3069,6 +3187,7 @@ void MainWindow::showContextMenu(const QPoint& globalPos) {
 /// Hide, show only, display mode, color, delete: for the objects and the
 /// sub-shapes selected.
 void MainWindow::addSelectionActions(QMenu& menu) {
+    DLOG_SLOW("MainWindow::addSelectionActions");
     const auto parts = selectedObjects();
     const auto subs = selectedSubShapes();
     if (parts.empty() && subs.empty()) return;
@@ -3137,6 +3256,7 @@ const TopTools_IndexedMapOfShape& MainWindow::subShapeMap(const Part* part, TopA
 }
 
 Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
+    DLOG_SLOW("MainWindow::subShapeOwner");
     index = 0;
     if (sub.IsNull()) return nullptr;
     for (const auto& up : myParts) {
@@ -3152,6 +3272,7 @@ Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
 /// Change color: whole objects take the color (their sub-shapes' colors are
 /// dropped: they take the object's look), sub-shapes get their own. Live.
 void MainWindow::updateColorOp() {
+    DLOG_SLOW("MainWindow::updateColorOp");
     OpPanel* p = myOpPanel;
     restoreColors();  // from the colors before the operation
     const QColor qc = p->color("color");
@@ -3184,6 +3305,7 @@ void MainWindow::updateColorOp() {
 
 /// The objects of the selection, and those owning its sub-shapes.
 std::vector<Part*> MainWindow::lookTargets() const {
+    DLOG_SLOW("MainWindow::lookTargets");
     std::vector<Part*> parts = selectedObjects();
     for (const SubShape& s : selectedSubShapes())
         if (s.part && std::find(parts.begin(), parts.end(), s.part) == parts.end()) parts.push_back(s.part);
@@ -3271,6 +3393,7 @@ static QColor filletColor(int i) {
 /// its position along the contour (0..1) and the radius there. Rows typed are kept
 /// for the contours still there.
 void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<QString>& titles) {
+    DLOG_SLOW("MainWindow::rebuildFilletTables");
     myFilletKeys = keys;
     if (!myFilletTables) return;
     QLayout* layout = myFilletTables->layout();
@@ -3394,6 +3517,7 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
 /// Distance 2; Distance, Angle. "< >": the two distances exchanged (Two distances), the
 /// distance on the other face (Distance and angle; the face taking it is tinted).
 void MainWindow::rebuildChamferSides(const QStringList& keys, const std::vector<QString>& titles) {
+    DLOG_SLOW("MainWindow::rebuildChamferSides");
     myFilletKeys = keys;
     for (const QString& key : keys)
         if (!myChamferValues.count(key)) myChamferValues[key] = myChamferLast;
@@ -3464,6 +3588,7 @@ void MainWindow::rebuildChamferSides(const QStringList& keys, const std::vector<
 /// each point of their law (on top of everything; never selectable).
 void MainWindow::showFilletMarks(const std::vector<build::FilletContour>& contours,
                                  const std::vector<std::vector<std::pair<double, double>>>& laws, bool points) {
+    DLOG_SLOW("MainWindow::showFilletMarks");
     clearFilletMarks();
     const auto& ctx = myViewer->context();
     for (size_t i = 0; i < contours.size(); ++i) {
@@ -3495,6 +3620,7 @@ void MainWindow::showFilletMarks(const std::vector<build::FilletContour>& contou
 }
 
 void MainWindow::clearFilletMarks() {
+    DLOG_SLOW("MainWindow::clearFilletMarks");
     for (const auto& m : myFilletMarks) myViewer->context()->Remove(m, Standard_False);
     myFilletMarks.clear();
 }
@@ -3502,6 +3628,7 @@ void MainWindow::clearFilletMarks() {
 /// Select all in contact: every sub-shape connected to a selected one (same
 /// object, same type, through shared sub-shapes), added to the selection.
 void MainWindow::selectInContact() {
+    DLOG_SLOW("MainWindow::selectInContact");
     const auto& ctx = myViewer->context();
     std::map<Part*, std::map<TopAbs_ShapeEnum, std::vector<TopoDS_Shape>>> seeds;
     for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
@@ -3550,6 +3677,7 @@ void MainWindow::selectInContact() {
 }
 
 void MainWindow::selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked) {
+    DLOG_SLOW("MainWindow::selectShortestPath");
     const auto brep = Handle(StdSelect_BRepOwner)::DownCast(clicked);
     Part* part = partOf(itemOf(Handle(AIS_InteractiveObject)::DownCast(clicked->Selectable())));
     if (brep.IsNull() || !brep->HasShape() || !clicked->ComesFromDecomposition() || !part) {
@@ -3626,6 +3754,7 @@ void MainWindow::selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked
 /// after the other from the first one: the same selection always gets the same
 /// colors. A whole object drops its sub-shapes' colors (like Change color).
 void MainWindow::setRandomColors() {
+    DLOG_SLOW("MainWindow::setRandomColors");
     finishOperation();
     std::vector<Part*> order;  // tree order
     for (QTreeWidgetItem* it : partItems()) order.push_back(partOf(it));
@@ -3677,6 +3806,7 @@ static double lookOf(const Part& part, Part::SubKey key, bool precision, int vie
 }
 
 double MainWindow::selectedLook(bool precision) {
+    DLOG_SLOW("MainWindow::selectedLook");
     for (const SubShape& s : selectedSubShapes()) {
         const TopAbs_ShapeEnum t = s.shape.ShapeType();
         if (t != TopAbs_FACE && t != TopAbs_SOLID) continue;
@@ -3691,6 +3821,7 @@ double MainWindow::selectedLook(bool precision) {
 /// Transparency / display precision: live on the objects, faces and solids of
 /// Shapes (a whole object's value drops those of its faces / solids).
 void MainWindow::updateLookOp() {
+    DLOG_SLOW("MainWindow::updateLookOp");
     OpPanel* p = myOpPanel;
     const bool precision = myOp == Op::Deflection;
     QString invalid;
@@ -3791,6 +3922,7 @@ void MainWindow::updateLookOp() {
 }
 
 void MainWindow::restoreLooks() {
+    DLOG_SLOW("MainWindow::restoreLooks");
     if (myLookOriginals.empty()) return;
     const auto originals = std::move(myLookOriginals);
     myLookOriginals.clear();
@@ -3818,6 +3950,7 @@ void MainWindow::restoreLooks() {
 /// Alt+Up / Alt+Down: the selected objects, faces and solids 10 % more / less
 /// transparent.
 void MainWindow::changeTransparency(double delta) {
+    DLOG_SLOW("MainWindow::changeTransparency");
     std::set<Part*> changed;
     auto step = [delta](double t) { return std::round(std::clamp(t + delta, 0.0, 1.0) * 10) / 10; };
     const int view = activeViewId();  // the look of the active view
@@ -3846,6 +3979,7 @@ void MainWindow::changeTransparency(double delta) {
 
 /// The colors before the Change color operation.
 void MainWindow::restoreColors() {
+    DLOG_SLOW("MainWindow::restoreColors");
     if (myColorOriginals.empty()) return;
     const auto originals = std::move(myColorOriginals);
     myColorOriginals.clear();
@@ -3862,6 +3996,7 @@ void MainWindow::restoreColors() {
 
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 void MainWindow::finishOperation(bool accept) {
+    DLOG_SLOW("MainWindow::finishOperation");
     clearFilletMarks();
     myFilletTables = nullptr;  // deleted with the panel
     myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
@@ -3965,6 +4100,7 @@ MainWindow::~MainWindow() {
 }
 
 bool MainWindow::operationInProgress() const {
+    DLOG_SLOW("MainWindow::operationInProgress");
     return transformInProgress() || myOpResult != nullptr;
 }
 
@@ -3972,6 +4108,7 @@ bool MainWindow::operationInProgress() const {
 /// white like a selection, at the position they had when picked: the axis
 /// stays visible even when the object it belongs to moves.
 void MainWindow::updateInputMarker() {
+    DLOG_SLOW("MainWindow::updateInputMarker");
     const auto& ctx = myViewer->context();
     if (!myInputMarker.IsNull()) {
         ctx->Remove(myInputMarker, Standard_False);
@@ -4005,6 +4142,7 @@ void MainWindow::updateInputMarker() {
 /// The panel's current tab expects edges (axis, vector), vertices (points) or
 /// nothing (typed values): the selection mode follows.
 void MainWindow::applyPanelSelectionMode() {
+    DLOG_SLOW("MainWindow::applyPanelSelectionMode");
     if (!myPanel) return;
     const TopAbs_ShapeEnum expected = myPanel->expectedInput();
     if (expected == OperationPanel::kUserSelectionMode)
@@ -4018,6 +4156,7 @@ void MainWindow::applyPanelSelectionMode() {
 /// expected kind feeds the panel; anything else ends the operation (it is then
 /// one undo step).
 void MainWindow::onUserSelectionChanged() {
+    DLOG_SLOW("MainWindow::onUserSelectionChanged");
     if (!myPanel || myGrabbing) return;
     // Shift (or Ctrl, or the Add / Remove selection modes): the active Set / List
     // field gets more (or less); otherwise only what was clicked.
@@ -4050,6 +4189,7 @@ void MainWindow::onUserSelectionChanged() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::startGrab() {
+    DLOG_SLOW("MainWindow::startGrab");
     if (selectionInOrder().empty()) return;  // T moves what is selected
     startOp(Op::Translation);
     if (!myOpPanel) return;
@@ -4078,6 +4218,7 @@ void MainWindow::startGrab() {
 /// R: like T, but the selection turns around its center, following the cursor
 /// turning around the center on screen (axis: the viewing direction, or X / Y / Z).
 void MainWindow::startRotateGrab() {
+    DLOG_SLOW("MainWindow::startRotateGrab");
     if (selectionInOrder().empty()) return;
     startOp(Op::Rotation);
     if (!myOpPanel) return;
@@ -4105,6 +4246,7 @@ void MainWindow::startRotateGrab() {
 /// the plane facing the camera; X / Y / Z: along an axis; N: along the normal
 /// of the first face).
 void MainWindow::startExtrudeGrab() {
+    DLOG_SLOW("MainWindow::startExtrudeGrab");
     if (selectionInOrder().empty()) return;
     startOp(Op::Extrusion);
     if (!myOpPanel) return;
@@ -4132,12 +4274,14 @@ void MainWindow::startExtrudeGrab() {
 }
 
 double MainWindow::screenAngle(const QPoint& pixel) const {
+    DLOG_SLOW("MainWindow::screenAngle");
     Standard_Integer cx = 0, cy = 0;
     myViewer->view()->Convert(myGrabCenter.X(), myGrabCenter.Y(), myGrabCenter.Z(), cx, cy);
     return std::atan2(double(cy - pixel.y()), double(pixel.x() - cx));  // screen y goes down
 }
 
 void MainWindow::updateRotateGrab(const QPoint& pixel, bool snap) {
+    DLOG_SLOW("MainWindow::updateRotateGrab");
     // Accumulated, so that several turns add up (no jump at +-180°).
     const double a = screenAngle(pixel);
     double step = a - myGrabLastAngle;
@@ -4175,6 +4319,7 @@ void MainWindow::updateRotateGrab(const QPoint& pixel, bool snap) {
 /// Ends the mouse movement; the result is kept and the panel stays open with
 /// the values, which can still be edited (Ctrl+Z undoes the whole operation).
 void MainWindow::endGrab() {
+    DLOG_SLOW("MainWindow::endGrab");
     if (!myGrabbing) return;
     myGrabbing = false;
     statusBar()->clearMessage();
@@ -4182,6 +4327,7 @@ void MainWindow::endGrab() {
 
 /// Ray going through a pixel of the view (physical pixels).
 bool MainWindow::cursorRay(const QPoint& pixel, gp_Pnt& origin, gp_Dir& direction) const {
+    DLOG_SLOW("MainWindow::cursorRay");
     Standard_Real x, y, z, vx, vy, vz;
     myViewer->view()->ConvertWithProj(pixel.x(), pixel.y(), x, y, z, vx, vy, vz);
     const gp_Vec v(vx, vy, vz);
@@ -4195,6 +4341,7 @@ bool MainWindow::cursorRay(const QPoint& pixel, gp_Pnt& origin, gp_Dir& directio
 /// selection's center (free move), or along the constraint axis (closest
 /// point between the axis and the cursor ray). Relative to the center.
 bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position) const {
+    DLOG_SLOW("MainWindow::grabPosition");
     gp_Pnt o;
     gp_Dir d;
     if (!cursorRay(pixel, o, d)) return false;
@@ -4220,12 +4367,14 @@ bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position) const {
 
 /// Cursor position in the 3D view, in physical pixels.
 QPoint MainWindow::cursorPixel() const {
+    DLOG_SLOW("MainWindow::cursorPixel");
     const double r = myViewer->devicePixelRatioF();
     const QPoint local = myViewer->mapFromGlobal(QCursor::pos());
     return QPoint(int(local.x() * r), int(local.y() * r));
 }
 
 double MainWindow::snapStep() const {
+    DLOG_SLOW("MainWindow::snapStep");
     constexpr int kSnapPixels = 15;
     const double raw = myViewer->view()->Convert(kSnapPixels);  // model units
     if (raw <= 0) return 1.0;
@@ -4235,6 +4384,7 @@ double MainWindow::snapStep() const {
 }
 
 void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
+    DLOG_SLOW("MainWindow::updateGrab");
     if (myGrabRotation) {
         updateRotateGrab(pixel, snap);
         return;
@@ -4274,6 +4424,7 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
 }
 
 bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
+    DLOG_SLOW("MainWindow::handleGrabEvent");
     if (!myOpPanel) {
         myGrabbing = false;
         return false;
@@ -4363,6 +4514,7 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
 /// The movement's start as a 3D point (its pixel changes when the view zooms or
 /// pans during the movement); none for a rotation.
 std::optional<gp_Pnt> MainWindow::grabAnchor() {
+    DLOG_SLOW("MainWindow::grabAnchor");
     if (myGrabRotation) return std::nullopt;
     const int axis = myGrabAxis;
     myGrabAxis = -1;  // the point of the plane facing the camera
@@ -4376,6 +4528,7 @@ std::optional<gp_Pnt> MainWindow::grabAnchor() {
 /// After a zoom or a pan: the movement goes on from the same start (a rotation:
 /// from the cursor's new angle).
 void MainWindow::reanchorGrab(const std::optional<gp_Pnt>& start) {
+    DLOG_SLOW("MainWindow::reanchorGrab");
     if (!myGrabbing) return;
     if (myGrabRotation) {
         myGrabLastAngle = screenAngle(cursorPixel());
@@ -4387,6 +4540,7 @@ void MainWindow::reanchorGrab(const std::optional<gp_Pnt>& start) {
 
 /// Applies a new color (the geometry is unchanged).
 void MainWindow::recolor(Part* part) {
+    DLOG_SLOW("MainWindow::recolor");
     refreshGeometry(part, [] {});  // the overlays follow the colors too
     updateVisibility();
     setModified(true);
@@ -4395,6 +4549,7 @@ void MainWindow::recolor(Part* part) {
 /// Origin and base vectors, created in every new study (as Salome GEOM does),
 /// in their own "Origin" collection.
 void MainWindow::createBaseObjects() {
+    DLOG_SLOW("MainWindow::createBaseObjects");
     // Visible but not selectable: a reference that clicks should not pick by accident.
     QTreeWidgetItem* coll = addCollection("Origin", true, false);
     --myCollectionCounter;  // not counted when naming new collections
@@ -4433,6 +4588,7 @@ void MainWindow::createBaseObjects() {
 /// H: hides the selected objects, or shows them if they are all hidden.
 /// Shown again after being hidden: with all its faces (hidden faces reset).
 void MainWindow::setPartVisible(Part* p, bool visible) {
+    DLOG_SLOW("MainWindow::setPartVisible");
     // In the active view (each view has its own look).
     Part::ViewLook look = p->lookIn(activeViewId());
     if (visible && !look.visible && p->hasHiddenSubShapes())
@@ -4443,6 +4599,7 @@ void MainWindow::setPartVisible(Part* p, bool visible) {
 
 /// Hides the selected sub-faces (display only); false if none is selected.
 bool MainWindow::hideSelectedFaces() {
+    DLOG_SLOW("MainWindow::hideSelectedFaces");
     std::map<Part*, std::pair<std::set<int>, std::set<int>>> byPart;  // faces, solids
     for (const SubShape& s : selectedSubShapes()) {
         if (!s.part) continue;
@@ -4482,6 +4639,7 @@ bool MainWindow::hideSelectedFaces() {
 
 /// The hidden faces of the selected objects are shown again.
 void MainWindow::showAllFaces() {
+    DLOG_SLOW("MainWindow::showAllFaces");
     bool any = false;
     for (Part* p : selectedObjects()) {
         if (!p->hasHiddenSubShapes()) continue;
@@ -4494,6 +4652,7 @@ void MainWindow::showAllFaces() {
 }
 
 void MainWindow::toggleSelectionVisibility() {
+    DLOG_SLOW("MainWindow::toggleSelectionVisibility");
     if (hideSelectedFaces()) return;  // H on sub-faces: hides them
     const auto parts = selectedParts();
     std::vector<QTreeWidgetItem*> collections;
@@ -4515,6 +4674,7 @@ void MainWindow::toggleSelectionVisibility() {
 /// shown, every other object is hidden; collections are shown if they hold a
 /// shown object.
 void MainWindow::showOnlySelection() {
+    DLOG_SLOW("MainWindow::showOnlySelection");
     const auto shown = selectedObjects();
     if (shown.empty()) return;
     for (QTreeWidgetItem* it : partItems()) {
@@ -4534,6 +4694,7 @@ void MainWindow::showOnlySelection() {
 /// Context menu Show / Hide / Activate / Deactivate: on the selected objects and
 /// collections (setVisible: visibility; setSelectable: the check mark).
 void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable) {
+    DLOG_SLOW("MainWindow::setSelectionFlags");
     for (QTreeWidgetItem* it : myTree->selectedItems()) {
         if (isCollection(it)) {
             if (setVisible) setCollectionVisibleIn(it, activeViewId(), visible);
@@ -4552,6 +4713,7 @@ void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelect
 /// The content of a collection goes next to it (same level, same place); the
 /// collection is removed.
 void MainWindow::ungroupCollection(QTreeWidgetItem* collection) {
+    DLOG_SLOW("MainWindow::ungroupCollection");
     finishOperation();
     QTreeWidgetItem* parent = collection->parent();
     int index = parent ? parent->indexOfChild(collection) : myTree->indexOfTopLevelItem(collection);
@@ -4571,6 +4733,7 @@ void MainWindow::ungroupCollection(QTreeWidgetItem* collection) {
 /// C: deactivates the selected objects and collections (not selectable in the
 /// 3D view), or activates them if they are all inactive.
 void MainWindow::toggleSelectionSelectable() {
+    DLOG_SLOW("MainWindow::toggleSelectionSelectable");
     const auto parts = selectedParts();
     std::vector<QTreeWidgetItem*> collections;
     for (QTreeWidgetItem* it : myTree->selectedItems())
@@ -4590,6 +4753,7 @@ void MainWindow::toggleSelectionSelectable() {
 /// selectable, every other object is deactivated; collections are active if
 /// they hold an active object.
 void MainWindow::selectableOnlySelection() {
+    DLOG_SLOW("MainWindow::selectableOnlySelection");
     const auto active = selectedObjects();
     if (active.empty()) return;
     for (QTreeWidgetItem* it : partItems()) {
@@ -4609,6 +4773,7 @@ void MainWindow::selectableOnlySelection() {
 /// Displays each object according to its visibility and display mode, and
 /// updates the eyes in the tree.
 void MainWindow::updateVisibility() {
+    DLOG_SLOW("MainWindow::updateVisibility");
     const auto& ctx = myViewer->context();
     const std::vector<SubShape> selectedSubs = selectedSubShapes();  // before anything is erased
     QSignalBlocker block(myTree);
@@ -4619,8 +4784,8 @@ void MainWindow::updateVisibility() {
                     : above ? icons::EyeState::Visible : icons::EyeState::HiddenByParent;
     };
     for (QTreeWidgetItem* c : collectionItems()) {
-        c->setIcon(kColEye, icons::eye(state(collectionVisibleIn(c, activeViewId()), ancestorsVisibleIn(c, activeViewId()))));
-        c->setIcon(kColSel, icons::check(state(isCollectionSelectable(c), ancestorsSelectable(c))));
+        setIconIfNew(c, kColEye, icons::eye(state(collectionVisibleIn(c, activeViewId()), ancestorsVisibleIn(c, activeViewId()))));
+        setIconIfNew(c, kColSel, icons::check(state(isCollectionSelectable(c), ancestorsSelectable(c))));
     }
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
@@ -4635,16 +4800,16 @@ void MainWindow::updateVisibility() {
         bool shownSomewhere = false;
         for (Viewer* v : myViews) shownSomewhere = shownSomewhere || shownIn(v->id());
         const bool shown = shownSomewhere;
-        it->setIcon(kColEye, icons::eye(!visibleHere     ? icons::EyeState::Hidden
+        setIconIfNew(it, kColEye, icons::eye(!visibleHere     ? icons::EyeState::Hidden
                                         : !parentVisible ? icons::EyeState::HiddenByParent
                                         : !p->hasHiddenSubShapes() ? icons::EyeState::Visible
                                                                  : icons::EyeState::PartlyHidden));
         // Check mark: black = selectable, dark gray = selectable itself but not
         // its collection (or being built), light gray = not selectable itself.
-        it->setIcon(kColSel, icons::check(!p->selectable ? icons::EyeState::Hidden
+        setIconIfNew(it, kColSel, icons::check(!p->selectable ? icons::EyeState::Hidden
                                           : isSelectableInView(p) ? icons::EyeState::Visible
                                                                   : icons::EyeState::HiddenByParent));
-        it->setIcon(kColName, treeIcon(*p));
+        setIconIfNew(it, kColName, treeIcon(*p));
         const bool interactive = isSelectableInView(p);
         if (p->kind == PrimKind::Measure) {  // only its dimension is shown
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
@@ -4671,7 +4836,10 @@ void MainWindow::updateVisibility() {
                 ctx->Erase(p->ais, Standard_False);
             }
         } else {
-            if (!ctx->IsDisplayed(p->ais)) ctx->Display(p->ais, PartPresentation::kEmptyMode, 0, Standard_False);
+            // Inactive: displayed without any selection loaded (selection modes come
+            // with applySelectionModes when it is active).
+            if (!ctx->IsDisplayed(p->ais))
+                ctx->Display(p->ais, PartPresentation::kEmptyMode, interactive ? 0 : -1, Standard_False);
             else if (p->ais->DisplayMode() != PartPresentation::kEmptyMode)
                 ctx->SetDisplayMode(p->ais, PartPresentation::kEmptyMode, Standard_False);
             // The carrier (selection, highlight, hover) in the active view only: the
@@ -4702,6 +4870,7 @@ void MainWindow::updateVisibility() {
 /// No selection button pressed: whole objects are selectable in the 3D view.
 /// Otherwise only their sub-shapes of the pressed types.
 void MainWindow::applySelectionModes(Part* p) {
+    DLOG_SLOW("MainWindow::applySelectionModes");
     const auto& ctx = myViewer->context();
     if (!ctx->IsDisplayed(p->ais)) return;
     std::vector<int> wanted;  // none: not selectable in the view
@@ -4714,11 +4883,19 @@ void MainWindow::applySelectionModes(Part* p) {
     for (int mode : active)
         if (std::find(wanted.begin(), wanted.end(), mode) == wanted.end())
             ctx->Deactivate(p->ais, mode);
+    // Inactive: its selections unloaded too. Loaded but deactivated, thousands of
+    // objects still made the selector rebuild its search tree at the first hover
+    // after each change (seconds). They are computed again when it is active.
+    if (wanted.empty()) {
+        if (ctx->SelectionManager()->Contains(p->ais)) ctx->SelectionManager()->Remove(p->ais);
+        return;
+    }
     for (int mode : wanted) ctx->Activate(p->ais, mode);
 }
 
 /// Log: the selectable types, and the modes really active on the shown objects.
 void MainWindow::logSelectionModes(const QString& why) {
+    DLOG_SLOW("MainWindow::logSelectionModes");
     QStringList types, objects;
     for (TopAbs_ShapeEnum t : mySubShapeTypes)
         types << (t == TopAbs_VERTEX ? "vertices" : t == TopAbs_EDGE ? "edges" : t == TopAbs_FACE ? "faces" : "solids");
@@ -4742,10 +4919,12 @@ void MainWindow::logSelectionModes(const QString& why) {
 
 /// Sets the selectable sub-shape types by pressing / releasing the buttons.
 void MainWindow::setSubShapeTypes(const std::set<TopAbs_ShapeEnum>& types) {
+    DLOG_SLOW("MainWindow::setSubShapeTypes");
     for (auto& [type, action] : mySubShapeActions) action->setChecked(types.count(type) > 0);
 }
 
 void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
+    DLOG_SLOW("MainWindow::setSubShapeSelectable");
     if (selectable)
         mySubShapeTypes.insert(type);
     else
@@ -4760,6 +4939,7 @@ void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
 /// Rebuilds the 3D selection: objects selected in the tree, plus the selected
 /// sub-shapes whose type is still selectable.
 void MainWindow::resyncSelection(bool redraw) {
+    DLOG_SLOW("MainWindow::resyncSelection");
     const auto& ctx = myViewer->context();
     std::vector<Handle(SelectMgr_EntityOwner)> kept;
     for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
@@ -4784,6 +4964,7 @@ void MainWindow::resyncSelection(bool redraw) {
 /// Sub-shapes selected in the 3D view (display decorations such as arrow heads
 /// are ignored: they are not part of the object's geometry).
 std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
+    DLOG_SLOW("MainWindow::selectedSubShapes");
     std::vector<SubShape> result;
     const auto& ctx = myViewer->context();
     for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
@@ -4834,6 +5015,7 @@ std::vector<MainWindow::SubShape> MainWindow::selectedSubShapes() const {
 }
 
 std::vector<MainWindow::SubShape> MainWindow::selectionInOrder() const {
+    DLOG_SLOW("MainWindow::selectionInOrder");
     std::vector<SubShape> result;
     std::vector<const Part*> wholeParts;
     const auto& ctx = myViewer->context();
@@ -4865,6 +5047,7 @@ std::vector<MainWindow::SubShape> MainWindow::selectionInOrder() const {
 
 /// A measure's label dragged in the view: its new position is kept (undoable).
 void MainWindow::moveMeasureLabel(const Handle(AIS_InteractiveObject)& dimension, const gp_Pnt& position) {
+    DLOG_SLOW("MainWindow::moveMeasureLabel");
     for (const auto& up : myParts)
         if (up->dimension == dimension) {
             up->hasTextPosition = true;
@@ -4875,6 +5058,7 @@ void MainWindow::moveMeasureLabel(const Handle(AIS_InteractiveObject)& dimension
 }
 
 Part* MainWindow::wholePartOf(const TopoDS_Shape& shape) const {
+    DLOG_SLOW("MainWindow::wholePartOf");
     for (const auto& up : myParts)
         if (up->shape.IsSame(shape)) return up.get();
     return nullptr;
@@ -4883,6 +5067,7 @@ Part* MainWindow::wholePartOf(const TopoDS_Shape& shape) const {
 /// End of a Modify operation: the objects take their new shape (placed as it is:
 /// placement reset; a primitive becomes a plain shape of the result's kind).
 void MainWindow::applyInPlace() {
+    DLOG_SLOW("MainWindow::applyInPlace");
     clearOpResult();
     for (const auto& [part, shape] : myInPlace) {
         Part* p = part;
@@ -4906,6 +5091,7 @@ void MainWindow::applyInPlace() {
 }
 
 void MainWindow::clearOpResult() {
+    DLOG_SLOW("MainWindow::clearOpResult");
     if (!myOpResult) return;
     const auto& ctx = myViewer->context();
     for (const Handle(AIS_Shape)& obj : myOpResult->presentations())
@@ -4917,6 +5103,7 @@ void MainWindow::clearOpResult() {
 
 void MainWindow::setOpResult(PrimKind kind, const QString& baseName, const TopoDS_Shape& shape,
                              const QStringList& inputs) {
+    DLOG_SLOW("MainWindow::setOpResult");
     auto part = std::make_unique<Part>();
     part->kind = kind;
     part->color = defaultColor(kind);
@@ -4934,6 +5121,7 @@ void MainWindow::setOpResult(PrimKind kind, const QString& baseName, const TopoD
 /// The preview: displayed, not selectable (an operation never takes its own
 /// result as an input), not in the tree.
 void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName) {
+    DLOG_SLOW("MainWindow::setOpResult");
     const auto& ctx = myViewer->context();
     if (myOpResult) {  // reuse the presentations: no flicker
         part->ais = myOpResult->ais;
@@ -5015,6 +5203,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
 /// The active view changed during an operation: what belongs to the operation
 /// (preview, white inputs, moved and tinted objects) goes to that view.
 void MainWindow::operationFollowsActiveView() {
+    DLOG_SLOW("MainWindow::operationFollowsActiveView");
     if (!myPanel) return;
     if (myOpResult) {
         for (const Handle(AIS_Shape)& o : myOpResult->presentations())
@@ -5029,6 +5218,7 @@ void MainWindow::operationFollowsActiveView() {
 }
 
 void MainWindow::commitOpResult() {
+    DLOG_SLOW("MainWindow::commitOpResult");
     if (!myOpResult) return;
     // A wire / face / shell / solid asked for, but several came out: a
     // collection holding them side by side (not one compound).
@@ -5173,6 +5363,7 @@ TopoDS_Shape oneOrCompound(const std::vector<TopoDS_Shape>& shapes) {
 }  // namespace
 
 void MainWindow::startOp(Op op) {
+    DLOG_SLOW("MainWindow::startOp");
     dlog::write("operation", QString("start %1").arg(int(op)));
     finishOperation();  // another operation starts
     const TopAbs_ShapeEnum selectedType = selectedInputType();
@@ -5664,6 +5855,7 @@ void MainWindow::startOp(Op op) {
 
 /// Recomputes the result of the operation from the panel's inputs and values.
 void MainWindow::updateOp() {
+    DLOG_SLOW("MainWindow::updateOp");
     // "Show original" toggled: the white inputs shown / hidden.
     if (myOpPanel && myOpPanel->option("showOriginal") != myShowOriginal) {
         myShowOriginal = myOpPanel->option("showOriginal");
@@ -6528,6 +6720,7 @@ void MainWindow::updateOp() {
 /// their presentations, placement written at the end); sub-shapes are copied
 /// at the new position into a new object (a compound if several).
 void MainWindow::updateTransformOp() {
+    DLOG_SLOW("MainWindow::updateTransformOp");
     OpPanel* p = myOpPanel;
     const int tab = p->currentTab();
     QString need, error;
@@ -6646,6 +6839,7 @@ void MainWindow::updateTransformOp() {
 }
 
 PrimKind MainWindow::kindFor(const TopoDS_Shape& shape) {
+    DLOG_SLOW("MainWindow::kindFor");
     switch (shape.ShapeType()) {
         case TopAbs_VERTEX: return PrimKind::Point;
         case TopAbs_EDGE: return PrimKind::Edge;
@@ -6662,6 +6856,7 @@ PrimKind MainWindow::kindFor(const TopoDS_Shape& shape) {
 /// signal (and while the mouse button is down), so the selection is emptied once
 /// the current event is over, if the same operation is still open.
 void MainWindow::clearSelectionQuietly() {
+    DLOG_SLOW("MainWindow::clearSelectionQuietly");
     QTimer::singleShot(0, this, [this, panel = QPointer<OperationPanel>(myPanel)] {
         if (!panel || panel != myPanel) return;
         clearSelectionNow();
@@ -6669,6 +6864,7 @@ void MainWindow::clearSelectionQuietly() {
 }
 
 void MainWindow::clearSelectionNow() {
+    DLOG_SLOW("MainWindow::clearSelectionNow");
     myKeptSubShapes.clear();
     QTimer::singleShot(0, this, &MainWindow::updateOwnerHighlight);
     mySyncing = true;
@@ -6683,6 +6879,7 @@ void MainWindow::clearSelectionNow() {
 /// Selected objects, a selected collection standing for all its objects (each
 /// object once, in tree order).
 std::vector<Part*> MainWindow::selectedObjects() const {
+    DLOG_SLOW("MainWindow::selectedObjects");
     std::vector<Part*> parts;
     for (QTreeWidgetItem* it : partItems()) {
         const bool selected = it->isSelected() || ancestorSelected(it);
@@ -6692,6 +6889,7 @@ std::vector<Part*> MainWindow::selectedObjects() const {
 }
 
 std::vector<Part*> MainWindow::selectedParts() const {
+    DLOG_SLOW("MainWindow::selectedParts");
     std::vector<Part*> parts;
     for (QTreeWidgetItem* it : myTree->selectedItems())
         if (Part* p = partOf(it)) parts.push_back(p);
@@ -6711,6 +6909,7 @@ static int subDisplayOf(const Part& p, const Part::SubKey& key, int whole) {
 }
 
 std::map<Part*, std::vector<Part::SubKey>> MainWindow::selectedDisplaySubs() const {
+    DLOG_SLOW("MainWindow::selectedDisplaySubs");
     std::map<Part*, std::vector<Part::SubKey>> subs;
     for (const SubShape& s : selectedSubShapes()) {
         const TopAbs_ShapeEnum type = s.shape.ShapeType();
@@ -6725,6 +6924,7 @@ std::map<Part*, std::vector<Part::SubKey>> MainWindow::selectedDisplaySubs() con
 /// change(flags) gives the new ones. A whole object's change drops its faces'
 /// and solids' own flags.
 void MainWindow::changeDisplay(const std::function<int(int)>& change) {
+    DLOG_SLOW("MainWindow::changeDisplay");
     const auto subs = selectedDisplaySubs();
     if (!subs.empty()) {
         for (const auto& [part, keys] : subs) {
@@ -6758,17 +6958,20 @@ void MainWindow::changeDisplay(const std::function<int(int)>& change) {
 
 /// Presets (W / S / Shift+E): edges and faces set, points kept.
 void MainWindow::setDisplayMode(DisplayMode mode) {
+    DLOG_SLOW("MainWindow::setDisplayMode");
     changeDisplay([mode](int flags) { return (flags & kShowPoints) | edgesAndFaces(mode); });
 }
 
 /// Points / Edges / Faces: off if the first of the selection shows it, on otherwise.
 void MainWindow::toggleDisplayFlag(int flag) {
+    DLOG_SLOW("MainWindow::toggleDisplayFlag");
     const bool on = !(currentDisplay() & flag);
     changeDisplay([flag, on](int flags) { return on ? flags | flag : flags & ~flag; });
 }
 
 /// Flags of the first selected face / solid, or object; -1: nothing selected.
 int MainWindow::currentDisplay() const {
+    DLOG_SLOW("MainWindow::currentDisplay");
     const auto subs = selectedDisplaySubs();
     if (!subs.empty())
         return subDisplayOf(*subs.begin()->first, subs.begin()->second.front(),
@@ -6780,6 +6983,7 @@ int MainWindow::currentDisplay() const {
 /// Reset display: the selected faces / solids display like their object again
 /// (their own flags dropped; a solid's faces too).
 void MainWindow::resetSubDisplay() {
+    DLOG_SLOW("MainWindow::resetSubDisplay");
     const auto subs = selectedDisplaySubs();
     for (const auto& [part, keys] : subs) {
         Part* p = part;
@@ -6804,6 +7008,7 @@ void MainWindow::resetSubDisplay() {
 
 /// Context menus: the display submenu (toggles, presets, reset).
 void MainWindow::addDisplayMenu(QMenu& menu) {
+    DLOG_SLOW("MainWindow::addDisplayMenu");
     QMenu* modes = menu.addMenu("Display mode");
     for (QAction* a : myDisplayFlagActs) modes->addAction(a);
     modes->addSeparator();
@@ -6819,6 +7024,7 @@ void MainWindow::addDisplayMenu(QMenu& menu) {
 /// Bring to front: on for the selected objects (off if the first one is in
 /// front already), in the active view.
 void MainWindow::toggleFront() {
+    DLOG_SLOW("MainWindow::toggleFront");
     const auto parts = selectedObjects();
     if (parts.empty()) return;
     const int view = activeViewId();
@@ -6836,6 +7042,7 @@ void MainWindow::toggleFront() {
 
 /// Frames the selected objects (a collection: its objects) and sub-shapes.
 void MainWindow::fitSelection() {
+    DLOG_SLOW("MainWindow::fitSelection");
     Bnd_Box box;
     for (const Part* p : selectedObjects())
         if (p->lookIn(activeViewId()).visible) BRepBndLib::Add(p->shape, box);
@@ -6846,6 +7053,7 @@ void MainWindow::fitSelection() {
 /// Pressed buttons = display modes of the selected objects. Actions working on
 /// the selected objects are disabled when nothing is selected.
 void MainWindow::updateDisplayActions() {
+    DLOG_SLOW("MainWindow::updateDisplayActions");
     const auto parts = selectedObjects();
     // T / R / E also take selected sub-shapes (they go into the Shapes field).
     const bool anything = !parts.empty() || !selectedSubShapes().empty();
@@ -6872,6 +7080,7 @@ void MainWindow::updateDisplayActions() {
 }
 
 void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
+    DLOG_SLOW("MainWindow::onItemChanged");
     if (column == kColName) {
         if (Part* p = partOf(item)) {
             p->name = item->text(kColName);
@@ -6886,6 +7095,7 @@ void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
 // ---------------------------------------------------------------------------
 
 void MainWindow::setModified(bool modified) {
+    DLOG_SLOW("MainWindow::setModified");
     if (myLoading) return;
     myModified = modified;
     setWindowModified(modified);
@@ -6893,6 +7103,7 @@ void MainWindow::setModified(bool modified) {
 }
 
 void MainWindow::updateTitle() {
+    DLOG_SLOW("MainWindow::updateTitle");
     const QString name = myStudyPath.isEmpty() ? "Untitled" : QFileInfo(myStudyPath).fileName();
     QString title = name + "[*] - Cadeos";
     if (!myDevStudyPath.isEmpty()) title += "  [development mode]";
@@ -6901,6 +7112,7 @@ void MainWindow::updateTitle() {
 }
 
 bool MainWindow::maybeSave() {
+    DLOG_SLOW("MainWindow::maybeSave");
     if (!myModified) return true;
     const auto answer = QMessageBox::warning(
         this, "Cadeos", "The study has unsaved changes. Save them?",
@@ -6910,6 +7122,7 @@ bool MainWindow::maybeSave() {
 }
 
 void MainWindow::newStudy() {
+    DLOG_SLOW("MainWindow::newStudy");
     if (!maybeSave()) return;
     clearScene();
     closeExtraViews();  // a new study: one view, plain
@@ -6925,6 +7138,7 @@ void MainWindow::newStudy() {
 }
 
 void MainWindow::openStudy() {
+    DLOG_SLOW("MainWindow::openStudy");
     if (!maybeSave()) return;
     const QString path = QFileDialog::getOpenFileName(this, "Open study", QString(),
                                                       study::kFileFilter);
@@ -6934,6 +7148,7 @@ void MainWindow::openStudy() {
 
 /// Opens a study (File > Open, or given on the command line); a message if it cannot.
 bool MainWindow::openStudyFile(const QString& path) {
+    DLOG_SLOW("MainWindow::openStudyFile");
     QString error;
     if (!QFileInfo::exists(path)) error = "No such file.";
     else if (readStudy(path, nullptr, &error)) {
@@ -6947,10 +7162,12 @@ bool MainWindow::openStudyFile(const QString& path) {
 }
 
 bool MainWindow::saveStudy() {
+    DLOG_SLOW("MainWindow::saveStudy");
     return myStudyPath.isEmpty() ? saveStudyAs() : saveStudyTo(myStudyPath);
 }
 
 bool MainWindow::saveStudyAs() {
+    DLOG_SLOW("MainWindow::saveStudyAs");
     QString path = QFileDialog::getSaveFileName(
         this, "Save study as", myStudyPath.isEmpty() ? "untitled.cdos" : myStudyPath,
         study::kFileFilter);
@@ -6960,6 +7177,7 @@ bool MainWindow::saveStudyAs() {
 }
 
 bool MainWindow::saveStudyTo(const QString& path) {
+    DLOG_SLOW("MainWindow::saveStudyTo");
     finishOperation();  // save the final positions
     QString error;
     if (!writeStudy(path, QJsonObject(), &error)) {
@@ -6976,6 +7194,7 @@ bool MainWindow::saveStudyTo(const QString& path) {
 /// Writes the current scene to a study file. extraAppData is merged into the
 /// application data (used by the development mode).
 bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData, QString* error) {
+    DLOG_SLOW("MainWindow::writeStudy");
     std::function<study::EntryToSave(QTreeWidgetItem*)> entryOf = [&](QTreeWidgetItem* it) {
         study::EntryToSave e;
         if (const Part* p = partOf(it)) {
@@ -7019,6 +7238,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
 /// Replaces the current scene with the content of a study file.
 /// On failure the current scene is left untouched.
 bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* error) {
+    DLOG_SLOW("MainWindow::readStudy");
     std::vector<study::LoadedEntry> entries;
     study::Content content;
     if (!study::load(path, entries, content, error)) return false;
@@ -7084,6 +7304,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
 
 /// The 3D views of the study: their numbers, layout, cameras, backgrounds.
 QJsonObject MainWindow::viewsState() const {
+    DLOG_SLOW("MainWindow::viewsState");
     QJsonObject state;
     QJsonArray ids;
     QJsonObject cameras, backgrounds;
@@ -7107,6 +7328,7 @@ QJsonObject MainWindow::viewsState() const {
 /// A view's own size in physical pixels (also the size of its images),
 /// centered in its window; an empty size: the view fills its window.
 void MainWindow::setViewSize(Viewer* view, const QSize& size) {
+    DLOG_SLOW("MainWindow::setViewSize");
     QWidget* border = view->parentWidget();
     auto* grid = qobject_cast<QGridLayout*>(border->parentWidget()->layout());
     if (size.isValid() && !size.isEmpty()) {
@@ -7129,6 +7351,7 @@ void MainWindow::setViewSize(Viewer* view, const QSize& size) {
 
 /// View size: width and height in pixels, or the whole window.
 void MainWindow::chooseViewSize(Viewer* view) {
+    DLOG_SLOW("MainWindow::chooseViewSize");
     QDialog dialog(this);
     dialog.setWindowTitle(QString("Size of 3D view %1").arg(view->id()));
     auto* form = new QFormLayout(&dialog);
@@ -7167,6 +7390,7 @@ void MainWindow::chooseViewSize(Viewer* view) {
 
 /// Back to the first view only (the others deleted at once).
 void MainWindow::closeExtraViews() {
+    DLOG_SLOW("MainWindow::closeExtraViews");
     setActiveView(myViews.front());
     while (myViewDocks.size() > 1) delete myViewDocks.back();  // its destroyed() handler cleans up
     myViewCounter = 1;
@@ -7174,6 +7398,7 @@ void MainWindow::closeExtraViews() {
 
 /// The views of a study (older studies: those of the preferences, as before).
 void MainWindow::restoreViews(const QJsonObject& state) {
+    DLOG_SLOW("MainWindow::restoreViews");
     QList<int> ids;
     QByteArray layout;
     if (state.isEmpty()) {
@@ -7223,6 +7448,7 @@ void MainWindow::restoreViews(const QJsonObject& state) {
 }
 
 void MainWindow::restoreLayout() {
+    DLOG_SLOW("MainWindow::restoreLayout");
     const auto s = openSettings();
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
@@ -7248,6 +7474,7 @@ void MainWindow::restoreLayout() {
 }
 
 void MainWindow::loadTheme() {
+    DLOG_SLOW("MainWindow::loadTheme");
     const auto s = openSettings();
     const std::pair<QColor*, const char*> colors[] = {
         {&gTheme.object, "object"}, {&gTheme.lines, "lines"}, {&gTheme.edges, "edges"},
@@ -7261,6 +7488,7 @@ void MainWindow::loadTheme() {
 }
 
 void MainWindow::saveTheme() {
+    DLOG_SLOW("MainWindow::saveTheme");
     const auto s = openSettings();
     s->setValue("theme/object", gTheme.object.name());
     s->setValue("theme/lines", gTheme.lines.name());
@@ -7275,6 +7503,7 @@ void MainWindow::saveTheme() {
 /// The theme's colors on the view (highlights, edges); objects keep their own
 /// color (the theme gives new objects theirs).
 void MainWindow::applyTheme() {
+    DLOG_SLOW("MainWindow::applyTheme");
     const QColor channel = gTheme.channels[myActiveChannel];
     myViewer->setHighlightColors(occColor(gTheme.hover), occColor(channel), occColor(channel));
     // The tree too: selected items on the channel's color (text black or white,
@@ -7310,6 +7539,7 @@ void MainWindow::applyTheme() {
 
 /// A view's background: its own colors, or the theme's.
 void MainWindow::applyBackground(Viewer* view) {
+    DLOG_SLOW("MainWindow::applyBackground");
     const auto own = myViewBackgrounds.find(view->id());
     const bool mine = own != myViewBackgrounds.end();
     view->setBackground(occColor(mine ? own->second.first : gTheme.backgroundTop),
@@ -7319,6 +7549,7 @@ void MainWindow::applyBackground(Viewer* view) {
 /// Background colors of one view (top and bottom of its gradient), live; Default:
 /// the preferences' again.
 void MainWindow::chooseViewBackground(Viewer* view) {
+    DLOG_SLOW("MainWindow::chooseViewBackground");
     const auto saved = myViewBackgrounds;
     std::pair<QColor, QColor> colors{gTheme.backgroundTop, gTheme.backgroundBottom};
     if (auto it = myViewBackgrounds.find(view->id()); it != myViewBackgrounds.end()) colors = it->second;
@@ -7362,12 +7593,14 @@ void MainWindow::chooseViewBackground(Viewer* view) {
 }
 
 void MainWindow::setUnitMeters(bool meters) {
+    DLOG_SLOW("MainWindow::setUnitMeters");
     myUnitMeters = meters;
     prim::setBaseSize(meters ? 1.0 : 1000.0);
     shapeio::setModelUnitMeters(meters);
 }
 
 void MainWindow::setShowConnections(bool on) {
+    DLOG_SLOW("MainWindow::setShowConnections");
     if (on == gShowConnections) return;
     gShowConnections = on;
     openSettings()->setValue("view/connections", on);
@@ -7378,6 +7611,7 @@ void MainWindow::setShowConnections(bool on) {
 
 /// Preferences: point size, edge and isoline widths; every object is drawn again.
 void MainWindow::setLineStyle(int pointSize, double edgeWidth, double isoWidth) {
+    DLOG_SLOW("MainWindow::setLineStyle");
     gPointSize = pointSize;
     gEdgeWidth = edgeWidth;
     gIsoWidth = isoWidth;
@@ -7388,6 +7622,7 @@ void MainWindow::setLineStyle(int pointSize, double edgeWidth, double isoWidth) 
 }
 
 void MainWindow::setIsoLines(int count) {
+    DLOG_SLOW("MainWindow::setIsoLines");
     gIsoLines = std::clamp(count, 0, 20);
     const auto& ctx = myViewer->context();
     for (const auto& up : myParts) {
@@ -7399,6 +7634,7 @@ void MainWindow::setIsoLines(int count) {
 }
 
 void MainWindow::setIconSize(int pixels) {
+    DLOG_SLOW("MainWindow::setIconSize");
     myIconSize = std::clamp(pixels, 1, 512);
     for (QToolBar* bar : findChildren<QToolBar*>()) bar->setIconSize(QSize(myIconSize, myIconSize));
     scheduleLayoutSave();
@@ -7406,6 +7642,7 @@ void MainWindow::setIconSize(int pixels) {
 
 /// Edit > Preferences: applied immediately, saved with the window layout.
 void MainWindow::showPreferences() {
+    DLOG_SLOW("MainWindow::showPreferences");
     QDialog dialog(this);
     dialog.setWindowTitle("Preferences");
     auto* form = new QFormLayout(&dialog);
@@ -7572,6 +7809,7 @@ void MainWindow::showPreferences() {
 }
 
 void MainWindow::saveLayout() {
+    DLOG_SLOW("MainWindow::saveLayout");
     const auto s = openSettings();
     s->setValue("window/geometry", saveGeometry());
     s->setValue("window/state", saveState(kLayoutVersion));  // toolbars and panels
@@ -7597,10 +7835,12 @@ void MainWindow::saveLayout() {
 
 /// Saves shortly after the last change (moving a toolbar emits many events).
 void MainWindow::scheduleLayoutSave() {
+    DLOG_SLOW("MainWindow::scheduleLayoutSave");
     if (myLayoutTimer) myLayoutTimer->start();
 }
 
 void MainWindow::watchLayoutChanges() {
+    DLOG_SLOW("MainWindow::watchLayoutChanges");
     myLayoutTimer = new QTimer(this);
     myLayoutTimer->setSingleShot(true);
     myLayoutTimer->setInterval(300);
@@ -7625,6 +7865,7 @@ void MainWindow::watchLayoutChanges() {
 /// (accepting ShortcutOverride keeps the shortcut from firing). Ignored while
 /// typing in a text field, during a T movement (X / Y / Z), and with Ctrl / Alt.
 bool MainWindow::handleNavigationKey(QEvent* event) {
+    DLOG_SLOW("MainWindow::handleNavigationKey");
     const QEvent::Type type = event->type();
     if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress && type != QEvent::KeyRelease)
         return false;
@@ -7675,6 +7916,7 @@ bool MainWindow::handleNavigationKey(QEvent* event) {
 
 /// Continuous movement while keys are held, proportional to the elapsed time.
 void MainWindow::navigationTick() {
+    DLOG_SLOW("MainWindow::navigationTick");
     const double dt = std::min(0.1, myNavClock.nsecsElapsed() * 1e-9);
     myNavClock.restart();
     const bool fast = QGuiApplication::queryKeyboardModifiers() & Qt::ShiftModifier;
@@ -7729,6 +7971,7 @@ void MainWindow::navigationTick() {
 }
 
 bool MainWindow::handleClickKey(QEvent* event) {
+    DLOG_SLOW("MainWindow::handleClickKey");
     const QEvent::Type type = event->type();
     if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress && type != QEvent::KeyRelease)
         return false;
@@ -7795,6 +8038,7 @@ bool MainWindow::handleClickKey(QEvent* event) {
 /// Numeric keypad: 1 / 3 / 7 / 0 = front / right / top / iso view, Ctrl = opposite
 /// view. Ignored while typing in a text field (numbers can be typed on the keypad).
 bool MainWindow::handleKeypadView(QKeyEvent* event) {
+    DLOG_SLOW("MainWindow::handleKeypadView");
     if (!(event->modifiers() & Qt::KeypadModifier)) return false;
     if (QApplication::activeWindow() != this) return false;
     QWidget* focus = QApplication::focusWidget();
@@ -7817,6 +8061,7 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 /// A click on the eye (shown / hidden) or the check mark (active or not) of a
 /// tree item: the selection does not change.
 void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
+    DLOG_SLOW("MainWindow::toggleTreeColumn");
     if (column == kColSel) {  // check mark: selectable in the 3D view or not
         if (isCollection(item))
             item->setData(kColName, kRoleCollSelectable, !isCollectionSelectable(item));
@@ -7843,6 +8088,7 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    DLOG_SLOW("MainWindow::eventFilter");
     // The tree's eye and check mark columns: a press toggles, without selecting.
     if (myTree && watched == myTree->viewport() &&
         (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
@@ -8026,16 +8272,19 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MainWindow::moveEvent(QMoveEvent* event) {
+    DLOG_SLOW("MainWindow::moveEvent");
     QMainWindow::moveEvent(event);
     scheduleLayoutSave();
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
+    DLOG_SLOW("MainWindow::resizeEvent");
     QMainWindow::resizeEvent(event);
     scheduleLayoutSave();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    DLOG_SLOW("MainWindow::closeEvent");
     finishSketch(true);  // the sketch being drawn is kept
     finishOperation();
     saveLayout();
@@ -8064,6 +8313,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 // ---------------------------------------------------------------------------
 
 void MainWindow::importShapes() {
+    DLOG_SLOW("MainWindow::importShapes");
     const QStringList files =
         QFileDialog::getOpenFileNames(this, "Import", QString(), shapeio::importFilter());
     if (files.isEmpty()) return;
@@ -8128,6 +8378,7 @@ void MainWindow::importShapes() {
 /// Assembly tree of a tree item: a collection is an assembly of its content
 /// (recursively), an object is a part.
 shapeio::AssemblyNode MainWindow::assemblyNode(QTreeWidgetItem* item) const {
+    DLOG_SLOW("MainWindow::assemblyNode");
     shapeio::AssemblyNode node;
     node.name = item->text(kColName);
     if (const Part* p = partOf(item)) {
@@ -8169,6 +8420,7 @@ QString fileNameOf(QString name) {
 /// The selected tree items, in tree order: an object, or a folder (one file
 /// with all its content: it does not stand for its objects one by one).
 std::vector<MainWindow::ExportItem> MainWindow::exportItems() const {
+    DLOG_SLOW("MainWindow::exportItems");
     std::vector<ExportItem> items;
     std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
         if (it->isSelected() && (isCollection(it) || partOf(it))) {
@@ -8204,6 +8456,7 @@ std::vector<MainWindow::ExportItem> MainWindow::exportItems() const {
 /// format too; the mesh (STL, VTK): a level or a deflection and an angle, ASCII,
 /// units. `sample`: an item the level's values are shown for. False if cancelled.
 bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& c, bool meshFormat) {
+    DLOG_SLOW("MainWindow::exportOptionsDialog");
     const auto settings = openSettings();
     c.folder = settings->value("export/folder", QDir::homePath()).toString();
     c.format = std::max<int>(0, kExportFormats.indexOf(settings->value("export/format", "STL").toString()));
@@ -8360,6 +8613,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
 /// folder: a compound of its content). Results go into the report's lists.
 void MainWindow::writeExportItem(const QString& path, int format, const ExportItem& item, const ExportChoices& c,
                                  ExportReport& report) {
+    DLOG_SLOW("MainWindow::writeExportItem");
     const QString label = QFileInfo(path).fileName();
     const bool mesh = format <= 1;
     if (item.shape.IsNull() || (mesh && !TopExp_Explorer(item.shape, TopAbs_FACE).More())) {
@@ -8408,6 +8662,7 @@ static bool compressInto(const QString& archivePath, int compression, const QStr
 /// The end of an export: a message when something is worth telling, otherwise
 /// the status line.
 void MainWindow::showExportReport(const QString& title, const QString& where, const ExportReport& r) {
+    DLOG_SLOW("MainWindow::showExportReport");
     if (r.skipped.isEmpty() && r.renamed.isEmpty() && r.holes.isEmpty() && r.failed.isEmpty()) {
         statusBar()->showMessage(QString("%1 file(s) written in %2").arg(r.written.size()).arg(where), 6000);
         return;
@@ -8429,6 +8684,7 @@ void MainWindow::showExportReport(const QString& title, const QString& where, co
 /// The image of a view (its size), in a file whose format is its extension
 /// (PNG by default; JPEG, BMP...).
 void MainWindow::saveViewImage(Viewer* view) {
+    DLOG_SLOW("MainWindow::saveViewImage");
     const auto settings = openSettings();
     const QString dir = settings->value("image/lastDir", QDir::homePath()).toString();
     QString suffix = settings->value("image/lastSuffix", "png").toString();
@@ -8453,6 +8709,7 @@ void MainWindow::saveViewImage(Viewer* view) {
 /// File > Export: each selected object or folder in a file of its own, its name
 /// asked (the item's name by default); the mesh options (STL, VTK) asked once.
 void MainWindow::exportShapes() {
+    DLOG_SLOW("MainWindow::exportShapes");
     finishOperation();  // export the final positions
     const std::vector<ExportItem> items = exportItems();
     if (items.empty()) return;  // the action is disabled without a selection
@@ -8499,6 +8756,7 @@ void MainWindow::exportShapes() {
 
 /// All the files written in one archive (named in the options), in that folder.
 void MainWindow::archiveAll(const QDir& dir, const ExportChoices& choices, ExportReport& report) {
+    DLOG_SLOW("MainWindow::archiveAll");
     const QString archivePath = dir.filePath(fileNameOf(choices.archiveName) + archive::suffix(
                                     choices.compression == 1 ? archive::Kind::Zip : archive::Kind::TarGz));
     if (compressInto(archivePath, choices.compression, report.paths, report.failed))
@@ -8510,6 +8768,7 @@ void MainWindow::archiveAll(const QDir& dir, const ExportChoices& choices, Expor
 /// ("hello-" / "there" / "-1234" -> hello-there-1234.stl); the same name again
 /// gets _1, _2...
 void MainWindow::batchExport() {
+    DLOG_SLOW("MainWindow::batchExport");
     finishOperation();
     const std::vector<ExportItem> items = exportItems();
     if (items.empty()) {
@@ -8562,6 +8821,7 @@ void MainWindow::batchExport() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::showMouseControls() {
+    DLOG_SLOW("MainWindow::showMouseControls");
     // In a scrolled area: the list is taller than some screens.
     const bool leftSelects = myViewer->leftDragSelects();
     const QString select = leftSelects ? "Left" : "Right", rotate = leftSelects ? "Right" : "Left";
@@ -8645,6 +8905,7 @@ void MainWindow::showMouseControls() {
 }
 
 void MainWindow::showAbout() {
+    DLOG_SLOW("MainWindow::showAbout");
     QMessageBox box(this);
     box.setWindowTitle("About Cadeos");
     box.setIconPixmap(icons::application().pixmap(96, 96));
@@ -8662,6 +8923,7 @@ void MainWindow::showAbout() {
 /// In the tree, the objects owning the selected sub-shapes get a light amber
 /// background (the selection itself keeps the usual highlight).
 void MainWindow::updateOwnerHighlight() {
+    DLOG_SLOW("MainWindow::updateOwnerHighlight");
     std::set<const Part*> owners;
     for (const SubShape& s : selectedSubShapes())
         if (s.part) owners.insert(s.part);
@@ -8673,6 +8935,11 @@ void MainWindow::updateOwnerHighlight() {
     QSignalBlocker block(myTree);
     for (QTreeWidgetItem* it : partItems()) {
         const bool owner = owners.count(partOf(it)) > 0;
+        // Changed only where it changes (or the color changed): every row repainted
+        // at each click with thousands of objects.
+        const QString mark = owner ? ownerColor.name() : QString();
+        if (it->data(kColName, kRoleOwnerMark).toString() == mark) continue;
+        it->setData(kColName, kRoleOwnerMark, mark);
         for (int column = 0; column < myTree->columnCount(); ++column)
             it->setBackground(column, owner ? QBrush(ownerColor) : QBrush());
         if (owner && !it->isSelected()) myTree->scrollToItem(it);
@@ -8680,6 +8947,7 @@ void MainWindow::updateOwnerHighlight() {
 }
 
 void MainWindow::onTreeSelectionChanged() {
+    DLOG_SLOW("MainWindow::onTreeSelectionChanged");
     if (!mySyncing && !myLoading) noteChange();  // an undo step
     if (!mySyncing) {
         mySyncing = true;
@@ -8695,6 +8963,7 @@ void MainWindow::onTreeSelectionChanged() {
 /// camera as the first view.
 /// The views side by side again, in their order (a broken saved layout).
 void MainWindow::resetViewLayout() {
+    DLOG_SLOW("MainWindow::resetViewLayout");
     for (QDockWidget* d : myViewDocks) {
         d->setFloating(false);
         myViewArea->removeDockWidget(d);
@@ -8708,6 +8977,7 @@ void MainWindow::resetViewLayout() {
 }
 
 Viewer* MainWindow::addView(int wantedId) {
+    DLOG_SLOW("MainWindow::addView");
     Viewer* first = myViews.empty() ? nullptr : myViews.front();
     const int number = wantedId > 0 ? wantedId : myViewCounter + 1;
     myViewCounter = std::max(myViewCounter, number);
@@ -8832,12 +9102,14 @@ Viewer* MainWindow::addView(int wantedId) {
 
 /// Startup: the objects of the restored session are drawn once the window is shown.
 void MainWindow::drawDeferred() {
+    DLOG_SLOW("MainWindow::drawDeferred");
     if (!myDrawingsDeferred) return;
     myDrawingsDeferred = false;
     updateVisibility();
 }
 
 std::vector<int> MainWindow::viewIds() const {
+    DLOG_SLOW("MainWindow::viewIds");
     std::vector<int> ids;
     for (const Viewer* v : myViews) ids.push_back(v->id());
     return ids;
@@ -8849,6 +9121,7 @@ int MainWindow::activeViewId() const {
 
 /// A drawing takes the object's data with a look, and keeps its own presentations.
 static void copyForLook(Part& shadow, const Part& part, const Part::ViewLook& look) {
+    DLOG_SLOW("copyForLook");
     const Handle(AIS_Shape) ais = shadow.ais, edges = shadow.edges, vertices = shadow.vertices,
                             junctions = shadow.junctions, wireEnds = shadow.wireEnds,
                             subEdges = shadow.subEdges, subShaded = shadow.subShaded;
@@ -8872,6 +9145,7 @@ static void copyForLook(Part& shadow, const Part& part, const Part::ViewLook& lo
 /// views showing it with the same look share one drawing; a drawing is built the
 /// first time it is needed, kept (not displayed) when no view uses it any more.
 void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
+    DLOG_SLOW("MainWindow::updateDrawings");
     if (!item)
         for (QTreeWidgetItem* it : partItems())
             if (partOf(it) == p) item = it;
@@ -8914,6 +9188,7 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
 /// The object changed (geometry, colors, looks): its drawings follow; those no
 /// view uses are dropped (built again if needed).
 void MainWindow::syncShadows(Part* part) {
+    DLOG_SLOW("MainWindow::syncShadows");
     const auto found = myDrawings.find(part->id);
     if (found == myDrawings.end()) return;
     if (std::any_of(found->second.begin(), found->second.end(), [](const Drawing& d) { return !d.views.empty(); }))
@@ -8937,6 +9212,7 @@ void MainWindow::syncShadows(Part* part) {
 }
 
 void MainWindow::removeShadows(int partId) {
+    DLOG_SLOW("MainWindow::removeShadows");
     const auto found = myDrawings.find(partId);
     if (found == myDrawings.end()) return;
     const auto& ctx = myViewer->context();
@@ -8959,6 +9235,7 @@ std::vector<Handle(AIS_Shape)> MainWindow::allPresentations(Part* part) {
 /// shadow): faces shaded, edges / wireframe, overlays, in that view only, never
 /// selectable.
 void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool interactive) {
+    DLOG_SLOW("MainWindow::displayDrawing");
     const auto& ctx = myViewer->context();
     const bool shown = !views.empty();
     auto show = [&](const Handle(AIS_Shape)& o, int mode, bool on) {
@@ -9008,6 +9285,7 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
 }
 
 void MainWindow::connectViewer(Viewer* view) {
+    DLOG_SLOW("MainWindow::connectViewer");
     // Fit all: the objects shown in that view and active (selectable), the
     // preview, the sketch being drawn; none of them: everything shown.
     view->setFitAllBox([this, view] {
@@ -9087,6 +9365,7 @@ void MainWindow::connectViewer(Viewer* view) {
 /// With several 3D views, the active one is framed in blue (the frame of the
 /// others: the window's background).
 void MainWindow::updateActiveFrame() {
+    DLOG_SLOW("MainWindow::updateActiveFrame");
     for (Viewer* v : myViews) {
         QWidget* border = v->parentWidget();
         QWidget* frame = border && border->parentWidget() ? border->parentWidget()->parentWidget() : nullptr;
@@ -9100,6 +9379,7 @@ void MainWindow::updateActiveFrame() {
 }
 
 void MainWindow::updateCenterActions() {
+    DLOG_SLOW("MainWindow::updateCenterActions");
     for (auto& [view, bar] : myViewBars) {
         bar.pickCenter->setChecked(view->isPickingRotationCenter());  // pressed until the click
         bar.resetCenter->setEnabled(view->hasUserRotationCenter());
@@ -9115,6 +9395,7 @@ void MainWindow::updateCenterActions() {
 /// standard views, rotation center, synchronization). Each button first makes
 /// the view active.
 QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
+    DLOG_SLOW("MainWindow::createViewBar");
     auto* bar = new QToolBar(parent);
     bar->setObjectName("viewBar");
     bar->setIconSize(QSize(myIconSize, myIconSize));
@@ -9190,6 +9471,7 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
 
 /// Views `one` and `two` move together (on: `two` takes `one`'s camera now).
 void MainWindow::setViewsSynchronized(int one, int two, bool on) {
+    DLOG_SLOW("MainWindow::setViewsSynchronized");
     const std::pair<int, int> pair{std::min(one, two), std::max(one, two)};
     if (on) {
         mySyncPairs.insert(pair);
@@ -9215,6 +9497,7 @@ void MainWindow::setViewsSynchronized(int one, int two, bool on) {
 /// Synchronized views: the one whose camera moved (the active one first) gives
 /// its camera to the others of its group (views linked directly or through others).
 void MainWindow::syncViews() {
+    DLOG_SLOW("MainWindow::syncViews");
     std::map<int, Viewer*> byId;
     for (Viewer* v : myViews) byId[v->id()] = v;
     std::map<int, int> group;  // view number -> group (union of the pairs)
@@ -9249,6 +9532,7 @@ void MainWindow::syncViews() {
 }
 
 void MainWindow::setActiveView(Viewer* view) {
+    DLOG_SLOW("MainWindow::setActiveView");
     if (view == myViewer || std::find(myViews.begin(), myViews.end(), view) == myViews.end()) return;
     myViewer = view;
     updateCenterActions();
@@ -9262,6 +9546,7 @@ void MainWindow::setActiveView(Viewer* view) {
 }
 
 void MainWindow::onViewerSelectionChanged() {
+    DLOG_SLOW("MainWindow::onViewerSelectionChanged");
     if (mySyncing) return;
     mySyncing = true;
     const auto& ctx = myViewer->context();
@@ -9321,6 +9606,7 @@ void MainWindow::onViewerSelectionChanged() {
 /// Info panel: what the selection holds (objects, and sub-shapes of each type,
 /// each counted once). Only while the panel can be seen.
 void MainWindow::updateInfo() {
+    DLOG_SLOW("MainWindow::updateInfo");
     if (!myInfoDock || !myInfoDock->isVisible() || myInfoDock->visibleRegion().isEmpty()) return;
     const auto parts = selectedObjects();
     TopoDS_Compound all;
@@ -9372,6 +9658,7 @@ void MainWindow::updateInfo() {
 }
 
 void MainWindow::refreshProperties() {
+    DLOG_SLOW("MainWindow::refreshProperties");
     updateInfo();
     updateDisplayActions();
     while (QLayoutItem* li = myPropsLayout->takeAt(0)) {
@@ -9450,6 +9737,7 @@ QString constraintHint(sketch::Constraint::Type type) {
 
 /// The sketch mode's bar of buttons (it replaces the toolbars while sketching).
 void MainWindow::createSketchBar() {
+    DLOG_SLOW("MainWindow::createSketchBar");
     mySketchBar = new QToolBar("Sketch", this);
     mySketchBar->setObjectName("SketchToolbar");
     mySketchBar->setIconSize(QSize(myIconSize, myIconSize));
@@ -9503,6 +9791,7 @@ void MainWindow::createSketchBar() {
 /// default the plane OXY and the point O of the Origin folder; a planar face
 /// selected before is taken); OK starts drawing.
 void MainWindow::startSketch() {
+    DLOG_SLOW("MainWindow::startSketch");
     if (mySketching) return;
     startOp(Op::Sketch);
     if (!myOpPanel) return;
@@ -9521,6 +9810,7 @@ void MainWindow::startSketch() {
 
 /// The one selected object if it is a sketch (to edit it again).
 Part* MainWindow::selectedSketch() const {
+    DLOG_SLOW("MainWindow::selectedSketch");
     const auto parts = selectedObjects();
     if (parts.size() != 1 || parts.front()->kind != PrimKind::Sketch || parts.front()->sketch.isEmpty()) return nullptr;
     return parts.front();
@@ -9529,6 +9819,7 @@ Part* MainWindow::selectedSketch() const {
 /// Edit sketch: the sketch mode on its elements and constraints; the object is
 /// hidden meanwhile and changed on Finish (one undo step).
 void MainWindow::editSelectedSketch() {
+    DLOG_SLOW("MainWindow::editSelectedSketch");
     Part* part = selectedSketch();
     if (!part || mySketching) return;
     finishOperation();
@@ -9547,6 +9838,7 @@ void MainWindow::editSelectedSketch() {
 /// The sketch mode, on a plane: the toolbars give way to the sketch's; the
 /// active view faces the plane; the left button draws.
 void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
+    DLOG_SLOW("MainWindow::enterSketch");
     if (mySketching) return;
     finishOperation();
     mySketchEdited = edited;
@@ -9595,6 +9887,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
 }
 
 void MainWindow::setSketchTool(SketchTool tool) {
+    DLOG_SLOW("MainWindow::setSketchTool");
     // Projecting: the other objects' edges can be picked meanwhile, within the
     // snap distance (not the 3 pixels of ordinary clicks), highlighted under the cursor.
     if (tool == SketchTool::Project) {
@@ -9634,6 +9927,7 @@ void MainWindow::setSketchTool(SketchTool tool) {
 
 /// The active view faces the sketch's plane (its Y direction up).
 void MainWindow::faceSketchPlane() {
+    DLOG_SLOW("MainWindow::faceSketchPlane");
     if (!mySketching) return;
     const gp_Dir n = mySketch.plane.Direction(), up = mySketch.plane.YDirection();
     myViewer->view()->SetProj(n.X(), n.Y(), n.Z());
@@ -9644,6 +9938,7 @@ void MainWindow::faceSketchPlane() {
 
 /// Elements become auxiliary (references), or plain again if they all were.
 void MainWindow::setSketchAuxiliary(const std::vector<int>& elements) {
+    DLOG_SLOW("MainWindow::setSketchAuxiliary");
     std::vector<int> chosen;
     for (int i : elements)
         if (i >= 0 && i < int(mySketch.elements.size()) && mySketch.elements[i].type != sketch::Element::Type::Point)
@@ -9658,6 +9953,7 @@ void MainWindow::setSketchAuxiliary(const std::vector<int>& elements) {
 
 /// The point of the sketch's plane under a pixel (false: the plane is seen edge on).
 bool MainWindow::sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const {
+    DLOG_SLOW("MainWindow::sketchPlanePoint");
     const gp_Lin ray = myViewer->rayAt(pixel);
     const gp_Ax3& a = mySketch.plane;
     const double along = gp_Vec(ray.Direction()).Dot(gp_Vec(a.Direction()));
@@ -9668,6 +9964,7 @@ bool MainWindow::sketchPlanePoint(const QPoint& pixel, gp_Pnt2d& point) const {
 }
 
 double MainWindow::sketchPixelDistance(const gp_Pnt2d& p, const QPoint& pixel) const {
+    DLOG_SLOW("MainWindow::sketchPixelDistance");
     const QPoint at = myViewer->pixelOf(sketch::toSpace(mySketch, p));
     return std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
 }
@@ -9679,6 +9976,7 @@ double MainWindow::sketchPixelDistance(const gp_Pnt2d& p, const QPoint& pixel) c
 /// within the snap distance; the sketch's own wins over the others. What is
 /// found outside the sketch is projected onto its plane (`external`).
 bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::optional<sketch::Ref>* snapped, bool* external) {
+    DLOG_SLOW("MainWindow::sketchPointAt");
     if (snapped) snapped->reset();
     if (external) *external = false;
     if (!sketchPlanePoint(pixel, point)) return false;
@@ -9764,6 +10062,7 @@ bool MainWindow::sketchPointAt(const QPoint& pixel, gp_Pnt2d& point, std::option
 /// What is under a pixel: a constraint's symbol or a dimension's value first,
 /// else a point (ends, centers, the origin), else a curve, within the snap distance.
 MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
+    DLOG_SLOW("MainWindow::sketchPick");
     SketchPick pick;
     const double ratio = myViewer->devicePixelRatioF(), reach = gSnapPixels * ratio;
     // The constraints' symbols and the dimensions' values first: drawn over the
@@ -9811,11 +10110,13 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
 }
 
 void MainWindow::pushSketchUndo() {
+    DLOG_SLOW("MainWindow::pushSketchUndo");
     mySketchUndo.push_back(mySketch);
 }
 
 /// After a change of the sketch: the degrees of freedom in the status line.
 void MainWindow::sketchChanged() {
+    DLOG_SLOW("MainWindow::sketchChanged");
     mySketchFreedom = sketch::freedom(mySketch);
     mySketchFixed = sketch::fixedness(mySketch);
     updateSketchStatus();
@@ -9823,6 +10124,7 @@ void MainWindow::sketchChanged() {
 }
 
 void MainWindow::updateSketchStatus() {
+    DLOG_SLOW("MainWindow::updateSketchStatus");
     if (!mySketching) return;
     QString text = mySketch.elements.empty() ? QString("Sketch")
                    : mySketchFreedom == 0    ? QString("Fully constrained")
@@ -9837,6 +10139,7 @@ void MainWindow::updateSketchStatus() {
 /// The constraint tool's picks, once there are enough: the constraint added and
 /// solved (refused if it does not fit or conflicts). The tool stays.
 void MainWindow::tryConstraint() {
+    DLOG_SLOW("MainWindow::tryConstraint");
     if (mySketchTool < SketchTool::Coincident) return;
     using C = sketch::Constraint::Type;
     sketch::Constraint c;
@@ -9903,6 +10206,7 @@ void MainWindow::tryConstraint() {
 }
 
 void MainWindow::sketchMoved(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::sketchMoved");
     if (!mySketching) return;
     if (mySketchPress && (QGuiApplication::mouseButtons() & Qt::LeftButton)) {
         const int pressed = mySketchPress->pick.constraint;
@@ -9942,6 +10246,7 @@ void MainWindow::sketchMoved(const QPoint& pixel) {
 /// Dragging a point (it follows the cursor), a segment or an arc (moved), a
 /// circle (its radius): the constraints are solved at each move.
 void MainWindow::dragSketch(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::dragSketch");
     gp_Pnt2d p;
     if (!sketchPlanePoint(pixel, p)) return;
     const SketchPress& press = *mySketchPress;
@@ -9988,6 +10293,7 @@ void MainWindow::dragSketch(const QPoint& pixel) {
 }
 
 void MainWindow::sketchClicked(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::sketchClicked");
     if (!mySketching) return;
     mySketchDragging = false;
     mySketchPress.reset();
@@ -10245,6 +10551,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
 
 /// The spline being drawn (its points clicked so far) becomes an element.
 void MainWindow::finishSketchSpline() {
+    DLOG_SLOW("MainWindow::finishSketchSpline");
     if ((mySketchTool != SketchTool::Spline && mySketchTool != SketchTool::BSpline) || mySketchClicks.size() < 2) return;
     using E = sketch::Element;
     using P = sketch::Ref::Part;
@@ -10283,6 +10590,7 @@ void MainWindow::finishSketchSpline() {
 /// Left button released: after a drag, one undo step; otherwise a click selects
 /// what is under the cursor (again: unselects it; in the void: nothing selected).
 void MainWindow::sketchReleased(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::sketchReleased");
     if (!mySketching) return;
     // Rectangle by a drag: released elsewhere = the opposite corner.
     if (mySketchTool == SketchTool::Rectangle && mySketchClicks.size() == 1 &&
@@ -10322,6 +10630,7 @@ void MainWindow::sketchReleased(const QPoint& pixel) {
 /// A box (points and elements entirely inside) or a polygon (inside or
 /// touching) drawn in the sketch: the new selection.
 void MainWindow::sketchRegion(const std::vector<QPoint>& corners, bool box) {
+    DLOG_SLOW("MainWindow::sketchRegion");
     if (!mySketching) return;
     mySketchSelection.clear();
     mySketchSelectedConstraints.clear();
@@ -10357,6 +10666,7 @@ void MainWindow::sketchRegion(const std::vector<QPoint>& corners, bool box) {
 
 /// Double click (no tool) on a dimension's value or an anchor's symbol: edited.
 void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::sketchDoubleClicked");
     if (!mySketching || mySketchTool != SketchTool::None) {
         sketchClicked(pixel);  // a click like the others for the tools
         return;
@@ -10372,6 +10682,7 @@ void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
 /// Del: the selected elements go (with their constraints), and the selected
 /// constraints; a selected point loses its coincidences.
 void MainWindow::deleteSketchSelection() {
+    DLOG_SLOW("MainWindow::deleteSketchSelection");
     if (mySketchSelection.empty() && mySketchSelectedConstraints.empty()) return;
     pushSketchUndo();
     std::set<int> constraints = mySketchSelectedConstraints, elements;
@@ -10399,6 +10710,7 @@ void MainWindow::deleteSketchSelection() {
 /// undoes the last change of the sketch; Del deletes the sketch's selection.
 /// Other shortcuts are off (their actions are disabled).
 bool MainWindow::handleSketchKey(QEvent* event) {
+    DLOG_SLOW("MainWindow::handleSketchKey");
     if (event->type() != QEvent::KeyPress && event->type() != QEvent::ShortcutOverride) return false;
     auto* key = static_cast<QKeyEvent*>(event);
     if (QApplication::activeModalWidget() || QApplication::activeWindow() != this) return false;
@@ -10436,6 +10748,7 @@ bool MainWindow::handleSketchKey(QEvent* event) {
 /// Esc or a right click: stops what is being drawn (or picked), else leaves the
 /// tool, else empties the selection.
 void MainWindow::sketchEscape() {
+    DLOG_SLOW("MainWindow::sketchEscape");
     if (!mySketching) return;
     if (!mySketchClicks.empty() || !mySketchPicks.empty()) {
         finishSketchSpline();  // a spline: made with its points so far
@@ -10451,6 +10764,7 @@ void MainWindow::sketchEscape() {
 
 /// The element being drawn (or the line, or the picks) stops.
 void MainWindow::sketchEndChain() {
+    DLOG_SLOW("MainWindow::sketchEndChain");
     mySketchClicks.clear();
     mySketchClickRefs.clear();
     mySketchClickExternal.clear();
@@ -10464,6 +10778,7 @@ void MainWindow::sketchEndChain() {
 /// drawn and the cursor (magenta), what is selected or picked (the selection's
 /// color), what is under the cursor (hover color).
 void MainWindow::updateSketchDisplay() {
+    DLOG_SLOW("MainWindow::updateSketchDisplay");
     const auto& ctx = myViewer->context();
     for (Handle(AIS_InteractiveObject)& o : mySketchShown) ctx->Remove(o, Standard_False);
     mySketchShown.clear();
@@ -10668,6 +10983,7 @@ void MainWindow::updateSketchDisplay() {
 /// Leaves the sketch mode: on accept, the sketch becomes an object (one undo
 /// step; nothing if it is empty); the toolbars come back.
 void MainWindow::finishSketch(bool accept) {
+    DLOG_SLOW("MainWindow::finishSketch");
     if (!mySketching) return;
     if (accept) finishSketchSpline();  // a spline being drawn is kept
     if (mySketchTool == SketchTool::Project) {
@@ -10741,6 +11057,7 @@ void MainWindow::finishSketch(bool accept) {
 /// A small dialog asking numbers (and, for a dimension, whether it only
 /// measures); false if cancelled or a field is not a number.
 bool MainWindow::askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure) {
+    DLOG_SLOW("MainWindow::askSketchValues");
     QDialog dialog(this);
     dialog.setWindowTitle(title);
     auto* form = new QFormLayout(&dialog);
@@ -10785,6 +11102,7 @@ bool MainWindow::askSketchValues(const QString& title, std::vector<std::pair<QSt
 /// Double click on a dimension (its value, or measure only) or an anchor (its
 /// position): changed and solved, refused if the constraints cannot hold.
 void MainWindow::editSketchConstraint(int index) {
+    DLOG_SLOW("MainWindow::editSketchConstraint");
     if (index < 0 || index >= int(mySketch.constraints.size())) return;
     using C = sketch::Constraint::Type;
     const sketch::Sketch before = mySketch;
@@ -10909,6 +11227,7 @@ Handle(PrsDim_Dimension) MainWindow::sketchDimension(const sketch::Constraint& c
 /// radius fixed for a circle). Straight edges, and circles / arcs parallel to
 /// the plane.
 void MainWindow::projectIntoSketch(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::projectIntoSketch");
     const auto& ctx = myViewer->context();
     ctx->MoveTo(pixel.x(), pixel.y(), myViewer->view(), Standard_False);
     TopoDS_Shape picked;
