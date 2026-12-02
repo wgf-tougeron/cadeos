@@ -1,4 +1,6 @@
 #include "MeshExport.h"
+#include <BRepAdaptor_Curve.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
 
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
@@ -32,6 +34,8 @@ struct Mesh {
     std::vector<gp_Pnt> nodes;              // merged
     std::vector<std::array<int, 3>> tris;   // oriented like the faces
     std::vector<std::pair<int, int>> faceTris;  // per face: first triangle, count
+    std::vector<std::vector<int>> lines;   // edges outside faces, as polylines (VTK)
+    std::vector<int> points;               // vertices outside edges (VTK)
 };
 
 /// The size of a shape: its bounding box diagonal.
@@ -122,8 +126,27 @@ bool meshOf(const TopoDS_Shape& source, const Settings& settings, Mesh& mesh, Re
         mesh.faceTris.push_back({first, int(mesh.tris.size()) - first});
     }
     report.triangles = int(mesh.tris.size());
-    if (mesh.tris.empty()) {
-        if (error) *error = "No faces to mesh.";
+    // Edges outside faces (wires, edges: polylines with the same deflection and
+    // angle), vertices outside edges (points): VTK writes them, STL cannot.
+    for (TopExp_Explorer e(shape, TopAbs_EDGE, TopAbs_FACE); e.More(); e.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(e.Current());
+        if (BRep_Tool::Degenerated(edge)) continue;
+        try {
+            BRepAdaptor_Curve curve(edge);
+            GCPnts_TangentialDeflection sampler(curve, angleDeg * M_PI / 180, deflection);
+            std::vector<int> line;
+            for (int i = 1; i <= sampler.NbPoints(); ++i) {
+                const int n = nodeIndex(sampler.Value(i));
+                if (line.empty() || line.back() != n) line.push_back(n);
+            }
+            if (line.size() >= 2) mesh.lines.push_back(line);
+        } catch (const Standard_Failure&) {
+        }
+    }
+    for (TopExp_Explorer v(shape, TopAbs_VERTEX, TopAbs_EDGE); v.More(); v.Next())
+        mesh.points.push_back(nodeIndex(BRep_Tool::Pnt(TopoDS::Vertex(v.Current()))));
+    if (mesh.tris.empty() && mesh.lines.empty() && mesh.points.empty()) {
+        if (error) *error = "Nothing to mesh.";
         return false;
     }
     // Watertightness of the closed shells (solids are made of them): every
@@ -228,6 +251,29 @@ QByteArray vtk(const Mesh& mesh, const QString& name, bool ascii, double scale) 
         }
     }
     if (!ascii) out += "\n";
+    auto cells = [&](const char* keyword, const std::vector<std::vector<int>>& list) {
+        size_t size = 0;
+        for (const auto& c : list) size += c.size() + 1;
+        out += QString("%1 %2 %3\n").arg(keyword).arg(list.size()).arg(size).toUtf8();
+        for (const auto& c : list) {
+            if (ascii) {
+                QStringList numbers{QString::number(c.size())};
+                for (int i : c) numbers << QString::number(i);
+                out += numbers.join(' ').toUtf8() + "\n";
+            } else {
+                putInt32BE(out, int(c.size()));
+                for (int i : c) putInt32BE(out, i);
+            }
+        }
+        if (!ascii) out += "\n";
+    };
+    if (!mesh.points.empty()) {
+        std::vector<std::vector<int>> vertices;
+        for (int i : mesh.points) vertices.push_back({i});
+        cells("VERTICES", vertices);
+    }
+    if (!mesh.lines.empty()) cells("LINES", mesh.lines);
+    if (mesh.tris.empty()) return out;
     out += QString("POLYGONS %1 %2\n").arg(mesh.tris.size()).arg(mesh.tris.size() * 4).toUtf8();
     for (const auto& t : mesh.tris) {
         if (ascii) {
@@ -260,6 +306,10 @@ bool write(const QString& path, Format format, const TopoDS_Shape& shape, const 
     }
     Mesh mesh;
     if (!meshOf(shape, settings, mesh, report, error)) return false;
+    if (format == Format::Stl && mesh.tris.empty()) {
+        if (error) *error = "STL holds triangles only (no faces here).";
+        return false;
+    }
     const QString name = QFileInfo(path).completeBaseName();
     const QByteArray data = format == Format::Stl ? stl(mesh, name, ascii, scale) : vtk(mesh, name, ascii, scale);
     QFile file(path);

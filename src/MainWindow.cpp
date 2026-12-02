@@ -8706,7 +8706,9 @@ void MainWindow::writeExportItem(const QString& path, int format, const ExportIt
     DLOG_SLOW("MainWindow::writeExportItem");
     const QString label = QFileInfo(path).fileName();
     const bool mesh = format <= 1;
-    if (item.shape.IsNull() || (mesh && !TopExp_Explorer(item.shape, TopAbs_FACE).More())) {
+    // STL: faces only; VTK: faces, edges (polylines) or points.
+    if (item.shape.IsNull() || (format == 0 && !TopExp_Explorer(item.shape, TopAbs_FACE).More()) ||
+        (format == 1 && !TopExp_Explorer(item.shape, TopAbs_VERTEX).More())) {
         report.skipped << item.name;
         return;
     }
