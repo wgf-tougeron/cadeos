@@ -4074,7 +4074,15 @@ void MainWindow::finishOperation(bool accept) {
     if (!accept) previewTransform(gp_Trsf());  // the objects go back to the start
     bakeTransform();
     if (!accept) myInPlaceDeleted.clear();
-    if (accept && myOp == Op::Detach && !myInPlace.empty()) {
+    if (accept && myOp == Op::Scale && !myInPlaceCopies.IsNull()) {
+        // The scaled copies of sub-shapes: a new object (the preview reduced to them).
+        if (myOpResult) {
+            myOpResult->setShape(myInPlaceCopies);
+            myOpResult->kind = kindFor(myInPlaceCopies);
+        }
+        commitOpResult();
+        if (!myInPlace.empty()) applyInPlace();
+    } else if (accept && myOp == Op::Detach && !myInPlace.empty()) {
         commitOpResult();  // the new object first (applyInPlace drops the preview)
         applyInPlace();
     } else if (accept && !myInPlace.empty())
@@ -4084,6 +4092,7 @@ void MainWindow::finishOperation(bool accept) {
     else
         clearOpResult();
     myInPlace.clear();
+    myInPlaceCopies.Nullify();
     if (myGrabbing) {
         myGrabbing = false;
         statusBar()->clearMessage();
@@ -5737,9 +5746,9 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, {"tools", "Tools", "click the shapes to remove", K::Set, {}, userMode});
             break;
         case Op::Scale: {
-            p->addField(-1, {"shapes", "Shapes", "click the objects to scale", K::Set, {},
-                             TopAbs_SHAPE, true});
-            p->addField(-1, single("center", "Center", "click the center point", TopAbs_VERTEX));
+            // Whole objects: scaled in place; sub-shapes: scaled copies (a new object).
+            p->addField(-1, {"shapes", "Shapes", "click the shapes to scale", K::Set, {}, userMode, true});
+            p->addField(-1, single("center", "Center", "geometric center", TopAbs_VERTEX));
             const int uniform = p->addTab("Factor");
             p->addNumber(uniform, "factor", "Factor", 1, -1e6, 1e6, 4, 0.1);
             const int xyz = p->addTab("X, Y, Z");
@@ -6143,21 +6152,24 @@ void MainWindow::updateOp() {
         }
         case Op::Scale: {
             baseName = "Scale";
-            if (p->shapes("shapes").empty()) need = "Click the objects to scale.";
-            else if (p->shape("center").IsNull()) need = "Click the center point.";
+            myInPlaceCopies.Nullify();
+            if (p->shapes("shapes").empty()) need = "Click the shapes to scale.";
             if (!need.isEmpty()) break;
-            const gp_Pnt center = pointOf(p->shape("center"));
+            // The point clicked, or each shape's own geometric center.
+            const bool clicked = !p->shape("center").IsNull();
+            const gp_Pnt given = clicked ? pointOf(p->shape("center")) : gp::Origin();
+            auto centerOf = [&](const TopoDS_Shape& src) { return clicked ? given : build::centerOf({src}); };
             if (tab == 0) {
                 const double f = p->number("factor");
                 extra << QString("(factor %1)").arg(f);
                 shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::scale(src, center, f, f, f, &error);
+                    return build::scale(src, centerOf(src), f, f, f, &error);
                 });
             } else if (tab == 1) {
                 const double fx = p->number("fx"), fy = p->number("fy"), fz = p->number("fz");
                 extra << QString("(factors %1, %2, %3)").arg(fx).arg(fy).arg(fz);
                 shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::scale(src, center, fx, fy, fz, &error);
+                    return build::scale(src, centerOf(src), fx, fy, fz, &error);
                 });
             } else {
                 const double f = p->number("axisFactor");
@@ -6168,7 +6180,7 @@ void MainWindow::updateOp() {
                 else if (!edgeVector(p->shape("axis"), start, direction))
                     error = "The axis must be a straight edge.";
                 else shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::scaleAlong(src, center, gp_Dir(direction), f, &error);
+                    return build::scaleAlong(src, centerOf(src), gp_Dir(direction), f, &error);
                 });
             }
             if (!shape.IsNull()) kind = kindFor(shape);
@@ -6735,17 +6747,12 @@ void MainWindow::updateOp() {
         std::vector<TopoDS_Shape> results;
         if (sources.size() == 1) results = {shape};
         else for (TopoDS_Iterator it(shape); it.More(); it.Next()) results.push_back(it.Value());
+        std::vector<TopoDS_Shape> copies;  // scaled sub-shapes: a new object
         for (size_t i = 0; i < sources.size() && i < results.size(); ++i) {
-            Part* part = wholePartOf(sources[i]);
-            if (!part) {
-                shape.Nullify();
-                error = "Modify operations work on whole objects (the selection mode is set to "
-                        "objects for the Shapes field).";
-                break;
-            }
-            myInPlace.emplace_back(part, build::simplest(results[i]));
+            if (Part* part = wholePartOf(sources[i])) myInPlace.emplace_back(part, build::simplest(results[i]));
+            else copies.push_back(results[i]);
         }
-        if (shape.IsNull()) myInPlace.clear();
+        myInPlaceCopies = copies.empty() ? TopoDS_Shape() : oneOrCompound(copies);
     }
     if (custom) {
         const bool report = myOp == Op::MeasureDistance || myOp == Op::MeasureAngle ||

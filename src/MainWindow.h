@@ -280,6 +280,7 @@ private:
     /// Modify operations (scale, split) change the objects themselves: the new
     /// shape of each, written on OK (the preview shows them meanwhile).
     std::vector<std::pair<Part*, TopoDS_Shape>> myInPlace;
+    TopoDS_Shape myInPlaceCopies;  // Scale: the scaled copies of sub-shapes (a new object)
     std::vector<Part*> myInPlaceDeleted;  // objects removed on OK (moved into another one)
     void applyInPlace();
     Part* wholePartOf(const TopoDS_Shape& shape) const;  // the object whose shape it is, if any
