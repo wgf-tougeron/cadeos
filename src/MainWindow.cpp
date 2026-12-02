@@ -10298,6 +10298,17 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
     DLOG_SLOW("MainWindow::sketchPick");
     SketchPick pick;
     const double ratio = myViewer->devicePixelRatioF(), reach = gSnapPixels * ratio;
+    // A dimension's value first, anywhere on its text (the nearest center if several).
+    double nearest = std::numeric_limits<double>::max();
+    for (const auto& [index, box] : mySketchDimensionBoxes)
+        if (box.contains(QPointF(pixel))) {
+            const double d = QLineF(box.center(), QPointF(pixel)).length();
+            if (d < nearest) {
+                nearest = d;
+                pick.constraint = index;
+            }
+        }
+    if (pick.constraint >= 0) return pick;
     // The constraints' symbols and the dimensions' values first: drawn over the
     // rest, they are picked first (a value is wider than a point: a larger reach).
     double best = std::max(reach, 16 * ratio);
@@ -11016,6 +11027,7 @@ void MainWindow::updateSketchDisplay() {
     for (Handle(AIS_InteractiveObject)& o : mySketchShown) ctx->Remove(o, Standard_False);
     mySketchShown.clear();
     mySketchLabelPixels.clear();
+    mySketchDimensionBoxes.clear();
     if (!mySketching) {
         ctx->UpdateCurrentViewer();
         return;
@@ -11113,6 +11125,16 @@ void MainWindow::updateSketchDisplay() {
             myViewer->showOnlyHere(dim);
             mySketchShown.push_back(dim);
             mySketchLabelPixels.push_back({i, myViewer->pixelOf(dim->GetTextPosition())});
+            // Its value's box (screen text, 16 px high): a click anywhere on it picks
+            // the dimension, before anything else.
+            {
+                const double ratio = myViewer->devicePixelRatioF();
+                const double shown = c.measure ? sketch::measured(mySketch, c) : c.value;
+                const int chars = QString::asprintf("%.6g", shown).size();
+                const QPointF center = myViewer->pixelOf(dim->GetTextPosition());
+                const double w = (chars * 10 + 16) * ratio, h = 26 * ratio;
+                mySketchDimensionBoxes.push_back({i, QRectF(center.x() - w / 2, center.y() - h / 2, w, h)});
+            }
             continue;
         }
         if (c.type == sketch::Constraint::Type::Anchor) {

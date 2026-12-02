@@ -746,6 +746,7 @@ private:
     std::set<int> mySketchSelectedConstraints;
     std::vector<sketch::Ref> mySketchPicks;      // a constraint tool's picks
     std::vector<std::pair<int, QPoint>> mySketchLabelPixels;  // constraint symbols on screen
+    std::vector<std::pair<int, QRectF>> mySketchDimensionBoxes;  // dimensions: their value's box (physical pixels)
     QToolBar* mySketchBar = nullptr;
     std::map<SketchTool, QAction*> mySketchToolActs;
     std::vector<QToolBar*> mySketchHiddenBars;  // the toolbars hidden while sketching
