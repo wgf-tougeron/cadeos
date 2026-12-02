@@ -660,9 +660,15 @@ private:
     void showFilletMarks(const std::vector<build::FilletContour>& contours,
                          const std::vector<std::vector<std::pair<double, double>>>& laws, bool points);
     void clearFilletMarks();
-    // Chamfer: for each contour, which of its two faces takes the first distance.
-    QWidget* myChamferSides[2] = {nullptr, nullptr};  // tabs Two distances, Distance and angle
-    std::map<QString, bool> myChamferSwap;
+    // Chamfer: a one-row table per contour in each tab (Symmetric, Two distances,
+    // Distance and angle), the texts typed kept per contour.
+    struct ChamferValues {
+        QString distance, distance1, distance2, distanceA, angle;
+        bool otherFace = false;  // Distance and angle: the distance on the other face
+    };
+    QWidget* myChamferSides[3] = {nullptr, nullptr, nullptr};
+    std::map<QString, ChamferValues> myChamferValues;
+    ChamferValues myChamferLast;  // a new contour takes the last values typed
     void rebuildChamferSides(const QStringList& keys, const std::vector<QString>& titles);
     std::optional<gp_Pnt> grabAnchor();
     void reanchorGrab(const std::optional<gp_Pnt>& start);

@@ -930,15 +930,19 @@ std::vector<TopoDS_Shape> contourFaces(const TopoDS_Shape& shape, const FilletCo
     return result;
 }
 
-TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours, int mode, double a,
-                     double b, const std::vector<bool>& swapped, QString* error) {
+TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours, int mode,
+                     const std::vector<std::pair<double, double>>& values, const std::vector<bool>& swapped,
+                     QString* error) {
     if (contours.empty()) return fail(error, "Select the edges to chamfer.");
-    if (!(a > 0)) return fail(error, "The distance must be positive.");
-    if (mode == 1 && !(b > 0)) return fail(error, "The distances must be positive.");
-    if (mode == 2 && !(b > 0 && b < 90)) return fail(error, "The angle goes from 0 to 90 degrees (both excluded).");
+    if (values.size() < contours.size()) return fail(error, "A contour has no values.");
     try {
         BRepFilletAPI_MakeChamfer maker(shape);
         for (size_t i = 0; i < contours.size(); ++i) {
+            const auto [a, b] = values[i];
+            if (!(a > 0)) return fail(error, QString("Contour %1: the distance must be positive.").arg(i + 1));
+            if (mode == 1 && !(b > 0)) return fail(error, QString("Contour %1: the distances must be positive.").arg(i + 1));
+            if (mode == 2 && !(b > 0 && b < 90))
+                return fail(error, QString("Contour %1: the angle goes from 0 to 90 degrees (both excluded).").arg(i + 1));
             const TopoDS_Edge& edge = TopoDS::Edge(contours[i].edges.front());
             if (mode == 0) {
                 maker.Add(a, edge);

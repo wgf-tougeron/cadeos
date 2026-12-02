@@ -110,11 +110,12 @@ TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<FilletContour>&
 /// The two faces along a contour (those of its first edge); the first is the
 /// reference face of an asymmetric chamfer unless `swapped`.
 std::vector<TopoDS_Shape> contourFaces(const TopoDS_Shape& shape, const FilletContour& contour);
-/// Chamfers on contours: mode 0 one distance `a`; 1 two distances (`a` on the
-/// reference face, `b` on the other); 2 distance `a` (on the reference face) and
-/// angle `b` in degrees.
-TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours, int mode, double a,
-                     double b, const std::vector<bool>& swapped, QString* error);
+/// Chamfers on contours, each with its values (a, b): mode 0 one distance a;
+/// 1 two distances (a on the reference face, b on the other); 2 distance a (on the
+/// reference face) and angle b in degrees.
+TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours, int mode,
+                     const std::vector<std::pair<double, double>>& values, const std::vector<bool>& swapped,
+                     QString* error);
 
 /// The shapes of a compound cut one another (no tools): a compound of the
 /// pieces, sharing what they share.

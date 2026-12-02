@@ -1277,14 +1277,14 @@ void MainWindow::createActions() {
     modifyActs.push_back(modifyMenu->addAction(icons::fillet(), "Fillet", this, [this] { startOp(Op::Fillet); }));
     modifyActs.push_back(modifyMenu->addAction(icons::chamfer(), "Chamfer", this, [this] { startOp(Op::Chamfer); }));
     modifyMenu->addSeparator();
-    QAction* removeSubAct = modifyMenu->addAction(icons::removeSubShapes(), "Remove sub-shapes", this,
-                                                  [this] { startOp(Op::RemoveSubShapes); });
-    modifyActs.push_back(removeSubAct);
-    modifyActs.push_back(modifyMenu->addAction(icons::detach(), "Detach", this,
-                                               [this] { startOp(Op::Detach); }));
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
                                                [this] { startOp(Op::AddSubShapes); });
     modifyActs.push_back(addSubAct);
+    modifyActs.push_back(modifyMenu->addAction(icons::detach(), "Detach", this,
+                                               [this] { startOp(Op::Detach); }));
+    QAction* removeSubAct = modifyMenu->addAction(icons::removeSubShapes(), "Remove sub-shapes", this,
+                                                  [this] { startOp(Op::RemoveSubShapes); });
+    modifyActs.push_back(removeSubAct);
 
     // --- Measure: dimensions (objects of the tree; drag a label to move it) ---
     QMenu* measureMenu = menuBar()->addMenu("Mea&sure");
@@ -3389,11 +3389,16 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
     if (keys.isEmpty()) layout->addWidget(new QLabel("Click the edges to round."));
 }
 
-/// Chamfer with two distances / distance and angle: for each contour (its color),
-/// "Swap": the first distance on its other face (the face taking it is tinted).
+/// Chamfer: in each tab a one-row table per contour (its color): Distance; Distance 1,
+/// Distance 2; Distance, Angle. "< >": the two distances exchanged (Two distances), the
+/// distance on the other face (Distance and angle; the face taking it is tinted).
 void MainWindow::rebuildChamferSides(const QStringList& keys, const std::vector<QString>& titles) {
     myFilletKeys = keys;
-    for (QWidget* sides : myChamferSides) {
+    for (const QString& key : keys)
+        if (!myChamferValues.count(key)) myChamferValues[key] = myChamferLast;
+    const QStringList headers[3] = {{"Distance"}, {"Distance 1", "Distance 2"}, {"Distance", QString::fromUtf8("Angle (\u00B0)")}};
+    for (int tab = 0; tab < 3; ++tab) {
+        QWidget* sides = myChamferSides[tab];
         if (!sides) continue;
         QLayout* layout = sides->layout();
         while (QLayoutItem* item = layout->takeAt(0)) {
@@ -3402,27 +3407,55 @@ void MainWindow::rebuildChamferSides(const QStringList& keys, const std::vector<
         }
         for (int i = 0; i < keys.size(); ++i) {
             const QString key = keys[i];
-            auto* swap = new QCheckBox(QString("Contour %1 (%2): swap the faces").arg(i + 1).arg(titles[size_t(i)]));
-            swap->setChecked(myChamferSwap[key]);
-            QPixmap swatch(12, 12);
-            swatch.fill(filletColor(i));
-            swap->setIcon(QIcon(swatch));
-            connect(swap, &QCheckBox::toggled, this, [this, key](bool on) {
-                myChamferSwap[key] = on;
-                for (QWidget* other : myChamferSides)  // the same choice in both tabs
-                    if (other)
-                        for (auto* box : other->findChildren<QCheckBox*>())
-                            if (box->property("contour").toString() == key && box->isChecked() != on) {
-                                QSignalBlocker block(box);
-                                box->setChecked(on);
-                            }
+            auto* box = new QWidget;
+            auto* v = new QVBoxLayout(box);
+            v->setContentsMargins(0, 4, 0, 4);
+            v->addWidget(new QLabel(QString("<span style=\"color:%1\">&#9632;</span> Contour %2 (%3)")
+                                        .arg(filletColor(i).name()).arg(i + 1).arg(titles[size_t(i)])));
+            auto* row = new QHBoxLayout;
+            auto* table = new QTableWidget(1, int(headers[tab].size()));
+            table->setHorizontalHeaderLabels(headers[tab]);
+            table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+            table->verticalHeader()->hide();
+            table->setFixedHeight(table->horizontalHeader()->sizeHint().height() + table->verticalHeader()->defaultSectionSize() + 4);
+            auto fill = [this, key, tab, table] {
+                const ChamferValues& c = myChamferValues[key];
+                const QStringList texts = tab == 0 ? QStringList{c.distance} : tab == 1 ? QStringList{c.distance1, c.distance2}
+                                                                                      : QStringList{c.distanceA, c.angle};
+                QSignalBlocker block(table);
+                for (int col = 0; col < texts.size(); ++col) table->setItem(0, col, new QTableWidgetItem(texts[col]));
+            };
+            fill();
+            connect(table, &QTableWidget::itemChanged, this, [this, key, tab](QTableWidgetItem* item) {
+                ChamferValues& c = myChamferValues[key];
+                QString* texts[3][2] = {{&c.distance, nullptr}, {&c.distance1, &c.distance2}, {&c.distanceA, &c.angle}};
+                if (QString* text = texts[tab][item->column()]) *text = item->text();
+                myChamferLast = c;
+                myChamferLast.otherFace = false;
                 QTimer::singleShot(0, this, [this] {
                     if (myOp == Op::Chamfer && myOpPanel) updateOp();
                 });
             });
-            swap->setProperty("contour", key);
-            layout->addWidget(swap);
+            row->addWidget(table, 1);
+            if (tab > 0) {
+                auto* swap = new QToolButton;
+                swap->setText("< >");
+                swap->setToolTip(tab == 1 ? "Exchange the distances" : "Distance on the other face");
+                connect(swap, &QToolButton::clicked, this, [this, key, tab, fill] {
+                    ChamferValues& c = myChamferValues[key];
+                    if (tab == 1) std::swap(c.distance1, c.distance2);
+                    else c.otherFace = !c.otherFace;
+                    fill();
+                    QTimer::singleShot(0, this, [this] {
+                        if (myOp == Op::Chamfer && myOpPanel) updateOp();
+                    });
+                });
+                row->addWidget(swap);
+            }
+            v->addLayout(row);
+            layout->addWidget(box);
         }
+        if (keys.isEmpty()) layout->addWidget(new QLabel("Click the edges to chamfer."));
     }
 }
 
@@ -3830,7 +3863,7 @@ void MainWindow::restoreColors() {
 void MainWindow::finishOperation(bool accept) {
     clearFilletMarks();
     myFilletTables = nullptr;  // deleted with the panel
-    myChamferSides[0] = myChamferSides[1] = nullptr;
+    myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
     if (!myPanel) return;
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
@@ -5303,25 +5336,19 @@ void MainWindow::startOp(Op op) {
             myFilletRows.clear();
             break;
         }
-        case Op::Chamfer: {  // in place; one distance, two (the first on a reference face), or distance and angle
-            const double b = prim::baseSize();
+        case Op::Chamfer: {  // in place; a table per contour: one distance, two, or distance and angle
             p->addField(-1, {"edges", "Edges", "click the edges to chamfer", K::Set, {TopAbs_EDGE}, TopAbs_EDGE, true});
-            const int symmetric = p->addTab("Symmetric");
-            p->addNumber(symmetric, "distance", "Distance", b / 10, 1e-9, 1e9, 4, b / 100);
-            const int two = p->addTab("Two distances");
-            p->addNumber(two, "distance1", "Distance 1", b / 10, 1e-9, 1e9, 4, b / 100);
-            p->addNumber(two, "distance2", "Distance 2", b / 20, 1e-9, 1e9, 4, b / 100);
-            const int angle = p->addTab("Distance and angle");
-            p->addNumber(angle, "distanceA", "Distance", b / 10, 1e-9, 1e9, 4, b / 100);
-            p->addNumber(angle, "angle", "Angle (°)", 45, 0, 90, 3, 1);
-            for (int k = 0; k < 2; ++k) {
+            const int tabs[3] = {p->addTab("Symmetric"), p->addTab("Two distances"), p->addTab("Distance and angle")};
+            for (int k = 0; k < 3; ++k) {
                 myChamferSides[k] = new QWidget;
                 new QVBoxLayout(myChamferSides[k]);
                 myChamferSides[k]->layout()->setContentsMargins(0, 0, 0, 0);
-                p->addWidget(k == 0 ? two : angle, myChamferSides[k]);
+                p->addWidget(tabs[k], myChamferSides[k]);
             }
+            const QString d = NumberEdit::format(prim::baseSize() / 10), half = NumberEdit::format(prim::baseSize() / 20);
+            myChamferLast = {d, d, half, d, "45", false};
             myFilletKeys.clear();
-            myChamferSwap.clear();
+            myChamferValues.clear();
             break;
         }
         case Op::Split:  // whole objects, or some of their sub-shapes only
@@ -6247,10 +6274,19 @@ void MainWindow::updateOp() {
                 titles.push_back(QString("%1 edge%2").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : ""));
             }
             if (keys != myFilletKeys) rebuildChamferSides(keys, titles);
-            std::vector<bool> swapped;
-            for (const QString& k : keys) swapped.push_back(myChamferSwap[k]);
-            const double a = tab == 0 ? p->number("distance") : tab == 1 ? p->number("distance1") : p->number("distanceA");
-            const double b = tab == 1 ? p->number("distance2") : tab == 2 ? p->number("angle") : 0;
+            std::vector<bool> swapped;  // Distance and angle: the other face
+            std::vector<std::pair<double, double>> values;
+            for (int i = 0; i < keys.size() && error.isEmpty(); ++i) {
+                const ChamferValues& v = myChamferValues[keys[i]];
+                swapped.push_back(tab == 2 && v.otherFace);
+                const QString ta = tab == 0 ? v.distance : tab == 1 ? v.distance1 : v.distanceA;
+                const QString tb = tab == 1 ? v.distance2 : tab == 2 ? v.angle : QString("0");
+                double a = 0, b = 0;
+                if (!NumberEdit::parse(ta, a) || !NumberEdit::parse(tb, b))
+                    error = QString("Contour %1: not a number.").arg(i + 1);
+                values.push_back({a, b});
+            }
+            if (!error.isEmpty()) break;
             // The contours in their colors; the face taking the first distance tinted.
             showFilletMarks(contours, {}, false);
             if (tab > 0)
@@ -6266,7 +6302,7 @@ void MainWindow::updateOp() {
                     myViewer->showOnlyHere(face);
                     myFilletMarks.push_back(face);
                 }
-            const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, a, b, swapped, &error);
+            const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, values, swapped, &error);
             if (result.IsNull()) break;
             myInPlace.emplace_back(owner, build::simplest(result));
             shape = result;
