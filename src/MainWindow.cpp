@@ -2022,7 +2022,7 @@ void MainWindow::createSidePanel() {
         if (isCollection(it)) {
             menu.addAction(style()->standardIcon(QStyle::SP_DirOpenIcon), "Ungroup", this, [this, it] { ungroupCollection(it); });
             // Its objects themselves selected (a selected folder only stands for them).
-            menu.addAction(icons::selectInContact(), "Select content", this, [this, it] { selectFolderContent(it); });
+            menu.addAction(icons::selectContent(), "Select content", this, [this, it] { selectFolderContent(it); });
             menu.addAction(icons::randomColors(), "Set random colors on content", this, [this, it] {
                 selectFolderContent(it);
                 setRandomColors();

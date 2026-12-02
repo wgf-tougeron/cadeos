@@ -20,6 +20,7 @@ QIcon pixelShapeType(PrimKind kind);  // the former pixel-art ones
 QIcon measure(int type);
 QIcon newFolder();
 QIcon newLabel();  // a text label in the tree
+QIcon selectContent();  // a folder's content selected
 QIcon synchronize();  // 3D views moved together
 QIcon batchExport();  // one file per object
 QIcon sketch();

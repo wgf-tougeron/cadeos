@@ -566,6 +566,33 @@ QIcon batchExport() {
 QIcon synchronize() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Synchronize));
 }
+QIcon selectContent() {
+    // A folder and, one level below it, its items selected (magenta).
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(232, 194, 106));
+        QPainterPath folder;
+        folder.moveTo(4, 24);
+        folder.lineTo(4, 4);
+        folder.lineTo(16, 4);
+        folder.lineTo(21, 9);
+        folder.lineTo(38, 9);
+        folder.lineTo(38, 24);
+        folder.closeSubpath();
+        p.drawPath(folder);
+        p.setBrush(Qt::NoBrush);
+        p.drawLine(QPointF(13, 24), QPointF(13, 52));
+        for (double y : {36.0, 52.0}) {
+            p.drawLine(QPointF(13, y), QPointF(24, y));
+            p.setBrush(QColor(210, 63, 210));
+            p.drawRect(QRectF(24, y - 7, 14, 14));
+            p.setBrush(Qt::NoBrush);
+            p.drawLine(QPointF(45, y), QPointF(60, y));
+        }
+    }, true);
+}
+
 QIcon newLabel() {
     // A tag: a pointed card with a hole, and a line of text.
     return render([](QPainter& p) {
