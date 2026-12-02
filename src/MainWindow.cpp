@@ -3336,10 +3336,14 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
         });
         v->addWidget(table);
         auto* buttons = new QHBoxLayout;
-        auto* add = new QPushButton("Add point");
-        auto* remove = new QPushButton("Remove point");
+        auto* add = new QToolButton;  // like the integer fields' - / +
+        add->setText("+");
+        add->setToolTip("Add point");
+        auto* remove = new QToolButton;
+        remove->setText(QString::fromUtf8("\u2212"));
+        remove->setToolTip("Remove point");
         // A new point in the middle of the widest gap, its radius between its neighbors'.
-        connect(add, &QPushButton::clicked, this, [table, readBack, sortRows] {
+        connect(add, &QToolButton::clicked, this, [table, readBack, sortRows] {
             sortRows();
             std::vector<std::pair<double, double>> points;  // position, radius (the numbers only)
             for (int r = 0; r < table->rowCount(); ++r) {
@@ -3366,7 +3370,7 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
             sortRows();
             readBack();
         });
-        connect(remove, &QPushButton::clicked, this, [table, readBack] {
+        connect(remove, &QToolButton::clicked, this, [table, readBack] {
             std::set<int> chosen;
             for (QTableWidgetItem* it : table->selectedItems()) chosen.insert(it->row());
             if (chosen.empty() && table->rowCount() > 0) chosen.insert(table->rowCount() - 1);
@@ -3375,8 +3379,9 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
                 if (table->rowCount() > 1) table->removeRow(*it);
             readBack();
         });
-        buttons->addWidget(add);
+        buttons->addStretch();
         buttons->addWidget(remove);
+        buttons->addWidget(add);
         v->addLayout(buttons);
         layout->addWidget(box);
     }

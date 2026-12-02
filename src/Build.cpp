@@ -873,9 +873,39 @@ TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<FilletContour>&
             if (points.front().first > 0) points.insert(points.begin(), {0.0, points.front().second});
             if (points.back().first < 1) points.push_back({1.0, contours[i].closed ? points.front().second : points.back().second});
             if (contours[i].closed) points.back().second = points.front().second;
-            TColgp_Array1OfPnt2d uAndR(1, int(points.size()));
-            for (size_t k = 0; k < points.size(); ++k) uAndR.SetValue(int(k) + 1, gp_Pnt2d(points[k].first, points[k].second));
-            maker.Add(uAndR, edge);
+            // OpenCascade takes a law's positions along one edge of the contour
+            // (despite its documentation): the law over the whole contour is cut into
+            // one law per edge, the radius at each edge's ends interpolated (continuous).
+            maker.Add(edge);
+            const int ic = maker.Contour(edge);
+            if (ic == 0) return fail(error, QString("Contour %1 cannot be filleted.").arg(i + 1));
+            const TopoDS_Vertex first = maker.FirstVertex(ic);
+            if (!contours[i].closed && !first.IsNull() && BRep_Tool::Pnt(first).Distance(contours[i].start) > kTolerance) {
+                for (auto& pt : points) pt.first = 1 - pt.first;  // the contour runs the other way here
+                std::reverse(points.begin(), points.end());
+            }
+            auto radiusAt = [&](double x) {
+                for (size_t k = 1; k < points.size(); ++k)
+                    if (x <= points[k].first) {
+                        const double span = points[k].first - points[k - 1].first;
+                        const double t = span > 0 ? (x - points[k - 1].first) / span : 0;
+                        return points[k - 1].second + t * (points[k].second - points[k - 1].second);
+                    }
+                return points.back().second;
+            };
+            const int n = maker.NbEdges(ic);
+            std::vector<double> ends{0};  // each edge's end along the contour
+            for (int j = 1; j <= n; ++j) ends.push_back(ends.back() + GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(maker.Edge(ic, j))));
+            for (int j = 1; j <= n; ++j) {
+                const double a = ends[size_t(j - 1)] / ends.back(), b = ends[size_t(j)] / ends.back();
+                std::vector<std::pair<double, double>> local{{0.0, radiusAt(a)}};
+                for (const auto& [pos, radius] : points)
+                    if (pos > a + 1e-9 && pos < b - 1e-9) local.push_back({(pos - a) / (b - a), radius});
+                local.push_back({1.0, radiusAt(b)});
+                TColgp_Array1OfPnt2d uAndR(1, int(local.size()));
+                for (size_t k = 0; k < local.size(); ++k) uAndR.SetValue(int(k) + 1, gp_Pnt2d(local[k].first, local[k].second));
+                maker.SetRadius(uAndR, ic, j);
+            }
         }
         maker.Build();
         if (!maker.IsDone()) {
