@@ -29,6 +29,7 @@ namespace {
 
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // (see MainWindow.cpp)
 constexpr int kRoleCollLocked = Qt::UserRole + 9;  // (see MainWindow.cpp)
+constexpr int kRoleLabel = Qt::UserRole + 10;      // (see MainWindow.cpp)
 constexpr int kColName = 0;           // name column of the scene tree (see MainWindow.cpp)
 constexpr size_t kMaxUndoSteps = 200;
 
@@ -68,6 +69,12 @@ MainWindow::SceneState MainWindow::captureScene() const {
     DLOG_SLOW("MainWindow::captureScene");
     std::function<SceneState::Entry(QTreeWidgetItem*)> entryOf = [&](QTreeWidgetItem* it) {
         SceneState::Entry entry;
+        if (isLabel(it)) {
+            entry.isLabel = true;
+            entry.name = it->text(kColName);
+            entry.labelStyle = it->data(kColName, kRoleLabel).toString();
+            return entry;
+        }
         if (const Part* p = partOf(it)) {
             entry.parts.push_back(dataOf(*p));
             for (int j = 0; j < it->childCount(); ++j) entry.children.push_back(entryOf(it->child(j)));  // groups
@@ -112,6 +119,10 @@ void MainWindow::restoreScene(const SceneState& state) {
     std::function<void(const SceneState::Entry&, QTreeWidgetItem*)> restore =
         [&](const SceneState::Entry& entry, QTreeWidgetItem* parent) {
         QTreeWidgetItem* coll = parent;
+        if (entry.isLabel) {
+            addLabel(entry.name, entry.labelStyle, parent);
+            return;
+        }
         if (entry.isCollection) {
             coll = addCollection(entry.name, entry.visible, entry.selectable, parent);
             coll->setData(kColName, kRoleCollLocked, entry.locked);
@@ -225,7 +236,8 @@ bool MainWindow::sameSceneContent(const SceneState& a, const SceneState& b) {
             for (size_t i = 0; i < x.size(); ++i) {
                 const auto& ea = x[i];
                 const auto& eb = y[i];
-                if (ea.isCollection != eb.isCollection || ea.name != eb.name ||
+                if (ea.isCollection != eb.isCollection || ea.isLabel != eb.isLabel || ea.labelStyle != eb.labelStyle ||
+                    ea.name != eb.name ||
                     ea.active != eb.active || ea.visible != eb.visible || ea.views != eb.views ||
                     ea.selectable != eb.selectable || ea.locked != eb.locked || ea.parts.size() != eb.parts.size())
                     return false;

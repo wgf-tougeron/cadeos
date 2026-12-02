@@ -1,3 +1,5 @@
+#include <QFontComboBox>
+#include <QJsonDocument>
 #include "CadeosVersion.h"
 #include "MainWindow.h"
 #include "Log.h"
@@ -131,6 +133,22 @@ constexpr int kRoleShownIcon = Qt::UserRole + 6;  // the icon set in that column
 constexpr int kRoleOwnerMark = Qt::UserRole + 7;  // its background marks an owner of selected sub-shapes
 constexpr int kRoleEmpty = Qt::UserRole + 8;  // an empty object (no vertex): its name grayed
 constexpr int kRoleCollLocked = Qt::UserRole + 9;  // collection: locked (its content too)
+constexpr int kRoleLabel = Qt::UserRole + 10;  // a text label: its own style (JSON; empty: the default)
+
+// The default look of the labels of the tree (preference "Labels").
+QJsonObject gLabelStyle;
+
+/// A label's font and color: its own style over the default one.
+static void labelLook(const QString& own, QFont& font, QColor& color) {
+    QJsonObject style = gLabelStyle;
+    const QJsonObject mine = QJsonDocument::fromJson(own.toUtf8()).object();
+    for (auto it = mine.begin(); it != mine.end(); ++it) style[it.key()] = it.value();
+    if (style.contains("family")) font.setFamily(style["family"].toString());
+    font.setPointSizeF(style["size"].toDouble(font.pointSizeF()));
+    font.setBold(style["bold"].toBool(true));
+    font.setItalic(style["italic"].toBool(false));
+    color = QColor(style["color"].toString("#1e5aa8"));
+}
 
 /// Tree names: cut items (Ctrl+X) half way to the background, selected or not.
 class CutItemDelegate : public QStyledItemDelegate {
@@ -140,6 +158,12 @@ public:
 protected:
     void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
         QStyledItemDelegate::initStyleOption(option, index);
+        if (const QVariant label = index.data(kRoleLabel); label.isValid() && index.column() == 0) {  // (the name column)
+            QColor color;
+            labelLook(label.toString(), option->font, color);
+            for (QPalette::ColorGroup g : {QPalette::Active, QPalette::Inactive})
+                option->palette.setColor(g, QPalette::Text, color);
+        }
         if (index.data(kRoleEmpty).toBool())
             for (QPalette::ColorGroup g : {QPalette::Active, QPalette::Inactive})
                 option->palette.setColor(g, QPalette::Text, QColor(160, 160, 160));
@@ -1083,6 +1107,9 @@ void MainWindow::createActions() {
     editMenu->addSeparator();
     editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
+    editMenu->addAction(icons::newLabel(), "New &label", this, [this] {
+        newLabel(myTree->currentItem() && myTree->currentItem()->isSelected() ? myTree->currentItem() : nullptr);
+    });
     editMenu->addAction(style()->standardIcon(QStyle::SP_DialogSaveButton), "&Copy", this,
                         &MainWindow::copySelection)->setShortcut(QKeySequence::Copy);
     editMenu->addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Cu&t", this,
@@ -1910,6 +1937,19 @@ void MainWindow::createSidePanel() {
         }
         // On a folder: the new folder goes inside it.
         menu.addAction(folder, "New folder", this, [this, it] { newCollection(isCollection(it) ? it : nullptr); });
+        menu.addAction(icons::newLabel(), "New label", this, [this, it] { newLabel(it); });
+        if (isLabel(it)) {  // a label: its text, its style, deleted
+            menu.addAction("Label style...", this, [this, it] { editLabelStyle(it); });
+            menu.addAction(style()->standardIcon(QStyle::SP_FileDialogDetailedView), "Rename", this,
+                           [this, it] { myTree->editItem(it, kColName); });
+            menu.addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Delete", this, [this, it] {
+                myTree->clearSelection();
+                it->setSelected(true);
+                deleteSelection();
+            });
+            menu.exec(myTree->viewport()->mapToGlobal(pos));
+            return;
+        }
         // A right click outside the selection does not select: the actions act on
         // that item (selected while they run), then the selection comes back.
         std::optional<Channel> before;
@@ -2005,10 +2045,15 @@ void MainWindow::createSidePanel() {
                                     "New folder");
     connect(newColl, &QPushButton::clicked, this, [this] { newCollection(); });
 
+    auto* newLabelButton = new QPushButton(icons::newLabel(), "New label");
+    connect(newLabelButton, &QPushButton::clicked, this, [this] { newLabel(myTree->currentItem() && myTree->currentItem()->isSelected() ? myTree->currentItem() : nullptr); });
     auto* treeBox = new QWidget;
     auto* treeLayout = new QVBoxLayout(treeBox);
     treeLayout->setContentsMargins(0, 0, 0, 0);
-    treeLayout->addWidget(newColl);
+    auto* treeButtons = new QHBoxLayout;
+    treeButtons->addWidget(newColl);
+    treeButtons->addWidget(newLabelButton);
+    treeLayout->addLayout(treeButtons);
     treeLayout->addWidget(myTree);
 
     // --- Properties of the selected object ---
@@ -2099,6 +2144,130 @@ bool MainWindow::isCollection(QTreeWidgetItem* item) {
     return item && item->data(kColName, kRoleIsColl).toBool();
 }
 
+bool MainWindow::isLabel(QTreeWidgetItem* item) {
+    return item && item->data(kColName, kRoleLabel).isValid();
+}
+
+/// A text label in the tree (at `index` in its parent, -1: at the end).
+QTreeWidgetItem* MainWindow::addLabel(const QString& text, const QString& style, QTreeWidgetItem* parent, int index) {
+    QSignalBlocker block(myTree);
+    auto* item = new QTreeWidgetItem;
+    item->setText(kColName, text);
+    item->setData(kColName, kRoleLabel, style);
+    item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
+    const int count = parent ? parent->childCount() : myTree->topLevelItemCount();
+    if (index < 0 || index > count) index = count;
+    if (parent) parent->insertChild(index, item);
+    else myTree->insertTopLevelItem(index, item);
+    return item;
+}
+
+/// New label: below the item selected (in its folder), at the end of a selected
+/// folder, or at the end of the tree; its text typed at once.
+QTreeWidgetItem* MainWindow::newLabel(QTreeWidgetItem* at) {
+    QTreeWidgetItem* parent = nullptr;
+    int index = -1;
+    if (at && isCollection(at)) {
+        parent = at;
+    } else if (at) {
+        parent = at->parent();
+        index = (parent ? parent->indexOfChild(at) : myTree->indexOfTopLevelItem(at)) + 1;
+    }
+    QTreeWidgetItem* label = addLabel("Label", "", parent, index);
+    if (parent) parent->setExpanded(true);
+    myTree->clearSelection();
+    myTree->setCurrentItem(label);
+    myTree->scrollToItem(label);
+    myTree->editItem(label, kColName);
+    setModified(true);
+    return label;
+}
+
+/// The look of labels: font, size, bold, italic, color. `own`: a label's style
+/// ("Default" gives the default style back: an empty style); otherwise the
+/// default style. False: cancelled.
+bool MainWindow::askLabelStyle(QJsonObject& style, bool own) {
+    QFont font = myTree->font();
+    QColor color;
+    labelLook(QString::fromUtf8(QJsonDocument(style).toJson(QJsonDocument::Compact)), font, color);
+    if (!own) {
+        font = myTree->font();
+        labelLook("", font, color);
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(own ? "Label style" : "Default label style");
+    auto* form = new QFormLayout(&dialog);
+    auto* family = new QFontComboBox;
+    family->setCurrentFont(font);
+    form->addRow("Font", family);
+    auto* size = new NumberEdit(font.pointSizeF());
+    form->addRow("Size", size);
+    auto* bold = new QCheckBox("Bold");
+    bold->setChecked(font.bold());
+    auto* italic = new QCheckBox("Italic");
+    italic->setChecked(font.italic());
+    auto* boxes = new QHBoxLayout;
+    boxes->addWidget(bold);
+    boxes->addWidget(italic);
+    boxes->addStretch();
+    form->addRow("", boxes);
+    auto* colorButton = new QPushButton;
+    auto paintButton = [colorButton](const QColor& c) {
+        QPixmap pix(32, 16);
+        pix.fill(c);
+        colorButton->setIcon(pix);
+        colorButton->setText(c.name());
+    };
+    paintButton(color);
+    connect(colorButton, &QPushButton::clicked, &dialog, [&] {
+        const QColor chosen = QColorDialog::getColor(color, &dialog, "Color");
+        if (chosen.isValid()) {
+            color = chosen;
+            paintButton(color);
+        }
+    });
+    form->addRow("Color", colorButton);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bool reset = false;
+    if (own)
+        connect(buttons->addButton("Default", QDialogButtonBox::ResetRole), &QPushButton::clicked, &dialog, [&] {
+            reset = true;
+            dialog.accept();
+        });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) return false;
+    if (reset) {
+        style = QJsonObject();
+        return true;
+    }
+    bool ok = false;
+    const double pt = size->value(&ok);
+    style = QJsonObject{{"family", family->currentFont().family()},
+                        {"bold", bold->isChecked()},
+                        {"italic", italic->isChecked()},
+                        {"color", color.name()}};
+    if (ok && pt > 0) style["size"] = pt;
+    return true;
+}
+
+/// Label style: of the selected labels (the one right-clicked).
+void MainWindow::editLabelStyle(QTreeWidgetItem* label) {
+    QJsonObject style = QJsonDocument::fromJson(label->data(kColName, kRoleLabel).toString().toUtf8()).object();
+    if (!askLabelStyle(style, true)) return;
+    const QString text = style.isEmpty() ? QString("") : QString::fromUtf8(QJsonDocument(style).toJson(QJsonDocument::Compact));
+    {
+        QSignalBlocker block(myTree);
+        std::vector<QTreeWidgetItem*> labels{label};
+        for (QTreeWidgetItem* it : myTree->selectedItems())
+            if (isLabel(it) && it != label) labels.push_back(it);
+        for (QTreeWidgetItem* it : labels) it->setData(kColName, kRoleLabel, text);
+    }
+    myTree->doItemsLayout();
+    setModified(true);
+}
+
 /// Tree items of all objects, at the root or in collections, in tree order.
 namespace {
 /// Depth-first walk of the tree (tree order).
@@ -2168,7 +2337,8 @@ void MainWindow::removeCollectionItem(QTreeWidgetItem* collection) {
     while (collection->childCount() > 0) {
         QTreeWidgetItem* child = collection->child(0);
         if (isCollection(child)) removeCollectionItem(child);
-        else removePartItem(child);
+        else if (partOf(child)) removePartItem(child);
+        else delete child;  // a label
     }
     if (collection == myActiveCollection) myActiveCollection = nullptr;
     QSignalBlocker block(myTree);
@@ -2467,11 +2637,11 @@ void MainWindow::deleteSelection() {
     const auto& ctx = myViewer->context();
     // Sort the selection before deleting anything: deleted items must not be
     // looked at again.
-    std::vector<QTreeWidgetItem*> objects, collections;
+    std::vector<QTreeWidgetItem*> objects, collections, labels;
     for (QTreeWidgetItem* it : myTree->selectedItems())
-        (isCollection(it) ? collections : objects).push_back(it);
+        (isCollection(it) ? collections : isLabel(it) ? labels : objects).push_back(it);
     // What is inside a selected collection is deleted with the collection.
-    for (auto* list : {&objects, &collections})
+    for (auto* list : {&objects, &collections, &labels})
         list->erase(std::remove_if(list->begin(), list->end(), ancestorSelected), list->end());
 
     auto removePart = [this](QTreeWidgetItem* it) { removePartItem(it); };
@@ -2479,10 +2649,11 @@ void MainWindow::deleteSelection() {
     QSignalBlocker block(myTree);
     for (QTreeWidgetItem* it : objects) removePart(it);
     for (QTreeWidgetItem* it : collections) removeCollectionItem(it);  // with their content
+    for (QTreeWidgetItem* it : labels) delete it;
     block.unblock();
     ctx->UpdateCurrentViewer();
     refreshProperties();
-    if (!objects.empty() || !collections.empty()) setModified(true);
+    if (!objects.empty() || !collections.empty() || !labels.empty()) setModified(true);
 }
 
 /// The tree items selected, without those inside a selected folder.
@@ -2506,6 +2677,12 @@ void MainWindow::copySelection() {
     if (items.empty()) return;
     std::function<ClipNode(QTreeWidgetItem*)> snapshot = [&](QTreeWidgetItem* it) {
         ClipNode node;
+        if (isLabel(it)) {
+            node.label = true;
+            node.name = it->text(kColName);
+            node.style = it->data(kColName, kRoleLabel).toString();
+            return node;
+        }
         if (Part* p = partOf(it)) {
             node.part = std::make_unique<Part>(*p);
             node.part->nullifyPresentations();
@@ -2517,7 +2694,8 @@ void MainWindow::copySelection() {
         node.views = collectionViews(it);
         node.selectable = it->data(kColName, kRoleCollSelectable).toBool();
         for (int i = 0; i < it->childCount(); ++i)
-            if (isCollection(it->child(i)) || partOf(it->child(i))) node.children.push_back(snapshot(it->child(i)));
+            if (isCollection(it->child(i)) || partOf(it->child(i)) || isLabel(it->child(i)))
+                node.children.push_back(snapshot(it->child(i)));
         return node;
     };
     myClipboard.clear();
@@ -2538,7 +2716,7 @@ void MainWindow::cutSelection() {
     myCutFolders.clear();
     for (QTreeWidgetItem* it : items) {
         if (Part* p = partOf(it)) myCutParts.push_back(p->id);
-        else if (isCollection(it)) myCutFolders.push_back(itemPath(it));
+        else if (isCollection(it) || isLabel(it)) myCutFolders.push_back(itemPath(it));  // (labels too)
     }
     updateCutMarks();
     statusBar()->showMessage(QString("Cut: %1").arg(items.size()), 3000);
@@ -2550,7 +2728,7 @@ void MainWindow::updateCutMarks() {
     DLOG_SLOW("MainWindow::updateCutMarks");
     std::set<QTreeWidgetItem*> cutFolders;
     for (const auto& path : myCutFolders)
-        if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it)) cutFolders.insert(it);
+        if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it) || isLabel(it)) cutFolders.insert(it);
     std::function<void(QTreeWidgetItem*, bool)> walk = [&](QTreeWidgetItem* it, bool inCut) {
         const Part* p = partOf(it);
         const bool cut = inCut || cutFolders.count(it) ||
@@ -2606,6 +2784,7 @@ void MainWindow::pasteClipboard() {
         if (!myClipboard.empty()) {
             std::function<QTreeWidgetItem*(const ClipNode&, QTreeWidgetItem*)> make =
                 [&](const ClipNode& node, QTreeWidgetItem* into) -> QTreeWidgetItem* {
+                if (node.label) return addLabel(node.name, node.style, into);
                 if (node.part) {
                     auto part = std::make_unique<Part>(*node.part);
                     const auto subColors = part->subColors;
@@ -2632,7 +2811,7 @@ void MainWindow::pasteClipboard() {
         } else {
             std::vector<QTreeWidgetItem*> moving;
             for (const auto& path : myCutFolders)
-                if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it)) moving.push_back(it);
+                if (QTreeWidgetItem* it = itemAtPath(path); isCollection(it) || isLabel(it)) moving.push_back(it);
             for (QTreeWidgetItem* it : partItems())
                 if (std::find(myCutParts.begin(), myCutParts.end(), partOf(it)->id) != myCutParts.end())
                     moving.push_back(it);
@@ -7544,6 +7723,12 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     DLOG_SLOW("MainWindow::writeStudy");
     std::function<study::EntryToSave(QTreeWidgetItem*)> entryOf = [&](QTreeWidgetItem* it) {
         study::EntryToSave e;
+        if (isLabel(it)) {
+            e.label = true;
+            e.collection = it->text(kColName);
+            e.labelStyle = it->data(kColName, kRoleLabel).toString();
+            return e;
+        }
         if (const Part* p = partOf(it)) {
             e.part = p;
             for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));  // groups
@@ -7599,6 +7784,10 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         if (entry.part) {
             QTreeWidgetItem* item = insertPart(std::move(entry.part), parent);
             for (auto& child : entry.children) add(child, item);  // its groups
+            return;
+        }
+        if (entry.label) {
+            addLabel(entry.collection, entry.labelStyle, parent);
             return;
         }
         QTreeWidgetItem* item = addCollection(entry.collection, entry.collectionVisible,
@@ -7814,6 +8003,7 @@ void MainWindow::restoreLayout() {
     setIsoLines(s->value("view/isoLines", 1).toInt());
     gSnapPixels = s->value("view/snapPixels", 10.0).toDouble();
     gPreviewLimit = s->value("view/previewLimit", 20000.0).toDouble();
+    gLabelStyle = QJsonDocument::fromJson(s->value("labels/style").toString().toUtf8()).object();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
     gShowConnections = s->value("view/connections", false).toBool();
@@ -8122,6 +8312,15 @@ void MainWindow::showPreferences() {
         openSettings()->setValue("view/previewLimit", v);
     });
     form->addRow("Preview limit (vertices)", previewLimit);
+    auto* labelStyle = new QPushButton("Default label style...");
+    connect(labelStyle, &QPushButton::clicked, this, [this] {
+        QJsonObject style = gLabelStyle;
+        if (!askLabelStyle(style, false)) return;
+        gLabelStyle = style;
+        openSettings()->setValue("labels/style", QString::fromUtf8(QJsonDocument(style).toJson(QJsonDocument::Compact)));
+        myTree->doItemsLayout();
+    });
+    form->addRow("Labels", labelStyle);
     auto* unit = new QComboBox;
     unit->addItems({"Meters", "Millimeters"});
     unit->setCurrentIndex(myUnitMeters ? 0 : 1);
@@ -8423,6 +8622,7 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 /// A click on the eye (shown / hidden) or the check mark (active or not) of a
 /// tree item: the selection does not change.
 void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
+    if (isLabel(item)) return;  // a label has no eye, check mark or padlock
     if (column == kColLock) {  // padlock: locked or not (display stays free)
         if (isCollection(item)) item->setData(kColName, kRoleCollLocked, !item->data(kColName, kRoleCollLocked).toBool());
         else if (Part* p = partOf(item)) p->locked = !p->locked;

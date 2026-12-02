@@ -322,6 +322,9 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
     if (!hasColumn(db, "collections", "locked") &&  // a folder locks its content
         !exec(db, "ALTER TABLE collections ADD COLUMN locked INTEGER", error))
         return false;
+    if (!hasColumn(db, "collections", "label") &&  // not NULL: a text label (its style), not a folder
+        !exec(db, "ALTER TABLE collections ADD COLUMN label TEXT", error))
+        return false;
 
     if (!db.transaction()) {
         if (error) *error = db.lastError().text();
@@ -409,8 +412,8 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
                 return writeObject(entry.part, parentId, entryPos,
                                    QVariant(QMetaType::fromType<qlonglong>())) >= 0;
             QSqlQuery qc(db);
-            qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable, views, locked)"
-                       " VALUES (?, ?, ?, ?, ?, ?, ?)");
+            qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable, views, locked, label)"
+                       " VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
             qc.addBindValue(parentId);
             qc.addBindValue(entryPos);
             qc.addBindValue(entry.collection);
@@ -420,6 +423,8 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
             for (const auto& [view, visible] : entry.collectionViews) views[QString::number(view)] = visible;
             qc.addBindValue(QString::fromUtf8(QJsonDocument(views).toJson(QJsonDocument::Compact)));
             qc.addBindValue(entry.collectionLocked ? 1 : 0);
+            qc.addBindValue(entry.label ? QVariant(entry.labelStyle.isEmpty() ? QString("{}") : entry.labelStyle)
+                                        : QVariant(QMetaType::fromType<QString>()));
             if (!exec(qc, error)) return false;
             const qlonglong collId = qc.lastInsertId().toLongLong();
             int position = 0;
@@ -539,11 +544,12 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
 
     const bool nested = hasColumn(db, "collections", "parent_id");
     QSqlQuery qc(db);
-    qc.prepare(QString("SELECT id, name, position, visible, %1, %2, %3, %4 FROM collections")
+    qc.prepare(QString("SELECT id, name, position, visible, %1, %2, %3, %4, %5 FROM collections")
                    .arg(hasColumn(db, "collections", "selectable") ? "selectable" : "NULL")
                    .arg(nested ? "parent_id" : "NULL")
                    .arg(hasColumn(db, "collections", "views") ? "views" : "NULL")
-                   .arg(hasColumn(db, "collections", "locked") ? "locked" : "NULL"));
+                   .arg(hasColumn(db, "collections", "locked") ? "locked" : "NULL")
+                   .arg(hasColumn(db, "collections", "label") ? "label" : "NULL"));
     if (!exec(qc, error)) return false;
     std::vector<std::pair<qlonglong, qlonglong>> collIds;  // id, parent
     while (qc.next()) {
@@ -552,6 +558,8 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         entry.collectionVisible = qc.value(3).isNull() || qc.value(3).toInt() != 0;
         entry.collectionSelectable = qc.value(4).isNull() || qc.value(4).toInt() != 0;
         entry.collectionLocked = !qc.value(7).isNull() && qc.value(7).toInt() != 0;
+        entry.label = !qc.value(8).isNull();
+        if (entry.label) entry.labelStyle = qc.value(8).toString() == "{}" ? QString() : qc.value(8).toString();
         const QJsonObject views = QJsonDocument::fromJson(qc.value(6).toString().toUtf8()).object();
         for (auto it = views.begin(); it != views.end(); ++it) entry.collectionViews[it.key().toInt()] = it.value().toBool();
         const qlonglong id = qc.value(0).toLongLong();

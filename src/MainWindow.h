@@ -416,7 +416,9 @@ private:
     struct SceneState {
         struct Entry {
             bool isCollection = false;
-            QString name;  // collection name
+            bool isLabel = false;
+            QString labelStyle;
+            QString name;  // collection name (label: its text)
             bool active = false;
             bool visible = true;  // collection visibility (view 1)
             std::map<int, bool> views;  // ... in the other views
@@ -496,6 +498,11 @@ private:
 
     static Part* partOf(QTreeWidgetItem* item);
     static bool isCollection(QTreeWidgetItem* item);
+    static bool isLabel(QTreeWidgetItem* item);
+    QTreeWidgetItem* addLabel(const QString& text, const QString& style, QTreeWidgetItem* parent, int index = -1);
+    QTreeWidgetItem* newLabel(QTreeWidgetItem* at);
+    bool askLabelStyle(QJsonObject& style, bool own);
+    void editLabelStyle(QTreeWidgetItem* label);
     QTreeWidgetItem* itemOf(const Handle(AIS_InteractiveObject)& obj) const;
     QTreeWidgetItem* itemFor(const Part* part) const;  // the object's tree item
     void buildItemIndex() const;
@@ -562,7 +569,9 @@ private:
     /// Copied objects and folders (a snapshot taken by Ctrl+C), or what Ctrl+X
     /// will move (object ids and folder paths, looked up again on Ctrl+V).
     struct ClipNode {
-        std::unique_ptr<Part> part;  // null: a folder
+        std::unique_ptr<Part> part;  // null: a folder (or a label)
+        bool label = false;
+        QString style;  // a label's
         QString name;
         bool visible = true, selectable = true;
         std::map<int, bool> views;

@@ -19,6 +19,7 @@ QIcon pixelShapeType(PrimKind kind);  // the former pixel-art ones
 /// Measure icons: 0 distance, 1 angle, 2 radius.
 QIcon measure(int type);
 QIcon newFolder();
+QIcon newLabel();  // a text label in the tree
 QIcon synchronize();  // 3D views moved together
 QIcon batchExport();  // one file per object
 QIcon sketch();

@@ -566,6 +566,20 @@ QIcon batchExport() {
 QIcon synchronize() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Synchronize));
 }
+QIcon newLabel() {
+    // A tag: a pointed card with a hole, and a line of text.
+    return render([](QPainter& p) {
+        p.setPen(QPen(QColor(30, 36, 48), 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(91, 134, 240));
+        const QPointF tag[] = {{6, 18}, {44, 18}, {58, 32}, {44, 46}, {6, 46}};
+        p.drawPolygon(tag, 5);
+        p.setBrush(Qt::white);
+        p.drawEllipse(QPointF(44, 32), 4, 4);
+        p.setPen(QPen(Qt::white, 4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(13, 32), QPointF(32, 32));
+    }, true);
+}
+
 QIcon newFolder() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::NewFolder));
 }
