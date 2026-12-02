@@ -229,8 +229,12 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
     auto* box = new QCheckBox(text);
     box->setObjectName(name);
     box->setChecked(checked);
-    connect(box, &QCheckBox::toggled, this, &OpPanel::changed);
-    connect(box, &QCheckBox::clicked, box, [box] { box->setProperty("touched", true); });
+    // Touched by the user before the change is handled (setOption blocks the signals):
+    // otherwise the update gives the box its default back and a second click is needed.
+    connect(box, &QCheckBox::toggled, this, [this, box] {
+        box->setProperty("touched", true);
+        emit changed();
+    });
     form(tab)->addRow(box);
     myValues.push_back({name, tab, box, 0});
 }
