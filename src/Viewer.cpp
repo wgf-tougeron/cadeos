@@ -1456,6 +1456,87 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
 
 /// The polyline of an edge for the probe: its display polygon when there is one
 /// (on a face's triangulation, or 3D), otherwise a discretization (cached).
+/// The objects shown but not active (nothing can pick them) under a pixel,
+/// nearest first: their faces hit by the ray through it, their edges and
+/// vertices within the snap distance on screen.
+std::vector<Handle(AIS_InteractiveObject)> Viewer::inactiveAt(const QPoint& pixel) {
+    const Handle(Graphic3d_Camera)& camera = myView->Camera();
+    Standard_Integer width = 0, height = 0;
+    myView->Window()->Size(width, height);
+    const gp_XY cursor(pixel.x(), pixel.y());
+    auto toScreen = [&](const gp_Pnt& p, double& depth) {
+        const gp_Pnt ndc = camera->Project(p);
+        depth = ndc.Z();
+        return gp_XY((ndc.X() + 1) / 2 * width, (1 - ndc.Y()) / 2 * height);
+    };
+    Standard_Real ox, oy, oz, dx, dy, dz;
+    myView->ConvertWithProj(pixel.x(), pixel.y(), ox, oy, oz, dx, dy, dz);
+    const gp_Pnt origin(ox, oy, oz);
+    const gp_Vec ray(dx, dy, dz);
+    const double snap = std::max(4.0, mySnapPixels);
+    std::vector<std::pair<double, Handle(AIS_InteractiveObject)>> found;  // depth, object
+    AIS_ListOfInteractive shown;
+    myContext->DisplayedObjects(shown);
+    for (const Handle(AIS_InteractiveObject)& obj : shown) {
+        const auto part = Handle(PartPresentation)::DownCast(obj);
+        if (part.IsNull() || !visibleHere(obj)) continue;
+        TColStd_ListOfInteger modes;
+        myContext->ActivatedModes(obj, modes);
+        bool active = false;
+        for (int m : modes) active = active || m >= 0;
+        if (active) continue;
+        const gp_Trsf trsf = obj->Transformation();
+        double best = std::numeric_limits<double>::infinity();
+        for (TopExp_Explorer ex(part->Shape(), TopAbs_FACE); ex.More(); ex.Next()) {
+            TopLoc_Location loc;
+            const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(ex.Current()), loc);
+            if (tri.IsNull()) continue;
+            const gp_Trsf t = trsf * loc.Transformation();
+            for (int k = 1; k <= tri->NbTriangles(); ++k) {
+                int a, b, c;
+                tri->Triangle(k).Get(a, b, c);
+                const gp_Pnt pa = tri->Node(a).Transformed(t), pb = tri->Node(b).Transformed(t), pc = tri->Node(c).Transformed(t);
+                const gp_Vec e1(pa, pb), e2(pa, pc), pv = ray.Crossed(e2);
+                const double det = e1.Dot(pv);
+                if (std::abs(det) < 1e-30) continue;
+                const gp_Vec tv(pa, origin);
+                const double u = tv.Dot(pv) / det;
+                const gp_Vec qv = tv.Crossed(e1);
+                const double v = ray.Dot(qv) / det;
+                if (u < 0 || v < 0 || u + v > 1) continue;
+                double depth;
+                toScreen(origin.Translated(ray * (e2.Dot(qv) / det)), depth);
+                best = std::min(best, depth);
+            }
+        }
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(part->Shape(), TopAbs_EDGE, edges);
+        for (int k = 1; k <= edges.Extent() && !std::isfinite(best); ++k) {
+            const TopoDS_Edge& edge = TopoDS::Edge(edges(k));
+            if (BRep_Tool::Degenerated(edge)) continue;
+            const std::vector<gp_Pnt>& poly = probeCurve(edge);
+            for (size_t i = 0; i + 1 < poly.size(); ++i) {
+                double d0, d1, tt;
+                const double px = closestOnSegment(toScreen(poly[i].Transformed(trsf), d0),
+                                                   toScreen(poly[i + 1].Transformed(trsf), d1), cursor, tt);
+                if (px <= snap) best = std::min(best, d0 + (d1 - d0) * tt);
+            }
+        }
+        TopTools_IndexedMapOfShape vertices;
+        TopExp::MapShapes(part->Shape(), TopAbs_VERTEX, vertices);
+        for (int k = 1; k <= vertices.Extent(); ++k) {
+            double d;
+            const gp_XY s = toScreen(BRep_Tool::Pnt(TopoDS::Vertex(vertices(k))).Transformed(trsf), d);
+            if ((s - cursor).Modulus() <= snap) best = std::min(best, d);
+        }
+        if (std::isfinite(best)) found.emplace_back(best, obj);
+    }
+    std::sort(found.begin(), found.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    std::vector<Handle(AIS_InteractiveObject)> result;
+    for (const auto& [depth, obj] : found) result.push_back(obj);
+    return result;
+}
+
 const std::vector<gp_Pnt>& Viewer::probeCurve(const TopoDS_Edge& edge) {
     DLOG_SLOW("Viewer::probeCurve");
     auto it = myProbeCurves.find(edge.TShape().get());
@@ -1789,6 +1870,8 @@ void Viewer::contextClick(const QPoint& a) {
     DLOG_SLOW("Viewer::contextClick");
     // On something not selected: it becomes the selection (like in the tree).
     myContext->MoveTo(a.x(), a.y(), myView, Standard_False);
+    myContextPixel = a;
+    myContextHit = myContext->HasDetected();
     if (myContext->HasDetected() && !myContext->DetectedOwner()->IsSelected()) {
         myLastScheme = AIS_SelectionScheme_Replace;
         myContext->SelectDetected(AIS_SelectionScheme_Replace);

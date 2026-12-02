@@ -3699,8 +3699,31 @@ void MainWindow::showContextMenu(const QPoint& globalPos) {
     DLOG_SLOW("MainWindow::showContextMenu");
     if (myPanel || myGrabbing) return;  // during an operation, clicks belong to it
     QMenu menu;
+    // Shown but inactive objects under the cursor (clicks cannot pick them): they
+    // can be selected (in the tree) or activated from here.
+    if (!myViewer->contextHit()) {
+        std::vector<Part*> inactive;
+        for (const Handle(AIS_InteractiveObject)& obj : myViewer->inactiveAt(myViewer->contextPixel()))
+            if (Part* p = partOf(itemOf(obj)); p && inactive.size() < 5) inactive.push_back(p);
+        for (Part* p : inactive) {
+            menu.addAction(icons::pick(), "Select " + p->name, this, [this, p] {
+                if (QTreeWidgetItem* it = itemFor(p)) {
+                    myTree->clearSelection();
+                    it->setSelected(true);
+                    myTree->scrollToItem(it);
+                }
+            });
+            menu.addAction("Activate " + p->name, this, [this, p] {
+                p->selectable = true;
+                updateVisibility();
+                resyncSelection();
+                setModified(true);
+            });
+        }
+        if (!inactive.empty()) menu.addSeparator();
+    }
     addSelectionActions(menu);
-    if (menu.isEmpty()) {  // nothing selected: the view's own settings
+    if (selectedObjects().empty() && selectedSubShapes().empty()) {  // nothing selected: the view's own settings
         Viewer* view = myViewer;
         menu.addAction("Background color...", this, [this, view] { chooseViewBackground(view); });
         menu.addAction("View size...", this, [this, view] { chooseViewSize(view); });

@@ -200,6 +200,11 @@ public:
         myProbeTarget = -1;
         return found;
     }
+    /// Shown but inactive objects under a pixel (physical), nearest first.
+    std::vector<Handle(AIS_InteractiveObject)> inactiveAt(const QPoint& pixel);
+    /// The last right click (context menu): where, and whether it was on something active.
+    QPoint contextPixel() const { return myContextPixel; }
+    bool contextHit() const { return myContextHit; }
     /// Objects the probe ignores (those being moved by the mouse).
     void setProbeExcluded(std::vector<const AIS_InteractiveObject*> excluded) { myProbeExcluded = std::move(excluded); }
     void setCameraState(const QJsonObject& state);
@@ -330,6 +335,8 @@ private:
     std::function<Bnd_Box()> myFitAllBox;
     std::function<int(const Handle(AIS_InteractiveObject)&, int)> myProbeLook;
     int myProbeTarget = -1;
+    QPoint myContextPixel;
+    bool myContextHit = false;
     std::vector<const AIS_InteractiveObject*> myProbeExcluded;
     bool myPickingCenter = false;
     bool myShowCenter = false;
