@@ -130,6 +130,7 @@ constexpr int kRoleCollViews = Qt::UserRole + 5;  // collection: its visibility 
 constexpr int kRoleShownIcon = Qt::UserRole + 6;  // the icon set in that column (its cache key): set again only if it changes
 constexpr int kRoleOwnerMark = Qt::UserRole + 7;  // its background marks an owner of selected sub-shapes
 constexpr int kRoleEmpty = Qt::UserRole + 8;  // an empty object (no vertex): its name grayed
+constexpr int kRoleCollLocked = Qt::UserRole + 9;  // collection: locked (its content too)
 
 /// Tree names: cut items (Ctrl+X) half way to the background, selected or not.
 class CutItemDelegate : public QStyledItemDelegate {
@@ -176,6 +177,7 @@ constexpr double kNavFastFactor = 3.0;        // with Shift
 constexpr int kColName = 0;  // tree column (indented)
 constexpr int kColEye = 1;   // visibility eye, displayed to the left of the names
 constexpr int kColSel = 2;   // "selectable" check mark, right of the eye
+constexpr int kColLock = 3;  // padlock: locked (neither changed nor deleted), right of the check mark
 
 
 /// Default colors: pure blue for points and lines (vectors, edges, wires, like OZ),
@@ -1836,14 +1838,15 @@ void MainWindow::createSidePanel() {
         return canDrop(moved, parent);
     });
     myTree->setItemDelegate(new CutItemDelegate(myTree));
-    myTree->setColumnCount(3);
+    myTree->setColumnCount(4);
     myTree->setHeaderHidden(true);
     myTree->header()->setStretchLastSection(false);
     myTree->header()->setSectionResizeMode(kColName, QHeaderView::Stretch);
     // Fixed widths (the icons' size): "resize to contents" measured every row again
     // at each icon set, seconds per update with thousands of objects.
-    const int iconColumn = myTree->style()->pixelMetric(QStyle::PM_SmallIconSize) + 10;
-    for (int column : {kColEye, kColSel}) {
+    // Narrow: eye, check mark and padlock close together.
+    const int iconColumn = myTree->style()->pixelMetric(QStyle::PM_SmallIconSize) + 4;
+    for (int column : {kColEye, kColSel, kColLock}) {
         myTree->header()->setSectionResizeMode(column, QHeaderView::Fixed);
         myTree->header()->resizeSection(column, iconColumn);
     }
@@ -1851,6 +1854,7 @@ void MainWindow::createSidePanel() {
     // indentation.
     myTree->header()->moveSection(kColEye, 0);
     myTree->header()->moveSection(kColSel, 1);
+    myTree->header()->moveSection(myTree->header()->visualIndex(kColLock), 2);
     myTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     myTree->setDragDropMode(QAbstractItemView::InternalMove);
     // Rename with F2 or the context menu; double-click activates a collection.
@@ -2394,12 +2398,19 @@ bool MainWindow::removeSelectedSubShapes() {
     const std::vector<SubShape> selected = selectedSubShapes();
     if (selected.empty()) return false;
     std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byPart;
+    QStringList locked;
     for (const SubShape& sub : selected) {
         if (!sub.part) continue;
+        if (isLocked(sub.part)) {
+            if (!locked.contains(sub.part->name)) locked << sub.part->name;
+            continue;
+        }
         auto it = std::find_if(byPart.begin(), byPart.end(), [&](const auto& e) { return e.first == sub.part; });
         if (it == byPart.end()) byPart.push_back({sub.part, {sub.shape}});
         else it->second.push_back(sub.shape);
     }
+    if (!locked.isEmpty()) statusBar()->showMessage("Locked, left as it is: " + locked.join(", "), 6000);
+    if (byPart.empty()) return true;
     std::vector<std::pair<Part*, TopoDS_Shape>> results;
     for (const auto& [part, subs] : byPart) {
         QString error;
@@ -2427,6 +2438,20 @@ void MainWindow::deleteSelection() {
     // Sub-shapes selected: removed from their objects at once (no confirmation:
     // Ctrl+Z gives them back).
     if (removeSelectedSubShapes()) return;
+    // Locked objects (and the folders holding one) are not deleted.
+    QStringList locked;
+    for (QTreeWidgetItem* it : myTree->selectedItems()) {
+        bool holdsLocked = isCollection(it) && it->data(kColName, kRoleCollLocked).toBool();
+        walk(it, [&](QTreeWidgetItem* inside) {
+            if (const Part* p = partOf(inside); p && isLocked(p)) holdsLocked = true;
+        });
+        if (const Part* p = partOf(it); p && isLocked(p)) holdsLocked = true;
+        if (holdsLocked) {
+            locked << it->text(kColName);
+            it->setSelected(false);
+        }
+    }
+    if (!locked.isEmpty()) statusBar()->showMessage("Locked, not deleted: " + locked.join(", "), 6000);
     const auto selectedItems = myTree->selectedItems();
     if (selectedItems.isEmpty()) return;
     {
@@ -2717,6 +2742,45 @@ void MainWindow::removeSources(const std::vector<TopoDS_Shape>& sources, Part* k
         if (rest.IsNull()) myInPlaceDeleted.push_back(owner);
         else myInPlace.emplace_back(owner, build::simplest(rest));
     }
+}
+
+/// OK on an operation changing locked objects: refused, the operation cancelled
+/// (false: the caller stops).
+bool MainWindow::refuseLocked() {
+    if (!myOpPanel || (myOpPanel->hasOption("copy") && myOpPanel->option("copy"))) return true;
+    const QStringList locked = lockedTouched();
+    if (locked.isEmpty()) return true;
+    finishOperation(false);
+    statusBar()->showMessage("Locked, nothing done: " + locked.join(", "), 8000);
+    return false;
+}
+
+/// The locked objects an operation would change (in place, moved, deleted, recolored).
+QStringList MainWindow::lockedTouched() const {
+    std::vector<Part*> parts;
+    for (const auto& [part, shape] : myInPlace) parts.push_back(part);
+    for (Part* part : myInPlaceDeleted) parts.push_back(part);
+    for (const auto& [part, start] : myTransformed) parts.push_back(part);
+    for (const auto& [part, saved] : myColorOriginals) parts.push_back(part);
+    return lockedAmong(parts);
+}
+
+/// Locked: itself, or a folder above it.
+bool MainWindow::isLocked(const Part* part) const {
+    if (!part) return false;
+    if (part->locked) return true;
+    QTreeWidgetItem* it = itemFor(part);
+    for (QTreeWidgetItem* up = it ? it->parent() : nullptr; up; up = up->parent())
+        if (up->data(kColName, kRoleCollLocked).toBool()) return true;
+    return false;
+}
+
+/// The names of the locked ones.
+QStringList MainWindow::lockedAmong(const std::vector<Part*>& parts) const {
+    QStringList names;
+    for (const Part* p : parts)
+        if (isLocked(p) && !names.contains(p->name)) names << p->name;
+    return names;
 }
 
 /// Selects the objects of a folder (and of its folders) themselves.
@@ -4122,6 +4186,7 @@ void MainWindow::finishOperation(bool accept) {
     myFilletTables = nullptr;  // deleted with the panel
     myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
     if (!myPanel) return;
+    if (accept && !refuseLocked()) return;
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
         if (accept && mySketchPlaneChoice) {
@@ -4155,6 +4220,7 @@ void MainWindow::finishOperation(bool accept) {
         myComputeOnOk = true;
         updateOp();
         myComputeOnOk = false;
+        if (!refuseLocked()) return;
     }
     // Make a copy: the objects stay as they are, the result is a new object.
     const bool copy = accept && myOpPanel && myOpPanel->hasOption("copy") && myOpPanel->option("copy");
@@ -5013,6 +5079,12 @@ void MainWindow::updateVisibility() {
         setIconIfNew(c, kColName, iconVariant(icons::folder(), !folderShown ? 3 : folderActive ? 0 : 2));
         setIconIfNew(c, kColEye, icons::eye(state(collectionVisibleIn(c, activeViewId()), ancestorsVisibleIn(c, activeViewId()))));
         setIconIfNew(c, kColSel, icons::check(state(isCollectionSelectable(c), ancestorsSelectable(c))));
+        {
+            bool above = false;
+            for (QTreeWidgetItem* up = c->parent(); up; up = up->parent()) above = above || up->data(kColName, kRoleCollLocked).toBool();
+            setIconIfNew(c, kColLock, icons::lock(c->data(kColName, kRoleCollLocked).toBool() ? icons::EyeState::Visible
+                                                  : above ? icons::EyeState::HiddenByParent : icons::EyeState::Hidden));
+        }
     }
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
@@ -5039,6 +5111,8 @@ void MainWindow::updateVisibility() {
         // The icon: blue = shown here and active, as it is = shown, inactive, grayed
         // = hidden or empty (an empty one has its name grayed too).
         setIconIfNew(it, kColName, treeIcon(*p, !(visibleHere && parentVisible) ? 2 : isSelectableInView(p) ? 1 : 0));
+        setIconIfNew(it, kColLock, icons::lock(p->locked ? icons::EyeState::Visible
+                                               : isLocked(p) ? icons::EyeState::HiddenByParent : icons::EyeState::Hidden));
         const bool empty = p->kind != PrimKind::Measure && isEmptyShape(p->shape);
         if (it->data(kColName, kRoleEmpty).toBool() != empty) it->setData(kColName, kRoleEmpty, empty);
         const bool interactive = isSelectableInView(p);
@@ -7350,6 +7424,12 @@ void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
     DLOG_SLOW("MainWindow::onItemChanged");
     if (column == kColName) {
         if (Part* p = partOf(item)) {
+            if (isLocked(p) && item->text(kColName) != p->name) {  // locked: the name stays
+                QSignalBlocker block(myTree);
+                item->setText(kColName, p->name);
+                statusBar()->showMessage(p->name + " is locked.", 4000);
+                return;
+            }
             p->name = item->text(kColName);
             refreshProperties();
         }
@@ -7473,6 +7553,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
         e.collectionVisible = it->data(kColName, kRoleCollVisible).toBool();
         e.collectionViews = collectionViews(it);
         e.collectionSelectable = isCollectionSelectable(it);
+        e.collectionLocked = it->data(kColName, kRoleCollLocked).toBool();
         for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));
         return e;
     };
@@ -7522,6 +7603,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         }
         QTreeWidgetItem* item = addCollection(entry.collection, entry.collectionVisible,
                                               entry.collectionSelectable, parent);
+        item->setData(kColName, kRoleCollLocked, entry.collectionLocked);
         setCollectionViews(item, entry.collectionViews);
         for (auto& child : entry.children) add(child, item);
     };
@@ -8341,6 +8423,13 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 /// A click on the eye (shown / hidden) or the check mark (active or not) of a
 /// tree item: the selection does not change.
 void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
+    if (column == kColLock) {  // padlock: locked or not (display stays free)
+        if (isCollection(item)) item->setData(kColName, kRoleCollLocked, !item->data(kColName, kRoleCollLocked).toBool());
+        else if (Part* p = partOf(item)) p->locked = !p->locked;
+        updateVisibility();
+        setModified(true);
+        return;
+    }
     DLOG_SLOW("MainWindow::toggleTreeColumn");
     if (column == kColSel) {  // check mark: selectable in the 3D view or not
         if (isCollection(item))
@@ -8393,7 +8482,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
          event->type() == QEvent::MouseButtonDblClick)) {
         auto* m = static_cast<QMouseEvent*>(event);
         const QModelIndex index = myTree->indexAt(m->position().toPoint());
-        if (index.isValid() && (index.column() == kColEye || index.column() == kColSel)) {
+        if (index.isValid() && (index.column() == kColEye || index.column() == kColSel || index.column() == kColLock)) {
             if (event->type() == QEvent::MouseButtonPress && m->button() == Qt::LeftButton)
                 if (QTreeWidgetItem* item = myTree->itemFromIndex(index)) toggleTreeColumn(item, index.column());
             return true;

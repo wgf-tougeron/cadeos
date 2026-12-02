@@ -669,6 +669,36 @@ QIcon check(EyeState state) {
     return on;
 }
 
+QIcon lock(EyeState state) {
+    // A padlock: closed (locked: dark; by a folder: gray), open and light (free).
+    auto paint = [](const QColor& c, bool closed) {
+        return render([c, closed](QPainter& p) {
+            p.setPen(QPen(c, 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            QPainterPath shackle;  // the arc over the body (open: lifted to the right)
+            const double dx = closed ? 0 : 12, dy = closed ? 0 : -6;
+            shackle.moveTo(20 + dx, 30 + dy);
+            shackle.lineTo(20 + dx, 22 + dy);
+            shackle.arcTo(QRectF(20 + dx, 8 + dy, 24, 28), 180, -180);
+            shackle.lineTo(44 + dx, 30 + dy);
+            p.drawPath(shackle);
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawRoundedRect(QRectF(12, 30, 40, 26), 4, 4);
+        }, true);
+    };
+    static const QIcon locked = paint(QColor(40, 40, 40), true);
+    static const QIcon byParent = paint(QColor(115, 115, 115), true);
+    static const QIcon free = paint(QColor(200, 200, 200), false);
+    switch (state) {
+        case EyeState::Visible:
+        case EyeState::PartlyHidden: return locked;
+        case EyeState::HiddenByParent: return byParent;
+        case EyeState::Hidden: return free;
+    }
+    return free;
+}
+
 QIcon block() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Block));
 }

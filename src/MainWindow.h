@@ -421,6 +421,7 @@ private:
             bool visible = true;  // collection visibility (view 1)
             std::map<int, bool> views;  // ... in the other views
             bool selectable = true;
+            bool locked = false;          // a folder locking its content
             std::vector<Part> parts;      // an object: itself (one part)
             std::vector<Entry> children;  // a collection: its content, any depth
         };
@@ -671,6 +672,10 @@ private:
     void saveViewImage(Viewer* view);
     void selectInContact();
     void selectFolderContent(QTreeWidgetItem* folder);
+    bool isLocked(const Part* part) const;  // itself or a folder above it
+    QStringList lockedAmong(const std::vector<Part*>& parts) const;
+    QStringList lockedTouched() const;
+    bool refuseLocked();
     void importFiles(const QStringList& files);
     bool myComputeOnOk = false;  // the preview off: the result computed for OK
     void removeSources(const std::vector<TopoDS_Shape>& sources, Part* keep);

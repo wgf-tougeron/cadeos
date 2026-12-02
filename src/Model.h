@@ -69,6 +69,7 @@ struct Part {
     Quantity_Color color;
     bool visible = true;
     bool selectable = true;  // interactive in the 3D view (clicks, sub-shapes)
+    bool locked = false;     // can be neither changed nor deleted
     /// Faces not displayed (indices from 1 in the shape's face map); display
     /// only: operations and export see the whole shape. Cleared with the geometry.
     std::set<int> hiddenFaces;

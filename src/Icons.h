@@ -97,6 +97,8 @@ enum class EyeState {
 QIcon eye(EyeState state);
 /// "Selectable" check mark of the scene tree (same three shades as the eye).
 QIcon check(EyeState state);
+/// Locked (Visible), locked by a folder (HiddenByParent), free (Hidden).
+QIcon lock(EyeState state);
 /// Shape import / export (cube with an incoming / outgoing arrow).
 QIcon importShape();
 /// Advanced shapes: a block between two quadrangles, a surface through curves.

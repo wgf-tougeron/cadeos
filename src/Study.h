@@ -40,6 +40,7 @@ struct EntryToSave {
     bool collectionVisible = true;  // in view 1
     std::map<int, bool> collectionViews;  // other views with their own visibility
     bool collectionSelectable = true;
+    bool collectionLocked = false;
     std::vector<EntryToSave> children;
 };
 
@@ -51,6 +52,7 @@ struct LoadedEntry {
     bool collectionVisible = true;  // in view 1
     std::map<int, bool> collectionViews;  // other views with their own visibility
     bool collectionSelectable = true;
+    bool collectionLocked = false;
     std::vector<LoadedEntry> children;
 };
 

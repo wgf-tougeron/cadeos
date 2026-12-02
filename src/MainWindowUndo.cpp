@@ -28,6 +28,7 @@
 namespace {
 
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // (see MainWindow.cpp)
+constexpr int kRoleCollLocked = Qt::UserRole + 9;  // (see MainWindow.cpp)
 constexpr int kColName = 0;           // name column of the scene tree (see MainWindow.cpp)
 constexpr size_t kMaxUndoSteps = 200;
 
@@ -43,7 +44,7 @@ bool samePart(const Part& a, const Part& b) {
     return a.id == b.id && a.name == b.name && a.kind == b.kind && a.base == b.base &&
            a.params == b.params && a.geomKey == b.geomKey &&
            samePlacement(a.placement, b.placement) && a.color.IsEqual(b.color) &&
-           a.visible == b.visible && a.selectable == b.selectable &&
+           a.visible == b.visible && a.selectable == b.selectable && a.locked == b.locked &&
            a.hiddenFaces == b.hiddenFaces && a.hiddenSolids == b.hiddenSolids &&
            a.subColors == b.subColors && a.subDisplay == b.subDisplay &&
            a.subTransparency == b.subTransparency && a.subDeflection == b.subDeflection &&
@@ -78,6 +79,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
         entry.visible = it->data(kColName, kRoleCollVisible).toBool();
         entry.views = collectionViews(it);
         entry.selectable = isCollectionSelectable(it);
+        entry.locked = it->data(kColName, kRoleCollLocked).toBool();
         for (int j = 0; j < it->childCount(); ++j) entry.children.push_back(entryOf(it->child(j)));
         return entry;
     };
@@ -112,6 +114,7 @@ void MainWindow::restoreScene(const SceneState& state) {
         QTreeWidgetItem* coll = parent;
         if (entry.isCollection) {
             coll = addCollection(entry.name, entry.visible, entry.selectable, parent);
+            coll->setData(kColName, kRoleCollLocked, entry.locked);
             setCollectionViews(coll, entry.views);
             if (entry.active) {
                 myActiveCollection = coll;
@@ -224,7 +227,7 @@ bool MainWindow::sameSceneContent(const SceneState& a, const SceneState& b) {
                 const auto& eb = y[i];
                 if (ea.isCollection != eb.isCollection || ea.name != eb.name ||
                     ea.active != eb.active || ea.visible != eb.visible || ea.views != eb.views ||
-                    ea.selectable != eb.selectable || ea.parts.size() != eb.parts.size())
+                    ea.selectable != eb.selectable || ea.locked != eb.locked || ea.parts.size() != eb.parts.size())
                     return false;
                 for (size_t j = 0; j < ea.parts.size(); ++j)
                     if (!samePart(ea.parts[j], eb.parts[j])) return false;
