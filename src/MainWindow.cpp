@@ -331,6 +331,7 @@ int gPointSize = 11;
 double gEdgeWidth = 1.5;
 double gIsoWidth = 1.0;
 double gSnapPixels = 10;  // preference "Snap distance": New point "On click"
+double gPreviewLimit = 20000;  // preference "Preview limit": inputs with more vertices get no automatic preview
 
 /// Points are drawn as filled circles, whatever the display mode.
 Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color) {
@@ -4143,6 +4144,12 @@ void MainWindow::finishOperation(bool accept) {
     if (!accept) previewTransform(gp_Trsf());  // the objects go back to the start
     bakeTransform();
     if (!accept) myInPlaceDeleted.clear();
+    // The preview was off: the result computed now.
+    if (accept && myOpPanel && myOpPanel->hasOption("preview") && !myOpPanel->option("preview")) {
+        myComputeOnOk = true;
+        updateOp();
+        myComputeOnOk = false;
+    }
     // Make a copy: the objects stay as they are, the result is a new object.
     const bool copy = accept && myOpPanel && myOpPanel->hasOption("copy") && myOpPanel->option("copy");
     if (copy) {
@@ -5946,6 +5953,9 @@ void MainWindow::startOp(Op op) {
     // Change color (its colors are the feedback); this box hides them.
     if (op != Op::ChangeColor) p->addOption(-1, "showOriginal", "Show original", true);
     if (!lookOnly) {
+        // Preview: off by itself when the inputs are big (Preferences: Preview limit);
+        // OK computes the result anyway.
+        p->addOption(-1, "preview", "Preview", true);
         p->addOption(-1, "onTop", "Preview on top", false);
         // What the preview shows: points, edges, faces (the preview only; the
         // object made gets its usual display).
@@ -6029,6 +6039,20 @@ void MainWindow::updateOp() {
                   p->shapes("shapes").size() > 1;
     myInPlace.clear();
     myInPlaceDeleted.clear();
+    // The preview: off by itself for big inputs (unless the box was clicked); off,
+    // nothing is computed before OK (finishOperation asks for it then).
+    if (p->hasOption("preview") && myOp != Op::Translation && myOp != Op::Rotation && myOp != Op::MoveTo) {
+        if (!p->optionTouched("preview")) {
+            TopTools_IndexedMapOfShape vertices;
+            TopExp::MapShapes(p->inputsShape(), TopAbs_VERTEX, vertices);
+            p->setOption("preview", vertices.Extent() <= gPreviewLimit);
+        }
+        if (!p->option("preview") && !myComputeOnOk) {
+            clearOpResult();
+            p->setStatus("Preview off: OK computes the result.", false);
+            return;
+        }
+    }
     // A number field that is not a number: nothing until it is corrected.
     if (QString which; p->invalidNumber(&which)) {
         p->setStatus(which + ": not a number.", true);
@@ -7629,6 +7653,7 @@ void MainWindow::restoreLayout() {
                                    : Viewer::RotationStyle::GravityPoint);
     setIsoLines(s->value("view/isoLines", 1).toInt());
     gSnapPixels = s->value("view/snapPixels", 10.0).toDouble();
+    gPreviewLimit = s->value("view/previewLimit", 20000.0).toDouble();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
     gShowConnections = s->value("view/connections", false).toBool();
@@ -7925,6 +7950,18 @@ void MainWindow::showPreferences() {
         openSettings()->setValue("view/snapPixels", v);
     });
     form->addRow("Snap distance (pixels)", snap);
+    auto* previewLimit = new NumberEdit(gPreviewLimit);
+    previewLimit->setIntegerOnly(true);
+    previewLimit->setStep(1000);
+    connect(previewLimit, &NumberEdit::edited, this, [previewLimit, refuse] {
+        bool ok = false;
+        const double v = previewLimit->value(&ok);
+        if (!ok) return;
+        if (v < 0) return refuse(previewLimit, "0 or more");
+        gPreviewLimit = v;
+        openSettings()->setValue("view/previewLimit", v);
+    });
+    form->addRow("Preview limit (vertices)", previewLimit);
     auto* unit = new QComboBox;
     unit->addItems({"Meters", "Millimeters"});
     unit->setCurrentIndex(myUnitMeters ? 0 : 1);
