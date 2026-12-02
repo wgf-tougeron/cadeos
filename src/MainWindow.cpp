@@ -8914,6 +8914,14 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) &&
         static_cast<QMouseEvent*>(event)->button() == Qt::RightButton)
         return true;
+    // After a press on an eye / pointer / padlock, the mouse is the tree's again
+    // only once released: a slight move with the button down would otherwise
+    // select a range of items (from wherever the tree's last press was).
+    if (myTreeIconPress && myTree && watched == myTree->viewport() &&
+        (event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonRelease)) {
+        if (event->type() == QEvent::MouseButtonRelease) myTreeIconPress = false;
+        return true;
+    }
     // The tree's eye and check mark columns: a press toggles, without selecting.
     if (myTree && watched == myTree->viewport() &&
         (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
@@ -8921,8 +8929,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         auto* m = static_cast<QMouseEvent*>(event);
         const QModelIndex index = myTree->indexAt(m->position().toPoint());
         if (index.isValid() && (index.column() == kColEye || index.column() == kColSel || index.column() == kColLock)) {
-            if (event->type() == QEvent::MouseButtonPress && m->button() == Qt::LeftButton)
+            if (event->type() == QEvent::MouseButtonPress && m->button() == Qt::LeftButton) {
                 if (QTreeWidgetItem* item = myTree->itemFromIndex(index)) toggleTreeColumn(item, index.column());
+                myTreeIconPress = true;
+            }
             return true;
         }
     }
