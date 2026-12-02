@@ -188,6 +188,14 @@ Theme gTheme;
 
 /// Tree icon: the shape's type (a box is a solid, a vector an edge); measures
 /// keep their own.
+/// A shape made of shapes of its own kind's parts: compound, compsolid (solids),
+/// shell (faces), wire (edges).
+static bool isAggregate(const TopoDS_Shape& shape) {
+    if (shape.IsNull()) return false;
+    const TopAbs_ShapeEnum t = shape.ShapeType();
+    return t == TopAbs_COMPOUND || t == TopAbs_COMPSOLID || t == TopAbs_SHELL || t == TopAbs_WIRE;
+}
+
 /// A grayed copy of an icon (an empty object): light gray, its shapes still readable.
 QIcon grayedIcon(const QIcon& icon) {
     QIcon result;
@@ -1865,7 +1873,7 @@ void MainWindow::createSidePanel() {
                 resyncSelection(false);
             });
         }
-        if (Part* p = partOf(it); p && p->shape.ShapeType() == TopAbs_COMPOUND)
+        if (Part* p = partOf(it); p && isAggregate(p->shape))
             menu.addAction(icons::folder(), "To folder", this,
                            &MainWindow::compoundToCollection);
         if (isCollection(it) && it->childCount() > 0)
@@ -1878,8 +1886,15 @@ void MainWindow::createSidePanel() {
             else
                 menu.addAction(style()->standardIcon(QStyle::SP_ArrowForward), "Set as target", this, [this, it] { setActiveCollection(it); });
         }
-        if (isCollection(it))
+        if (isCollection(it)) {
             menu.addAction(style()->standardIcon(QStyle::SP_DirOpenIcon), "Ungroup", this, [this, it] { ungroupCollection(it); });
+            // Its objects themselves selected (a selected folder only stands for them).
+            menu.addAction(icons::selectInContact(), "Select content", this, [this, it] { selectFolderContent(it); });
+            menu.addAction(icons::randomColors(), "Set random colors on content", this, [this, it] {
+                selectFolderContent(it);
+                setRandomColors();
+            });
+        }
         if (it) {
             // On the selection; a right-click outside it: that item only.
             auto apply = [this, it](auto change) {
@@ -2630,14 +2645,28 @@ void MainWindow::groupIntoCollection() {
 
 /// Each selected compound becomes a collection holding its elements (one
 /// object each, same color and display mode); the compound itself is removed.
+/// Selects the objects of a folder (and of its folders) themselves.
+void MainWindow::selectFolderContent(QTreeWidgetItem* folder) {
+    std::vector<QTreeWidgetItem*> items;
+    walk(folder, [&](QTreeWidgetItem* it) {
+        if (partOf(it)) items.push_back(it);
+    });
+    {
+        QSignalBlocker block(myTree);
+        myTree->clearSelection();
+        for (QTreeWidgetItem* it : items) it->setSelected(true);
+    }
+    onTreeSelectionChanged();
+}
+
 void MainWindow::compoundToCollection() {
     DLOG_SLOW("MainWindow::compoundToCollection");
     finishOperation();
-    std::vector<QTreeWidgetItem*> compounds;
+    std::vector<QTreeWidgetItem*> compounds;  // any shape made of others: compound, compsolid, shell, wire
     for (QTreeWidgetItem* it : myTree->selectedItems())
-        if (Part* p = partOf(it); p && p->shape.ShapeType() == TopAbs_COMPOUND) compounds.push_back(it);
+        if (Part* p = partOf(it); p && isAggregate(p->shape)) compounds.push_back(it);
     if (compounds.empty()) {
-        statusBar()->showMessage("Select one or more compounds.", 4000);
+        statusBar()->showMessage("Select compounds, compsolids, shells or wires.", 4000);
         return;
     }
     for (QTreeWidgetItem* it : compounds) {
@@ -4285,7 +4314,7 @@ void MainWindow::startExtrudeGrab() {
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);
     statusBar()->showMessage(
-        "Move the mouse  |  X / Y / Z: axis  |  N: the face's normal  |  Ctrl: snap  |  "
+        "Move the mouse  |  X / Y / Z: axis  |  N: the face's normal  |  B: both sides  |  Ctrl: snap  |  "
         "Return or a click: validate  |  Esc: cancel");
 }
 
@@ -4463,6 +4492,11 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
                 return true;
             }
+            case Qt::Key_B:  // E: Both sides on / off
+                if (!myGrabExtrude) return false;
+                myOpPanel->setOption("bothSides", !myOpPanel->option("bothSides"));
+                updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
+                return true;
             case Qt::Key_N:  // E: along the face's normal
                 if (!myGrabExtrude) return false;
                 myGrabAxis = myGrabAxis == 3 ? -1 : 3;
