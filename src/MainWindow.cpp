@@ -180,6 +180,21 @@ protected:
     }
 };
 
+/// Swallows Return / Enter: a dialog whose default button must not answer them.
+class ReturnEater : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent*>(event)->key();
+            if (key == Qt::Key_Return || key == Qt::Key_Enter) return true;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
 /// The sketch's tree: tells when the cursor leaves it (the hover in the view ends).
 class SketchTreeWidget : public QTreeWidget {
 public:
@@ -1039,6 +1054,11 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
                                QMainWindow::AnimatedDocks);
     setCentralWidget(myViewArea);
     myViewArea->show();
+    // Views in tabs: the view whose tab is clicked becomes the active one (the
+    // active view is never hidden behind another tab).
+    connect(myViewArea, &QMainWindow::tabifiedDockWidgetActivated, this, [this](QDockWidget* dock) {
+        if (Viewer* v = dock ? dock->findChild<Viewer*>() : nullptr) setActiveView(v);
+    });
     addView();
 
     setAcceptDrops(true);  // files dropped from a file browser: imported
@@ -8238,6 +8258,13 @@ void MainWindow::showPreferences() {
     QDialog dialog(this);
     dialog.setWindowTitle("Preferences");
     auto* form = new QFormLayout(&dialog);
+    // Return never closes the preferences: it only ends a value.
+    dialog.installEventFilter(new ReturnEater(&dialog));
+    // A value is applied when it is ended (Return, the focus leaving) or stepped by the wheel.
+    auto onCommit = [this](NumberEdit* edit, auto apply) {
+        connect(edit, &QLineEdit::editingFinished, this, apply);
+        connect(edit, &NumberEdit::stepped, this, apply);
+    };
     // Number fields take any text; a value that cannot be used turns them red.
     auto refuse = [](NumberEdit* edit, const QString& why) {
         edit->setStyleSheet("background-color: #ffc0c0");
@@ -8246,7 +8273,7 @@ void MainWindow::showPreferences() {
     auto* iconSize = new NumberEdit(myIconSize);
     iconSize->setIntegerOnly(true);
     iconSize->setStep(2);
-    connect(iconSize, &NumberEdit::edited, this, [this, iconSize, refuse] {
+    onCommit(iconSize, [this, iconSize, refuse] {
         bool ok = false;
         const double v = iconSize->value(&ok);
         if (!ok) return;
@@ -8280,7 +8307,7 @@ void MainWindow::showPreferences() {
     form->addRow(QString(), showCenter);
     auto* zone = new NumberEdit(myViewer->rotationZoneRatio());
     zone->setStep(0.05);
-    connect(zone, &NumberEdit::edited, this, [this, zone, refuse] {
+    onCommit(zone, [this, zone, refuse] {
         bool ok = false;
         const double ratio = zone->value(&ok);
         if (!ok) return;
@@ -8306,7 +8333,7 @@ void MainWindow::showPreferences() {
     form->addRow(QString(), showZone);
     auto* isos = new NumberEdit(gIsoLines);
     isos->setIntegerOnly(true);
-    connect(isos, &NumberEdit::edited, this, [this, isos, refuse] {
+    onCommit(isos, [this, isos, refuse] {
         bool ok = false;
         const double n = isos->value(&ok);
         if (!ok) return;
@@ -8325,7 +8352,7 @@ void MainWindow::showPreferences() {
         edit->setIntegerOnly(whole);
         edit->setStep(whole ? 1 : 0.5);
         const QString settingsKey = key;
-        connect(edit, &NumberEdit::edited, this, [this, edit, refuse, settingsKey] {
+        onCommit(edit, [this, edit, refuse, settingsKey] {
             bool ok = false;
             const double v = edit->value(&ok);
             if (!ok) return;
@@ -8343,7 +8370,7 @@ void MainWindow::showPreferences() {
     auto* snap = new NumberEdit(gSnapPixels);
     snap->setIntegerOnly(true);  // whole pixels
     snap->setStep(1);
-    connect(snap, &NumberEdit::edited, this, [snap, refuse] {
+    onCommit(snap, [snap, refuse] {
         bool ok = false;
         const double v = snap->value(&ok);
         if (!ok) return;
@@ -8355,7 +8382,7 @@ void MainWindow::showPreferences() {
     auto* previewLimit = new NumberEdit(gPreviewLimit);
     previewLimit->setIntegerOnly(true);
     previewLimit->setStep(1000);
-    connect(previewLimit, &NumberEdit::edited, this, [previewLimit, refuse] {
+    onCommit(previewLimit, [previewLimit, refuse] {
         bool ok = false;
         const double v = previewLimit->value(&ok);
         if (!ok) return;

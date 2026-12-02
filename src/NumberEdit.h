@@ -33,6 +33,8 @@ public:
 signals:
     /// The text changed (typed, pasted, wheel); the value may be invalid.
     void edited();
+    /// The value changed by the wheel.
+    void stepped();
 
 protected:
     void wheelEvent(QWheelEvent* event) override;

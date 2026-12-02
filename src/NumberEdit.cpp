@@ -122,5 +122,6 @@ void NumberEdit::wheelEvent(QWheelEvent* event) {
     double next = v + notches * step;
     if (std::abs(next) < std::abs(step) * 1e-9) next = 0;  // no -1e-17 after a few steps
     setText(QString::number(next, 'g', 15));  // 0.3, not 0.30000000000000004
+    emit stepped();
     event->accept();
 }
