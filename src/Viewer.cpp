@@ -1199,7 +1199,8 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
     const bool ctrl = keys & Qt::ControlModifier, shift = keys & Qt::ShiftModifier;
     // Shift: edges; Ctrl: vertices (both: vertices); none: faces.
-    const TopAbs_ShapeEnum target = ctrl ? TopAbs_VERTEX : shift ? TopAbs_EDGE : TopAbs_FACE;
+    const TopAbs_ShapeEnum target = myProbeTarget >= 0 ? TopAbs_ShapeEnum(myProbeTarget)
+                                    : ctrl ? TopAbs_VERTEX : shift ? TopAbs_EDGE : TopAbs_FACE;
     const Handle(Graphic3d_Camera)& camera = myView->Camera();
     Standard_Integer width = 0, height = 0;
     myView->Window()->Size(width, height);
@@ -1228,6 +1229,7 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     for (const Handle(AIS_InteractiveObject)& obj : shown) {
         const auto part = Handle(PartPresentation)::DownCast(obj);
         if (part.IsNull() || !visibleHere(obj)) continue;
+        if (std::find(myProbeExcluded.begin(), myProbeExcluded.end(), obj.get()) != myProbeExcluded.end()) continue;
         TColStd_ListOfInteger modes;
         myContext->ActivatedModes(obj, modes);
         if (modes.IsEmpty()) continue;  // not selectable (or a preview)

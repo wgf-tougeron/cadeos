@@ -4584,28 +4584,38 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
         updateRotateGrab(pixel, snap);
         return;
     }
-    gp_Vec start, current;
-    if (!grabPosition(myGrabStartPixel, start) || !grabPosition(pixel, current)) return;
-    gp_Vec delta = current - start;
-    QString message =
-        "Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: snap  |  "
-        "Return or a click: validate  |  Esc: cancel";
-    if (snap) {
-        const double step = snapStep();
-        auto round = [step](double v) { return std::round(v / step) * step; };
-        if (myGrabAxis < 0) {
-            delta.SetCoord(round(delta.X()), round(delta.Y()), round(delta.Z()));
-        } else if (myGrabAxis < 3) {  // along the axis: round the distance
-            const double d = delta.Coord(myGrabAxis + 1);
-            delta = gp_Vec(0, 0, 0);
-            delta.SetCoord(myGrabAxis + 1, round(d));
+    (void)snap;
+    // From the center of what moves to the point aimed at: snapped (Ctrl: a vertex,
+    // Shift: an edge, Ctrl + Shift: a face; what moves is ignored), or the point
+    // under the cursor (on the plane facing the camera, or on the axis).
+    const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
+    const bool ctrl = keys & Qt::ControlModifier, shift = keys & Qt::ShiftModifier;
+    gp_Vec delta;
+    bool snapped = false;
+    if (ctrl || shift) {
+        std::vector<const AIS_InteractiveObject*> moving;
+        for (const auto& [part, start] : myTransformed)
+            if (!part->ais.IsNull()) moving.push_back(part->ais.get());
+        myViewer->setProbeExcluded(moving);
+        gp_Pnt target;
+        snapped = myViewer->snapAt(pixel, gSnapPixels * myViewer->devicePixelRatioF(), target,
+                                   ctrl && shift ? TopAbs_FACE : ctrl ? TopAbs_VERTEX : TopAbs_EDGE);
+        myViewer->setProbeExcluded({});
+        if (snapped) {
+            delta = gp_Vec(myGrabCenter, target);
+            if (myGrabAxis >= 0) {  // projected on the axis
+                const gp_Vec u = myGrabAxis == 3 ? gp_Vec(myGrabNormal)
+                                                 : gp_Vec(myGrabAxis == 0, myGrabAxis == 1, myGrabAxis == 2);
+                delta = u * delta.Dot(u);
+            }
         }
-        message = QString("Snapping to multiples of %1  |  ").arg(step) + message;
     }
-    statusBar()->showMessage(message);
+    if (!snapped && !grabPosition(pixel, delta)) return;
+    statusBar()->showMessage(QString("Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: a vertex, Shift: an edge, "
+                                     "Ctrl + Shift: a face%1  |  Return or a click: validate  |  Esc: cancel")
+                                 .arg(snapped ? " (snapped)" : ""));
     if (myGrabExtrude && myGrabAxis == 3) {  // along the normal: the "Normal" tab
-        double distance = delta.Dot(gp_Vec(myGrabNormal));
-        if (snap) distance = std::round(distance / snapStep()) * snapStep();
+        const double distance = delta.Dot(gp_Vec(myGrabNormal));
         myOpPanel->setCurrentTab(3);
         myOpPanel->setNumber("normalDistance", distance);
         updateOp();
@@ -4624,9 +4634,11 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
         myGrabbing = false;
         return false;
     }
-    if (event->type() == QEvent::KeyRelease &&
-        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Control) {
-        updateGrab(cursorPixel(), false);  // snapping off, at once
+    if (event->type() == QEvent::KeyRelease && (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Control ||
+                                                static_cast<QKeyEvent*>(event)->key() == Qt::Key_Shift)) {
+        QTimer::singleShot(0, this, [this] {  // (the keys read once released)
+            if (myGrabbing) updateGrab(cursorPixel(), false);
+        });
         return true;
     }
     if (event->type() == QEvent::KeyPress) {
@@ -4652,9 +4664,14 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 myGrabAxis = myGrabAxis == 3 ? -1 : 3;
                 updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
                 return true;
-            case Qt::Key_Control:  // snapping on, at once
-                updateGrab(cursorPixel(), true);
+            case Qt::Key_Control:  // snapping on, at once (R: 5 degrees)
+            case Qt::Key_Shift: {
+                const bool ctrl = key->key() == Qt::Key_Control;
+                QTimer::singleShot(0, this, [this, ctrl] {
+                    if (myGrabbing) updateGrab(cursorPixel(), ctrl);
+                });
                 return true;
+            }
             case Qt::Key_Return:
             case Qt::Key_Enter:
                 endGrab();

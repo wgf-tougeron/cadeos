@@ -191,10 +191,15 @@ public:
     QPoint pixelOf(const gp_Pnt& point) const;
     /// Like the point probe, once: with Ctrl the nearest visible vertex, with
     /// Shift the nearest visible edge point, within snapPixels (false: none).
-    bool snapAt(const QPoint& pixel, double snapPixels, gp_Pnt& point) {
+    bool snapAt(const QPoint& pixel, double snapPixels, gp_Pnt& point, int target = -1) {
         mySnapPixels = snapPixels;
-        return probeModelAt(pixel, point);
+        myProbeTarget = target;  // a type (vertex, edge, face) rather than the keys'
+        const bool found = probeModelAt(pixel, point);
+        myProbeTarget = -1;
+        return found;
     }
+    /// Objects the probe ignores (those being moved by the mouse).
+    void setProbeExcluded(std::vector<const AIS_InteractiveObject*> excluded) { myProbeExcluded = std::move(excluded); }
     void setCameraState(const QJsonObject& state);
 
     // OpenGL renders straight into the native window: Qt must not paint this widget.
@@ -322,6 +327,8 @@ private:
     bool myRotAroundGravity = false;  // the rotation going on: OpenCascade's own
     std::function<Bnd_Box()> myFitAllBox;
     std::function<int(const Handle(AIS_InteractiveObject)&, int)> myProbeLook;
+    int myProbeTarget = -1;
+    std::vector<const AIS_InteractiveObject*> myProbeExcluded;
     bool myPickingCenter = false;
     bool myShowCenter = false;
     Handle(AIS_InteractiveObject) myCenterMarker;
