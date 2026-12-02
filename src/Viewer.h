@@ -66,6 +66,10 @@ public:
     void fitAll();
     /// What "fit all" frames (void: everything displayed).
     void setFitAllBox(std::function<Bnd_Box()> box) { myFitAllBox = std::move(box); }
+    /// How an object looks in this view, for the point probe: kLookFaces (its faces
+    /// shown), kLookOpaque (they hide what is behind), kLookFront (brought to front).
+    static constexpr int kLookFaces = 1, kLookOpaque = 2, kLookFront = 4;
+    void setProbeLook(std::function<int(const Handle(AIS_InteractiveObject)&, int view)> look) { myProbeLook = std::move(look); }
     /// Frames the given box (with a margin).
     void fitBox(const Bnd_Box& box);
 
@@ -317,6 +321,7 @@ private:
     CenterMode myCenterMode = CenterMode::Auto;
     bool myRotAroundGravity = false;  // the rotation going on: OpenCascade's own
     std::function<Bnd_Box()> myFitAllBox;
+    std::function<int(const Handle(AIS_InteractiveObject)&, int)> myProbeLook;
     bool myPickingCenter = false;
     bool myShowCenter = false;
     Handle(AIS_InteractiveObject) myCenterMarker;

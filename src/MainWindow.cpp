@@ -9609,6 +9609,18 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
 }
 
 void MainWindow::connectViewer(Viewer* view) {
+    // The point probe: how each object looks in that view (faces shown, opaque, in front).
+    view->setProbeLook([this](const Handle(AIS_InteractiveObject)& obj, int viewId) {
+        QTreeWidgetItem* it = itemOf(obj);
+        const Part* p = it ? partOf(it) : nullptr;
+        if (!p) return Viewer::kLookFaces | Viewer::kLookOpaque;
+        const Part::ViewLook look = p->lookIn(viewId);
+        int flags = 0;
+        if (look.display & kShowFaces) flags |= Viewer::kLookFaces;
+        if (look.transparency <= 0) flags |= Viewer::kLookOpaque;
+        if (look.front) flags |= Viewer::kLookFront;
+        return flags;
+    });
     DLOG_SLOW("MainWindow::connectViewer");
     // Fit all: the objects shown in that view and active (selectable), the
     // preview, the sketch being drawn; none of them: everything shown.

@@ -1217,7 +1217,12 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
 
     // The objects near the cursor: shown, selectable, their box on screen
     // within the snap distance (previews and decorations are not).
-    std::vector<std::pair<TopoDS_Shape, gp_Trsf>> near;
+    struct Near {
+        TopoDS_Shape shape;
+        gp_Trsf trsf;
+        int look;
+    };
+    std::vector<Near> near;
     AIS_ListOfInteractive shown;
     myContext->DisplayedObjects(shown);
     for (const Handle(AIS_InteractiveObject)& obj : shown) {
@@ -1244,15 +1249,22 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
         if (cursor.X() < minX - snap || cursor.X() > maxX + snap || cursor.Y() < minY - snap ||
             cursor.Y() > maxY + snap)
             continue;
-        near.emplace_back(part->Shape(), trsf);
+        const int look = myProbeLook ? myProbeLook(obj, myId) : kLookFaces | kLookOpaque;
+        near.push_back({part->Shape(), trsf, look});
     }
 
-    // The faces: the nearest one hit by the ray (also the depth hiding what is
-    // behind it), and the face point nearest to the cursor on screen.
-    double rayHit = std::numeric_limits<double>::infinity();  // along the ray
+    // The faces shown: the nearest one hit by the ray (brought to front first), and
+    // the face point nearest to the cursor on screen; only opaque faces of objects
+    // not in front hide what is behind them (`rayHit`): through wireframes,
+    // transparent faces, and to what is brought to front, the probe goes on.
+    double rayHit = std::numeric_limits<double>::infinity();  // the nearest hiding face, along the ray
+    double faceRay = std::numeric_limits<double>::infinity();  // the face point taken
+    bool faceRayFront = false;
     gp_Pnt rayPoint;
     Hit faceHit;
-    for (const auto& [shape, trsf] : near) {
+    for (const auto& [shape, trsf, look] : near) {
+        if (!(look & kLookFaces)) continue;  // wireframe: no face to take or to hide
+        const bool front = look & kLookFront, hides = (look & kLookOpaque) && !front;
         for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
             TopLoc_Location loc;
             const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(ex.Current()), loc);
@@ -1280,13 +1292,16 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
                     const double v = ray.Dot(qv) / det;
                     if (u >= 0 && v >= 0 && u + v <= 1) {
                         const double along = e2.Dot(qv) / det;
-                        if (along < rayHit) {
-                            rayHit = along;
+                        if (hides && along < rayHit) rayHit = along;
+                        // The face taken: in front first, then the nearest.
+                        if ((front && !faceRayFront) || (front == faceRayFront && along < faceRay)) {
+                            faceRay = along;
+                            faceRayFront = front;
                             rayPoint = origin.Translated(ray * along);
                         }
                     }
                 }
-                if (target != TopAbs_FACE || std::isfinite(rayHit)) continue;
+                if (target != TopAbs_FACE || std::isfinite(faceRay)) continue;
                 // In the void: the nearest point of the triangle's outline on screen.
                 const int idx[3] = {a, b, c};
                 for (int e = 0; e < 3; ++e) {
@@ -1305,15 +1320,15 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
             }
         }
     }
-    auto hidden = [&](const gp_Pnt& p) {  // behind the face hit by the ray
-        if (!std::isfinite(rayHit)) return false;
+    auto hidden = [&](const gp_Pnt& p, int look) {  // behind an opaque face hit by the ray
+        if ((look & kLookFront) || !std::isfinite(rayHit)) return false;
         const double tolerance = myView->Convert(3);
         return gp_Vec(origin, p).Dot(ray) > rayHit + tolerance;
     };
 
     Hit best;
     if (target == TopAbs_FACE) {
-        if (std::isfinite(rayHit)) {
+        if (std::isfinite(faceRay)) {
             best.found = true;
             best.point = rayPoint;
             best.pixels = 0;
@@ -1321,14 +1336,14 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
             best = faceHit;
         }
     } else if (target == TopAbs_VERTEX) {
-        for (const auto& [shape, trsf] : near) {
+        for (const auto& [shape, trsf, look] : near) {
             TopTools_IndexedMapOfShape vertices;
             TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
             for (int k = 1; k <= vertices.Extent(); ++k) {
                 const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(vertices(k))).Transformed(trsf);
                 double d;
                 const double px = (toScreen(p, d) - cursor).Modulus();
-                if (px > snap || hidden(p) || !best.better(px, d)) continue;
+                if (px > snap || hidden(p, look) || !best.better(px, d)) continue;
                 best.found = true;
                 best.point = p;
                 best.pixels = px;
@@ -1338,7 +1353,7 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     } else {  // edges: their polylines on screen, then the exact curve
         TopoDS_Edge bestEdge;
         gp_Trsf bestTrsf;
-        for (const auto& [shape, trsf] : near) {
+        for (const auto& [shape, trsf, look] : near) {
             TopTools_IndexedMapOfShape edges;
             TopExp::MapShapes(shape, TopAbs_EDGE, edges);
             for (int k = 1; k <= edges.Extent(); ++k) {
@@ -1352,7 +1367,7 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
                     if (px > snap) continue;
                     const gp_Pnt p = p0.Translated(gp_Vec(p0, p1) * tt);
                     const double d = d0 + (d1 - d0) * tt;
-                    if (hidden(p) || !best.better(px, d)) continue;
+                    if (hidden(p, look) || !best.better(px, d)) continue;
                     best.found = true;
                     best.point = p;
                     best.pixels = px;
@@ -1387,7 +1402,7 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
                                  .arg(pixel.x()).arg(pixel.y())
                                  .arg(target == TopAbs_FACE ? "faces" : target == TopAbs_EDGE ? "edges (Shift)" : "vertices (Ctrl)")
                                  .arg(near.size())
-                                 .arg(std::isfinite(rayHit) ? "hits a face" : "in the void")
+                                 .arg(std::isfinite(faceRay) ? "hits a face" : "in the void")
                                  .arg(best.found ? QString("point %1, %2, %3 (%4 px)").arg(best.point.X()).arg(best.point.Y())
                                                        .arg(best.point.Z()).arg(best.pixels)
                                                  : QString("nothing")));
