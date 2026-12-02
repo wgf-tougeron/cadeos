@@ -395,6 +395,17 @@ double gEdgeWidth = 1.5;
 double gIsoWidth = 1.0;
 double gSnapPixels = 10;  // preference "Snap distance": New point "On click"
 double gPreviewLimit = 20000;  // preference "Preview limit": inputs with more vertices get no automatic preview
+// Preferences > Operations: how the options of the operation panels start.
+struct OperationOptions {
+    bool copy = false;
+    bool deleteSources = false;
+    bool showOriginal = true;
+    bool preview = true;
+    int onTop = 0;  // preview on top: 0 when it has no face, 1 always, 2 never
+    int previewDisplay = kShowEdges | kShowFaces;
+    int previewLevel = 3;
+};
+OperationOptions gOptions;
 
 /// Points are drawn as filled circles, whatever the display mode.
 Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color) {
@@ -5742,7 +5753,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     // user chose (the box clicked).
     bool onTop = false;
     if (myOpPanel) {
-        if (!myOpPanel->optionTouched("onTop")) myOpPanel->setOption("onTop", !withEdges);
+        if (!myOpPanel->optionTouched("onTop") && gOptions.onTop == 0) myOpPanel->setOption("onTop", !withEdges);
         onTop = myOpPanel->option("onTop");
     }
     const Graphic3d_ZLayerId layer = onTop ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Default;
@@ -6350,24 +6361,24 @@ void MainWindow::startOp(Op op) {
     // is a new object (moves: the objects stay, copies move).
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Split ||
         op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes || op == Op::AddSubShapes)
-        p->addOption(-1, "copy", "Make a copy", false);
+        p->addOption(-1, "copy", "Make a copy", gOptions.copy);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
-        p->addOption(-1, "deleteSources", "Delete the sources", false);
+        p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
     // The preview drawn over everything (not hidden by other objects): by
     // default for points and lines, not for surfaces and volumes (setOpResult).
     const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection;
     // The inputs drawn in thick white (updateInputMarker): every operation but
     // Change color (its colors are the feedback); this box hides them.
-    if (op != Op::ChangeColor) p->addOption(-1, "showOriginal", "Show original", true);
+    if (op != Op::ChangeColor) p->addOption(-1, "showOriginal", "Show original", gOptions.showOriginal);
     if (!lookOnly) {
         // Preview: off by itself when the inputs are big (Preferences: Preview limit);
         // OK computes the result anyway.
-        p->addOption(-1, "preview", "Preview", true);
-        p->addOption(-1, "onTop", "Preview on top", false);
+        p->addOption(-1, "preview", "Preview", gOptions.preview);
+        p->addOption(-1, "onTop", "Preview on top", gOptions.onTop == 1);
         // What the preview shows: points, edges, faces (the preview only; the
         // object made gets its usual display).
-        myPreviewDisplay = kDefaultDisplay;
+        myPreviewDisplay = gOptions.previewDisplay;
         auto* row = new QWidget;
         auto* h = new QHBoxLayout(row);
         h->setContentsMargins(0, 0, 0, 0);
@@ -6388,7 +6399,7 @@ void MainWindow::startOp(Op op) {
         }
         // Its level of detail (like Display precision: level n = coefficient
         // 10^-n, 3 = the default), for the preview only.
-        myPreviewLevel = 3;
+        myPreviewLevel = gOptions.previewLevel;
         h->addSpacing(6);
         h->addWidget(new QLabel("Detail"));
         auto* level = new NumberEdit(myPreviewLevel);
@@ -6449,11 +6460,22 @@ void MainWindow::updateOp() {
     myInPlaceDeleted.clear();
     // The preview: off by itself for big inputs (unless the box was clicked); off,
     // nothing is computed before OK (finishOperation asks for it then).
-    if (p->hasOption("preview") && myOp != Op::Translation && myOp != Op::Rotation && myOp != Op::MoveTo) {
+    // (While moving with the mouse, T / R / E / Scale, the preview stays: the
+    // movement would be blind otherwise.)
+    if (p->hasOption("preview")) {
         if (!p->optionTouched("preview")) {
-            TopTools_IndexedMapOfShape vertices;
-            TopExp::MapShapes(p->inputsShape(), TopAbs_VERTEX, vertices);
-            p->setOption("preview", vertices.Extent() <= gPreviewLimit);
+            // The inputs' vertices, counted again only when the inputs change.
+            const TopoDS_Shape inputs = p->inputsShape();
+            QString key;
+            for (TopoDS_Iterator it(inputs); it.More(); it.Next())
+                key += QString::number(quintptr(it.Value().TShape().get()), 16) + ",";
+            if (key != myPreviewCountKey) {
+                TopTools_IndexedMapOfShape vertices;
+                TopExp::MapShapes(inputs, TopAbs_VERTEX, vertices);
+                myPreviewCountKey = key;
+                myPreviewCount = vertices.Extent();
+            }
+            p->setOption("preview", myGrabbing || (gOptions.preview && myPreviewCount <= gPreviewLimit));
         }
         if (!p->option("preview") && !myComputeOnOk) {
             clearOpResult();
@@ -8081,6 +8103,13 @@ void MainWindow::restoreLayout() {
     setIsoLines(s->value("view/isoLines", 1).toInt());
     gSnapPixels = s->value("view/snapPixels", 10.0).toDouble();
     gPreviewLimit = s->value("view/previewLimit", 20000.0).toDouble();
+    gOptions.copy = s->value("operations/copy", false).toBool();
+    gOptions.deleteSources = s->value("operations/deleteSources", false).toBool();
+    gOptions.showOriginal = s->value("operations/showOriginal", true).toBool();
+    gOptions.preview = s->value("operations/preview", true).toBool();
+    gOptions.onTop = s->value("operations/onTop", 0).toInt();
+    gOptions.previewDisplay = s->value("operations/previewDisplay", kShowEdges | kShowFaces).toInt();
+    gOptions.previewLevel = s->value("operations/previewLevel", 3).toInt();
     gLabelStyle = QJsonDocument::fromJson(s->value("labels/style").toString().toUtf8()).object();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
@@ -8263,7 +8292,26 @@ void MainWindow::showPreferences() {
     DLOG_SLOW("MainWindow::showPreferences");
     QDialog dialog(this);
     dialog.setWindowTitle("Preferences");
-    auto* form = new QFormLayout(&dialog);
+    // Tabs, each one scrolled when the window is too small for it.
+    auto* dialogLayout = new QVBoxLayout(&dialog);
+    auto* tabs = new QTabWidget;
+    dialogLayout->addWidget(tabs);
+    auto page = [tabs](const QString& title) {
+        auto* scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        auto* inner = new QWidget;
+        auto* layout = new QFormLayout(inner);
+        scroll->setWidget(inner);
+        tabs->addTab(scroll, title);
+        return layout;
+    };
+    QFormLayout* interfacePage = page("Interface");
+    QFormLayout* mousePage = page("Mouse");
+    QFormLayout* displayPage = page("Display");
+    QFormLayout* colorsPage = page("Colors");
+    QFormLayout* operationsPage = page("Operations");
+    QFormLayout* form = interfacePage;
     // Return never closes the preferences: it only ends a value.
     dialog.installEventFilter(new ReturnEater(&dialog));
     // A value is applied when it is ended (Return, the focus leaving) or stepped by the wheel.
@@ -8287,6 +8335,7 @@ void MainWindow::showPreferences() {
         setIconSize(int(v));
     });
     form->addRow("Toolbar icon size (px)", iconSize);
+    form = mousePage;
     auto* style = new QComboBox;
     style->addItems({"Around the gravity point", "Around the center of the scene"});
     style->setCurrentIndex(myViewer->rotationStyle() == Viewer::RotationStyle::SceneCenter ? 1 : 0);
@@ -8337,6 +8386,7 @@ void MainWindow::showPreferences() {
         scheduleLayoutSave();
     });
     form->addRow(QString(), showZone);
+    form = displayPage;
     auto* isos = new NumberEdit(gIsoLines);
     isos->setIntegerOnly(true);
     onCommit(isos, [this, isos, refuse] {
@@ -8373,6 +8423,7 @@ void MainWindow::showPreferences() {
         });
         form->addRow(label, edit);
     }
+    form = mousePage;
     auto* snap = new NumberEdit(gSnapPixels);
     snap->setIntegerOnly(true);  // whole pixels
     snap->setStep(1);
@@ -8385,6 +8436,7 @@ void MainWindow::showPreferences() {
         openSettings()->setValue("view/snapPixels", v);
     });
     form->addRow("Snap distance (pixels)", snap);
+    form = operationsPage;
     auto* previewLimit = new NumberEdit(gPreviewLimit);
     previewLimit->setIntegerOnly(true);
     previewLimit->setStep(1000);
@@ -8397,6 +8449,57 @@ void MainWindow::showPreferences() {
         openSettings()->setValue("view/previewLimit", v);
     });
     form->addRow("Preview limit (vertices)", previewLimit);
+    // The options of the operation panels, as they start.
+    auto optionBox = [this, form](const QString& text, bool& value, const char* key) {
+        auto* box = new QCheckBox(text);
+        box->setChecked(value);
+        connect(box, &QCheckBox::toggled, this, [&value, key](bool on) {
+            value = on;
+            openSettings()->setValue(key, on);
+        });
+        form->addRow(QString(), box);
+    };
+    form->addRow(new QLabel("Operation panels start with:"));
+    optionBox("Make a copy", gOptions.copy, "operations/copy");
+    optionBox("Delete the sources", gOptions.deleteSources, "operations/deleteSources");
+    optionBox("Show original", gOptions.showOriginal, "operations/showOriginal");
+    optionBox("Preview", gOptions.preview, "operations/preview");
+    auto* onTop = new QComboBox;
+    onTop->addItems({"Without faces only", "Always", "Never"});
+    onTop->setCurrentIndex(gOptions.onTop);
+    connect(onTop, &QComboBox::currentIndexChanged, this, [](int index) {
+        gOptions.onTop = index;
+        openSettings()->setValue("operations/onTop", index);
+    });
+    form->addRow("Preview on top", onTop);
+    auto* previewShows = new QWidget;
+    auto* previewShowsRow = new QHBoxLayout(previewShows);
+    previewShowsRow->setContentsMargins(0, 0, 0, 0);
+    const std::pair<int, const char*> shows[] = {{kShowPoints, "Points"}, {kShowEdges, "Edges"}, {kShowFaces, "Faces"}};
+    for (const auto& [flag, name] : shows) {
+        auto* box = new QCheckBox(name);
+        box->setChecked(gOptions.previewDisplay & flag);
+        const int f = flag;
+        connect(box, &QCheckBox::toggled, this, [f](bool on) {
+            gOptions.previewDisplay = on ? gOptions.previewDisplay | f : gOptions.previewDisplay & ~f;
+            openSettings()->setValue("operations/previewDisplay", gOptions.previewDisplay);
+        });
+        previewShowsRow->addWidget(box);
+    }
+    previewShowsRow->addStretch();
+    form->addRow("Preview shows", previewShows);
+    auto* detail = new NumberEdit(gOptions.previewLevel);
+    detail->setIntegerOnly(true);
+    detail->setStep(1);
+    onCommit(detail, [detail] {
+        bool ok = false;
+        const double v = detail->value(&ok);
+        if (!ok) return;
+        gOptions.previewLevel = int(v);
+        openSettings()->setValue("operations/previewLevel", gOptions.previewLevel);
+    });
+    form->addRow("Preview detail", detail);
+    form = interfacePage;
     auto* labelStyle = new QPushButton("Default label style...");
     connect(labelStyle, &QPushButton::clicked, this, [this] {
         QJsonObject style = gLabelStyle;
@@ -8422,7 +8525,7 @@ void MainWindow::showPreferences() {
     connect(pixel, &QCheckBox::toggled, this, [](bool on) { openSettings()->setValue("ui/pixelIcons", on); });
     form->addRow("Icons", pixel);
     // Colors: a button per theme color.
-    form->addRow(new QLabel("<b>Colors</b>"));
+    form = colorsPage;
     const std::pair<QColor*, const char*> colors[] = {
         {&gTheme.object, "New objects"},           {&gTheme.lines, "New points, edges, wires"},
         {&gTheme.edges, "Edges over shaded objects"}, {&gTheme.hover, "Pre-selection (hover)"},
@@ -8450,7 +8553,8 @@ void MainWindow::showPreferences() {
     }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
-    form->addRow(buttons);
+    dialogLayout->addWidget(buttons);
+    dialog.resize(dialog.sizeHint().width() + 40, std::min(dialog.sizeHint().height(), 560));
     dialog.exec();
 }
 

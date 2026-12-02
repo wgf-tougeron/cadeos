@@ -255,6 +255,8 @@ private:
     void operationFollowsActiveView();  // preview, inputs, moved objects: in the active view
     bool myShowOriginal = true;  // panel's "Show original" (the white inputs)
     int myPreviewLevel = 3;  // panel's preview detail: precision level n (coefficient 10^-n; 3 = the default)
+    QString myPreviewCountKey;  // the inputs whose vertices were counted (preview limit)
+    int myPreviewCount = 0;
     int myOpResultDisplay = kDefaultDisplay;  // the preview object's own display (back on OK)
     bool myProbeFound = false;  // New point, live: the point under the cursor
     bool myPointLive = false;   // New point: X, Y, Z follow the cursor (until a click / typing)
