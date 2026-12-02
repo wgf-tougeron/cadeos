@@ -105,6 +105,9 @@
 #include <QStyledItemDelegate>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QMimeData>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStyle>
@@ -993,6 +996,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     myViewArea->show();
     addView();
 
+    setAcceptDrops(true);  // files dropped from a file browser: imported
     createSidePanel();
     createActions();
     restoreLayout();
@@ -8537,6 +8541,36 @@ void MainWindow::importShapes() {
     const QStringList files =
         QFileDialog::getOpenFileNames(this, "Import", QString(), shapeio::importFilter());
     if (files.isEmpty()) return;
+    importFiles(files);
+}
+
+/// Files dropped on the window: imported (a study: opened).
+void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData()->hasUrls()) event->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent* event) {
+    QStringList files;
+    for (const QUrl& url : event->mimeData()->urls())
+        if (url.isLocalFile()) files << url.toLocalFile();
+    if (files.isEmpty()) return;
+    event->acceptProposedAction();
+    // Not while the drop is delivered (the import can take long).
+    QTimer::singleShot(0, this, [this, files] {
+        QStringList shapes;
+        for (const QString& f : files) {
+            const QString suffix = QFileInfo(f).suffix().toLower();
+            if (suffix == "cdos" || suffix == "cadeos") {
+                if (maybeSave()) openStudyFile(f);
+                return;
+            }
+            shapes << f;
+        }
+        importFiles(shapes);
+    });
+}
+
+void MainWindow::importFiles(const QStringList& files) {
     finishOperation();
 
     QStringList failed;

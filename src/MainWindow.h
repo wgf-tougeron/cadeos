@@ -72,6 +72,8 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;  // files dropped: imported
+    void dropEvent(QDropEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -664,6 +666,7 @@ private:
     void saveViewImage(Viewer* view);
     void selectInContact();
     void selectFolderContent(QTreeWidgetItem* folder);
+    void importFiles(const QStringList& files);
     bool myComputeOnOk = false;  // the preview off: the result computed for OK
     void removeSources(const std::vector<TopoDS_Shape>& sources, Part* keep);
     // Fillet: the contours' tables (variable radius) and their marks in the view.
