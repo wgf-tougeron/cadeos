@@ -126,6 +126,7 @@ constexpr int kRoleCut = Qt::UserRole + 4;  // waiting to be moved by Ctrl+V (na
 constexpr int kRoleCollViews = Qt::UserRole + 5;  // collection: its visibility in views other than 1 (QVariantMap)
 constexpr int kRoleShownIcon = Qt::UserRole + 6;  // the icon set in that column (its cache key): set again only if it changes
 constexpr int kRoleOwnerMark = Qt::UserRole + 7;  // its background marks an owner of selected sub-shapes
+constexpr int kRoleEmpty = Qt::UserRole + 8;  // an empty object (no vertex): its name grayed
 
 /// Tree names: cut items (Ctrl+X) half way to the background, selected or not.
 class CutItemDelegate : public QStyledItemDelegate {
@@ -135,6 +136,9 @@ public:
 protected:
     void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
         QStyledItemDelegate::initStyleOption(option, index);
+        if (index.data(kRoleEmpty).toBool())
+            for (QPalette::ColorGroup g : {QPalette::Active, QPalette::Inactive})
+                option->palette.setColor(g, QPalette::Text, QColor(160, 160, 160));
         if (!index.data(kRoleCut).toBool()) return;
         auto mix = [](const QColor& a, const QColor& b) {
             return QColor((a.red() + b.red()) / 2, (a.green() + b.green()) / 2, (a.blue() + b.blue()) / 2);
@@ -213,13 +217,50 @@ QIcon grayedIcon(const QIcon& icon) {
     return result;
 }
 
+/// An icon in a state of the tree: 0 as it is, 1 blue (shown and active), 2
+/// faded (shown, inactive: folders), 3 grayed (hidden, or empty). The same
+/// pixmaps when selected: the row's background already says it (no blue tint).
+QIcon iconVariant(const QIcon& icon, int variant) {
+    static std::map<std::pair<qint64, int>, QIcon> cache;
+    const auto key = std::make_pair(icon.cacheKey(), variant);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    QIcon result;
+    for (const QSize& size : icon.availableSizes()) {
+        QImage im = icon.pixmap(size).toImage().convertToFormat(QImage::Format_ARGB32);
+        for (int y = 0; y < im.height(); ++y)
+            for (int x = 0; x < im.width(); ++x) {
+                const QColor c = im.pixelColor(x, y);
+                if (c.alpha() == 0) continue;
+                const int l = qGray(c.rgb());
+                QColor out = c;
+                if (variant == 1) {  // dark blue (ink) to light blue (fills)
+                    out = QColor(30 + l * (215 - 30) / 255, 64 + l * (230 - 64) / 255, 150 + l * (252 - 150) / 255);
+                } else if (variant == 2) {  // halfway to gray
+                    out = QColor((c.red() + l) / 2, (c.green() + l) / 2, (c.blue() + l) / 2);
+                } else if (variant == 3) {
+                    const int g = 150 + l * 90 / 255;  // 150..240
+                    out = QColor(g, g, g);
+                }
+                out.setAlpha(c.alpha());
+                im.setPixelColor(x, y, out);
+            }
+        const QPixmap pm = QPixmap::fromImage(im);
+        result.addPixmap(pm, QIcon::Normal);
+        result.addPixmap(pm, QIcon::Selected);
+        result.addPixmap(pm, QIcon::Active);
+    }
+    return cache.emplace(key, result).first->second;
+}
+
 /// Whether a shape holds no basic shape at all (no vertex: no edge, face or
 /// solid either), like a shell left without faces.
 bool isEmptyShape(const TopoDS_Shape& shape) {
     return shape.IsNull() || !TopExp_Explorer(shape, TopAbs_VERTEX).More();
 }
 
-QIcon treeIcon(const Part& part) {
+/// state: 0 shown, inactive; 1 shown and active (blue); 2 hidden (grayed); an
+/// empty object (no vertex) is grayed too.
+QIcon treeIcon(const Part& part, int state = 0) {
     static std::map<std::pair<PrimKind, bool>, QIcon> cache;
     PrimKind kind = part.kind;
     if (kind != PrimKind::Measure && kind != PrimKind::Sketch && !part.shape.IsNull()) {  // its shape type
@@ -236,12 +277,9 @@ QIcon treeIcon(const Part& part) {
     }
     // An empty object (no vertex): its icon grayed.
     const bool empty = kind != PrimKind::Measure && isEmptyShape(part.shape);
-    auto it = cache.find({kind, empty});
-    if (it == cache.end()) {
-        const QIcon icon = icons::shapeType(kind);
-        it = cache.emplace(std::make_pair(kind, empty), empty ? grayedIcon(icon) : icon).first;
-    }
-    return it->second;
+    auto it = cache.find({kind, false});
+    if (it == cache.end()) it = cache.emplace(std::make_pair(kind, false), icons::shapeType(kind)).first;
+    return iconVariant(it->second, empty || state == 2 ? 3 : state == 1 ? 1 : 0);
 }
 
 Quantity_Color occColor(const QColor& c) {
@@ -4884,6 +4922,10 @@ void MainWindow::updateVisibility() {
                     : above ? icons::EyeState::Visible : icons::EyeState::HiddenByParent;
     };
     for (QTreeWidgetItem* c : collectionItems()) {
+        // Folder: as it is = shown and active, faded = inactive, grayed = hidden.
+        const bool folderShown = collectionVisibleIn(c, activeViewId()) && ancestorsVisibleIn(c, activeViewId());
+        const bool folderActive = isCollectionSelectable(c) && ancestorsSelectable(c);
+        setIconIfNew(c, kColName, iconVariant(icons::folder(), !folderShown ? 3 : folderActive ? 0 : 2));
         setIconIfNew(c, kColEye, icons::eye(state(collectionVisibleIn(c, activeViewId()), ancestorsVisibleIn(c, activeViewId()))));
         setIconIfNew(c, kColSel, icons::check(state(isCollectionSelectable(c), ancestorsSelectable(c))));
     }
@@ -4909,7 +4951,11 @@ void MainWindow::updateVisibility() {
         setIconIfNew(it, kColSel, icons::check(!p->selectable ? icons::EyeState::Hidden
                                           : isSelectableInView(p) ? icons::EyeState::Visible
                                                                   : icons::EyeState::HiddenByParent));
-        setIconIfNew(it, kColName, treeIcon(*p));
+        // The icon: blue = shown here and active, as it is = shown, inactive, grayed
+        // = hidden or empty (an empty one has its name grayed too).
+        setIconIfNew(it, kColName, treeIcon(*p, !(visibleHere && parentVisible) ? 2 : isSelectableInView(p) ? 1 : 0));
+        const bool empty = p->kind != PrimKind::Measure && isEmptyShape(p->shape);
+        if (it->data(kColName, kRoleEmpty).toBool() != empty) it->setData(kColName, kRoleEmpty, empty);
         const bool interactive = isSelectableInView(p);
         if (p->kind == PrimKind::Measure) {  // only its dimension is shown
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
