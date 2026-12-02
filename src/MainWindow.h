@@ -395,6 +395,11 @@ private:
     bool myGrabbing = false;
     int myGrabAxis = -1;      // -1: free (camera plane), 0 / 1 / 2: X / Y / Z
     bool myGrabRotation = false;  // R (rotation) rather than T (translation)
+    bool myGrabScale = false;       // Scale with the mouse
+    double myGrabScaleBase = 1;     // the cursor's distance to the center for the factor 1 (pixels)
+    double myGrabScaleFactor = 1;
+    void startScaleGrab();
+    void updateScaleGrab(const QPoint& pixel, bool snap);
     bool myGrabExtrude = false;   // E (extrusion): the vector follows the mouse
     gp_Dir myGrabNormal;          // E: normal of the first face (N constraint, axis 3)
     void startExtrudeGrab();

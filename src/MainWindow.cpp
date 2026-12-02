@@ -1394,9 +1394,11 @@ void MainWindow::createActions() {
     QAction* extrudeGrabAct =
         transformMenu->addAction("Extrude with the mouse", this, &MainWindow::startExtrudeGrab);
     extrudeGrabAct->setShortcut(Qt::Key_E);
+    // No key by default: S is the shaded display, Shift+S the keyboard navigation.
+    QAction* scaleGrabAct = transformMenu->addAction("Scale with the mouse", this, &MainWindow::startScaleGrab);
     // Translation / rotation also work without a selection (objects are then
     // clicked in the panel); T / R move what is selected.
-    mySelectionActions = {grabAct, rotateGrabAct, extrudeGrabAct, exportAct};
+    mySelectionActions = {grabAct, rotateGrabAct, extrudeGrabAct, scaleGrabAct, exportAct};
     myExportAct = exportAct;
 
     // --- Selectable sub-shapes (Edit menu) ---
@@ -4352,11 +4354,54 @@ void MainWindow::startGrab() {
     myGrabAxis = -1;
     myGrabRotation = false;
     myGrabExtrude = false;
+    myGrabScale = false;
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
     statusBar()->showMessage(
         "Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: snap  |  "
         "Return or a click: validate  |  Esc: cancel");
+}
+
+/// Scale with the mouse: the selection scaled about its center by the ratio of
+/// the cursor's distance to the center on screen (now / at the start); X / Y / Z:
+/// along that axis only; Ctrl: rounded to 0.1.
+void MainWindow::startScaleGrab() {
+    if (selectionInOrder().empty()) return;
+    startOp(Op::Scale);
+    if (!myOpPanel) return;
+    Bnd_Box box;
+    for (const TopoDS_Shape& s : myOpPanel->shapes("shapes")) BRepBndLib::Add(s, box);
+    if (box.IsVoid()) return;
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    myGrabCenter = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    myGrabStartPixel = cursorPixel();
+    const QPoint c = myViewer->pixelOf(myGrabCenter);
+    myGrabScaleBase = std::max(8.0, std::hypot(myGrabStartPixel.x() - c.x(), myGrabStartPixel.y() - c.y()));
+    myGrabAxis = -1;
+    myGrabRotation = false;
+    myGrabExtrude = false;
+    myGrabScale = true;
+    myGrabbing = true;
+    myViewer->context()->ClearDetected(Standard_True);
+    updateGrab(myGrabStartPixel, false);
+}
+
+void MainWindow::updateScaleGrab(const QPoint& pixel, bool snap) {
+    const QPoint c = myViewer->pixelOf(myGrabCenter);
+    double factor = std::hypot(pixel.x() - c.x(), pixel.y() - c.y()) / myGrabScaleBase;
+    if (snap) factor = std::round(factor * 10) / 10;
+    myGrabScaleFactor = factor;
+    if (myGrabAxis < 0 || myGrabAxis > 2) {
+        myOpPanel->setCurrentTab(0);
+        myOpPanel->setNumber("factor", factor);
+    } else {
+        myOpPanel->setCurrentTab(1);
+        for (int k = 0; k < 3; ++k) myOpPanel->setNumber(QString("f") + QChar('x' + k), k == myGrabAxis ? factor : 1.0);
+    }
+    statusBar()->showMessage(QString("Factor %1  |  X / Y / Z: along an axis  |  Ctrl: snap  |  "
+                                     "Return or a click: validate  |  Esc: cancel").arg(factor));
+    updateOp();
 }
 
 /// R: like T, but the selection turns around its center, following the cursor
@@ -4376,6 +4421,7 @@ void MainWindow::startRotateGrab() {
     myGrabAxis = -1;
     myGrabRotation = true;
     myGrabExtrude = false;
+    myGrabScale = false;
     myGrabAngle = 0;
     myGrabLastAngle = screenAngle(myGrabStartPixel);
     myGrabbing = true;
@@ -4410,6 +4456,7 @@ void MainWindow::startExtrudeGrab() {
     myGrabAxis = -1;
     myGrabRotation = false;
     myGrabExtrude = true;
+    myGrabScale = false;
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);
     statusBar()->showMessage(
@@ -4529,6 +4576,10 @@ double MainWindow::snapStep() const {
 
 void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
     DLOG_SLOW("MainWindow::updateGrab");
+    if (myGrabScale) {
+        updateScaleGrab(pixel, snap);
+        return;
+    }
     if (myGrabRotation) {
         updateRotateGrab(pixel, snap);
         return;
@@ -4681,6 +4732,12 @@ void MainWindow::reanchorGrab(const std::optional<gp_Pnt>& start) {
     if (!myGrabbing) return;
     if (myGrabRotation) {
         myGrabLastAngle = screenAngle(cursorPixel());
+        return;
+    }
+    if (myGrabScale) {  // the same factor at the cursor's new distance
+        const QPoint c = myViewer->pixelOf(myGrabCenter), at = cursorPixel();
+        if (myGrabScaleFactor > 1e-6)
+            myGrabScaleBase = std::max(1.0, std::hypot(at.x() - c.x(), at.y() - c.y()) / myGrabScaleFactor);
         return;
     }
     if (start) myGrabStartPixel = myViewer->pixelOf(*start);
