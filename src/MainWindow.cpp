@@ -104,6 +104,7 @@
 #include <QSettings>
 #include <QStyledItemDelegate>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStyle>
@@ -8150,6 +8151,19 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     DLOG_SLOW("MainWindow::eventFilter");
+    // The wheel over the operation panel only scrolls it: a tab, a field or a list
+    // changes with the wheel only when it has the focus (clicked on purpose).
+    if (event->type() == QEvent::Wheel && myPanelBox) {
+        auto* w = qobject_cast<QWidget*>(watched);
+        if (w && myPanelBox->isAncestorOf(w) && !qobject_cast<QScrollBar*>(w) && w != QApplication::focusWidget()) {
+            QScrollArea* area = nullptr;
+            for (QWidget* up = w; up && !area; up = up->parentWidget()) area = qobject_cast<QScrollArea*>(up);
+            if (area && w != area->viewport()) {
+                QCoreApplication::sendEvent(area->verticalScrollBar(), event);
+                return true;
+            }
+        }
+    }
     // A right press in the tree does not select (the context menu acts on its item).
     if (myTree && watched == myTree->viewport() &&
         (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) &&
