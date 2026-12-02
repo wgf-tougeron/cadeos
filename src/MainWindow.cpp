@@ -10239,12 +10239,18 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
     DLOG_SLOW("MainWindow::displayDrawing");
     const auto& ctx = myViewer->context();
     const bool shown = !views.empty();
-    auto show = [&](const Handle(AIS_Shape)& o, int mode, bool on) {
+    // What is drawn only because sub-shapes can be selected (vertices, edges) is
+    // drawn in the active view only: selection happens there; a huge shape in
+    // another view costs nothing when a selection mode changes.
+    const int active = myViewer ? myViewer->id() : 1;
+    const std::set<int> activeOnly = views.count(active) ? std::set<int>{active} : std::set<int>{};
+    auto show = [&](const Handle(AIS_Shape)& o, int mode, bool on, bool forSelection = false) {
         if (o.IsNull()) return;
-        if (on) {
+        const std::set<int>& in = forSelection ? activeOnly : views;
+        if (on && !in.empty()) {
             if (!ctx->IsDisplayed(o)) ctx->Display(o, mode, -1, Standard_False);
             else if (o->DisplayMode() != mode) ctx->SetDisplayMode(o, mode, Standard_False);
-            for (Viewer* v : myViews) ctx->SetViewAffinity(o, v->view(), views.count(v->id()) > 0);
+            for (Viewer* v : myViews) ctx->SetViewAffinity(o, v->view(), in.count(v->id()) > 0);
         } else if (ctx->IsDisplayed(o)) {
             ctx->Erase(o, Standard_False);
         }
@@ -10259,7 +10265,8 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
                      : faces    ? AIS_Shaded
                      : edges || edgesSelectable ? AIS_WireFrame
                                                 : PartPresentation::kEmptyMode;
-    show(p->ais, mode, shown);
+    // A wireframe drawn only for edge selection (no edges shown, no faces): active view only.
+    show(p->ais, mode, shown, mode == AIS_WireFrame && !onlyPoints && !faces && !edges);
     const bool overEdges = mode != AIS_WireFrame && TopoDS_Iterator(p->edges->Shape()).More();
     show(p->edges, AIS_WireFrame, shown && overEdges);
     // Vertices: all of them (points shown, or selectable), or those of faces showing points.
@@ -10270,19 +10277,20 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
         p->vertices->SetToUpdate();  // erased, it keeps its old presentation: computed again when shown
         if (ctx->IsDisplayed(p->vertices)) ctx->Redisplay(p->vertices, Standard_False);
     }
+    const bool pointsShown = p->display & kShowPoints;
     for (const Handle(AIS_Shape)& marks : {p->junctions, p->wireEnds})
         show(marks, AIS_WireFrame,
-             shown && ((p->display & kShowPoints) || verticesSelectable) && gShowConnections &&
-                 TopoDS_Iterator(marks->Shape()).More());
+             shown && (pointsShown || verticesSelectable) && gShowConnections && TopoDS_Iterator(marks->Shape()).More(),
+             !pointsShown);
     show(p->subEdges, AIS_WireFrame,
-         shown && mode != AIS_WireFrame && edgesSelectable && TopoDS_Iterator(p->subEdges->Shape()).More());
+         shown && mode != AIS_WireFrame && edgesSelectable && TopoDS_Iterator(p->subEdges->Shape()).More(), true);
     show(p->subShaded, AIS_Shaded, shown && !faces && TopoDS_Iterator(p->subShaded->Shape()).More());
     const Graphic3d_ZLayerId layer = p->front ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Default;
     for (const Handle(AIS_Shape)& o : p->presentations())
         if (!o.IsNull() && ctx->IsDisplayed(o) && o->ZLayer() != layer) ctx->SetZLayer(o, layer);
     show(p->vertices, AIS_WireFrame,
-         shown && !onlyPoints &&
-             ((p->display & kShowPoints) || verticesSelectable || TopoDS_Iterator(p->someVertices).More()));
+         shown && !onlyPoints && (pointsShown || verticesSelectable || TopoDS_Iterator(p->someVertices).More()),
+         !pointsShown && verticesSelectable);
 }
 
 void MainWindow::connectViewer(Viewer* view) {
