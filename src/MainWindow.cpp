@@ -1848,9 +1848,22 @@ void MainWindow::createSidePanel() {
         }
         // On a folder: the new folder goes inside it.
         menu.addAction(folder, "New folder", this, [this, it] { newCollection(isCollection(it) ? it : nullptr); });
-        if (it && !it->isSelected()) {  // a right click outside the selection: that item
-            myTree->clearSelection();
-            it->setSelected(true);
+        // A right click outside the selection does not select: the actions act on
+        // that item (selected while they run), then the selection comes back.
+        std::optional<Channel> before;
+        if (it && !it->isSelected()) {
+            before = captureSelection();
+            // Selected only as the menu closes (before the chosen action runs).
+            connect(&menu, &QMenu::aboutToHide, this, [this, it] {
+                mySyncing = true;
+                {
+                    QSignalBlocker block(myTree);
+                    myTree->clearSelection();
+                    it->setSelected(true);
+                }
+                mySyncing = false;
+                resyncSelection(false);
+            });
         }
         if (Part* p = partOf(it); p && p->shape.ShapeType() == TopAbs_COMPOUND)
             menu.addAction(icons::folder(), "To folder", this,
@@ -1914,6 +1927,7 @@ void MainWindow::createSidePanel() {
                            &MainWindow::deleteSelection)->setShortcut(QKeySequence::Delete);
         }
         menu.exec(myTree->viewport()->mapToGlobal(pos));
+        if (before && !myPanel) restoreSelection(*before);  // (an operation opened takes it)
     });
 
     // Delete key: handled in the application event filter (any 3D view, the tree...).
@@ -2219,6 +2233,8 @@ QTreeWidgetItem* MainWindow::newCollection(QTreeWidgetItem* parent) {
     QTreeWidgetItem* c = addCollection(QString("Folder %1").arg(myCollectionCounter + 1), true, true, parent);
     if (parent) parent->setExpanded(true);
     myTree->setCurrentItem(c);
+    myTree->scrollToItem(c);
+    myTree->editItem(c, kColName);  // its name typed at once (like F2)
     return c;
 }
 
@@ -5848,7 +5864,11 @@ void MainWindow::startOp(Op op) {
     myOpPanel = p;
     myTransformDelta = gp_Trsf();
     myTransformed.clear();
-    connect(p, &OpPanel::changed, this, &MainWindow::updateOp);
+    connect(p, &OpPanel::changed, this, [this] {
+        // The value typed shown first: a heavy preview then freezes with it in its field.
+        if (QWidget* typed = QApplication::focusWidget()) typed->repaint();
+        updateOp();
+    });
     openOperationPanel(p, selectedType);
     updateOp();  // status (what to click), preview
 }
@@ -8089,6 +8109,11 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     DLOG_SLOW("MainWindow::eventFilter");
+    // A right press in the tree does not select (the context menu acts on its item).
+    if (myTree && watched == myTree->viewport() &&
+        (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) &&
+        static_cast<QMouseEvent*>(event)->button() == Qt::RightButton)
+        return true;
     // The tree's eye and check mark columns: a press toggles, without selecting.
     if (myTree && watched == myTree->viewport() &&
         (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
