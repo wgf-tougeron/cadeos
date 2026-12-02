@@ -1,16 +1,29 @@
-# The version shown by Cadeos: the date of the last commit and its short hash
-# ("2026-12-02 5ecb6da"), "(modified)" with uncommitted changes. Run at every
-# build (script mode): SOURCE_DIR, OUTPUT.
+# The version shown by Cadeos: the date of the last commit and its number in
+# that day ("2026-12-02.7": the 7th commit of December 2), "(modified)" with
+# uncommitted changes. Run at every build (script mode): SOURCE_DIR, OUTPUT.
 #   - a git clone: asked to git;
 #   - a ZIP / tarball made by GitHub (git archive): src/version.txt, whose
-#     $Format$ placeholder git filled in (export-subst, .gitattributes);
+#     $Format$ placeholder git filled in (export-subst, .gitattributes): the date
+#     and the short hash (git cannot count there);
 #   - neither: "unknown version".
 set(version "")
 find_package(Git QUIET)
 if(GIT_FOUND AND EXISTS "${SOURCE_DIR}/.git")
-  execute_process(COMMAND "${GIT_EXECUTABLE}" log -1 "--format=%cs %h"
-                  WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE version
+  # The commit dates, newest first: the last commit's date, and how many have it.
+  execute_process(COMMAND "${GIT_EXECUTABLE}" log "--format=%cs"
+                  WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE dates
                   OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(dates)
+    string(REPLACE "\n" ";" dates "${dates}")
+    list(GET dates 0 day)
+    set(number 0)
+    foreach(d IN LISTS dates)
+      if(d STREQUAL day)
+        math(EXPR number "${number} + 1")
+      endif()
+    endforeach()
+    set(version "${day}.${number}")
+  endif()
   if(version)
     execute_process(COMMAND "${GIT_EXECUTABLE}" status --porcelain --untracked-files=no
                     WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE changes ERROR_QUIET)
