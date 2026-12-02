@@ -9574,7 +9574,30 @@ void MainWindow::saveViewImage(Viewer* view) {
     if (QFileInfo(file).suffix().isEmpty()) file += ".png";
     settings->setValue("image/lastDir", QFileInfo(file).absolutePath());
     settings->setValue("image/lastSuffix", QFileInfo(file).suffix().toLower());
-    const QImage im = view->image();
+    // Options: the axes trihedron, the background (remembered).
+    QDialog options(this);
+    options.setWindowTitle("Save image");
+    auto* form = new QFormLayout(&options);
+    auto* axes = new QCheckBox("Axes (lower left corner)");
+    axes->setChecked(settings->value("image/trihedron", true).toBool());
+    form->addRow(axes);
+    auto* background = new QComboBox;
+    background->addItems({"As in the view", "White", "Transparent"});
+    background->setCurrentIndex(settings->value("image/background", 0).toInt());
+    form->addRow("Background", background);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &options, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &options, &QDialog::reject);
+    form->addRow(buttons);
+    if (options.exec() != QDialog::Accepted) return;
+    settings->setValue("image/trihedron", axes->isChecked());
+    settings->setValue("image/background", background->currentIndex());
+    const auto suffixOf = QFileInfo(file).suffix().toLower();
+    const QString noAlpha = background->currentIndex() == 2 && suffixOf != "png" && suffixOf != "webp" &&
+                                    suffixOf != "tif" && suffixOf != "tiff"
+                                ? QString(" This format has no transparency: PNG keeps it.")
+                                : QString();
+    const QImage im = view->image(axes->isChecked(), Viewer::ImageBackground(background->currentIndex()));
     if (im.isNull()) {
         QMessageBox::warning(this, "Save image", "The view could not be read.");
         return;
@@ -9583,7 +9606,7 @@ void MainWindow::saveViewImage(Viewer* view) {
         QMessageBox::warning(this, "Save image", "Cannot write " + file + " (unknown format or no permission).");
         return;
     }
-    statusBar()->showMessage(QString("Saved %1 (%2 x %3).").arg(file).arg(im.width()).arg(im.height()), 5000);
+    statusBar()->showMessage(QString("Saved %1 (%2 x %3).").arg(file).arg(im.width()).arg(im.height()) + noAlpha, 8000);
 }
 
 /// File > Export: each selected object or folder in a file of its own, its name

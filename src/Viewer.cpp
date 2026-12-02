@@ -595,7 +595,49 @@ void Viewer::setBackground(const Quantity_Color& top, const Quantity_Color& bott
     myView->Redraw();
 }
 
-/// What the view shows, as an image of its size (physical pixels).
+/// What the view shows, as an image of its size (physical pixels): without the
+/// axes trihedron, on a white or a transparent background if asked (transparent:
+/// drawn on black and on white, the alpha from the difference).
+QImage Viewer::image(bool trihedron, ImageBackground background) const {
+    if (trihedron && background == ImageBackground::View) return image();
+    const Aspect_GradientBackground gradient = myView->GradientBackground();
+    Quantity_Color top, bottom;
+    gradient.Colors(top, bottom);
+    const Aspect_GradientFillMethod method = gradient.BgGradientFillMethod();
+    if (!trihedron) myView->TriedronErase();
+    auto plain = [this](const Quantity_Color& c) {
+        myView->SetBgGradientColors(c, c, Aspect_GradientFillMethod_None, false);
+        myView->SetBackgroundColor(c);
+        myView->Redraw();
+        return image();
+    };
+    QImage result;
+    if (background == ImageBackground::White) {
+        result = plain(Quantity_NOC_WHITE);
+    } else if (background == ImageBackground::Transparent) {
+        const QImage onBlack = plain(Quantity_NOC_BLACK), onWhite = plain(Quantity_NOC_WHITE);
+        if (!onBlack.isNull() && onBlack.size() == onWhite.size()) {
+            result = QImage(onBlack.size(), QImage::Format_ARGB32);
+            for (int y = 0; y < result.height(); ++y)
+                for (int x = 0; x < result.width(); ++x) {
+                    const QRgb b = onBlack.pixel(x, y), w = onWhite.pixel(x, y);
+                    // white - black = 1 - alpha on each channel (the most transparent one).
+                    const int diff = std::max({qRed(w) - qRed(b), qGreen(w) - qGreen(b), qBlue(w) - qBlue(b), 0});
+                    const int alpha = 255 - std::min(diff, 255);
+                    auto un = [alpha](int c) { return alpha == 0 ? 0 : std::min(255, c * 255 / alpha); };
+                    result.setPixel(x, y, qRgba(un(qRed(b)), un(qGreen(b)), un(qBlue(b)), alpha));
+                }
+        }
+    } else {
+        myView->Redraw();
+        result = image();
+    }
+    myView->SetBgGradientColors(top, bottom, method, false);
+    if (!trihedron) myView->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_BLACK, 0.1, V3d_ZBUFFER);
+    myView->Redraw();
+    return result;
+}
+
 QImage Viewer::image() const {
     DLOG_SLOW("Viewer::image");
     Standard_Integer w = 0, h = 0;
