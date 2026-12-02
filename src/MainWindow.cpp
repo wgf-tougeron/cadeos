@@ -155,6 +155,13 @@ class CutItemDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
+    /// Renaming: the whole name selected, so that typing replaces it.
+    void setEditorData(QWidget* editor, const QModelIndex& index) const override {
+        QStyledItemDelegate::setEditorData(editor, index);
+        if (auto* line = qobject_cast<QLineEdit*>(editor))
+            QTimer::singleShot(0, line, [line] { line->selectAll(); });
+    }
+
 protected:
     void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
         QStyledItemDelegate::initStyleOption(option, index);
@@ -5962,6 +5969,24 @@ void MainWindow::startOp(Op op) {
     DLOG_SLOW("MainWindow::startOp");
     dlog::write("operation", QString("start %1").arg(int(op)));
     finishOperation();  // another operation starts
+    // An operation that would change locked objects of the selection does not start.
+    {
+        const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale;
+        const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes ||
+                             op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
+        const bool copies = gOptions.copy && op != Op::Detach && op != Op::ChangeColor;  // "Make a copy" checked at start
+        if ((moves || changes) && !copies) {
+            std::vector<Part*> touched = selectedObjects();
+            if (changes)
+                for (const SubShape& sub : selectedSubShapes())
+                    if (sub.part) touched.push_back(sub.part);
+            const QStringList locked = lockedAmong(touched);
+            if (!locked.isEmpty()) {
+                statusBar()->showMessage("Locked: " + locked.join(", "), 6000);
+                return;
+            }
+        }
+    }
     const TopAbs_ShapeEnum selectedType = selectedInputType();
     using F = OpPanel::FieldSpec;
     using K = OpPanel::FieldKind;
