@@ -683,7 +683,9 @@ private:
     void setSketchTool(SketchTool tool);
     void saveViewImage(Viewer* view);
     void selectInContact();
-    void selectFolderContent(QTreeWidgetItem* folder);
+    void selectFolderContent(const std::vector<QTreeWidgetItem*>& folders);
+    std::vector<QTreeWidgetItem*> selectedFolders() const;
+    bool myKeepMenuSelection = false;  // a context menu action made the selection: not restored
     bool isLocked(const Part* part) const;  // itself or a folder above it
     QStringList lockedAmong(const std::vector<Part*>& parts) const;
     QStringList lockedTouched() const;

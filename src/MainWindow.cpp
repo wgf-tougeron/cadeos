@@ -2031,11 +2031,26 @@ void MainWindow::createSidePanel() {
                 menu.addAction(style()->standardIcon(QStyle::SP_ArrowForward), "Set as target", this, [this, it] { setActiveCollection(it); });
         }
         if (isCollection(it)) {
-            menu.addAction(style()->standardIcon(QStyle::SP_DirOpenIcon), "Ungroup", this, [this, it] { ungroupCollection(it); });
-            // Its objects themselves selected (a selected folder only stands for them).
-            menu.addAction(icons::selectContent(), "Select content", this, [this, it] { selectFolderContent(it); });
-            menu.addAction(icons::randomColors(), "Set random colors on content", this, [this, it] {
-                selectFolderContent(it);
+            // On every selected folder (the right-clicked one is selected as the menu closes).
+            menu.addAction(style()->standardIcon(QStyle::SP_DirOpenIcon), "Ungroup", this, [this] {
+                std::vector<QTreeWidgetItem*> folders = selectedFolders();
+                // The deepest first: their content goes into the folders above, ungrouped next.
+                auto depth = [](QTreeWidgetItem* f) {
+                    int d = 0;
+                    for (QTreeWidgetItem* up = f->parent(); up; up = up->parent()) ++d;
+                    return d;
+                };
+                std::stable_sort(folders.begin(), folders.end(),
+                                 [&](QTreeWidgetItem* a, QTreeWidgetItem* b) { return depth(a) > depth(b); });
+                for (QTreeWidgetItem* f : folders) ungroupCollection(f);
+            });
+            // Their objects themselves selected (a selected folder only stands for them).
+            menu.addAction(icons::selectContent(), "Select content", this, [this] {
+                selectFolderContent(selectedFolders());
+                myKeepMenuSelection = true;  // the selection made stays
+            });
+            menu.addAction(icons::randomColors(), "Set random colors on content", this, [this] {
+                selectFolderContent(selectedFolders());
                 setRandomColors();
             });
         }
@@ -2086,7 +2101,8 @@ void MainWindow::createSidePanel() {
                            &MainWindow::deleteSelection)->setShortcut(QKeySequence::Delete);
         }
         menu.exec(myTree->viewport()->mapToGlobal(pos));
-        if (before && !myPanel) restoreSelection(*before);  // (an operation opened takes it)
+        if (before && !myPanel && !myKeepMenuSelection) restoreSelection(*before);  // (an operation opened takes it)
+        myKeepMenuSelection = false;
     });
 
     // Delete key: handled in the application event filter (any 3D view, the tree...).
@@ -3086,11 +3102,19 @@ QStringList MainWindow::lockedAmong(const std::vector<Part*>& parts) const {
 }
 
 /// Selects the objects of a folder (and of its folders) themselves.
-void MainWindow::selectFolderContent(QTreeWidgetItem* folder) {
+std::vector<QTreeWidgetItem*> MainWindow::selectedFolders() const {
+    std::vector<QTreeWidgetItem*> folders;
+    for (QTreeWidgetItem* it : myTree->selectedItems())
+        if (isCollection(it)) folders.push_back(it);
+    return folders;
+}
+
+void MainWindow::selectFolderContent(const std::vector<QTreeWidgetItem*>& folders) {
     std::vector<QTreeWidgetItem*> items;
-    walk(folder, [&](QTreeWidgetItem* it) {
-        if (partOf(it)) items.push_back(it);
-    });
+    for (QTreeWidgetItem* folder : folders)
+        walk(folder, [&](QTreeWidgetItem* it) {
+            if (partOf(it)) items.push_back(it);
+        });
     {
         QSignalBlocker block(myTree);
         myTree->clearSelection();
