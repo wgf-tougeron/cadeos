@@ -249,6 +249,8 @@ void MainWindow::commitUndoStep() {
         return;
     }
     const bool merge = !myMergeKey.isEmpty() && myMergeKey == myLastMergeKey && !myUndoSteps.empty();
+    now.label = merge ? myUndoBase.label
+                      : !myNextUndoLabel.isEmpty() ? myNextUndoLabel : describeChange(myUndoBase, now);
     if (!merge) {
         myUndoSteps.push_back(std::move(myUndoBase));
         if (myUndoSteps.size() > kMaxUndoSteps) myUndoSteps.erase(myUndoSteps.begin());
@@ -341,6 +343,53 @@ void MainWindow::redo() {
 /// The actions stay enabled (a step may be pending); their text shows the counts.
 void MainWindow::updateUndoActions() {
     DLOG_SLOW("MainWindow::updateUndoActions");
-    if (myUndoAct) myUndoAct->setText(QString("&Undo (%1)").arg(myUndoSteps.size()));
-    if (myRedoAct) myRedoAct->setText(QString("&Redo (%1)").arg(myRedoSteps.size()));
+    // "Undo Translation (12)": what the step undoes, and how many steps there are.
+    if (myUndoAct)
+        myUndoAct->setText(myUndoSteps.empty() ? QString("&Undo")
+                                               : QString("&Undo %1 (%2)").arg(myUndoBase.label).arg(myUndoSteps.size()));
+    if (myRedoAct)
+        myRedoAct->setText(myRedoSteps.empty() ? QString("&Redo")
+                                               : QString("&Redo %1 (%2)").arg(myRedoSteps.back().label).arg(myRedoSteps.size()));
+}
+
+/// A name for a change without one (not an operation): what differs between
+/// the two states.
+QString MainWindow::describeChange(const SceneState& before, const SceneState& after) {
+    std::map<int, const Part*> a, b;
+    int foldersA = 0, foldersB = 0;
+    std::function<void(const std::vector<SceneState::Entry>&, std::map<int, const Part*>&, int&)> flatten =
+        [&](const std::vector<SceneState::Entry>& entries, std::map<int, const Part*>& parts, int& folders) {
+            for (const auto& e : entries) {
+                if (e.isCollection) ++folders;
+                for (const Part& p : e.parts) parts[p.id] = &p;
+                flatten(e.children, parts, folders);
+            }
+        };
+    flatten(before.entries, a, foldersA);
+    flatten(after.entries, b, foldersB);
+    QStringList added, removed, renamed, changed;
+    for (const auto& [id, p] : b)
+        if (!a.count(id)) added << p->name;
+    for (const auto& [id, p] : a) {
+        const auto it = b.find(id);
+        if (it == b.end()) {
+            removed << p->name;
+            continue;
+        }
+        const Part* q = it->second;
+        if (p->name != q->name) renamed << q->name;
+        else if (p->geomKey != q->geomKey || !p->placement.TranslationPart().IsEqual(q->placement.TranslationPart(), 0) ||
+                 !p->color.IsEqual(q->color) || p->visible != q->visible || p->selectable != q->selectable ||
+                 p->display != q->display || p->transparency != q->transparency || p->viewLooks != q->viewLooks)
+            changed << q->name;
+    }
+    auto named = [](const QString& verb, const QStringList& names) {
+        return names.size() == 1 ? verb + " " + names.front() : QString("%1 %2 objects").arg(verb).arg(names.size());
+    };
+    if (!added.isEmpty()) return added.size() == 1 ? "New " + added.front() : QString("%1 new objects").arg(added.size());
+    if (!removed.isEmpty()) return named("Delete", removed);
+    if (!renamed.isEmpty()) return named("Rename", renamed);
+    if (!changed.isEmpty()) return named("Change", changed);
+    if (foldersA != foldersB || !sameSceneContent(before, after)) return "Tree";
+    return "Selection";
 }

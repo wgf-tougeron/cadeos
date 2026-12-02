@@ -3018,7 +3018,9 @@ void MainWindow::okAndContinue() {
     for (const auto& [part, start] : myTransformed) moved.emplace_back(part->shape, part);
     bakeTransform();
     commitOpResult();
+    myNextUndoLabel = myOpTitle;
     endUndoGroup();
+    myNextUndoLabel.clear();
     beginUndoGroup();
     for (const auto& [old, part] : moved) {
         p->removeFromField("shapes", {old});
@@ -4136,7 +4138,9 @@ void MainWindow::finishOperation(bool accept) {
     }
     myPropsScroll->show();
     refreshProperties();
+    if (accept) myNextUndoLabel = myOpTitle;  // "Undo Translation"...
     endUndoGroup();
+    myNextUndoLabel.clear();
 }
 
 MainWindow::~MainWindow() {
@@ -5476,6 +5480,7 @@ void MainWindow::startOp(Op op) {
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
         {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Sketch, "New sketch"}};
     const QString title = op == Op::Primitive ? "New " + prim::kindName(myPrimKind).toLower() : titles.at(op);
+    myOpTitle = title;
     auto* p = new OpPanel(title, [this] {
         std::vector<std::pair<TopoDS_Shape, QString>> inputs;
         for (const SubShape& s : selectionInOrder()) inputs.emplace_back(s.shape, s.name);

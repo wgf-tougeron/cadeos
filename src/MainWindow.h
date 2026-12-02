@@ -421,7 +421,11 @@ private:
         // The selection (all channels) is undone too, like in Blender.
         std::array<Channel, 4> channels;
         int activeChannel = 0;
+        QString label;  // what made this state (shown as "Undo <label>")
     };
+    static QString describeChange(const SceneState& before, const SceneState& after);
+    QString myNextUndoLabel;  // the next step's name (an operation's), else worked out
+    QString myOpTitle;        // the operation open
     static bool sameSceneContent(const SceneState& a, const SceneState& b);
     SceneState captureScene() const;
     void restoreScene(const SceneState& state);
