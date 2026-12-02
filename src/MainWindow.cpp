@@ -7762,7 +7762,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         // The key as a sequence (keypad Enter = Return).
         const int k = key->key() == Qt::Key_Enter ? int(Qt::Key_Return) : key->key();
         const QKeySequence pressed(QKeyCombination(key->modifiers() & ~Qt::KeypadModifier, Qt::Key(k)));
-        const bool isOk = !myPanelOkKey.isEmpty() && pressed == myPanelOkKey;
+        // Typing in a field or a table of the panel: Return only ends that value.
+        const bool typing = focus && myPanelBox && myPanelBox->isAncestorOf(focus) &&
+                            (qobject_cast<QLineEdit*>(focus) || qobject_cast<QAbstractItemView*>(focus));
+        const bool isOk = !myPanelOkKey.isEmpty() && pressed == myPanelOkKey && !typing;
         const bool isAgain = !myPanelAgainKey.isEmpty() && pressed == myPanelAgainKey;
         if ((isOk || isAgain) && !renaming && !QApplication::activeModalWidget() &&
             QApplication::activeWindow() == this && watched == (focus ? focus : static_cast<QWidget*>(this))) {
