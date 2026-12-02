@@ -11213,6 +11213,12 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 else mySketchPicks.push_back(*pick.ref);
                 updateSketchStatus();
                 tryConstraint();  // its refusal stays in the status line
+            } else if (pick.constraint >= 0) {
+                // A constraint or a dimension clicked (highlighted under the cursor):
+                // the tool is left and it is selected.
+                setSketchTool(SketchTool::None);
+                mySketchSelection.clear();
+                mySketchSelectedConstraints = {pick.constraint};
             }
             updateSketchDisplay();
             return;
