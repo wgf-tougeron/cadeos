@@ -3703,7 +3703,7 @@ void MainWindow::showContextMenu(const QPoint& globalPos) {
     QMenu menu;
     // Shown but inactive objects under the cursor (clicks cannot pick them): they
     // can be selected (in the tree) or activated from here.
-    if (!myViewer->contextHit()) {
+    {
         std::vector<Part*> inactive;
         for (const Handle(AIS_InteractiveObject)& obj : myViewer->inactiveAt(myViewer->contextPixel()))
             if (Part* p = partOf(itemOf(obj)); p && inactive.size() < 5) inactive.push_back(p);
@@ -3759,6 +3759,18 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     if (!parts.empty())
         menu.addAction(icons::eye(ES::Visible), "Show only", this, &MainWindow::showOnlySelection)
             ->setShortcut(myShowOnlyAct->shortcut());
+    // Deactivate: the objects (those of the selected sub-shapes too) can no longer be clicked.
+    menu.addAction(icons::check(ES::Hidden), "Deactivate", this, [this] {
+        std::set<Part*> owners;
+        for (Part* p : selectedObjects()) owners.insert(p);
+        for (const SubShape& s : selectedSubShapes())
+            if (s.part) owners.insert(s.part);
+        clearSelectionNow();
+        for (Part* p : owners) p->selectable = false;
+        updateVisibility();
+        resyncSelection();
+        setModified(true);
+    });
     if (ownerHasHidden)
         menu.addAction(icons::eye(ES::Visible), "Show all sub-shapes", this, [this] {
             // The objects of the selected sub-shapes too.
@@ -5523,6 +5535,12 @@ void MainWindow::applySelectionModes(Part* p) {
     if (wanted.empty()) {
         if (ctx->SelectionManager()->Contains(p->ais)) ctx->SelectionManager()->Remove(p->ais);
         return;
+    }
+    // Active again after being unloaded: loaded back first (the context still
+    // believed its modes active, nothing could pick it until hidden and shown).
+    if (!ctx->SelectionManager()->Contains(p->ais)) {
+        ctx->Deactivate(p->ais);
+        ctx->SelectionManager()->Load(p->ais);
     }
     for (int mode : wanted) ctx->Activate(p->ais, mode);
 }

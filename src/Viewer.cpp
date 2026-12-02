@@ -1486,6 +1486,24 @@ std::vector<Handle(AIS_InteractiveObject)> Viewer::inactiveAt(const QPoint& pixe
         for (int m : modes) active = active || m >= 0;
         if (active) continue;
         const gp_Trsf trsf = obj->Transformation();
+        {  // its box on screen, first (a huge inactive shape elsewhere costs nothing)
+            Bnd_Box box;
+            BRepBndLib::Add(part->Shape(), box);
+            if (box.IsVoid()) continue;
+            box = box.Transformed(trsf);
+            double x0, y0, z0, x1, y1, z1, d;
+            box.Get(x0, y0, z0, x1, y1, z1);
+            double minX = 1e300, minY = 1e300, maxX = -1e300, maxY = -1e300;
+            for (int k = 0; k < 8; ++k) {
+                const gp_XY s = toScreen(gp_Pnt(k & 1 ? x1 : x0, k & 2 ? y1 : y0, k & 4 ? z1 : z0), d);
+                minX = std::min(minX, s.X());
+                maxX = std::max(maxX, s.X());
+                minY = std::min(minY, s.Y());
+                maxY = std::max(maxY, s.Y());
+            }
+            if (cursor.X() < minX - snap || cursor.X() > maxX + snap || cursor.Y() < minY - snap || cursor.Y() > maxY + snap)
+                continue;
+        }
         double best = std::numeric_limits<double>::infinity();
         for (TopExp_Explorer ex(part->Shape(), TopAbs_FACE); ex.More(); ex.Next()) {
             TopLoc_Location loc;
