@@ -3307,17 +3307,63 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
                 if (myOp == Op::Fillet && myOpPanel) updateOp();
             });
         };
-        connect(table, &QTableWidget::itemChanged, this, readBack);
+        // The rows by increasing position (rows whose position is not a number last).
+        auto sortRows = [table] {
+            struct Row {
+                QString position, radius;
+                double p;
+                bool ok;
+            };
+            std::vector<Row> rows;
+            for (int r = 0; r < table->rowCount(); ++r) {
+                Row row{table->item(r, 0) ? table->item(r, 0)->text() : QString(),
+                        table->item(r, 1) ? table->item(r, 1)->text() : QString(), 0, false};
+                row.ok = NumberEdit::parse(row.position, row.p);
+                rows.push_back(row);
+            }
+            std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+                return a.ok != b.ok ? a.ok : a.ok && a.p < b.p;
+            });
+            QSignalBlocker block(table);
+            for (int r = 0; r < int(rows.size()); ++r) {
+                table->setItem(r, 0, new QTableWidgetItem(rows[size_t(r)].position));
+                table->setItem(r, 1, new QTableWidgetItem(rows[size_t(r)].radius));
+            }
+        };
+        connect(table, &QTableWidget::itemChanged, this, [sortRows, readBack](QTableWidgetItem* item) {
+            if (item->column() == 0) sortRows();
+            readBack();
+        });
         v->addWidget(table);
         auto* buttons = new QHBoxLayout;
         auto* add = new QPushButton("Add point");
         auto* remove = new QPushButton("Remove point");
-        connect(add, &QPushButton::clicked, this, [table, readBack] {
+        // A new point in the middle of the widest gap, its radius between its neighbors'.
+        connect(add, &QPushButton::clicked, this, [table, readBack, sortRows] {
+            sortRows();
+            std::vector<std::pair<double, double>> points;  // position, radius (the numbers only)
+            for (int r = 0; r < table->rowCount(); ++r) {
+                double p = 0, radius = 0;
+                if (table->item(r, 0) && table->item(r, 1) && NumberEdit::parse(table->item(r, 0)->text(), p) &&
+                    NumberEdit::parse(table->item(r, 1)->text(), radius))
+                    points.push_back({p, radius});
+            }
+            double p = 0.5, radius = points.empty() ? 1.0 : points.back().second;
+            double widest = -1;
+            for (size_t k = 1; k < points.size(); ++k)
+                if (points[k].first - points[k - 1].first > widest) {
+                    widest = points[k].first - points[k - 1].first;
+                    p = (points[k].first + points[k - 1].first) / 2;
+                    radius = (points[k].second + points[k - 1].second) / 2;
+                }
             const int r = table->rowCount();
-            QSignalBlocker block(table);
-            table->insertRow(r);
-            table->setItem(r, 0, new QTableWidgetItem("0.5"));
-            table->setItem(r, 1, new QTableWidgetItem(r > 0 && table->item(r - 1, 1) ? table->item(r - 1, 1)->text() : "1"));
+            {
+                QSignalBlocker block(table);
+                table->insertRow(r);
+                table->setItem(r, 0, new QTableWidgetItem(QString::number(p, 'g', 6)));
+                table->setItem(r, 1, new QTableWidgetItem(QString::number(radius, 'g', 6)));
+            }
+            sortRows();
             readBack();
         });
         connect(remove, &QPushButton::clicked, this, [table, readBack] {
