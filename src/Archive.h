@@ -7,9 +7,9 @@
 
 namespace archive {
 
-enum class Kind { None, Zip, TarGz };
+enum class Kind { None, Zip, TarGz, Gz };  // Gz: one file only (name.stl.gz)
 
-/// The extension of an archive kind (".zip", ".tar.gz"; empty for None).
+/// The extension of an archive kind (".zip", ".tar.gz", ".gz"; empty for None).
 QString suffix(Kind kind);
 
 /// Writes the files (paths) into an archive, each under its file name; false

@@ -8560,8 +8560,8 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     form->addRow(meshBox);
     // Compression: each file in its own archive, or all of them in one (named here).
     auto* compression = new QComboBox;
-    compression->addItems({"No", ".zip", ".tar.gz"});
-    compression->setCurrentIndex(std::clamp(c.compression, 0, 2));
+    compression->addItems({"No", ".zip", ".tar.gz", ".gz"});
+    compression->setCurrentIndex(std::clamp(c.compression, 0, 3));
     form->addRow("Compress", compression);
     auto* grouping = new QComboBox;
     grouping->addItems({"One archive per file", "One archive for all"});
@@ -8580,7 +8580,8 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
                                     .arg(QString::fromUtf8("°"))
                               : QString());
         meshBox->setEnabled(batch ? format->currentIndex() <= 1 : meshFormat);
-        grouping->setEnabled(compression->currentIndex() > 0);
+        if (compression->currentIndex() == 3) grouping->setCurrentIndex(0);  // .gz: one file each
+        grouping->setEnabled(compression->currentIndex() > 0 && compression->currentIndex() != 3);
         archiveName->setEnabled(compression->currentIndex() > 0 && grouping->currentIndex() == 1);
         level->setEnabled(byLevel->isChecked());
         deflection->setEnabled(byValues->isChecked());
@@ -8673,9 +8674,21 @@ void MainWindow::writeExportItem(const QString& path, int format, const ExportIt
 
 /// The written files put into an archive (then removed); false with a message
 /// in the report if it cannot.
+/// The archive kind of the compression choice (1 .zip, 2 .tar.gz, 3 .gz).
+static archive::Kind archiveKind(int compression) {
+    return compression == 1 ? archive::Kind::Zip : compression == 2 ? archive::Kind::TarGz : archive::Kind::Gz;
+}
+
+/// A file's own archive: name.zip / name.tar.gz, or name.stl.gz (.gz keeps the extension).
+static QString perFileArchive(const QFileInfo& info, int compression) {
+    const archive::Kind kind = archiveKind(compression);
+    return info.dir().filePath((kind == archive::Kind::Gz ? info.fileName() : info.completeBaseName()) +
+                               archive::suffix(kind));
+}
+
 static bool compressInto(const QString& archivePath, int compression, const QStringList& files, QStringList& failed) {
     QString error;
-    const archive::Kind kind = compression == 1 ? archive::Kind::Zip : archive::Kind::TarGz;
+    const archive::Kind kind = archiveKind(compression);
     if (!archive::write(archivePath, kind, files, &error)) {
         failed << QString("%1: %2").arg(QFileInfo(archivePath).fileName(), error);
         return false;
@@ -8765,15 +8778,14 @@ void MainWindow::exportShapes() {
         settings->setValue("export/lastSuffix", suffix);
         const int before = int(report.paths.size());
         writeExportItem(file, format, item, choices, report);
-        if (choices.compression > 0 && choices.archiveEach && int(report.paths.size()) > before) {  // its own archive
+        if (choices.compression > 0 && (choices.archiveEach || choices.compression == 3) && int(report.paths.size()) > before) {  // its own archive
             const QFileInfo info(file);
-            const QString archivePath = info.dir().filePath(info.completeBaseName() + archive::suffix(
-                                            choices.compression == 1 ? archive::Kind::Zip : archive::Kind::TarGz));
+            const QString archivePath = perFileArchive(info, choices.compression);
             if (compressInto(archivePath, choices.compression, {file}, report.failed))
                 report.written.last() = QFileInfo(archivePath).fileName();
         }
     }
-    if (choices.compression > 0 && !choices.archiveEach && !report.paths.isEmpty())  // all in one archive
+    if (choices.compression > 0 && choices.compression != 3 && !choices.archiveEach && !report.paths.isEmpty())  // all in one archive
         archiveAll(QDir(dir), choices, report);
     if (!report.written.isEmpty() || !report.failed.isEmpty() || !report.skipped.isEmpty())
         showExportReport("Export", dir, report);
@@ -8783,7 +8795,7 @@ void MainWindow::exportShapes() {
 void MainWindow::archiveAll(const QDir& dir, const ExportChoices& choices, ExportReport& report) {
     DLOG_SLOW("MainWindow::archiveAll");
     const QString archivePath = dir.filePath(fileNameOf(choices.archiveName) + archive::suffix(
-                                    choices.compression == 1 ? archive::Kind::Zip : archive::Kind::TarGz));
+                                    archiveKind(choices.compression)));
     if (compressInto(archivePath, choices.compression, report.paths, report.failed))
         report.written = QStringList{QString("%1 (%2 files)").arg(QFileInfo(archivePath).fileName()).arg(report.paths.size())};
 }
@@ -8825,13 +8837,12 @@ void MainWindow::batchExport() {
     }
     progress.setValue(int(items.size()));
     if (choices.compression > 0 && !report.paths.isEmpty()) {
-        if (!choices.archiveEach) {
+        if (!choices.archiveEach && choices.compression != 3) {
             archiveAll(dir, choices, report);
         } else {  // each file in its own archive: name.zip / name.tar.gz
             for (int k = 0; k < report.paths.size(); ++k) {
                 const QFileInfo info(report.paths[k]);
-                const QString archivePath = info.dir().filePath(info.completeBaseName() + archive::suffix(
-                                                choices.compression == 1 ? archive::Kind::Zip : archive::Kind::TarGz));
+                const QString archivePath = perFileArchive(info, choices.compression);
                 if (compressInto(archivePath, choices.compression, {report.paths[k]}, report.failed))
                     for (QString& w : report.written)
                         if (w == info.fileName()) w = QFileInfo(archivePath).fileName();

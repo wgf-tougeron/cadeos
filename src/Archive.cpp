@@ -117,6 +117,8 @@ void octal(QByteArray& header, int at, int size, qint64 value) {
     header[at + size - 1] = '\0';
 }
 
+bool writeGzip(QFile& file, const QByteArray& data, QString* error);
+
 bool tarGz(QFile& file, const QStringList& files, QString* error) {
     QByteArray tar;
     for (const QString& path : files) {
@@ -147,7 +149,11 @@ bool tarGz(QFile& file, const QStringList& files, QString* error) {
         tar += QByteArray((512 - data.size() % 512) % 512, '\0');
     }
     tar += QByteArray(1024, '\0');  // end of the archive
-    // gzip: header, raw deflate data, CRC-32, size.
+    return writeGzip(file, tar, error);
+}
+
+/// gzip: header, raw deflate data, CRC-32, size.
+bool writeGzip(QFile& file, const QByteArray& tar, QString* error) {
     QByteArray gz;
     gz.append(char(0x1f));
     gz.append(char(0x8b));
@@ -169,7 +175,7 @@ bool tarGz(QFile& file, const QStringList& files, QString* error) {
 }  // namespace
 
 QString suffix(Kind kind) {
-    return kind == Kind::Zip ? ".zip" : kind == Kind::TarGz ? ".tar.gz" : QString();
+    return kind == Kind::Zip ? ".zip" : kind == Kind::TarGz ? ".tar.gz" : kind == Kind::Gz ? ".gz" : QString();
 }
 
 bool write(const QString& archivePath, Kind kind, const QStringList& files, QString* error) {
@@ -178,7 +184,17 @@ bool write(const QString& archivePath, Kind kind, const QStringList& files, QStr
         if (error) *error = "Cannot write " + archivePath + ": " + file.errorString();
         return false;
     }
-    const bool ok = kind == Kind::Zip ? zip(file, files, error) : tarGz(file, files, error);
+    bool ok = false;
+    if (kind == Kind::Gz) {  // one file, compressed as it is
+        QFile in(files.value(0));
+        if (files.size() != 1 || !in.open(QIODevice::ReadOnly)) {
+            if (error) *error = files.size() != 1 ? QString(".gz holds one file only.") : "Cannot read " + files.value(0);
+        } else {
+            ok = writeGzip(file, in.readAll(), error);
+        }
+    } else {
+        ok = kind == Kind::Zip ? zip(file, files, error) : tarGz(file, files, error);
+    }
     file.close();
     if (!ok) file.remove();
     return ok;
