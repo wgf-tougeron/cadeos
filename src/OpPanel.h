@@ -118,6 +118,7 @@ public:
     void setOption(const QString& name, bool checked);
     /// The user clicked this option at least once.
     bool optionTouched(const QString& name) const;
+    bool hasOption(const QString& name) const;
     /// Fills a Single field (e.g. the center of an interactive rotation); no
     /// changed() signal.
     void setFieldShape(const QString& field, const TopoDS_Shape& shape, const QString& name);

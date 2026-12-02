@@ -2650,6 +2650,30 @@ void MainWindow::groupIntoCollection() {
 
 /// Each selected compound becomes a collection holding its elements (one
 /// object each, same color and display mode); the compound itself is removed.
+/// Sources taken away (on OK): whole objects deleted, sub-shapes removed from
+/// their objects (an object left empty deleted); `keep`: an object left alone.
+void MainWindow::removeSources(const std::vector<TopoDS_Shape>& sources, Part* keep) {
+    std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byOwner;
+    for (const TopoDS_Shape& a : sources) {
+        if (Part* whole = wholePartOf(a)) {
+            if (whole != keep) myInPlaceDeleted.push_back(whole);
+            continue;
+        }
+        int index = 0;
+        Part* owner = subShapeOwner(a, index);
+        if (!owner || owner == keep) continue;
+        auto it = std::find_if(byOwner.begin(), byOwner.end(), [&](const auto& e) { return e.first == owner; });
+        if (it == byOwner.end()) byOwner.push_back({owner, {a}});
+        else it->second.push_back(a);
+    }
+    for (const auto& [owner, subs] : byOwner) {
+        QString ignored;
+        const TopoDS_Shape rest = build::removeSubShapes(owner->shape, subs, &ignored);
+        if (rest.IsNull()) myInPlaceDeleted.push_back(owner);
+        else myInPlace.emplace_back(owner, build::simplest(rest));
+    }
+}
+
 /// Selects the objects of a folder (and of its folders) themselves.
 void MainWindow::selectFolderContent(QTreeWidgetItem* folder) {
     std::vector<QTreeWidgetItem*> items;
@@ -4081,6 +4105,13 @@ void MainWindow::finishOperation(bool accept) {
     if (!accept) previewTransform(gp_Trsf());  // the objects go back to the start
     bakeTransform();
     if (!accept) myInPlaceDeleted.clear();
+    // Make a copy: the objects stay as they are, the result is a new object.
+    const bool copy = accept && myOpPanel && myOpPanel->hasOption("copy") && myOpPanel->option("copy");
+    if (copy) {
+        myInPlace.clear();
+        myInPlaceDeleted.clear();
+        myInPlaceCopies.Nullify();
+    }
     if (accept && myOp == Op::Scale && !myInPlaceCopies.IsNull()) {
         // The scaled copies of sub-shapes: a new object (the preview reduced to them).
         if (myOpResult) {
@@ -4089,7 +4120,8 @@ void MainWindow::finishOperation(bool accept) {
         }
         commitOpResult();
         if (!myInPlace.empty()) applyInPlace();
-    } else if (accept && myOp == Op::Detach && !myInPlace.empty()) {
+    } else if (accept && (myOp == Op::Detach || myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid ||
+                          myOp == Op::Compound) && (!myInPlace.empty() || !myInPlaceDeleted.empty())) {
         commitOpResult();  // the new object first (applyInPlace drops the preview)
         applyInPlace();
     } else if (accept && !myInPlace.empty())
@@ -5853,6 +5885,14 @@ void MainWindow::startOp(Op op) {
                                     op == Op::AddSubShapes || op == Op::ChangeColor ||
                                     op == Op::Transparency || op == Op::Deflection;
     if (!onlyChangesObjects) p->addNameField();
+    // In place by default: "Make a copy" leaves the objects as they are, the result
+    // is a new object (moves: the objects stay, copies move).
+    if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Split ||
+        op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes || op == Op::AddSubShapes)
+        p->addOption(-1, "copy", "Make a copy", false);
+    // New wire / shell / compsolid / compound: their sources can go.
+    if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
+        p->addOption(-1, "deleteSources", "Delete the sources", false);
     // The preview drawn over everything (not hidden by other objects): by
     // default for points and lines, not for surfaces and volumes (setOpResult).
     const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection;
@@ -6487,31 +6527,7 @@ void MainWindow::updateOp() {
                 kind = kindFor(shape);
                 // Moved rather than copied: whole objects are deleted, sub-shapes
                 // removed from their objects (an object left empty is deleted).
-                if (p->option("removeOriginals")) {
-                    std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byOwner;
-                    for (const TopoDS_Shape& a : p->shapes("added")) {
-                        if (Part* whole = wholePartOf(a)) {
-                            if (whole != part) myInPlaceDeleted.push_back(whole);
-                            continue;
-                        }
-                        for (const auto& up : myParts) {
-                            if (up.get() == part) continue;
-                            TopTools_IndexedMapOfShape subs;
-                            TopExp::MapShapes(up->shape, a.ShapeType(), subs);
-                            if (!subs.Contains(a)) continue;
-                            auto it = std::find_if(byOwner.begin(), byOwner.end(),
-                                                   [&](const auto& e) { return e.first == up.get(); });
-                            if (it == byOwner.end()) byOwner.push_back({up.get(), {a}});
-                            else it->second.push_back(a);
-                        }
-                    }
-                    for (const auto& [owner, subs] : byOwner) {
-                        QString ignored;
-                        const TopoDS_Shape rest = build::removeSubShapes(owner->shape, subs, &ignored);
-                        if (rest.IsNull()) myInPlaceDeleted.push_back(owner);
-                        else myInPlace.emplace_back(owner, build::simplest(rest));
-                    }
-                }
+                if (p->option("removeOriginals")) removeSources(p->shapes("added"), part);
             }
             break;
         }
@@ -6732,8 +6748,25 @@ void MainWindow::updateOp() {
                 custom->id = 0;
                 custom->setShape(build::copy(whole->geometry));  // independent sub-shapes
             } else {
+                // Whole objects: copies; sub-shapes: copies assembled like their object
+                // (Detach without taking them away: faces of a solid -> a shell...).
                 std::vector<TopoDS_Shape> copies;
-                for (const TopoDS_Shape& s : sources) copies.push_back(build::copy(s));
+                std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byOwner;
+                for (const TopoDS_Shape& s : sources) {
+                    int index = 0;
+                    Part* owner = wholePartOf(s) ? nullptr : subShapeOwner(s, index);
+                    if (!owner) {
+                        copies.push_back(build::copy(s));
+                        continue;
+                    }
+                    auto it = std::find_if(byOwner.begin(), byOwner.end(), [&](const auto& e) { return e.first == owner; });
+                    if (it == byOwner.end()) byOwner.push_back({owner, {s}});
+                    else it->second.push_back(s);
+                }
+                for (const auto& [owner, subs] : byOwner) {
+                    const TopoDS_Shape assembled = build::detached(subs, owner->shape.ShapeType(), &error);
+                    if (!assembled.IsNull()) copies.push_back(assembled);
+                }
                 shape = oneOrCompound(copies);
                 kind = kindFor(shape);
             }
@@ -6751,6 +6784,18 @@ void MainWindow::updateOp() {
     if (shape.IsNull()) {
         myInPlace.clear();
         myInPlaceDeleted.clear();
+    }
+    // Delete the sources (new wire / shell / compsolid / compound): whole objects
+    // deleted, sub-shapes removed from their objects (one left empty: deleted).
+    if (!shape.IsNull() && p->hasOption("deleteSources")) {
+        myInPlace.clear();
+        myInPlaceDeleted.clear();
+        if (p->option("deleteSources")) {
+            std::vector<TopoDS_Shape> sources;
+            const TopoDS_Shape inputs = p->inputsShape();  // (an iterator does not keep a temporary alive)
+            for (TopoDS_Iterator it(inputs); it.More(); it.Next()) sources.push_back(it.Value());
+            removeSources(sources, nullptr);
+        }
     }
     if (myOp == Op::Scale && !shape.IsNull()) {
         const auto sources = p->shapes("shapes");
@@ -6864,13 +6909,16 @@ void MainWindow::updateTransformOp() {
         else repetitions = int(r);
     }
 
-    // Whole objects of "Shapes" are the moved objects; the others go back.
+    // Whole objects of "Shapes" are the moved objects; the others go back. Make a
+    // copy: nothing moves, everything is copied.
     std::vector<Part*> parts;
     std::vector<TopoDS_Shape> subShapes;
+    const bool copy = p->hasOption("copy") && p->option("copy");
     for (const TopoDS_Shape& s : p->shapes("shapes")) {
         Part* whole = nullptr;
-        for (const auto& up : myParts)
-            if (up->shape.IsSame(s)) whole = up.get();
+        if (!copy)
+            for (const auto& up : myParts)
+                if (up->shape.IsSame(s)) whole = up.get();
         if (whole) parts.push_back(whole);
         else subShapes.push_back(s);
     }

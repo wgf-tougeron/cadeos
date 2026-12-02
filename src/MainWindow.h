@@ -664,6 +664,7 @@ private:
     void saveViewImage(Viewer* view);
     void selectInContact();
     void selectFolderContent(QTreeWidgetItem* folder);
+    void removeSources(const std::vector<TopoDS_Shape>& sources, Part* keep);
     // Fillet: the contours' tables (variable radius) and their marks in the view.
     QWidget* myFilletTables = nullptr;
     QStringList myFilletKeys;  // the contours shown (first edge's index)

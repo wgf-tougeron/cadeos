@@ -253,6 +253,12 @@ void OpPanel::setOption(const QString& name, bool checked) {
             }
 }
 
+bool OpPanel::hasOption(const QString& name) const {
+    for (const Value& v : myValues)
+        if (v.name == name && qobject_cast<QCheckBox*>(v.widget)) return true;
+    return false;
+}
+
 bool OpPanel::optionTouched(const QString& name) const {
     for (const Value& v : myValues)
         if (v.name == name)
