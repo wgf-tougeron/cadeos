@@ -8968,7 +8968,11 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
     if (!p) return;
     setPartVisible(p, !p->lookIn(activeViewId()).visible);
     updateVisibility();
-    onTreeSelectionChanged();  // a shown object may need its selection highlight
+    // A shown object may need its selection highlight; nothing else (an open
+    // operation must not take this for a click: it would end).
+    mySyncing = true;
+    resyncSelection();
+    mySyncing = false;
     setModified(true);
 }
 
