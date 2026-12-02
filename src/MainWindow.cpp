@@ -1275,6 +1275,7 @@ void MainWindow::createActions() {
                                               [this] { startOp(Op::Scale); });
     modifyActs.push_back(scaleAct);
     modifyActs.push_back(modifyMenu->addAction(icons::fillet(), "Fillet", this, [this] { startOp(Op::Fillet); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::chamfer(), "Chamfer", this, [this] { startOp(Op::Chamfer); }));
     modifyMenu->addSeparator();
     QAction* removeSubAct = modifyMenu->addAction(icons::removeSubShapes(), "Remove sub-shapes", this,
                                                   [this] { startOp(Op::RemoveSubShapes); });
@@ -3388,6 +3389,43 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
     if (keys.isEmpty()) layout->addWidget(new QLabel("Click the edges to round."));
 }
 
+/// Chamfer with two distances / distance and angle: for each contour (its color),
+/// "Swap": the first distance on its other face (the face taking it is tinted).
+void MainWindow::rebuildChamferSides(const QStringList& keys, const std::vector<QString>& titles) {
+    myFilletKeys = keys;
+    for (QWidget* sides : myChamferSides) {
+        if (!sides) continue;
+        QLayout* layout = sides->layout();
+        while (QLayoutItem* item = layout->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        for (int i = 0; i < keys.size(); ++i) {
+            const QString key = keys[i];
+            auto* swap = new QCheckBox(QString("Contour %1 (%2): swap the faces").arg(i + 1).arg(titles[size_t(i)]));
+            swap->setChecked(myChamferSwap[key]);
+            QPixmap swatch(12, 12);
+            swatch.fill(filletColor(i));
+            swap->setIcon(QIcon(swatch));
+            connect(swap, &QCheckBox::toggled, this, [this, key](bool on) {
+                myChamferSwap[key] = on;
+                for (QWidget* other : myChamferSides)  // the same choice in both tabs
+                    if (other)
+                        for (auto* box : other->findChildren<QCheckBox*>())
+                            if (box->property("contour").toString() == key && box->isChecked() != on) {
+                                QSignalBlocker block(box);
+                                box->setChecked(on);
+                            }
+                QTimer::singleShot(0, this, [this] {
+                    if (myOp == Op::Chamfer && myOpPanel) updateOp();
+                });
+            });
+            swap->setProperty("contour", key);
+            layout->addWidget(swap);
+        }
+    }
+}
+
 /// The contours in their colors in the active view and, for a variable radius,
 /// each point of their law (on top of everything; never selectable).
 void MainWindow::showFilletMarks(const std::vector<build::FilletContour>& contours,
@@ -3792,6 +3830,7 @@ void MainWindow::restoreColors() {
 void MainWindow::finishOperation(bool accept) {
     clearFilletMarks();
     myFilletTables = nullptr;  // deleted with the panel
+    myChamferSides[0] = myChamferSides[1] = nullptr;
     if (!myPanel) return;
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
@@ -5139,7 +5178,7 @@ void MainWindow::startOp(Op op) {
         {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
         {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"},
-        {Op::Split, "Split"}, {Op::Fillet, "Fillet"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
+        {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
         {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"},
         {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
@@ -5262,6 +5301,27 @@ void MainWindow::startOp(Op op) {
             p->addWidget(variable, myFilletTables);
             myFilletKeys.clear();
             myFilletRows.clear();
+            break;
+        }
+        case Op::Chamfer: {  // in place; one distance, two (the first on a reference face), or distance and angle
+            const double b = prim::baseSize();
+            p->addField(-1, {"edges", "Edges", "click the edges to chamfer", K::Set, {TopAbs_EDGE}, TopAbs_EDGE, true});
+            const int symmetric = p->addTab("Symmetric");
+            p->addNumber(symmetric, "distance", "Distance", b / 10, 1e-9, 1e9, 4, b / 100);
+            const int two = p->addTab("Two distances");
+            p->addNumber(two, "distance1", "Distance 1", b / 10, 1e-9, 1e9, 4, b / 100);
+            p->addNumber(two, "distance2", "Distance 2", b / 20, 1e-9, 1e9, 4, b / 100);
+            const int angle = p->addTab("Distance and angle");
+            p->addNumber(angle, "distanceA", "Distance", b / 10, 1e-9, 1e9, 4, b / 100);
+            p->addNumber(angle, "angle", "Angle (°)", 45, 0, 90, 3, 1);
+            for (int k = 0; k < 2; ++k) {
+                myChamferSides[k] = new QWidget;
+                new QVBoxLayout(myChamferSides[k]);
+                myChamferSides[k]->layout()->setContentsMargins(0, 0, 0, 0);
+                p->addWidget(k == 0 ? two : angle, myChamferSides[k]);
+            }
+            myFilletKeys.clear();
+            myChamferSwap.clear();
             break;
         }
         case Op::Split:  // whole objects, or some of their sub-shapes only
@@ -5501,7 +5561,7 @@ void MainWindow::startOp(Op op) {
     // Every operation that can make a new object (or folder): its name can be
     // given (translation / rotation: copies of sub-shapes; Detach: the detached
     // object). Only those changing objects in place have none.
-    const bool onlyChangesObjects = op == Op::Scale || op == Op::Split || op == Op::Fillet || op == Op::RemoveSubShapes ||
+    const bool onlyChangesObjects = op == Op::Scale || op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes ||
                                     op == Op::AddSubShapes || op == Op::ChangeColor ||
                                     op == Op::Transparency || op == Op::Deflection;
     if (!onlyChangesObjects) p->addNameField();
@@ -6159,6 +6219,59 @@ void MainWindow::updateOp() {
             }
             break;
         }
+        case Op::Chamfer: {
+            myInPlace.clear();
+            clearFilletMarks();
+            const auto edges = p->shapes("edges");
+            if (edges.empty()) {
+                need = "Click the edges to chamfer.";
+                rebuildChamferSides({}, {});
+                break;
+            }
+            int index = 0;
+            Part* owner = subShapeOwner(edges.front(), index);
+            for (const TopoDS_Shape& e : edges) {
+                int i = 0;
+                if (subShapeOwner(e, i) != owner) owner = nullptr;
+            }
+            if (!owner) {
+                error = "The edges must all belong to one object.";
+                break;
+            }
+            const auto contours = build::filletContours(owner->shape, edges, &error);
+            if (contours.empty()) break;
+            QStringList keys;
+            std::vector<QString> titles;
+            for (const auto& c : contours) {
+                keys << QString::number(subShapeMap(owner, TopAbs_EDGE).FindIndex(c.edges.front()));
+                titles.push_back(QString("%1 edge%2").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : ""));
+            }
+            if (keys != myFilletKeys) rebuildChamferSides(keys, titles);
+            std::vector<bool> swapped;
+            for (const QString& k : keys) swapped.push_back(myChamferSwap[k]);
+            const double a = tab == 0 ? p->number("distance") : tab == 1 ? p->number("distance1") : p->number("distanceA");
+            const double b = tab == 1 ? p->number("distance2") : tab == 2 ? p->number("angle") : 0;
+            // The contours in their colors; the face taking the first distance tinted.
+            showFilletMarks(contours, {}, false);
+            if (tab > 0)
+                for (size_t i = 0; i < contours.size(); ++i) {
+                    const auto faces = build::contourFaces(owner->shape, contours[i]);
+                    if (faces.size() != 2) continue;
+                    Handle(AIS_Shape) face = new AIS_Shape(faces[swapped[i] ? 1 : 0]);
+                    face->SetColor(occColor(filletColor(int(i))));
+                    face->SetTransparency(0.5);
+                    const auto& ctx = myViewer->context();
+                    ctx->Display(face, AIS_Shaded, -1, Standard_False);
+                    ctx->SetZLayer(face, Graphic3d_ZLayerId_Topmost);
+                    myViewer->showOnlyHere(face);
+                    myFilletMarks.push_back(face);
+                }
+            const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, a, b, swapped, &error);
+            if (result.IsNull()) break;
+            myInPlace.emplace_back(owner, build::simplest(result));
+            shape = result;
+            break;
+        }
         case Op::Fillet: {
             myInPlace.clear();
             clearFilletMarks();
@@ -6328,7 +6441,7 @@ void MainWindow::updateOp() {
     }
     // Modify operations: each object gets its own new shape (on OK).
     if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
-        myOp != Op::Fillet)
+        myOp != Op::Fillet && myOp != Op::Chamfer)
         myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();

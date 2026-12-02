@@ -48,7 +48,7 @@ enum class Icon {
     Synchronize, BatchExport, Sketch, Accept, Reject,
     ConstraintCoincident, ConstraintHorizontal, ConstraintVertical, ConstraintParallel, ConstraintPerpendicular,
     ConstraintTangent, ConstraintEqual, ConstraintDistance, ConstraintHorizontalDistance, ConstraintVerticalDistance,
-    ConstraintRadius, ConstraintAngle, ConstraintAnchor, SketchMeasure, SketchAuxiliary, SketchProject, EditSketch, SketchEllipse, SketchSpline, SketchBSpline, SketchRectangle, SketchFace, SaveView, Plane, SelectInContact, BringToFront, Fillet,
+    ConstraintRadius, ConstraintAngle, ConstraintAnchor, SketchMeasure, SketchAuxiliary, SketchProject, EditSketch, SketchEllipse, SketchSpline, SketchBSpline, SketchRectangle, SketchFace, SaveView, Plane, SelectInContact, BringToFront, Fillet, Chamfer,
 };
 QImage icon(Icon which);
 /// The same, the sketch constraints' and dimensions' part in that color.

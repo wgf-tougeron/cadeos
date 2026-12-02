@@ -227,7 +227,7 @@ private:
                     Extrusion, Translation, Rotation, Duplicate, Scale, Split, Fuse, Common,
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
-                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet };
+                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer };
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {
@@ -660,6 +660,10 @@ private:
     void showFilletMarks(const std::vector<build::FilletContour>& contours,
                          const std::vector<std::vector<std::pair<double, double>>>& laws, bool points);
     void clearFilletMarks();
+    // Chamfer: for each contour, which of its two faces takes the first distance.
+    QWidget* myChamferSides[2] = {nullptr, nullptr};  // tabs Two distances, Distance and angle
+    std::map<QString, bool> myChamferSwap;
+    void rebuildChamferSides(const QStringList& keys, const std::vector<QString>& titles);
     std::optional<gp_Pnt> grabAnchor();
     void reanchorGrab(const std::optional<gp_Pnt>& start);
     std::optional<gp_Pnt> myGrabPanAnchor;

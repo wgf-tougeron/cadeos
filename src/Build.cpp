@@ -30,6 +30,8 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -913,6 +915,43 @@ TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<FilletContour>&
                 return fail(error, QString("The fillet fails on contour %1 (radius too big?).").arg(maker.FaultyContour(1)));
             return fail(error, "The fillet cannot be made (radius too big?).");
         }
+        return maker.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+std::vector<TopoDS_Shape> contourFaces(const TopoDS_Shape& shape, const FilletContour& contour) {
+    TopTools_IndexedDataMapOfShapeListOfShape faces;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, faces);
+    std::vector<TopoDS_Shape> result;
+    if (contour.edges.empty() || !faces.Contains(contour.edges.front())) return result;
+    for (const TopoDS_Shape& f : faces.FindFromKey(contour.edges.front())) result.push_back(f);
+    return result;
+}
+
+TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>& contours, int mode, double a,
+                     double b, const std::vector<bool>& swapped, QString* error) {
+    if (contours.empty()) return fail(error, "Select the edges to chamfer.");
+    if (!(a > 0)) return fail(error, "The distance must be positive.");
+    if (mode == 1 && !(b > 0)) return fail(error, "The distances must be positive.");
+    if (mode == 2 && !(b > 0 && b < 90)) return fail(error, "The angle goes from 0 to 90 degrees (both excluded).");
+    try {
+        BRepFilletAPI_MakeChamfer maker(shape);
+        for (size_t i = 0; i < contours.size(); ++i) {
+            const TopoDS_Edge& edge = TopoDS::Edge(contours[i].edges.front());
+            if (mode == 0) {
+                maker.Add(a, edge);
+                continue;
+            }
+            const auto faces = contourFaces(shape, contours[i]);
+            if (faces.size() != 2) return fail(error, QString("Contour %1: not between two faces.").arg(i + 1));
+            const TopoDS_Face& face = TopoDS::Face(faces[i < swapped.size() && swapped[i] ? 1 : 0]);
+            if (mode == 1) maker.Add(a, b, edge, face);
+            else maker.AddDA(a, b * M_PI / 180.0, edge, face);
+        }
+        maker.Build();
+        if (!maker.IsDone()) return fail(error, "The chamfer cannot be made (distance too big?).");
         return maker.Shape();
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));

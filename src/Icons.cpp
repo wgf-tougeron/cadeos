@@ -696,6 +696,9 @@ QIcon addSubShapes() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::AddSubShapes));
 }
 
+QIcon chamfer() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::Chamfer));
+}
 QIcon fillet() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Fillet));
 }

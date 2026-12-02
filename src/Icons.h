@@ -111,6 +111,7 @@ QIcon normal();
 QIcon closestPoints();
 QIcon split();
 QIcon fillet();
+QIcon chamfer();
 QIcon removeSubShapes();
 QIcon addSubShapes();
 QIcon fuse();

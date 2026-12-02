@@ -1186,6 +1186,20 @@ QImage icon(Icon which) {
         }
 
         // --- Modify ----------------------------------------------------------------------
+        case Icon::Chamfer: {
+            // A block seen from the front, its top right corner cut at 45 degrees: the chamfer in red.
+            Pix block, cut;
+            for (int y = 3; y <= 20; ++y)
+                for (int x = 3; x <= 20; ++x) {
+                    const int over = (x - 10) - (y - 3);  // beyond the 45-degree cut from (10, 3) to (20, 13)
+                    if (over <= 0) block.insert({x, y});
+                    if (over >= -1 && over <= 0) cut.insert({x, y});
+                }
+            put(im, block, kGrayLeft);
+            put(im, minus(block, erode(block)), kInk);
+            put(im, cut, kRed);
+            break;
+        }
         case Icon::Fillet: {
             // A block seen from the front, its top right corner rounded: the fillet in red.
             Pix block, arc;
