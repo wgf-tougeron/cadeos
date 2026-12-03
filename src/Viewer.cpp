@@ -201,6 +201,15 @@ void PartPresentation::BoundingBox(Bnd_Box& box) {
     if (!myshape.IsNull()) BRepBndLib::Add(myshape, box, Standard_False);
 }
 
+Handle(SelectMgr_EntityOwner) PartPresentation::GlobalSelOwner() const {
+    Handle(SelectMgr_EntityOwner) owner = AIS_ColoredShape::GlobalSelOwner();
+    if (!owner.IsNull()) return owner;
+    auto whole = Handle(StdSelect_BRepOwner)::DownCast(myWholeOwner);
+    if (whole.IsNull() || !whole->Shape().IsSame(myshape))
+        myWholeOwner = new StdSelect_BRepOwner(myshape, const_cast<PartPresentation*>(this), 0, Standard_False);
+    return myWholeOwner;
+}
+
 void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager,
                                const Handle(Prs3d_Presentation)& prs, const Standard_Integer mode) {
     if (mode == kEmptyMode) return;  // nothing drawn

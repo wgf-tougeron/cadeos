@@ -38,12 +38,19 @@ public:
     /// selection carrier of an object), it must still be picked (OpenCascade
     /// leaves objects with a void box out of the selection).
     void BoundingBox(Bnd_Box& box) override;
+    /// The owner of the whole object, even when its selection as a whole was never
+    /// computed (an object shown while only sub-shapes are selectable, an inactive
+    /// one): selecting it in the tree must highlight it all the same.
+    Handle(SelectMgr_EntityOwner) GlobalSelOwner() const override;
 
 protected:
     void Compute(const Handle(PrsMgr_PresentationManager)& manager,
                  const Handle(Prs3d_Presentation)& prs, const Standard_Integer mode) override;
     /// Auxiliary edges get owners highlighting them dashed.
     void ComputeSelection(const Handle(SelectMgr_Selection)& selection, const Standard_Integer mode) override;
+
+private:
+    mutable Handle(SelectMgr_EntityOwner) myWholeOwner;  // see GlobalSelOwner
 };
 
 class Viewer : public QWidget {
