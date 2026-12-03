@@ -399,6 +399,7 @@ private:
     bool myMouseModeDone = false;  // validated / stopped: not again before OK & Continue
     bool myGrabStarted = false;    // the cursor moved in the view since the mode started
     bool myGrabRevolve = false;    // the revolution's angle
+    bool myGrabViewTurn = false;   // a right drag turning the view during the mouse mode
     bool myGrabPassClick = false;  // a Shift + click let through (a shape added / removed)
     bool myGrabHasAngle = false;   // rotation: the first angle read
     Handle(AIS_Shape) myGrabRefLine, myGrabTurnLine;  // rotation / revolution: 0° and the angle

@@ -5418,7 +5418,8 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
     switch (event->type()) {
         case QEvent::MouseMove: {
             auto* m = static_cast<QMouseEvent*>(event);
-            if (m->buttons() & Qt::MiddleButton) return false;  // the view pans meanwhile
+            if ((m->buttons() & Qt::MiddleButton) || ((m->buttons() & Qt::RightButton) && myGrabViewTurn))
+                return false;  // the view pans / turns meanwhile
             const double r = myViewer->devicePixelRatioF();
             const QPoint pixel(int(m->position().x() * r), int(m->position().y() * r));
             if (!myGrabStarted) {  // the start of the movement: where the cursor enters / first moves
@@ -5434,7 +5435,12 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
         }
         case QEvent::MouseButtonPress: {
             auto* m = static_cast<QMouseEvent*>(event);
-            if (m->button() == Qt::MiddleButton) {  // a pan, as usual; the movement goes on after it
+            // A pan (middle) or a rotation of the view (right drag; a right click does nothing), as
+            // usual; the movement goes on after it.
+            const bool turns = m->button() == Qt::RightButton &&
+                               (myViewer->leftDragSelects() || (m->modifiers() & Qt::ControlModifier));
+            if (m->button() == Qt::MiddleButton || turns) {
+                myGrabViewTurn = turns;
                 myGrabPanAnchor = grabAnchor();
                 return false;
             }
@@ -5456,7 +5462,9 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 QTimer::singleShot(0, this, [this] { myGrabPassClick = false; });  // (after the click's selection)
                 return false;
             }
-            if (static_cast<QMouseEvent*>(event)->button() == Qt::MiddleButton) {
+            if (static_cast<QMouseEvent*>(event)->button() == Qt::MiddleButton ||
+                (static_cast<QMouseEvent*>(event)->button() == Qt::RightButton && myGrabViewTurn)) {
+                myGrabViewTurn = false;
                 const std::optional<gp_Pnt> start = myGrabPanAnchor;
                 QTimer::singleShot(0, this, [this, start] { reanchorGrab(start); });
                 return false;
