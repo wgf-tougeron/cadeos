@@ -541,6 +541,16 @@ void OpPanel::activateFirstEmpty() {
     myActive = fields.empty() ? nullptr : fields.front();
 }
 
+/// A required field (not "optional", no default) on the blue of the main values; the
+/// active one outlined.
+QString OpPanel::fieldStyle(const Field* f, bool active) const {
+    static const QStringList optional = {"optional", "geometric center", "origin"};
+    QStringList parts;
+    if (!optional.contains(f->spec.placeholder)) parts << "background-color: #cfe0ff; color: black";
+    if (active) parts << kOutline;
+    return parts.join("; ");
+}
+
 void OpPanel::refresh() {
     myRefreshing = true;
     if (myFolder) myFolder->setStyleSheet(myFolderActive ? kOutline : "");
@@ -549,7 +559,7 @@ void OpPanel::refresh() {
         f->button->setChecked(active);
         if (f->line) {
             f->line->setText(f->names.join(", "));
-            f->line->setStyleSheet(active ? kOutline : "");
+            f->line->setStyleSheet(fieldStyle(f.get(), active));
         } else {
             f->list->clear();
             for (int i = 0; i < f->names.size(); ++i) {
@@ -566,7 +576,8 @@ void OpPanel::refresh() {
                 item->setForeground(f->list->palette().color(QPalette::PlaceholderText));
                 f->list->addItem(item);
             }
-            f->list->setStyleSheet(active ? QString("QListWidget { %1 }").arg(kOutline) : "");
+            const QString style = fieldStyle(f.get(), active);
+            f->list->setStyleSheet(style.isEmpty() ? QString() : QString("QListWidget { %1 }").arg(style));
         }
     }
     myRefreshing = false;

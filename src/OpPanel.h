@@ -184,6 +184,7 @@ private:
     void activate(Field* f);
     void activateFirstEmpty();
     void refresh();
+    QString fieldStyle(const Field* f, bool active) const;
     void removeSelectedItems(Field* f);
     void syncOrder(Field* f);  // after a drag and drop in a List
     void emitAllChanged();

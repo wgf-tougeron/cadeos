@@ -2724,6 +2724,26 @@ bool MainWindow::isSelectableInView(const Part* p) const {
     return it ? ancestorsSelectable(it) : true;
 }
 
+namespace {
+/// A saved camera's icon: a bullet (the folder has the camera).
+QIcon cameraBullet() {
+    static QIcon icon;
+    if (icon.isNull()) {
+        const int size = 64;
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        QFont font = QApplication::font();
+        font.setPixelSize(size);
+        painter.setFont(font);
+        painter.setPen(QApplication::palette().color(QPalette::Text));
+        painter.drawText(pixmap.rect(), Qt::AlignCenter, QString::fromUtf8("\u2022"));
+        icon = QIcon(pixmap);
+    }
+    return icon;
+}
+}  // namespace
+
 void MainWindow::fitCameraTree() {
     if (!myCameraTree) return;
     const int rows = 1 + (myCamerasItem->isExpanded() ? std::min(myCamerasItem->childCount(), 8) : 0);
@@ -2739,7 +2759,7 @@ void MainWindow::saveCamera() {
         if (name.startsWith("Camera_")) n = std::max(n, name.mid(7).toInt());
     }
     auto* item = new QTreeWidgetItem(myCamerasItem, {QString("Camera_%1").arg(n + 1)});
-    item->setIcon(0, icons::saveView());
+    item->setIcon(0, cameraBullet());
     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
     item->setData(0, Qt::UserRole, QString::fromUtf8(QJsonDocument(myViewer->cameraState()).toJson(QJsonDocument::Compact)));
     myCamerasItem->setExpanded(true);
@@ -2784,7 +2804,7 @@ void MainWindow::restoreCameras(const QJsonArray& cameras) {
     for (const QJsonValue& v : cameras) {
         const QJsonObject o = v.toObject();
         auto* item = new QTreeWidgetItem(myCamerasItem, {o["name"].toString()});
-        item->setIcon(0, icons::saveView());
+        item->setIcon(0, cameraBullet());
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
         item->setData(0, Qt::UserRole, QString::fromUtf8(QJsonDocument(o["camera"].toObject()).toJson(QJsonDocument::Compact)));
     }
@@ -3297,7 +3317,7 @@ QStringList MainWindow::lockedTouched() const {
     return lockedAmong(parts);
 }
 
-/// The default scale factor of fillets and chamfers (panel field "Scale factor"): the shape is
+/// The default scale factor of fillets and chamfers (panel field "OCC factor"): the shape is
 /// scaled up 100 times when the model is in meters (OpenCascade often fails on small shapes).
 double MainWindow::filletScale() const {
     return myUnitMeters ? 100.0 : 1.0;
@@ -4990,7 +5010,7 @@ void MainWindow::tryStartMouseMode() {
     // Revolution, rotation in its Axis tab, translation / extrusion in their Vector tab: the
     // axis / vector first (X / Y / Z: the origin's); Two points: no mouse mode.
     const int tab = myOpPanel->currentTab();
-    if ((op == Op::Revolution || (op == Op::Rotation && tab == 0)) && myOpPanel->shape("axis").IsNull()) return;
+    if ((op == Op::Revolution || op == Op::Rotation) && tab == 0 && myOpPanel->shape("axis").IsNull()) return;
     if ((op == Op::Translation || op == Op::Extrusion) && tab == 1 && myOpPanel->shape("vector").IsNull()) return;
     if ((op == Op::Translation || op == Op::Extrusion) && tab == 2) return;
     Bnd_Box box;
@@ -5059,7 +5079,7 @@ void MainWindow::updateRotateGrab(const QPoint& pixel, bool snap) {
     gp_Dir axis;
     const Handle(Graphic3d_Camera)& camera = myViewer->view()->Camera();
     const int tab = p->currentTab();
-    const bool byEdge = myGrabRevolve || tab == 0;  // an axis edge (revolution, rotation's Axis tab)
+    const bool byEdge = tab == 0;  // the Axis tab: its edge
     if (byEdge) {
         gp_Vec v;
         if (p->shape("axis").IsNull() || !edgeVector(p->shape("axis"), start, v) || v.Magnitude() < 1e-12) return;
@@ -5115,9 +5135,7 @@ void MainWindow::updateRotateGrab(const QPoint& pixel, bool snap) {
     myGrabLastAngle = raw;
     double degrees = myGrabAngle * 180.0 / M_PI;
     if (snap) degrees = std::round(degrees / 5.0) * 5.0;
-    if (myGrabRevolve) {
-        p->setNumber("angle", degrees);
-    } else if (byEdge) {
+    if (byEdge) {
         p->setNumber("axisAngle", degrees);
     } else {  // Point + direction (an empty point: the center, shown)
         if (p->shape("point").IsNull())
@@ -5284,7 +5302,7 @@ std::optional<gp_Vec> MainWindow::grabConstraint() const {
 ///   Vector: Origin/OX, OY, OZ in its field (the mouse sets the distance along it); Two points,
 ///   Normal: nothing;
 /// - rotation: Axis: Origin/OX... in its field; Point + direction: the direction (1, 0, 0)...,
-///   V: the viewing direction; revolution: Origin/OX... in its Axis field;
+///   V: the viewing direction; revolution: the same (same tabs);
 /// - scale: X, Y, Z: that factor only (again: all three); Along an axis: Origin/OX... in its
 ///   field; Factor: nothing.
 bool MainWindow::axisKey(int key) {
@@ -5299,9 +5317,6 @@ bool MainWindow::axisKey(int key) {
     };
     switch (myOp) {
         case Op::Revolution:
-            if (index < 0) return false;
-            origin("axis", index);
-            break;
         case Op::Rotation:
             if (tab == 0) {
                 if (index < 0) return false;
@@ -6558,8 +6573,17 @@ void MainWindow::startOp(Op op) {
             break;
         case Op::Revolution:
             p->addField(-1, shapesField("click the shapes to revolve"));
-            p->addField(-1, single("axis", "Axis", "click a straight edge", TopAbs_EDGE));
-            p->addNumber(-1, "angle", "Angle (°)", 0, -360, 360, 3, 1);  // wheel: 1°, Ctrl: 10°
+            {  // the same two tabs as the rotation (wheel: 1°, Ctrl: 10°)
+                const int axis = p->addTab("Axis");
+                p->addField(axis, single("axis", "Axis", "click a straight edge", TopAbs_EDGE));
+                p->addNumber(axis, "axisAngle", "Angle (°)", 0, -360, 360, 3, 1);
+                const int typed = p->addTab("Point + direction");
+                p->addField(typed, single("point", "Point", "click a point", TopAbs_VERTEX));
+                p->addNumber(typed, "dirX", "DX", 0, -1e6, 1e6, 3, 1);
+                p->addNumber(typed, "dirY", "DY", 0, -1e6, 1e6, 3, 1);
+                p->addNumber(typed, "dirZ", "DZ", 1, -1e6, 1e6, 3, 1);
+                p->addNumber(typed, "dirAngle", "Angle (°)", 0, -360, 360, 3, 1);
+            }
             p->addOption(-1, "bothSides", "Both sides");
             break;
         case Op::Extrusion:
@@ -6585,7 +6609,7 @@ void MainWindow::startOp(Op op) {
             const int uniform = p->addTab("Uniform radius");
             p->addNumber(uniform, "radius", "Radius", prim::baseSize() / 10, 1e-9, 1e9, 4, prim::baseSize() / 100);
             const int variable = p->addTab("Variable radius");
-            p->addNumber(-1, "scale", "Scale factor", filletScale(), 1e-9, 1e9, 4, 10);
+            p->addNumber(-1, "scale", "OCC factor", filletScale(), 1e-9, 1e9, 4, 10);
             myFilletTables = new QWidget;
             new QVBoxLayout(myFilletTables);
             myFilletTables->layout()->setContentsMargins(0, 0, 0, 0);
@@ -6605,7 +6629,7 @@ void MainWindow::startOp(Op op) {
             }
             const QString d = NumberEdit::format(prim::baseSize() / 10), half = NumberEdit::format(prim::baseSize() / 20);
             myChamferLast = {d, d, half, d, "45", false};
-            p->addNumber(-1, "scale", "Scale factor", filletScale(), 1e-9, 1e9, 4, 10);
+            p->addNumber(-1, "scale", "OCC factor", filletScale(), 1e-9, 1e9, 4, 10);
             myFilletKeys.clear();
             myChamferValues.clear();
             break;
@@ -6995,12 +7019,15 @@ void MainWindow::startOp(Op op) {
             tabType = TopAbs_SHAPE;
         }
     }
-    // A value typed (or stepped by the wheel) stops the mouse mode.
+    // A value the mouse sets, typed (or stepped by the wheel), stops the mouse mode; the
+    // other values (a direction...) are inputs like the shapes.
+    static const QStringList mouseValues = {"dx", "dy", "dz", "distance", "normalDistance", "axisAngle", "dirAngle",
+                                            "factor", "fx", "fy", "fz", "axisFactor"};
     for (NumberEdit* edit : p->findChildren<NumberEdit*>())
-        connect(edit, &NumberEdit::edited, this, [this] {
-            if (myGrabbing) endGrab();
-            else myMouseModeDone = true;  // typed before it started: it does not start
-        });
+        if (mouseValues.contains(edit->objectName()))
+            connect(edit, &NumberEdit::edited, this, [this] {
+                if (myGrabbing) endGrab();
+            });
     myMouseModeDone = false;
     openOperationPanel(p, tabType);
     updateOp();  // status (what to click), preview
@@ -7209,15 +7236,23 @@ void MainWindow::updateOp() {
         }
         case Op::Revolution: {
             baseName = "Revolution";
-            const double angle = p->number("angle");
+            const double angle = p->number(tab == 0 ? "axisAngle" : "dirAngle");
             extra << QString("(%1°)").arg(angle);
+            // The axis: an edge, or the point and the direction (an edge made of them).
+            TopoDS_Shape axis = tab == 0 ? p->shape("axis") : TopoDS_Shape();
+            if (tab == 1 && !p->shape("point").IsNull()) {
+                const gp_Vec d(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
+                const gp_Pnt at = pointOf(p->shape("point"));
+                if (d.Magnitude() < 1e-12) error = "The direction is null.";
+                else axis = BRepBuilderAPI_MakeEdge(at, at.Translated(d.Normalized() * prim::baseSize())).Shape();
+            }
             if (p->shapes("shapes").empty()) need = "Click the shapes to revolve.";
-            else if (p->shape("axis").IsNull()) need = "Click the axis (a straight edge).";
+            else if (!error.isEmpty()) break;
+            else if (axis.IsNull()) need = tab == 0 ? "Click the axis (a straight edge)." : "Click the point of the axis.";
             else if (std::abs(angle) < 1e-9) error = "A revolution of 0° makes no shape.";
             else
                 shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::revolution(src, p->shape("axis"), angle, &error,
-                                             p->option("bothSides"));
+                    return build::revolution(src, axis, angle, &error, p->option("bothSides"));
                 });
             if (p->option("bothSides")) extra << "(both sides)";
             if (!shape.IsNull()) kind = kindFor(shape);
@@ -7730,7 +7765,7 @@ void MainWindow::updateOp() {
                     myFilletMarks.push_back(face);
                 }
             if (p->number("scale") <= 0) {
-                error = "The scale factor must be positive.";
+                error = "The OCC factor must be positive.";
                 break;
             }
             const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, values, swapped, &error, p->number("scale"));
@@ -7797,7 +7832,7 @@ void MainWindow::updateOp() {
             showFilletMarks(contours, laws, tab == 1 && error.isEmpty());
             if (!error.isEmpty()) break;
             if (p->number("scale") <= 0) {
-                error = "The scale factor must be positive.";
+                error = "The OCC factor must be positive.";
                 break;
             }
             const TopoDS_Shape result = build::fillet(owner->shape, contours, laws, &error, p->number("scale"));
@@ -9767,7 +9802,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             (k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z || k == Qt::Key_V) &&
             QApplication::activeWindow() == this && !QApplication::activePopupWidget()) {
             if (event->type() == QEvent::ShortcutOverride) {
-                const bool ours = k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z || (k == Qt::Key_V && myOp == Op::Rotation);
+                const bool ours = k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z ||
+                                  (k == Qt::Key_V && (myOp == Op::Rotation || myOp == Op::Revolution));
                 if (ours) event->accept();
                 return ours;
             }
