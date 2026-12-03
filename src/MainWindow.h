@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QJsonObject>
 #include <QElapsedTimer>
+#include <QJsonArray>
 #include <QMainWindow>
 #include <QPointer>
 #include <QSet>
@@ -615,6 +616,15 @@ private:
         int role = -1;              // navigation role, or -2 for the click key
     };
     std::vector<ShortcutEntry> myShortcuts;
+    // Saved cameras (study): a "Cameras" folder above the tree.
+    QTreeWidget* myCameraTree = nullptr;
+    QTreeWidgetItem* myCamerasItem = nullptr;
+    void saveCamera();  // the active view's camera, a new entry
+    void applyCamera(QTreeWidgetItem* item);
+    void deleteSelectedCameras();
+    QJsonArray camerasState() const;
+    void restoreCameras(const QJsonArray& cameras);
+    void fitCameraTree();  // its height: its rows
     void buildShortcutRegistry();
     /// Toolbar labels (preferences "toolbar/..."): none / under / beside the icons, their
     /// font, and each button's own text.
