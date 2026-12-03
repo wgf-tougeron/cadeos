@@ -8753,6 +8753,44 @@ void MainWindow::showPreferences() {
     }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
+    // Every preference to a file, or from one (all of them replaced).
+    QPushButton* exportButton = buttons->addButton("Export...", QDialogButtonBox::ActionRole);
+    connect(exportButton, &QPushButton::clicked, this, [this, &dialog] {
+        QString path = QFileDialog::getSaveFileName(&dialog, "Export the preferences", "cadeos-preferences.ini",
+                                                    "Preferences (*.ini)");
+        if (path.isEmpty()) return;
+        if (QFileInfo(path).suffix().isEmpty()) path += ".ini";
+        saveLayout();
+        const auto from = openSettings();
+        QFile::remove(path);
+        QSettings to(path, QSettings::IniFormat);
+        for (const QString& key : from->allKeys()) to.setValue(key, from->value(key));
+        to.sync();
+        if (to.status() != QSettings::NoError)
+            QMessageBox::warning(&dialog, "Export the preferences", "Could not write " + path + ".");
+    });
+    QPushButton* importButton = buttons->addButton("Import...", QDialogButtonBox::ActionRole);
+    connect(importButton, &QPushButton::clicked, this, [this, &dialog] {
+        const QString path = QFileDialog::getOpenFileName(&dialog, "Import the preferences", QString(),
+                                                          "Preferences (*.ini);;All files (*)");
+        if (path.isEmpty()) return;
+        QSettings from(path, QSettings::IniFormat);
+        if (from.status() != QSettings::NoError || from.allKeys().isEmpty()) {
+            QMessageBox::warning(&dialog, "Import the preferences", "No preferences in " + path + ".");
+            return;
+        }
+        {
+            const auto to = openSettings();
+            to->clear();
+            for (const QString& key : from.allKeys()) to->setValue(key, from.value(key));
+        }
+        loadTheme();
+        restoreLayout();
+        applyShortcuts();
+        applyTheme();
+        dialog.accept();
+        QTimer::singleShot(0, this, &MainWindow::showPreferences);  // shown again with the new values
+    });
     dialogLayout->addWidget(buttons);
     dialog.resize(dialog.sizeHint().width() + 40, std::min(dialog.sizeHint().height(), 560));
     dialog.exec();
