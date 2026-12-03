@@ -616,6 +616,11 @@ private:
     };
     std::vector<ShortcutEntry> myShortcuts;
     void buildShortcutRegistry();
+    /// Toolbar labels (preferences "toolbar/..."): none / under / beside the icons, their
+    /// font, and each button's own text.
+    void applyToolbarLabels();
+    void editToolbarLabels(QWidget* parent);
+    QString toolbarActionId(QAction* action) const;
     void applyShortcuts();
     void showShortcuts();
     void refreshTooltips();

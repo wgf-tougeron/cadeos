@@ -1093,6 +1093,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     connect(myNavTimer, &QTimer::timeout, this, &MainWindow::navigationTick);
     buildShortcutRegistry();
     applyShortcuts();
+    applyToolbarLabels();
 
     // Right of the status bar: the selection and what the active view shows.
     myStatusCounts = new QLabel;
@@ -1726,6 +1727,83 @@ void MainWindow::buildShortcutRegistry() {
     myShortcuts.push_back({"panel/again", panel, "OK & Continue", QKeySequence(Qt::ALT | Qt::Key_Return), nullptr,
                            kRolePanelAgain});
     myShortcuts.push_back({"panel/cancel", panel, "Cancel", QKeySequence(Qt::Key_Escape), nullptr, kRolePanelCancel});
+}
+
+/// A toolbar button's key in the preferences: its menu entry's, else its toolbar's.
+QString MainWindow::toolbarActionId(QAction* action) const {
+    for (const ShortcutEntry& e : myShortcuts)
+        if (e.action == action) return e.id;
+    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
+        if (bar->actions().contains(action)) return "toolbar/" + bar->objectName() + "/" + cleanText(action->text());
+    return cleanText(action->text());
+}
+
+void MainWindow::applyToolbarLabels() {
+    DLOG_SLOW("MainWindow::applyToolbarLabels");
+    const auto s = openSettings();
+    const int position = s->value("toolbar/labelPosition", 0).toInt();
+    const Qt::ToolButtonStyle style = position == 1   ? Qt::ToolButtonTextUnderIcon
+                                      : position == 2 ? Qt::ToolButtonTextBesideIcon
+                                                      : Qt::ToolButtonIconOnly;
+    QFont font = QApplication::font();
+    if (const double size = s->value("toolbar/labelFontSize", 0.0).toDouble(); size > 0) font.setPointSizeF(size);
+    font.setBold(s->value("toolbar/labelBold", false).toBool());
+    font.setItalic(s->value("toolbar/labelItalic", false).toBool());
+    // The main window's toolbars (not the 3D views' own bars).
+    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly)) {
+        bar->setToolButtonStyle(style);
+        bar->setFont(font);
+        for (QAction* a : bar->actions()) {
+            if (a->isSeparator() || a->text().isEmpty()) continue;
+            const QString own = s->value("toolbarLabels/" + toolbarActionId(a)).toString();
+            QString name = cleanText(a->text());
+            if (name.endsWith("...")) name.chop(3);
+            a->setIconText(own.isEmpty() ? name : own);
+        }
+    }
+}
+
+/// Each toolbar button's label (empty: its name).
+void MainWindow::editToolbarLabels(QWidget* parent) {
+    DLOG_SLOW("MainWindow::editToolbarLabels");
+    QDialog dialog(parent);
+    dialog.setWindowTitle("Toolbar labels");
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* table = new QTableWidget;
+    table->setColumnCount(2);
+    table->setHorizontalHeaderLabels({"Button", "Label"});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->verticalHeader()->hide();
+    const auto s = openSettings();
+    std::vector<QString> ids;
+    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
+        for (QAction* a : bar->actions()) {
+            if (a->isSeparator() || a->text().isEmpty()) continue;
+            const QString id = toolbarActionId(a);
+            if (std::find(ids.begin(), ids.end(), id) != ids.end()) continue;
+            ids.push_back(id);
+            const int row = table->rowCount();
+            table->insertRow(row);
+            auto* name = new QTableWidgetItem(a->icon(), cleanText(a->text()));
+            name->setFlags(Qt::ItemIsEnabled);
+            table->setItem(row, 0, name);
+            auto* label = new QTableWidgetItem(s->value("toolbarLabels/" + id).toString());
+            table->setItem(row, 1, label);
+        }
+    layout->addWidget(table);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.resize(520, 600);
+    if (dialog.exec() != QDialog::Accepted) return;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const QString text = table->item(row, 1)->text().trimmed();
+        if (text.isEmpty()) s->remove("toolbarLabels/" + ids[size_t(row)]);
+        else s->setValue("toolbarLabels/" + ids[size_t(row)], text);
+    }
+    s->sync();
+    applyToolbarLabels();
 }
 
 /// The keys saved in the preferences (or the defaults) on the actions.
@@ -8655,6 +8733,47 @@ void MainWindow::showPreferences() {
         setIconSize(int(v));
     });
     form->addRow("Toolbar icon size (px)", iconSize);
+    {
+        const auto s = openSettings();
+        auto* position = new QComboBox;
+        position->addItems({"None", "Under the icons", "Beside the icons"});
+        position->setCurrentIndex(std::clamp(s->value("toolbar/labelPosition", 0).toInt(), 0, 2));
+        connect(position, &QComboBox::currentIndexChanged, this, [this](int index) {
+            openSettings()->setValue("toolbar/labelPosition", index);
+            applyToolbarLabels();
+        });
+        form->addRow("Toolbar labels", position);
+        auto* fontSize = new NumberEdit(s->value("toolbar/labelFontSize", 0.0).toDouble());
+        fontSize->setStep(1);
+        onCommit(fontSize, [this, fontSize, refuse] {
+            bool ok = false;
+            const double v = fontSize->value(&ok);
+            if (!ok) return;
+            if (v < 0 || v > 200) return refuse(fontSize, "From 0 (the usual size) to 200 points");
+            openSettings()->setValue("toolbar/labelFontSize", v);
+            applyToolbarLabels();
+        });
+        form->addRow("Label font size (pt, 0: usual)", fontSize);
+        auto* bold = new QCheckBox("Bold");
+        auto* italic = new QCheckBox("Italic");
+        bold->setChecked(s->value("toolbar/labelBold", false).toBool());
+        italic->setChecked(s->value("toolbar/labelItalic", false).toBool());
+        for (auto [box, key] : {std::pair<QCheckBox*, const char*>{bold, "toolbar/labelBold"}, {italic, "toolbar/labelItalic"}})
+            connect(box, &QCheckBox::toggled, this, [this, key = QString(key)](bool on) {
+                openSettings()->setValue(key, on);
+                applyToolbarLabels();
+            });
+        auto* styleRow = new QWidget;
+        auto* styleLayout = new QHBoxLayout(styleRow);
+        styleLayout->setContentsMargins(0, 0, 0, 0);
+        styleLayout->addWidget(bold);
+        styleLayout->addWidget(italic);
+        auto* editLabels = new QPushButton("Labels...");
+        connect(editLabels, &QPushButton::clicked, this, [this, &dialog] { editToolbarLabels(&dialog); });
+        styleLayout->addWidget(editLabels);
+        styleLayout->addStretch();
+        form->addRow("Label style", styleRow);
+    }
     form = mousePage;
     auto* style = new QComboBox;
     style->addItems({"Around the gravity point", "Around the center of the scene"});
@@ -8907,6 +9026,7 @@ void MainWindow::showPreferences() {
         loadTheme();
         restoreLayout();
         applyShortcuts();
+        applyToolbarLabels();
         applyTheme();
         dialog.accept();
         QTimer::singleShot(0, this, &MainWindow::showPreferences);  // shown again with the new values
