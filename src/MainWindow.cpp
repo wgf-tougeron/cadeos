@@ -455,7 +455,6 @@ int gIsoLines = 1;  // isolines per face direction in wireframe (preference)
 /// View > Connections: edges shared by faces dashed, wire vertices drawn by
 /// type (junction: hollow circle, free end: diamond) wherever edges / vertices
 /// are drawn. Only the style changes, never what is shown.
-bool gShowConnections = false;
 
 /// Color of the edges in wireframe: a dark shade of the object's color, so that
 /// they stand out on the light background; edge-only objects with a color of
@@ -485,7 +484,7 @@ void applySubAppearance(Part& part) {
     colored->ClearCustomAspects();
     // Connections: faces shared by two solids get twice the isolines (at least 1).
     std::vector<TopoDS_Shape> sharedFaces;
-    if (gShowConnections && TopExp_Explorer(part.shape, TopAbs_SOLID).More()) {
+    if ((part.display & kShowConnections) && TopExp_Explorer(part.shape, TopAbs_SOLID).More()) {
         TopTools_IndexedDataMapOfShapeListOfShape solidsOfFace;
         TopExp::MapShapesAndUniqueAncestors(part.shape, TopAbs_FACE, TopAbs_SOLID, solidsOfFace);
         for (int i = 1; i <= solidsOfFace.Extent(); ++i)
@@ -630,9 +629,10 @@ void applyAppearance(Part& part) {
     drawer->SetWireAspect(new Prs3d_LineAspect(edges, Aspect_TOL_SOLID, gEdgeWidth));
     drawer->SetFreeBoundaryAspect(new Prs3d_LineAspect(edges, Aspect_TOL_SOLID, gEdgeWidth));
     // Dashed with "Connections" on.
+    const bool connections = part.display & kShowConnections;
     Handle(Prs3d_LineAspect) shared =
-        new Prs3d_LineAspect(edges, gShowConnections ? Aspect_TOL_DASH : Aspect_TOL_SOLID, gEdgeWidth);
-    if (gShowConnections) shared->Aspect()->SetLinePattern(kSharedEdgePattern);
+        new Prs3d_LineAspect(edges, connections ? Aspect_TOL_DASH : Aspect_TOL_SOLID, gEdgeWidth);
+    if (connections) shared->Aspect()->SetLinePattern(kSharedEdgePattern);
     drawer->SetUnFreeBoundaryAspect(shared);
     drawer->SetFreeBoundaryDraw(Standard_True);
     drawer->SetUnFreeBoundaryDraw(Standard_True);
@@ -879,7 +879,7 @@ void updatePresentation(Part& part) {
     // Connections: the vertices overlay leaves the junctions and free ends to
     // their own markers.
     TopoDS_Shape plainVertices = vertices;
-    if (gShowConnections && !vertices.IsNull() &&
+    if ((part.display & kShowConnections) && !vertices.IsNull() &&
         (TopoDS_Iterator(junctionShape).More() || TopoDS_Iterator(endShape).More())) {
         TopTools_IndexedMapOfShape typed;
         TopExp::MapShapes(junctionShape, TopAbs_VERTEX, typed);
@@ -987,7 +987,7 @@ void updatePresentation(Part& part) {
     }
     // Connections: the edges drawn over the shading are dashed where faces
     // meet, like in wireframe.
-    if (gShowConnections && TopExp_Explorer(part.shape, TopAbs_FACE).More()) {
+    if ((part.display & kShowConnections) && TopExp_Explorer(part.shape, TopAbs_FACE).More()) {
         TopTools_IndexedDataMapOfShapeListOfShape facesOfEdge;
         TopExp::MapShapesAndUniqueAncestors(part.shape, TopAbs_EDGE, TopAbs_FACE, facesOfEdge);
         TopTools_IndexedMapOfShape edgeMap;
@@ -1303,10 +1303,9 @@ void MainWindow::createActions() {
     }
     displayMenu->addSeparator();
     myResetDisplayAct = displayMenu->addAction("Reset display", this, &MainWindow::resetSubDisplay);
-    myConnectionsAct = viewMenu->addAction(icons::connections(), "Connections");
+    // Connections: on / off for the selected objects (off if the first one has them), in the active view.
+    myConnectionsAct = viewMenu->addAction(icons::connections(), "Connections", this, &MainWindow::toggleConnections);
     myConnectionsAct->setCheckable(true);
-    myConnectionsAct->setChecked(gShowConnections);
-    connect(myConnectionsAct, &QAction::toggled, this, &MainWindow::setShowConnections);
     // Bring to front: the selected objects drawn over everything else, in the active view.
     myFrontAct = viewMenu->addAction(icons::bringToFront(), "Bring to front", this, &MainWindow::toggleFront);
     myFrontAct->setCheckable(true);
@@ -8079,7 +8078,7 @@ void MainWindow::changeDisplay(const std::function<int(int)>& change) {
 /// Presets (W / S / Shift+E): edges and faces set, points kept.
 void MainWindow::setDisplayMode(DisplayMode mode) {
     DLOG_SLOW("MainWindow::setDisplayMode");
-    changeDisplay([mode](int flags) { return (flags & kShowPoints) | edgesAndFaces(mode); });
+    changeDisplay([mode](int flags) { return (flags & (kShowPoints | kShowConnections)) | edgesAndFaces(mode); });
 }
 
 /// Points / Edges / Faces: off if the first of the selection shows it, on otherwise.
@@ -8193,6 +8192,10 @@ void MainWindow::updateDisplayActions() {
         myDisplayFlagActs[i]->setChecked(current >= 0 && (current & flags[i]));
     }
     if (myResetDisplayAct) myResetDisplayAct->setEnabled(facesOrSolids);
+    if (myConnectionsAct) {
+        myConnectionsAct->setEnabled(!parts.empty());
+        myConnectionsAct->setChecked(!parts.empty() && (parts.front()->lookIn(activeViewId()).display & kShowConnections));
+    }
     if (myFrontAct) {
         myFrontAct->setEnabled(!parts.empty());
         myFrontAct->setChecked(!parts.empty() && parts.front()->lookIn(activeViewId()).front);
@@ -8634,11 +8637,6 @@ void MainWindow::restoreLayout() {
     gLabelStyle = QJsonDocument::fromJson(s->value("labels/style").toString().toUtf8()).object();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
-    gShowConnections = s->value("view/connections", false).toBool();
-    if (myConnectionsAct) {
-        QSignalBlocker block(myConnectionsAct);
-        myConnectionsAct->setChecked(gShowConnections);
-    }
 }
 
 void MainWindow::loadTheme() {
@@ -8767,14 +8765,26 @@ void MainWindow::setUnitMeters(bool meters) {
     shapeio::setModelUnitMeters(meters);
 }
 
-void MainWindow::setShowConnections(bool on) {
-    DLOG_SLOW("MainWindow::setShowConnections");
-    if (on == gShowConnections) return;
-    gShowConnections = on;
-    openSettings()->setValue("view/connections", on);
-    for (const auto& up : myParts)
-        if (up->kind != PrimKind::Measure && !up->ais.IsNull()) refreshGeometry(up.get(), [] {}, false);
+void MainWindow::toggleConnections() {
+    DLOG_SLOW("MainWindow::toggleConnections");
+    const auto parts = selectedObjects();
+    if (parts.empty()) {
+        updateDisplayActions();
+        return;
+    }
+    const int view = activeViewId();
+    const bool on = !(parts.front()->lookIn(view).display & kShowConnections);
+    for (Part* p : parts) {
+        if (p->kind == PrimKind::Measure || p->ais.IsNull()) continue;
+        Part::ViewLook look = p->lookIn(view);
+        const int flags = on ? look.display | kShowConnections : look.display & ~kShowConnections;
+        if (flags == look.display) continue;
+        look.display = flags;
+        refreshGeometry(p, [p, look, view, ids = viewIds()] { p->setLookIn(view, look, ids); }, false);
+    }
     updateVisibility();
+    setModified(true);
+    updateDisplayActions();
 }
 
 /// Preferences: point size, edge and isoline widths; every object is drawn again.
@@ -10745,7 +10755,8 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
     const bool pointsShown = p->display & kShowPoints;
     for (const Handle(AIS_Shape)& marks : {p->junctions, p->wireEnds})
         show(marks, AIS_WireFrame,
-             shown && (pointsShown || verticesSelectable) && gShowConnections && TopoDS_Iterator(marks->Shape()).More(),
+             shown && (pointsShown || verticesSelectable) && (p->display & kShowConnections) &&
+                 TopoDS_Iterator(marks->Shape()).More(),
              !pointsShown);
     show(p->subEdges, AIS_WireFrame,
          shown && mode != AIS_WireFrame && edgesSelectable && TopoDS_Iterator(p->subEdges->Shape()).More(), true);

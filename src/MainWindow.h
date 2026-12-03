@@ -256,7 +256,7 @@ private:
     void setRandomColors();
     void selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked);
     QAction* myRandomColorsAct = nullptr;
-    void setShowConnections(bool on);  // View > Connections
+    void toggleConnections();  // View > Connections: on the selected objects
     void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences
     int myPreviewDisplay = kDefaultDisplay;   // panel's Preview buttons: what the preview shows
     void operationFollowsActiveView();  // preview, inputs, moved objects: in the active view

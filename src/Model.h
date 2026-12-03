@@ -35,7 +35,9 @@ constexpr PrimKind kAllKinds[] = {
 
 /// What an object (or a face / solid) shows: points, edges, faces, cumulative
 /// flags (`Part::display`).
-enum DisplayFlag : int { kShowPoints = 1, kShowEdges = 2, kShowFaces = 4 };
+// kShowConnections: how the shown edges / vertices look (shared edges dashed, wire
+// junctions and free ends marked), only for the objects having it (View > Connections).
+enum DisplayFlag : int { kShowPoints = 1, kShowEdges = 2, kShowFaces = 4, kShowConnections = 8 };
 constexpr int kDefaultDisplay = kShowEdges | kShowFaces;
 /// Presets (shortcuts W / S / Shift+E): they set the edges and faces flags.
 enum class DisplayMode { ShadedWithEdges, Shaded, Wireframe };
