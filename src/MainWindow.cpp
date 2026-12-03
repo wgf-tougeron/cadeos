@@ -5353,11 +5353,7 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 return false;
             }
             if (m->button() == Qt::LeftButton) endGrab();
-            if (m->button() == Qt::RightButton) {  // like Esc: back to the start, no undo step
-                endGrab();
-                finishOperation(false);
-            }
-            return true;
+            return true;  // (a right click does nothing: Esc cancels)
         }
         case QEvent::Wheel: {
             // The view zooms as usual (below); the movement goes on in the new view.
@@ -10872,14 +10868,9 @@ void MainWindow::connectViewer(Viewer* view) {
     connect(view, &Viewer::sketchClicked, this, &MainWindow::sketchClicked);
     connect(view, &Viewer::sketchRightClicked, this, &MainWindow::sketchEscape);
     // A right click during an operation cancels it, like Esc (no context menu then).
-    view->setRightClickHandler([this] {
-        if (!myPanel) return false;
-        dlog::write("operation", "right click: Cancel");
-        QTimer::singleShot(0, this, [this] {
-            if (myPanel) finishOperation(false);
-        });
-        return true;
-    });
+    // During an operation a right click does nothing (no context menu; it never ends
+    // the operation: Cancel / Esc do).
+    view->setRightClickHandler([this] { return myPanel != nullptr; });
     connect(view, &Viewer::sketchReleased, this, &MainWindow::sketchReleased);
     connect(view, &Viewer::sketchDoubleClicked, this, &MainWindow::sketchDoubleClicked);
     connect(view, &Viewer::sketchRegion, this, &MainWindow::sketchRegion);
