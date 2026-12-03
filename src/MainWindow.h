@@ -404,6 +404,11 @@ private:
     Handle(AIS_Shape) myGrabRefLine, myGrabTurnLine;  // rotation / revolution: 0° and the angle
     void showGrabLines(const gp_Pnt& at, const gp_Dir& axis, const gp_Vec& reference, double degrees, double length);
     void clearGrabLines();
+    /// Origin/OX, OY or OZ (index 0, 1, 2): the axis along X / Y / Z, found in the Origin
+    /// folder by its direction (OX, else OX.org, OX.org.org...), created there if none is.
+    Part* originAxis(int index);
+    /// Rotation / revolution: X / Y / Z put Origin/OX, OY, OZ in the Axis field.
+    void setAxisFromKey(int index);
     void endGrab();
     void updateGrab(const QPoint& pixel, bool snap);
     QPoint cursorPixel() const;
