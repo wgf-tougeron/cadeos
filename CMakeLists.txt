@@ -46,8 +46,8 @@ add_executable(cadeos
   src/OperationPanel.h
 )
 # The version shown by the application (splash screen, About, --version): the date of
-# the last commit and its number in that day (2026-12-02.7), worked out again at every
-# build (cmake/Version.cmake).
+# the last commit, its number in that day and its short hash (2026-12-02.7 (5ecb6da)),
+# worked out again at every build (cmake/Version.cmake).
 add_custom_target(cadeos_version
   COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DOUTPUT=${CMAKE_BINARY_DIR}/generated/CadeosVersion.h
           -P ${CMAKE_SOURCE_DIR}/cmake/Version.cmake
