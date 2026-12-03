@@ -28,6 +28,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_BuilderAlgo.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
@@ -1093,9 +1094,106 @@ TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_
     }
 }
 
+namespace {
+/// A point inside a shape (a vertex, an edge's middle, a point inside a face, a solid's
+/// face's): to tell whether the piece lies in another shape.
+gp_Pnt innerPoint(const TopoDS_Shape& shape) {
+    switch (shape.ShapeType()) {
+        case TopAbs_VERTEX:
+            return BRep_Tool::Pnt(TopoDS::Vertex(shape));
+        case TopAbs_EDGE: {
+            BRepAdaptor_Curve c(TopoDS::Edge(shape));
+            return c.Value((c.FirstParameter() + c.LastParameter()) / 2);
+        }
+        case TopAbs_FACE: {
+            const TopoDS_Face face = TopoDS::Face(shape);
+            double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            BRepAdaptor_Surface s(face);
+            for (int n : {1, 3, 5, 9})  // the middle first, then finer grids
+                for (int i = 1; i <= n; ++i)
+                    for (int j = 1; j <= n; ++j) {
+                        const gp_Pnt2d uv(u0 + (u1 - u0) * i / (n + 1), v0 + (v1 - v0) * j / (n + 1));
+                        BRepClass_FaceClassifier inside(face, uv, Precision::Confusion());
+                        if (inside.State() == TopAbs_IN) return s.Value(uv.X(), uv.Y());
+                    }
+            return s.Value((u0 + u1) / 2, (v0 + v1) / 2);
+        }
+        default: {
+            GProp_GProps props;
+            BRepGProp::VolumeProperties(shape, props);
+            return props.CentreOfMass();
+        }
+    }
+}
+
+/// Everything two shapes have in common, of any dimension: OpenCascade's common
+/// (what of each lies in the other: the part of a face inside a solid, of an edge on a
+/// face...), plus what they share once split by each other but the common leaves out
+/// (an edge crossing a face: a point; two faces crossing: an edge; two solids touching:
+/// their face).
+TopoDS_Shape commonOfTwo(const TopoDS_Shape& a, const TopoDS_Shape& b, QString* error) {
+    BRepAlgoAPI_Common common(a, b);
+    if (!common.IsDone() || common.HasErrors()) return fail(error, "The common operation failed.");
+    const TopoDS_Shape inside = common.Shape();
+    BRepAlgoAPI_BuilderAlgo fuse;  // general fuse: each split by the other
+    fuse.SetArguments(listOf({a, b}));
+    fuse.Build();
+    if (!fuse.IsDone() || fuse.HasErrors()) return fail(error, "The common operation failed.");
+    // The pieces of each after the split (and all their sub-shapes).
+    auto pieces = [&fuse](const TopoDS_Shape& shape) {
+        TopTools_IndexedMapOfShape all, result;
+        TopExp::MapShapes(shape, all);
+        for (int i = 1; i <= all.Extent(); ++i) {
+            const TopTools_ListOfShape& split = fuse.Modified(all(i));
+            if (split.IsEmpty()) {
+                if (!fuse.IsDeleted(all(i))) TopExp::MapShapes(all(i), result);
+            } else {
+                for (const TopoDS_Shape& piece : split) TopExp::MapShapes(piece, result);
+            }
+        }
+        return result;
+    };
+    const TopTools_IndexedMapOfShape ofA = pieces(a), ofB = pieces(b);
+    // Shared, from the faces down; a piece inside a kept one (or lying in the common) left out.
+    BRep_Builder builder;
+    TopoDS_Compound result;
+    builder.MakeCompound(result);
+    bool any = false;
+    for (TopoDS_Iterator it(inside); it.More(); it.Next()) {
+        builder.Add(result, it.Value());
+        any = true;
+    }
+    TopTools_IndexedMapOfShape covered;
+    TopExp::MapShapes(inside, covered);
+    // (Shared solids: in the common already.)
+    for (TopAbs_ShapeEnum type : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX})
+        for (int i = 1; i <= ofA.Extent(); ++i) {
+            const TopoDS_Shape& piece = ofA(i);
+            if (piece.ShapeType() != type || !ofB.Contains(piece) || covered.Contains(piece)) continue;
+            if (any) {
+                BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(innerPoint(piece)).Vertex(), inside);
+                if (distance.IsDone() && distance.Value() < 1e-6) continue;  // in the common already
+            }
+            builder.Add(result, piece);
+            TopExp::MapShapes(piece, covered);
+        }
+    TopoDS_Iterator anything(result);
+    if (!anything.More()) return fail(error, "Nothing in common.");
+    return result;
+}
+}  // namespace
+
 TopoDS_Shape boolean(BooleanOp op, const std::vector<TopoDS_Shape>& shapes,
                      const std::vector<TopoDS_Shape>& tools, QString* error) {
     try {
+        if (op == BooleanOp::Common) {  // of any dimensions: what all of them share
+            if (shapes.size() < 2) return fail(error, "Select two shapes or more.");
+            TopoDS_Shape result = shapes.front();
+            for (size_t i = 1; i < shapes.size() && !result.IsNull(); ++i)
+                result = commonOfTwo(result, shapes[i], error);
+            return result;
+        }
         std::unique_ptr<BRepAlgoAPI_BooleanOperation> algo;
         std::vector<TopoDS_Shape> arguments = shapes, others = tools;
         if (op == BooleanOp::Cut) {
