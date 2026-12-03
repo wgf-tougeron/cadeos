@@ -27,7 +27,8 @@ QString inputHint(PrimKind kind);
 ///  - Shell    : faces or shells, sewn together into one shell
 ///  - Solid    : one closed shell, or faces forming one
 ///  - Compound : anything
-TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QString* error);
+/// tolerance: how far apart ends / edges / faces still join (wires, shells, compsolids).
+TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QString* error, double tolerance = 1e-6);
 
 /// Polyline through points (in order), closed or not.
 TopoDS_Shape polyline(const std::vector<gp_Pnt>& points, bool closed, QString* error);

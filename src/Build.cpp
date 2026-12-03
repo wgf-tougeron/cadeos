@@ -107,11 +107,11 @@ TopTools_IndexedMapOfShape collect(const std::vector<TopoDS_Shape>& shapes, TopA
 }
 
 /// Connects edges given in any order into wires.
-Handle(TopTools_HSequenceOfShape) connectEdges(const TopTools_IndexedMapOfShape& edges) {
+Handle(TopTools_HSequenceOfShape) connectEdges(const TopTools_IndexedMapOfShape& edges, double tolerance = kTolerance) {
     Handle(TopTools_HSequenceOfShape) seq = new TopTools_HSequenceOfShape;
     for (int i = 1; i <= edges.Extent(); ++i) seq->Append(edges(i));
     Handle(TopTools_HSequenceOfShape) wires;
-    ShapeAnalysis_FreeBounds::ConnectEdgesToWires(seq, kTolerance, Standard_False, wires);
+    ShapeAnalysis_FreeBounds::ConnectEdgesToWires(seq, tolerance, Standard_False, wires);
     return wires;
 }
 
@@ -141,10 +141,10 @@ TopoDS_Shell sewIntoShell(const TopTools_IndexedMapOfShape& faces, int* pieces) 
 }
 
 /// Faces sewn into shells (a lone face: a shell of one face).
-std::vector<TopoDS_Shape> shellsOf(const TopTools_IndexedMapOfShape& faces) {
+std::vector<TopoDS_Shape> shellsOf(const TopTools_IndexedMapOfShape& faces, double tolerance = kTolerance) {
     TopoDS_Shape sewn = faces.Extent() == 1 ? faces(1) : TopoDS_Shape();
     if (faces.Extent() > 1) {
-        BRepBuilderAPI_Sewing sewing(kTolerance);
+        BRepBuilderAPI_Sewing sewing(tolerance);
         for (int i = 1; i <= faces.Extent(); ++i) sewing.Add(faces(i));
         sewing.Perform();
         sewn = sewing.SewedShape();
@@ -185,7 +185,7 @@ TopoDS_Shape fail(QString* error, const QString& message) {
 /// they only partly coincide: BOPAlgo_MakeConnected), then grouped: solids
 /// sharing a face are in the same group. A group of several solids is a
 /// compsolid, a lone solid stays a solid.
-std::vector<TopoDS_Shape> compSolidsOf(const std::vector<TopoDS_Shape>& solids, QString* error) {
+std::vector<TopoDS_Shape> compSolidsOf(const std::vector<TopoDS_Shape>& solids, QString* error, double tolerance) {
     TopoDS_Shape glued;
     if (solids.size() == 1) {
         glued = solids.front();
@@ -194,6 +194,7 @@ std::vector<TopoDS_Shape> compSolidsOf(const std::vector<TopoDS_Shape>& solids, 
         TopTools_ListOfShape arguments;
         for (const TopoDS_Shape& s : solids) arguments.Append(s);
         connect.SetArguments(arguments);
+        if (tolerance > kTolerance) connect.SetFuzzyValue(tolerance);  // closer than it: touching
         connect.Perform();
         if (connect.HasErrors()) {
             fail(error, "The solids could not be made connected.");
@@ -1969,7 +1970,8 @@ static std::vector<TopoDS_Shape> withHoles(const std::vector<TopoDS_Shape>& face
     return result;
 }
 
-TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QString* error) {
+TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QString* error, double tolerance) {
+    if (!(tolerance > 0)) return fail(error, "The tolerance must be positive.");
     if (inputs.empty())
         return fail(error, "Select the input shapes first: " + inputHint(kind) + ".");
     try {
@@ -1995,7 +1997,7 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                     return fail(error, "Select edges (or wires) only.");
                 // Several separate wires: all of them, in a compound (the caller
                 // shows them as separate objects).
-                const auto wires = connectEdges(collect(inputs, TopAbs_EDGE));
+                const auto wires = connectEdges(collect(inputs, TopAbs_EDGE), tolerance);
                 std::vector<TopoDS_Shape> pieces;
                 for (int i = 1; i <= wires->Length(); ++i) pieces.push_back(wires->Value(i));
                 return piecesOf(pieces);
@@ -2026,7 +2028,7 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                 if (!allOfTypes(inputs, {TopAbs_FACE, TopAbs_SHELL}))
                     return fail(error, "Select faces (or shells) only.");
                 // Faces not all joined: several shells.
-                return piecesOf(shellsOf(collect(inputs, TopAbs_FACE)));
+                return piecesOf(shellsOf(collect(inputs, TopAbs_FACE), tolerance));
             }
             case PrimKind::Solid: {
                 if (!allOfTypes(inputs, {TopAbs_FACE, TopAbs_SHELL}))
@@ -2050,7 +2052,7 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
                 const TopTools_IndexedMapOfShape solids = collect(inputs, TopAbs_SOLID);
                 std::vector<TopoDS_Shape> list;
                 for (int i = 1; i <= solids.Extent(); ++i) list.push_back(solids(i));
-                const auto pieces = compSolidsOf(list, error);
+                const auto pieces = compSolidsOf(list, error, tolerance);
                 if (pieces.empty()) return TopoDS_Shape();
                 return piecesOf(pieces);
             }

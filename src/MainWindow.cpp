@@ -5999,7 +5999,9 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     // The preview shows what the panel's Preview buttons ask (its own display
     // comes back on OK, commitOpResult).
     myOpResultDisplay = myOpResult->display;
-    myOpResult->display = myPreviewDisplay;
+    // Wire / shell / compsolid: their connections shown (junctions, shared edges / faces).
+    const bool connections = myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid;
+    myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0);
     // Its level of detail (the panel's Detail; the object made gets the default).
     myOpResult->deflection = myPreviewLevel == 3 ? 0.0 : std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
@@ -6039,6 +6041,14 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
         ctx->Display(myOpResult->vertices, AIS_WireFrame, -1, Standard_False);
     else if (ctx->IsDisplayed(myOpResult->vertices))
         ctx->Erase(myOpResult->vertices, Standard_False);
+    // Wires: their junctions (circles) and free ends (diamonds).
+    for (const Handle(AIS_Shape)& marks : {myOpResult->junctions, myOpResult->wireEnds}) {
+        if (marks.IsNull()) continue;
+        const bool show = myOp == Op::Wire && TopoDS_Iterator(marks->Shape()).More();
+        if (show && ctx->IsDisplayed(marks)) ctx->Redisplay(marks, Standard_False);
+        else if (show) ctx->Display(marks, AIS_WireFrame, -1, Standard_False);
+        else if (ctx->IsDisplayed(marks)) ctx->Erase(marks, Standard_False);
+    }
     // Preview on top: by default for points and lines (no faces), unless the
     // user chose (the box clicked).
     bool onTop = false;
@@ -6054,7 +6064,8 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
         ctx->Display(myOpResult->edges, AIS_WireFrame, -1, Standard_False);
     else if (ctx->IsDisplayed(myOpResult->edges))
         ctx->Erase(myOpResult->edges, Standard_False);
-    for (const Handle(AIS_Shape)& o : {myOpResult->ais, myOpResult->edges, myOpResult->vertices})
+    for (const Handle(AIS_Shape)& o :
+         {myOpResult->ais, myOpResult->edges, myOpResult->vertices, myOpResult->junctions, myOpResult->wireEnds})
         if (!o.IsNull() && ctx->IsDisplayed(o)) {
             ctx->SetZLayer(o, layer);
             myViewer->showOnlyHere(o);  // the preview: in the active view only
@@ -6354,7 +6365,10 @@ void MainWindow::startOp(Op op) {
             break;
         }
         case Op::Wire: {
-            p->addField(p->addTab("Edges"), edgesList);
+            const int edges = p->addTab("Edges");
+            p->addField(edges, edgesList);
+            p->addNumber(edges, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
+            p->addNote(-1, "pieces");
             const int points = p->addTab("Points");
             p->addField(points, pointsList);
             p->addOption(points, "closed", "Closed (back to the first point)");
@@ -6368,10 +6382,16 @@ void MainWindow::startOp(Op op) {
         case Op::Solid:
             p->addField(-1, {"faces", "Faces", "click faces", K::List, {TopAbs_FACE, TopAbs_SHELL},
                              TopAbs_FACE});
+            if (op == Op::Shell) {
+                p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
+                p->addNote(-1, "pieces");
+            }
             break;
         case Op::CompSolid:
             p->addField(-1, {"solids", "Solids", "click solids", K::List, {TopAbs_SOLID, TopAbs_COMPSOLID},
                              TopAbs_SOLID});
+            p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
+            p->addNote(-1, "pieces");
             break;
         case Op::Compound:
             p->addField(-1, {"shapes", "Shapes", "click the shapes", K::List, {}, userMode, true});
@@ -6812,9 +6832,10 @@ void MainWindow::startOp(Op op) {
         p->setPrimary(dimensions);
     } else {
         p->setPrimary({"dx", "dy", "dz", "distance", "normalDistance", "x", "y", "z", "position", "u", "v", "angle",
-                       "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width", "tolerance",
+                       "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width",
                        "uMin", "uMax", "vMin", "vMax",
                        "height"});
+        if (op == Op::Sew) p->setPrimary({"tolerance"});
     }
     TopAbs_ShapeEnum tabType = selectedType;
     if (op == Op::Plane) {  // three points selected: the plane through them
@@ -6967,7 +6988,7 @@ void MainWindow::updateOp() {
             kind = PrimKind::Wire;
             if (tab == 0) {
                 if (p->shapes("edges").empty()) need = "Click connected edges, in any order.";
-                else shape = build::make(kind, p->shapes("edges"), &error);
+                else shape = build::make(kind, p->shapes("edges"), &error, p->number("tolerance"));
             } else {
                 const bool closed = p->option("closed");
                 if (closed) extra << "(closed)";
@@ -6988,12 +7009,12 @@ void MainWindow::updateOp() {
         case Op::Solid:
             kind = myOp == Op::Shell ? PrimKind::Shell : PrimKind::Solid;
             if (p->shapes("faces").empty()) need = "Click faces.";
-            else shape = build::make(kind, p->shapes("faces"), &error);
+            else shape = build::make(kind, p->shapes("faces"), &error, myOp == Op::Shell ? p->number("tolerance") : 1e-6);
             break;
         case Op::CompSolid:
             kind = PrimKind::CompSolid;
             if (p->shapes("solids").empty()) need = "Click solids.";
-            else shape = build::make(kind, p->shapes("solids"), &error);
+            else shape = build::make(kind, p->shapes("solids"), &error, p->number("tolerance"));
             break;
         case Op::Compound:
             if (p->shapes("shapes").empty()) need = "Click the shapes.";
@@ -7776,6 +7797,20 @@ void MainWindow::updateOp() {
         case Op::Rotation:
         case Op::MoveTo:
             break;
+    }
+    // Wire / shell / compsolid: how many pieces the inputs gave.
+    if ((myOp == Op::Wire && tab == 0) || myOp == Op::Shell || myOp == Op::CompSolid) {
+        QString text;
+        if (!shape.IsNull()) {
+            int n = 0;
+            if (shape.ShapeType() == TopAbs_COMPOUND)
+                for (TopoDS_Iterator it(shape); it.More(); it.Next()) ++n;
+            else
+                n = 1;
+            const char* what = myOp == Op::Wire ? "wire" : myOp == Op::Shell ? "shell" : "compsolid";
+            text = QString("Result: %1 %2%3").arg(n).arg(what).arg(n == 1 ? "" : "s");
+        }
+        p->setNote("pieces", text);
     }
     // Modify operations: each object gets its own new shape (on OK).
     if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
