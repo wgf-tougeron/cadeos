@@ -1,4 +1,5 @@
 #include "Viewer.h"
+#include <Graphic3d_AspectFillArea3d.hxx>
 #include <map>
 #include <AIS_ColoredDrawer.hxx>
 #include <AIS_DataMapOfShapeDrawer.hxx>
@@ -148,6 +149,7 @@ Viewer::Viewer(QWidget* parent, Viewer* shared) : QWidget(parent) {
     for (const auto& [type, color] : localHighlights) {
         const Handle(Prs3d_Drawer)& style = myContext->HighlightStyle(type);
         style->SetColor(color);
+        setMatteFill(style, color);
         style->SetDisplayMode(AIS_Shaded);
         style->SetZLayer(Graphic3d_ZLayerId_UNKNOWN);  // the object's layer: its carrier's ("Top", or in front)
     }
@@ -303,6 +305,20 @@ void Viewer::setSelectedEdgeWidth(double width) {
     style->SetUnFreeBoundaryAspect(new Prs3d_LineAspect(color, Aspect_TOL_SOLID, width));
 }
 
+/// Faces highlighted in a matte color: with the object's own material, a face seen
+/// straight on reflected the light and looked almost white.
+void Viewer::setMatteFill(const Handle(Prs3d_Drawer)& style, const Quantity_Color& color) {
+    Graphic3d_MaterialAspect matte = myContext->DefaultDrawer()->ShadingAspect()->Material();
+    matte.SetSpecularColor(Quantity_Color(0, 0, 0, Quantity_TOC_RGB));
+    matte.SetColor(color);
+    Handle(Graphic3d_AspectFillArea3d) fill = new Graphic3d_AspectFillArea3d;
+    fill->SetInteriorStyle(Aspect_IS_SOLID);
+    fill->SetInteriorColor(color);
+    fill->SetFrontMaterial(matte);
+    fill->SetBackMaterial(matte);
+    style->SetBasicFillAreaAspect(fill);
+}
+
 void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
                                 const Quantity_Color& subSelected) {
     DLOG_SLOW("Viewer::setHighlightColors");
@@ -310,6 +326,8 @@ void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Colo
     myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalDynamic)->SetColor(hover);
     myContext->HighlightStyle(Prs3d_TypeOfHighlight_Selected)->SetColor(selected);
     myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalSelected)->SetColor(subSelected);
+    setMatteFill(myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalDynamic), hover);
+    setMatteFill(myContext->HighlightStyle(Prs3d_TypeOfHighlight_LocalSelected), subSelected);
     myView->Redraw();
 }
 

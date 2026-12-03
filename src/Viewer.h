@@ -139,6 +139,7 @@ public:
     void resizeLater();  // the window's new size read again a bit later (X applies it late)
     void setBackground(const Quantity_Color& top, const Quantity_Color& bottom);  // a vertical gradient  // what it shows (an empty image on failure)
     /// Highlight colors: hover, selected objects, selected sub-shapes.
+    void setMatteFill(const Handle(Prs3d_Drawer)& style, const Quantity_Color& color);
     void setHighlightColors(const Quantity_Color& hover, const Quantity_Color& selected,
                             const Quantity_Color& subSelected);
     /// Mouse: left drag = box / polygon selection and right drag = rotation
