@@ -6357,7 +6357,7 @@ void MainWindow::startOp(Op op) {
         case Op::Edge: {
             p->addField(p->addTab("Points"), pointsList);
             const int fromFace = p->addTab("From face");
-            p->addField(fromFace, single("face", "Face", "click a face", TopAbs_FACE));
+            p->addField(fromFace, {"faces", "Faces", "click faces", K::Set, {TopAbs_FACE}, TopAbs_FACE});
             p->addField(fromFace, single("through", "Through point", "optional", TopAbs_VERTEX));
             p->addChoice(fromFace, "iso", "Iso-line", {"U constant", "V constant"});
             p->addNumber(fromFace, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
@@ -6565,7 +6565,7 @@ void MainWindow::startOp(Op op) {
             p->addField(byNormal, single("point", "Point", "origin", TopAbs_VERTEX));
             p->addField(byNormal, single("normal", "Normal", "click a straight edge", TopAbs_EDGE));
             const int onFace = p->addTab("On a face");
-            p->addField(onFace, single("face", "Face", "click a face", TopAbs_FACE));
+            p->addField(onFace, {"faces", "Faces", "click faces", K::Set, {TopAbs_FACE}, TopAbs_FACE});
             const int three = p->addTab("Three points");
             p->addField(three, single("point1", "Point 1", "click a point", TopAbs_VERTEX));
             p->addField(three, single("point2", "Point 2", "click a point", TopAbs_VERTEX));
@@ -6865,7 +6865,8 @@ void MainWindow::updateOp() {
     myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate ||
                    myOp == Op::Projection || myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation ||
                    myOp == Op::MoveTo) &&
-                  p->shapes("shapes").size() > 1;
+                      p->shapes("shapes").size() > 1 ||
+                  (myOp == Op::Plane && p->currentTab() == 1 && p->shapes("faces").size() > 1);
     myInPlace.clear();
     myInPlaceDeleted.clear();
     // The preview: off by itself for big inputs (unless the box was clicked); off,
@@ -6963,21 +6964,34 @@ void MainWindow::updateOp() {
         }
         case Op::Edge:
             kind = PrimKind::Edge;
-            if (tab == 1) {  // iso-line of a face
+            if (tab == 1) {  // iso-line of each face
                 const bool uConstant = p->choice("iso") == 0;
-                double t = p->number("position");
-                // Through a point: the position of its projection on the face.
-                if (!p->shape("face").IsNull() && !p->shape("through").IsNull()) {
-                    double u = 0, v = 0;
-                    if (build::faceParameters(p->shape("face"), pointOf(p->shape("through")), u, v, &error)) {
+                const auto faces = p->shapes("faces");
+                if (faces.empty()) need = "Click faces.";
+                BRep_Builder builder;
+                TopoDS_Compound all;
+                builder.MakeCompound(all);
+                int count = 0;
+                for (size_t i = 0; i < faces.size() && error.isEmpty(); ++i) {
+                    double t = p->number("position");
+                    // Through a point: the position of its projection on the face.
+                    if (!p->shape("through").IsNull()) {
+                        double u = 0, v = 0;
+                        if (!build::faceParameters(faces[i], pointOf(p->shape("through")), u, v, &error)) break;
                         t = uConstant ? u : v;
-                        p->setNumber("position", t);  // shown (no change signal)
+                        if (i == 0) p->setNumber("position", t);  // shown (no change signal)
                     }
+                    if (i == 0) extra << QString("(%1 = %2)").arg(uConstant ? "U" : "V").arg(t);
+                    const TopoDS_Shape line = build::isoLine(faces[i], !uConstant, t, p->option("trim"), &error);
+                    if (line.IsNull()) break;
+                    // Several pieces (trimmed): each one an edge of the result.
+                    if (line.ShapeType() == TopAbs_COMPOUND)
+                        for (TopoDS_Iterator it(line); it.More(); it.Next(), ++count) builder.Add(all, it.Value());
+                    else
+                        builder.Add(all, line), ++count;
                 }
-                extra << QString("(%1 = %2)").arg(uConstant ? "U" : "V").arg(t);
-                if (p->shape("face").IsNull()) need = "Click a face.";
-                else if (error.isEmpty())  // (a point that could not be projected: its error)
-                    shape = build::isoLine(p->shape("face"), !uConstant, t, p->option("trim"), &error);
+                if (error.isEmpty() && count > 0)
+                    shape = count == 1 ? TopoDS_Shape(TopoDS_Iterator(all).Value()) : TopoDS_Shape(all);
             } else if (p->shapes("points").size() < 2) {
                 need = "Click two points (a segment) or more (a spline).";
             } else {
@@ -7360,11 +7374,18 @@ void MainWindow::updateOp() {
                     shape = build::planeThroughPoints(pointOf(p->shape("point1")), pointOf(p->shape("point2")),
                                                       pointOf(p->shape("point3")), p->number("size"), &error);
                 break;
-            } else if (p->shape("face").IsNull()) {
-                need = "Click a face.";
-            } else {
-                gp_Dir n;
-                if (build::faceNormal(p->shape("face"), nullptr, center, n, &error)) normal = gp_Vec(n);
+            } else if (p->shapes("faces").empty()) {
+                need = "Click faces.";
+            } else {  // a plane on each face (its center, its normal)
+                std::vector<TopoDS_Shape> planes;
+                for (const TopoDS_Shape& face : p->shapes("faces")) {
+                    gp_Dir n;
+                    if (!build::faceNormal(face, nullptr, center, n, &error)) break;
+                    planes.push_back(build::plane(center, gp_Vec(n), p->number("size"), &error));
+                    if (planes.back().IsNull()) break;
+                }
+                if (error.isEmpty()) shape = oneOrCompound(planes);
+                break;
             }
             if (need.isEmpty() && error.isEmpty()) shape = build::plane(center, normal, p->number("size"), &error);
             break;
