@@ -2605,6 +2605,14 @@ bool MainWindow::isSelectableInView(const Part* p) const {
     return it ? ancestorsSelectable(it) : true;
 }
 
+QTreeWidgetItem* MainWindow::targetCollection() const {
+    if (myOpFolder && myOpPanel && myOpPanel->folderChosen()) {
+        const auto folders = collectionItems();
+        if (std::find(folders.begin(), folders.end(), myOpFolder) != folders.end()) return myOpFolder;
+    }
+    return myActiveCollection;
+}
+
 QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bool selectable,
                                            QTreeWidgetItem* parent) {
     DLOG_SLOW("MainWindow::addCollection");
@@ -6508,7 +6516,16 @@ void MainWindow::startOp(Op op) {
     const bool onlyChangesObjects = op == Op::Scale || op == Op::Mirror || op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                                     op == Op::AddSubShapes || op == Op::ChangeColor ||
                                     op == Op::Transparency || op == Op::Deflection;
-    if (!onlyChangesObjects) p->addNameField();
+    myOpFolder = nullptr;
+    if (!onlyChangesObjects) {
+        p->addNameField();
+        p->addFolderField([this]() -> QString {
+            const auto selected = myTree->selectedItems();
+            if (selected.size() != 1 || !isCollection(selected.front()) || isLabel(selected.front())) return {};
+            myOpFolder = selected.front();
+            return myOpFolder->text(kColName);
+        });
+    }
     // In place by default: "Make a copy" leaves the objects as they are, the result
     // is a new object (moves: the objects stay, copies move).
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||

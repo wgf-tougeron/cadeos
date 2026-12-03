@@ -109,7 +109,9 @@ private:
     static std::map<int, bool> collectionViews(QTreeWidgetItem* collection);
     static void setCollectionViews(QTreeWidgetItem* collection, const std::map<int, bool>& views);
     QTreeWidgetItem* newCollection(QTreeWidgetItem* parent = nullptr);  // null: at the root
-    QTreeWidgetItem* targetCollection() const { return myActiveCollection; }
+    /// Where new objects go: the operation's own folder (its Folder field), else the target folder.
+    QTreeWidgetItem* targetCollection() const;
+    QTreeWidgetItem* myOpFolder = nullptr;  // the Folder field of the open operation
     void setActiveCollection(QTreeWidgetItem* collection);
     std::vector<QTreeWidgetItem*> partItems() const;
     bool canDrop(const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent) const;

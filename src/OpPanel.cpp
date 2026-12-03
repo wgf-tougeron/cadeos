@@ -70,6 +70,25 @@ void OpPanel::addNameField() {
     myLayout->insertWidget(1, row);  // under the title
 }
 
+void OpPanel::addFolderField(std::function<QString()> pick) {
+    if (myFolder) return;
+    myFolderPick = std::move(pick);
+    auto* row = new QWidget;
+    auto* f = new QFormLayout(row);
+    f->setContentsMargins(0, 0, 0, 0);
+    myFolder = new QLineEdit;
+    myFolder->setObjectName("resultFolder");
+    myFolder->setReadOnly(true);
+    myFolder->setPlaceholderText("target folder");
+    myFolder->installEventFilter(this);
+    f->addRow("Folder", myFolder);
+    myLayout->insertWidget(myName ? 2 : 1, row);  // under the name
+}
+
+bool OpPanel::folderChosen() const {
+    return myFolder && !myFolder->text().isEmpty();
+}
+
 void OpPanel::setResultName(const QString& name) {
     if (myName) myName->setText(name);
 }
@@ -504,6 +523,7 @@ bool OpPanel::accepts(const Field* f, TopAbs_ShapeEnum type) const {
 }
 
 void OpPanel::activate(Field* f) {
+    myFolderActive = false;
     myActive = f;
     refresh();
     emit expectedInputChanged();
@@ -523,8 +543,9 @@ void OpPanel::activateFirstEmpty() {
 
 void OpPanel::refresh() {
     myRefreshing = true;
+    if (myFolder) myFolder->setStyleSheet(myFolderActive ? kOutline : "");
     for (const auto& f : myFields) {
-        const bool active = f.get() == myActive;
+        const bool active = !myFolderActive && f.get() == myActive;
         f->button->setChecked(active);
         if (f->line) {
             f->line->setText(f->names.join(", "));
@@ -605,6 +626,19 @@ void OpPanel::emitAllChanged() {
 }
 
 bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
+    if (myFolder && watched == myFolder) {
+        if (event->type() == QEvent::MouseButtonPress && !myFolderActive) {  // the next tree click: the folder
+            myFolderActive = true;
+            refresh();
+            emit expectedInputChanged();
+        } else if (event->type() == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent*>(event)->key();
+            if ((key == Qt::Key_Delete || key == Qt::Key_Backspace) && !myFolder->text().isEmpty()) {
+                myFolder->clear();
+                return true;
+            }
+        }
+    }
     if (event->type() == QEvent::MouseButtonPress)
         for (const auto& f : myFields)
             if (watched == f->line || (f->list && watched == f->list->viewport())) {
@@ -637,10 +671,20 @@ void OpPanel::initialSelectionTaken() {
 }
 
 TopAbs_ShapeEnum OpPanel::expectedInput() const {
+    if (myFolderActive) return TopAbs_SHAPE;  // whole objects (a folder is clicked in the tree)
     return myActive ? myActive->spec.selectionMode : TopAbs_SHAPE;
 }
 
 OperationPanel::Pick OpPanel::takeSelection() {
+    if (myFolderActive) {  // a folder of the tree, then back to the fields
+        const QString name = myFolderPick ? myFolderPick() : QString();
+        if (name.isEmpty()) return Pick::None;
+        myFolder->setText(name);
+        myFolderActive = false;
+        refresh();
+        emit expectedInputChanged();
+        return Pick::Taken;
+    }
     // A field filled by buttons: clicks (even in the void) only select.
     // What is selected that is already in the list gets selected in the list
     // too (a group selected: its sub-shapes that are in the list).

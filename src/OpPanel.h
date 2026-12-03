@@ -92,6 +92,11 @@ public:
     void addNameField();
     QString resultName() const;
     void setResultName(const QString& name);
+    /// "Folder" of the new objects (under the name): a click in it, then a click on a
+    /// folder of the tree (pick: its name, empty if no folder is selected); Del empties
+    /// it (the target folder then).
+    void addFolderField(std::function<QString()> pick);
+    bool folderChosen() const;
     /// Adds / removes shapes to / from a Set or List field (programmatically).
     void addToField(const QString& field, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
     void removeFromField(const QString& field, const std::vector<TopoDS_Shape>& shapes);
@@ -192,6 +197,9 @@ private:
     std::vector<QWidget*> myPages;
     QLabel* myStatus = nullptr;
     QLineEdit* myName = nullptr;
+    QLineEdit* myFolder = nullptr;
+    std::function<QString()> myFolderPick;
+    bool myFolderActive = false;  // the next click in the tree gives the folder
     std::vector<std::unique_ptr<Field>> myFields;
     std::vector<Value> myValues;
     std::map<QString, QLabel*> myNotes;
