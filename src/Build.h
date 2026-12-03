@@ -177,6 +177,10 @@ TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& 
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
 /// Rectangle face in a plane (0: XY, 1: YZ, 2: ZX) from a corner (or its center).
 /// A square face of side `size` centered on a point, normal to a vector.
+/// Sewing: faces (and edges) of the shapes closer than the tolerance merged, shared
+/// edges and vertices made one; freeEdges: how many edges are still free after.
+TopoDS_Shape sew(const std::vector<TopoDS_Shape>& shapes, double tolerance, bool nonManifold, int* freeEdges,
+                 QString* error);
 TopoDS_Shape plane(const gp_Pnt& center, const gp_Vec& normal, double size, QString* error);
 /// A square face of side size through three points, centered on their middle, its sides
 /// parallel and perpendicular to the first two points' line.

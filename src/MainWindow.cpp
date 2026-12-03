@@ -1431,6 +1431,7 @@ void MainWindow::createActions() {
     modifyActs.push_back(scaleAct);
     modifyActs.push_back(modifyMenu->addAction(icons::fillet(), "Fillet", this, [this] { startOp(Op::Fillet); }));
     modifyActs.push_back(modifyMenu->addAction(icons::chamfer(), "Chamfer", this, [this] { startOp(Op::Chamfer); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
     modifyMenu->addSeparator();
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
                                                [this] { startOp(Op::AddSubShapes); });
@@ -6042,7 +6043,7 @@ void MainWindow::startOp(Op op) {
     {
         const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale ||
                            op == Op::Mirror;
-        const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes ||
+        const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                              op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
         const bool copies = gOptions.copy && op != Op::Detach && op != Op::ChangeColor;  // "Make a copy" checked at start
         if ((moves || changes) && !copies) {
@@ -6094,7 +6095,7 @@ void MainWindow::startOp(Op op) {
         {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
         {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
-        {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
+        {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
         {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"},
         {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
@@ -6237,6 +6238,13 @@ void MainWindow::startOp(Op op) {
             myChamferValues.clear();
             break;
         }
+        case Op::Sew:  // in place: each object, or all of them into the first one
+            p->addField(-1, {"shapes", "Shapes", "click the objects to sew", K::Set, {}, userMode, true});
+            p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
+            p->addOption(-1, "together", "Into one object (the first)", true);
+            p->addOption(-1, "nonManifold", "Non-manifold");
+            p->addNote(-1, "report");
+            break;
         case Op::Split:  // whole objects, or some of their sub-shapes only
             p->addField(-1, {"shapes", "Shapes", "click the objects (or sub-shapes) to split", K::Set, {},
                              userMode, true});
@@ -6489,14 +6497,15 @@ void MainWindow::startOp(Op op) {
     // Every operation that can make a new object (or folder): its name can be
     // given (translation / rotation: copies of sub-shapes; Detach: the detached
     // object). Only those changing objects in place have none.
-    const bool onlyChangesObjects = op == Op::Scale || op == Op::Mirror || op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes ||
+    const bool onlyChangesObjects = op == Op::Scale || op == Op::Mirror || op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                                     op == Op::AddSubShapes || op == Op::ChangeColor ||
                                     op == Op::Transparency || op == Op::Deflection;
     if (!onlyChangesObjects) p->addNameField();
     // In place by default: "Make a copy" leaves the objects as they are, the result
     // is a new object (moves: the objects stay, copies move).
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||
-        op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::RemoveSubShapes || op == Op::AddSubShapes)
+        op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
+        op == Op::AddSubShapes)
         p->addOption(-1, "copy", "Make a copy", gOptions.copy);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
@@ -6581,7 +6590,7 @@ void MainWindow::startOp(Op op) {
         p->setPrimary(dimensions);
     } else {
         p->setPrimary({"dx", "dy", "dz", "distance", "normalDistance", "x", "y", "z", "position", "u", "v", "angle",
-                       "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width",
+                       "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width", "tolerance",
                        "height"});
     }
     TopAbs_ShapeEnum tabType = selectedType;
@@ -7364,6 +7373,54 @@ void MainWindow::updateOp() {
             shape = result;
             break;
         }
+        case Op::Sew: {
+            myInPlace.clear();
+            myInPlaceDeleted.clear();
+            std::vector<Part*> parts;
+            for (const TopoDS_Shape& src : p->shapes("shapes")) {
+                Part* part = wholePartOf(src);
+                if (!part) {
+                    error = "Sewing: whole objects only.";
+                    break;
+                }
+                if (std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
+            }
+            if (!error.isEmpty()) break;
+            if (parts.empty()) {
+                need = "Click the objects to sew.";
+                p->setNote("report", QString());
+                break;
+            }
+            const double tolerance = p->number("tolerance");
+            const bool nonManifold = p->option("nonManifold");
+            int free = 0;
+            std::vector<TopoDS_Shape> results;
+            if (p->option("together")) {
+                std::vector<TopoDS_Shape> all;
+                for (Part* part : parts) all.push_back(part->shape);
+                const TopoDS_Shape result = build::sew(all, tolerance, nonManifold, &free, &error);
+                if (result.IsNull()) break;
+                myInPlace.emplace_back(parts.front(), build::simplest(result));
+                for (size_t i = 1; i < parts.size(); ++i) myInPlaceDeleted.push_back(parts[i]);
+                results.push_back(result);
+            } else {
+                for (Part* part : parts) {
+                    int n = 0;
+                    const TopoDS_Shape result = build::sew({part->shape}, tolerance, nonManifold, &n, &error);
+                    if (result.IsNull()) break;
+                    free += n;
+                    myInPlace.emplace_back(part, build::simplest(result));
+                    results.push_back(result);
+                }
+                if (!error.isEmpty()) {
+                    myInPlace.clear();
+                    break;
+                }
+            }
+            p->setNote("report", QString("Free edges: %1").arg(free));
+            shape = oneOrCompound(results);
+            break;
+        }
         case Op::Split: {
             if (p->shapes("shapes").empty()) {
                 need = "Click the objects (or sub-shapes) to split.";
@@ -7487,7 +7544,7 @@ void MainWindow::updateOp() {
     }
     // Modify operations: each object gets its own new shape (on OK).
     if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
-        myOp != Op::Fillet && myOp != Op::Chamfer)
+        myOp != Op::Fillet && myOp != Op::Chamfer && myOp != Op::Sew)
         myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();

@@ -1495,6 +1495,19 @@ TopoDS_Shape plane(const gp_Pnt& center, const gp_Vec& normal, double size, QStr
     return BRepBuilderAPI_MakeFace(pln, -size / 2, size / 2, -size / 2, size / 2).Shape();
 }
 
+TopoDS_Shape sew(const std::vector<TopoDS_Shape>& shapes, double tolerance, bool nonManifold, int* freeEdges,
+                 QString* error) {
+    if (!(tolerance > 0)) return fail(error, "The tolerance must be positive.");
+    if (shapes.empty()) return fail(error, "Nothing to sew.");
+    BRepBuilderAPI_Sewing sewing(tolerance, Standard_True, Standard_True, Standard_True, nonManifold);
+    for (const TopoDS_Shape& s : shapes) sewing.Add(s);
+    sewing.Perform();
+    const TopoDS_Shape result = sewing.SewedShape();
+    if (result.IsNull()) return fail(error, "The sewing failed.");
+    if (freeEdges) *freeEdges = sewing.NbFreeEdges();
+    return result;
+}
+
 TopoDS_Shape planeThroughPoints(const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c, double size, QString* error) {
     if (!(size > 0)) return fail(error, "The size must be positive.");
     const gp_Vec ab(a, b), ac(a, c);

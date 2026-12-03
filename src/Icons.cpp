@@ -582,6 +582,21 @@ QIcon mirror() {
     }, true);
 }
 
+QIcon sew() {
+    // Two plates meeting, stitched across their seam (magenta).
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(150, 155, 165));
+        const QPointF left[] = {{4, 20}, {30, 8}, {30, 44}, {4, 56}};
+        p.drawPolygon(left, 4);
+        const QPointF right[] = {{34, 8}, {60, 20}, {60, 56}, {34, 44}};
+        p.drawPolygon(right, 4);
+        p.setPen(QPen(QColor(210, 63, 210), 4, Qt::SolidLine, Qt::RoundCap));
+        for (double y : {14.0, 24.0, 34.0, 44.0}) p.drawLine(QPointF(24, y), QPointF(40, y + 4));
+    }, true);
+}
+
 QIcon selectContent() {
     // A folder and, one level below it, its items selected (magenta).
     return render([](QPainter& p) {

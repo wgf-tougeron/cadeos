@@ -21,7 +21,8 @@ QIcon measure(int type);
 QIcon newFolder();
 QIcon newLabel();  // a text label in the tree
 QIcon selectContent();
-QIcon mirror();  // Transform > Mirror  // a folder's content selected
+QIcon mirror();
+QIcon sew();  // Transform > Mirror  // a folder's content selected
 QIcon synchronize();  // 3D views moved together
 QIcon batchExport();  // one file per object
 QIcon sketch();
