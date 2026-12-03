@@ -597,6 +597,25 @@ QIcon sew() {
     }, true);
 }
 
+QIcon restore() {
+    // A trimmed face (magenta) and the whole surface it lies on, dashed around it.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 3, Qt::DashLine, Qt::FlatCap, Qt::MiterJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(5, 5, 54, 54));
+        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(210, 63, 210));
+        QPainterPath trimmed;
+        trimmed.moveTo(18, 18);
+        trimmed.lineTo(46, 18);
+        trimmed.quadTo(36, 32, 46, 46);
+        trimmed.lineTo(18, 46);
+        trimmed.closeSubpath();
+        p.drawPath(trimmed);
+    }, true);
+}
+
 QIcon selectContent() {
     // A folder and, one level below it, its items selected (magenta).
     return render([](QPainter& p) {

@@ -43,6 +43,12 @@
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <Geom_Surface.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_BoundedCurve.hxx>
+#include <Geom_BoundedSurface.hxx>
+#include <GeomLib.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <Geom_Curve.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -1493,6 +1499,126 @@ TopoDS_Shape plane(const gp_Pnt& center, const gp_Vec& normal, double size, QStr
     if (!(size > 0)) return fail(error, "The size must be positive.");
     const gp_Pln pln(gp_Ax3(center, gp_Dir(normal)));
     return BRepBuilderAPI_MakeFace(pln, -size / 2, size / 2, -size / 2, size / 2).Shape();
+}
+
+namespace {
+/// The curve under a trimmed curve (the whole geometry).
+Handle(Geom_Curve) basisCurve(Handle(Geom_Curve) c) {
+    while (auto t = Handle(Geom_TrimmedCurve)::DownCast(c)) c = t->BasisCurve();
+    return c;
+}
+Handle(Geom_Surface) basisSurface(Handle(Geom_Surface) s) {
+    while (auto t = Handle(Geom_RectangularTrimmedSurface)::DownCast(s)) s = t->BasisSurface();
+    return s;
+}
+}  // namespace
+
+TopoDS_Shape restoreEdge(const TopoDS_Shape& shape, double tMin, double tMax, QString* error) {
+    if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE) return fail(error, "Not an edge.");
+    if (!(tMin < tMax)) return fail(error, "The minimum must be below the maximum.");
+    const TopoDS_Edge edge = TopoDS::Edge(shape);
+    double f = 0, l = 0;
+    Handle(Geom_Curve) c = BRep_Tool::Curve(edge, f, l);  // placed
+    if (c.IsNull()) return fail(error, "The edge has no curve.");
+    if (edge.Orientation() == TopAbs_REVERSED) {  // 0 at the edge's first vertex
+        const double nf = c->ReversedParameter(l), nl = c->ReversedParameter(f);
+        c = c->Reversed();
+        f = nf;
+        l = nl;
+    }
+    c = Handle(Geom_Curve)::DownCast(basisCurve(c)->Copy());
+    double a = f + (l - f) * tMin, b = f + (l - f) * tMax;
+    try {
+        if (c->IsPeriodic()) {
+            if (b - a > c->Period() + Precision::PConfusion()) return fail(error, "More than one turn.");
+        } else if (a < c->FirstParameter() - Precision::PConfusion() || b > c->LastParameter() + Precision::PConfusion()) {
+            auto bounded = Handle(Geom_BoundedCurve)::DownCast(c);
+            if (bounded.IsNull()) return fail(error, "The curve cannot go that far.");
+            // Points beyond the ends (along the end tangents), the curve extended to them,
+            // their parameters found again on it.
+            auto beyond = [&](double end, double t) {
+                gp_Pnt p;
+                gp_Vec d;
+                c->D1(end, p, d);
+                return p.Translated(d * (t - end));
+            };
+            const gp_Pnt pa = a < c->FirstParameter() ? beyond(c->FirstParameter(), a) : c->Value(a);
+            const gp_Pnt pb = b > c->LastParameter() ? beyond(c->LastParameter(), b) : c->Value(b);
+            if (b > c->LastParameter()) GeomLib::ExtendCurveToPoint(bounded, pb, 2, Standard_True);
+            if (a < c->FirstParameter()) GeomLib::ExtendCurveToPoint(bounded, pa, 2, Standard_False);
+            c = bounded;
+            GeomAPI_ProjectPointOnCurve onA(pa, c), onB(pb, c);
+            if (onA.NbPoints() == 0 || onB.NbPoints() == 0) return fail(error, "The curve could not be extended.");
+            a = onA.LowerDistanceParameter();
+            b = onB.LowerDistanceParameter();
+            if (!(a < b)) return fail(error, "The curve could not be extended.");
+        }
+        BRepBuilderAPI_MakeEdge make(c, a, b);
+        if (!make.IsDone()) return fail(error, "No edge could be made.");
+        return make.Edge();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("The edge could not be made: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape restoreFace(const TopoDS_Shape& shape, double uMin, double uMax, double vMin, double vMax,
+                         QString* error) {
+    if (shape.IsNull() || shape.ShapeType() != TopAbs_FACE) return fail(error, "Not a face.");
+    if (!(uMin < uMax) || !(vMin < vMax)) return fail(error, "The minimums must be below the maximums.");
+    const TopoDS_Face face = TopoDS::Face(shape);
+    double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    Handle(Geom_Surface) s = BRep_Tool::Surface(face);  // placed
+    if (s.IsNull()) return fail(error, "The face has no surface.");
+    s = Handle(Geom_Surface)::DownCast(basisSurface(s)->Copy());
+    double a = u0 + (u1 - u0) * uMin, b = u0 + (u1 - u0) * uMax;
+    double c = v0 + (v1 - v0) * vMin, d = v0 + (v1 - v0) * vMax;
+    try {
+        double su0 = 0, su1 = 0, sv0 = 0, sv1 = 0;
+        s->Bounds(su0, su1, sv0, sv1);
+        const double eps = Precision::PConfusion();
+        // Beyond a bounded surface's own bounds: extended there by the length the
+        // parameters ask for (measured along the boundary's middle).
+        auto bounded = Handle(Geom_BoundedSurface)::DownCast(s);
+        auto extend = [&](bool inU, bool after, double target) {
+            if (bounded.IsNull()) return false;
+            const double edge = inU ? (after ? su1 : su0) : (after ? sv1 : sv0);
+            const double mid = inU ? (std::max(c, sv0) + std::min(d, sv1)) / 2 : (std::max(a, su0) + std::min(b, su1)) / 2;
+            gp_Pnt p;
+            gp_Vec du, dv;
+            if (inU) s->D1(edge, mid, p, du, dv);
+            else s->D1(mid, edge, p, du, dv);
+            const double length = (inU ? du : dv).Magnitude() * std::abs(target - edge);
+            if (length < Precision::Confusion()) return true;
+            GeomLib::ExtendSurfByLength(bounded, length, 2, inU, after);
+            s = bounded;
+            s->Bounds(su0, su1, sv0, sv1);
+            return true;
+        };
+        if (!s->IsUPeriodic()) {
+            if (b > su1 + eps && !extend(true, true, b)) return fail(error, "The surface cannot go that far in U.");
+            if (a < su0 - eps && !extend(true, false, a)) return fail(error, "The surface cannot go that far in U.");
+            if (b > su1 + eps) b = su1;
+            if (a < su0 - eps) a = su0;
+        } else if (b - a > s->UPeriod() + eps) {
+            return fail(error, "More than one turn in U.");
+        }
+        if (!s->IsVPeriodic()) {
+            if (d > sv1 + eps && !extend(false, true, d)) return fail(error, "The surface cannot go that far in V.");
+            if (c < sv0 - eps && !extend(false, false, c)) return fail(error, "The surface cannot go that far in V.");
+            if (d > sv1 + eps) d = sv1;
+            if (c < sv0 - eps) c = sv0;
+        } else if (d - c > s->VPeriod() + eps) {
+            return fail(error, "More than one turn in V.");
+        }
+        BRepBuilderAPI_MakeFace make(s, a, b, c, d, Precision::Confusion());
+        if (!make.IsDone()) return fail(error, "No face could be made.");
+        TopoDS_Shape result = make.Face();
+        if (face.Orientation() == TopAbs_REVERSED) result.Reverse();
+        return result;
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("The face could not be made: %1").arg(e.GetMessageString()));
+    }
 }
 
 TopoDS_Shape sew(const std::vector<TopoDS_Shape>& shapes, double tolerance, bool nonManifold, int* freeEdges,

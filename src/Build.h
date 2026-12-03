@@ -177,6 +177,14 @@ TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& 
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
 /// Rectangle face in a plane (0: XY, 1: YZ, 2: ZX) from a corner (or its center).
 /// A square face of side `size` centered on a point, normal to a vector.
+/// Restore (untrim / extend): the edge's curve between the relative parameters tMin and
+/// tMax of the edge (0 and 1: the edge itself; below 0 or above 1: beyond its ends, the
+/// curve extended if it ends there).
+TopoDS_Shape restoreEdge(const TopoDS_Shape& edge, double tMin, double tMax, QString* error);
+/// The face's surface over the relative U / V bounds of the face's UV box (0..1: the face
+/// without its trimming and holes; beyond: the surface extended if it ends there).
+TopoDS_Shape restoreFace(const TopoDS_Shape& face, double uMin, double uMax, double vMin, double vMax,
+                         QString* error);
 /// Sewing: faces (and edges) of the shapes closer than the tolerance merged, shared
 /// edges and vertices made one; freeEdges: how many edges are still free after.
 TopoDS_Shape sew(const std::vector<TopoDS_Shape>& shapes, double tolerance, bool nonManifold, int* freeEdges,

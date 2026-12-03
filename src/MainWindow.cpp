@@ -1405,7 +1405,7 @@ void MainWindow::createActions() {
     editMenu->insertAction(editMenu->actions().value(3), duplicateAct);  // after Undo / Redo
     for (const auto& [o, icon, label] : std::initializer_list<std::tuple<Op, QIcon, const char*>>{
              {Op::Projection, icons::projection(), "Projection"}, {Op::Normal, icons::normal(), "Normal"},
-             {Op::ClosestPoints, icons::closestPoints(), "Closest points"}}) {
+             {Op::ClosestPoints, icons::closestPoints(), "Closest points"}, {Op::Restore, icons::restore(), "Restore"}}) {
         const Op op = o;
         operationActs.push_back(operationsMenu->addAction(icon, label, this, [this, op] { startOp(op); }));
     }
@@ -6097,7 +6097,7 @@ void MainWindow::startOp(Op op) {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"},
         {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -6250,6 +6250,14 @@ void MainWindow::startOp(Op op) {
                              userMode, true});
             p->addField(p->addTab("With tools"), {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
             p->addTab("Between their parts");  // each compound: its shapes cut one another
+            break;
+        case Op::Restore:  // each edge / face: its curve / surface between relative bounds
+            p->addField(-1, {"shapes", "Shapes", "click the edges / faces", K::Set, {TopAbs_EDGE, TopAbs_FACE},
+                             userMode, true});
+            p->addNumber(-1, "uMin", "U min", 0, -1e6, 1e6, 4, 0.1);
+            p->addNumber(-1, "uMax", "U max", 1, -1e6, 1e6, 4, 0.1);
+            p->addNumber(-1, "vMin", "V min (faces)", 0, -1e6, 1e6, 4, 0.1);
+            p->addNumber(-1, "vMax", "V max (faces)", 1, -1e6, 1e6, 4, 0.1);
             break;
         case Op::Projection: {
             p->addField(-1, {"shapes", "Shapes", "click the vertices / edges to project", K::Set,
@@ -6591,6 +6599,7 @@ void MainWindow::startOp(Op op) {
     } else {
         p->setPrimary({"dx", "dy", "dz", "distance", "normalDistance", "x", "y", "z", "position", "u", "v", "angle",
                        "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width", "tolerance",
+                       "uMin", "uMax", "vMin", "vMax",
                        "height"});
     }
     TopAbs_ShapeEnum tabType = selectedType;
@@ -6619,7 +6628,7 @@ void MainWindow::updateOp() {
     if (!p) return;
     // Several shapes processed one by one: one result each (into a collection).
     myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate ||
-                   myOp == Op::Projection || myOp == Op::Translation || myOp == Op::Rotation ||
+                   myOp == Op::Projection || myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation ||
                    myOp == Op::MoveTo) &&
                   p->shapes("shapes").size() > 1;
     myInPlace.clear();
@@ -6933,6 +6942,18 @@ void MainWindow::updateOp() {
                     error = QString("OpenCascade error: %1").arg(e.GetMessageString());
                     return TopoDS_Shape();
                 }
+            });
+            if (!shape.IsNull()) kind = kindFor(shape);
+            break;
+        }
+        case Op::Restore: {
+            baseName = "Restored";
+            if (p->shapes("shapes").empty()) need = "Click the edges or faces.";
+            else shape = eachSource([&](const TopoDS_Shape& src) {
+                return src.ShapeType() == TopAbs_FACE
+                           ? build::restoreFace(src, p->number("uMin"), p->number("uMax"), p->number("vMin"),
+                                                p->number("vMax"), &error)
+                           : build::restoreEdge(src, p->number("uMin"), p->number("uMax"), &error);
             });
             if (!shape.IsNull()) kind = kindFor(shape);
             break;
