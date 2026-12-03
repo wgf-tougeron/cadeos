@@ -112,6 +112,7 @@ void OpPanel::addField(int tab, const FieldSpec& spec) {
         f->line->setReadOnly(true);
         f->line->setPlaceholderText(spec.placeholder);
         f->line->setObjectName(spec.name);
+        f->line->installEventFilter(this);  // a click in it makes it active
         row->addWidget(f->line);
         row->addWidget(f->button);
     } else {
@@ -132,9 +133,11 @@ void OpPanel::addField(int tab, const FieldSpec& spec) {
             if (!myRefreshing) emit inputsChanged();  // magenta highlight
         });
         f->list->installEventFilter(this);
+        f->list->viewport()->installEventFilter(this);  // a click in it makes it active
         row->addWidget(f->list);
         row->addWidget(f->button, 0, Qt::AlignTop);
     }
+    f->button->hide();  // a click in the field itself makes it active (the button only shows the state)
     form(tab)->addRow(spec.label, row);
     myFields.push_back(std::move(f));
 }
@@ -594,6 +597,12 @@ void OpPanel::emitAllChanged() {
 }
 
 bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::MouseButtonPress)
+        for (const auto& f : myFields)
+            if (watched == f->line || (f->list && watched == f->list->viewport())) {
+                if (f.get() != myActive) activate(f.get());
+                break;
+            }
     if (event->type() == QEvent::KeyPress) {
         const int key = static_cast<QKeyEvent*>(event)->key();
         if (key == Qt::Key_Delete || key == Qt::Key_Backspace)

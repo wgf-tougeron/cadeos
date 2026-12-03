@@ -4770,7 +4770,7 @@ void MainWindow::onUserSelectionChanged() {
     // a display decoration such as an arrow head) it says so.
     const bool hitSomething = myViewer->context()->NbSelected() > 0 || !myTree->selectedItems().isEmpty();
     if (!hitSomething) return;
-    statusBar()->showMessage("This cannot go into the active field of the operation (see its ◀).",
+    statusBar()->showMessage("This cannot go into the active field of the operation.",
                              4000);
     if (myPanel->consumesSelection()) clearSelectionQuietly();
 }

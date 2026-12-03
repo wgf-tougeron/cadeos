@@ -10,10 +10,10 @@
 //             reordered by drag and drop.
 // Fields above the tabs ("common") are shared by all the tabs.
 //
-// The *active* field (its "◀" button pressed, its frame outlined) receives the
-// next click in the 3D view or the tree, and the selection mode follows it.
-// After a click, a Single field hands over to the next empty field (if any);
-// a Set / List field stays active. "◀" makes a field active. A shape already
+// The *active* field (its frame outlined) receives the next click in the 3D view
+// or the tree, and the selection mode follows it. After a click, a Single field
+// hands over to the next empty field (if any); a Set / List field stays active.
+// A click in a field makes it active. A shape already
 // in the active Set / List field is removed by a click; in a Set / List, items
 // selected in the panel are shown in magenta in the 3D view and Del removes
 // them from the field. What is selected before the operation goes, in
