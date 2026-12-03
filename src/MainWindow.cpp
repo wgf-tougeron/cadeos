@@ -2189,7 +2189,7 @@ void MainWindow::createSidePanel() {
     myDock->setFeatures(features);
     myDock->setWidget(treeBox);
     myDock->setMinimumWidth(280);
-    addDockWidget(Qt::LeftDockWidgetArea, myDock);
+    addDockWidget(Qt::RightDockWidgetArea, myDock);  // the tree on the right, Parameters / Info on the left
 
     auto* params = new QWidget;
     myParamsLayout = new QVBoxLayout(params);
@@ -2201,8 +2201,6 @@ void MainWindow::createSidePanel() {
     myParamsDock->setWidget(params);
     myParamsDock->setMinimumWidth(280);
     addDockWidget(Qt::LeftDockWidgetArea, myParamsDock);
-    splitDockWidget(myDock, myParamsDock, Qt::Vertical);
-    resizeDocks({myDock, myParamsDock}, {450, 350}, Qt::Vertical);
 
     // Info: counts of the selection's sub-shapes, a tab next to Parameters.
     auto* info = new QWidget;
