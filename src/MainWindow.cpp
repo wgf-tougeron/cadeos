@@ -1932,6 +1932,9 @@ void MainWindow::createSidePanel() {
     // at each icon set, seconds per update with thousands of objects.
     // Narrow: eye, check mark and padlock close together.
     const int iconColumn = myTree->style()->pixelMetric(QStyle::PM_SmallIconSize) + 4;
+    // The header's minimum section size follows the font and the style (40 pixels and more
+    // with some): it would widen the icon columns.
+    myTree->header()->setMinimumSectionSize(iconColumn);
     for (int column : {kColEye, kColSel, kColLock}) {
         myTree->header()->setSectionResizeMode(column, QHeaderView::Fixed);
         myTree->header()->resizeSection(column, iconColumn);
