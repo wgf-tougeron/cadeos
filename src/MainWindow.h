@@ -391,7 +391,19 @@ private:
 
     // Interactive translation (Blender-like "grab"): T, then the mouse moves the
     // selection; X / Y / Z constrain the axis; Return validates, Esc cancels.
-    void startGrab();
+    /// The mouse mode of an operation (translation, rotation, extrusion, revolution,
+    /// scale) starts by itself once its shapes (and a revolution's axis) are given:
+    /// at the start, after OK & Continue; a click (or Return) validates it, a typed
+    /// value stops it; it follows the cursor only inside the view.
+    void tryStartMouseMode();
+    bool myMouseModeDone = false;  // validated / stopped: not again before OK & Continue
+    bool myGrabStarted = false;    // the cursor moved in the view since the mode started
+    bool myGrabRevolve = false;    // the revolution's angle
+    bool myGrabPassClick = false;  // a Shift + click let through (a shape added / removed)
+    bool myGrabHasAngle = false;   // rotation: the first angle read
+    Handle(AIS_Shape) myGrabRefLine, myGrabTurnLine;  // rotation / revolution: 0° and the angle
+    void showGrabLines(const gp_Pnt& at, const gp_Dir& axis, const gp_Vec& reference, double degrees, double length);
+    void clearGrabLines();
     void endGrab();
     void updateGrab(const QPoint& pixel, bool snap);
     QPoint cursorPixel() const;
@@ -407,16 +419,12 @@ private:
     bool myGrabScale = false;       // Scale with the mouse
     double myGrabScaleBase = 1;     // the cursor's distance to the center for the factor 1 (pixels)
     double myGrabScaleFactor = 1;
-    void startScaleGrab();
     void updateScaleGrab(const QPoint& pixel, bool snap);
     bool myGrabExtrude = false;   // E (extrusion): the vector follows the mouse
     gp_Dir myGrabNormal;          // E: normal of the first face (N constraint, axis 3)
-    void startExtrudeGrab();
     double myGrabAngle = 0;       // R: accumulated screen angle (radians, counterclockwise)
     double myGrabLastAngle = 0;   // R: screen angle of the cursor at the last update
-    void startRotateGrab();
     void updateRotateGrab(const QPoint& pixel, bool snap);
-    double screenAngle(const QPoint& pixel) const;  // around the center, counterclockwise
     gp_Pnt myGrabCenter;      // center of the selection when the grab started
     QPoint myGrabStartPixel;  // cursor position when the grab started
 
