@@ -6573,6 +6573,17 @@ void MainWindow::startOp(Op op) {
         if (QWidget* typed = QApplication::focusWidget()) typed->repaint();
         updateOp();
     });
+    // The main values (a distance, an angle, a radius, the dimensions...) stand out;
+    // the secondary ones (scales of an extrusion, repetitions, positions...) do not.
+    if (op == Op::Primitive) {  // its dimensions, not its position
+        QStringList dimensions;
+        for (int i = 0; i < 16; ++i) dimensions << QString("p%1").arg(i);
+        p->setPrimary(dimensions);
+    } else {
+        p->setPrimary({"dx", "dy", "dz", "distance", "normalDistance", "x", "y", "z", "position", "u", "v", "angle",
+                       "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width",
+                       "height"});
+    }
     TopAbs_ShapeEnum tabType = selectedType;
     if (op == Op::Plane) {  // three points selected: the plane through them
         int points = 0, others = 0;

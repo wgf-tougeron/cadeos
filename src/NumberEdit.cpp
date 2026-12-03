@@ -93,6 +93,11 @@ void NumberEdit::setValue(double value) {
     setText(format(value));
 }
 
+void NumberEdit::setPrimary(bool primary) {
+    myPrimary = primary;
+    showValidity();
+}
+
 void NumberEdit::setIntegerOnly(bool integer) {
     myIntegerOnly = integer;
     showValidity();
@@ -106,7 +111,9 @@ void NumberEdit::showValidity() {
         valid = false;
         error = "Not a whole number";
     }
-    setStyleSheet(valid ? QString() : "background-color: #ffc0c0");
+    setStyleSheet(!valid ? QString("background-color: #ffc0c0")
+                  : myPrimary ? QString("background-color: #cfe0ff; color: black")  // a main value
+                              : QString());
     setToolTip(valid ? QString() : error);
 }
 

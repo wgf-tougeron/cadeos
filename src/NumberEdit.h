@@ -24,6 +24,10 @@ public:
     void setStep(double step) { myStep = step; }
     /// Whole numbers only (the field is red otherwise).
     void setIntegerOnly(bool integer);
+    /// A main value of its panel: a blue background (red still wins when not a number).
+    void setPrimary(bool primary);
+    /// Red with the reason if the text is not a number; otherwise its usual look.
+    void showValidity();
 
     /// Lenient reading of a number (see above); false if the text is not one.
     static bool parse(const QString& text, double& value, QString* error = nullptr);
@@ -40,8 +44,8 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
 
 private:
-    void showValidity();
 
     double myStep = 1.0;
     bool myIntegerOnly = false;
+    bool myPrimary = false;
 };

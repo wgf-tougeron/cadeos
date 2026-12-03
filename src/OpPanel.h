@@ -112,6 +112,8 @@ public:
     /// A visible number field whose text is not a number (its label); false if none.
     bool invalidNumber(QString* which = nullptr) const;
     void setNumber(const QString& name, double value);  // no changed() signal
+    /// The main values of the operation (a distance, an angle...): a blue background.
+    void setPrimary(const QStringList& names);
     int choice(const QString& name) const;
     bool option(const QString& name) const;
     /// Checks / unchecks an option (no changed() signal; not "touched").

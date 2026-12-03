@@ -416,14 +416,22 @@ double OpPanel::number(const QString& name) const {
     return 0;
 }
 
+void OpPanel::setPrimary(const QStringList& names) {
+    for (const Value& v : myValues)
+        if (names.contains(v.name)) {
+            auto* e = qobject_cast<NumberEdit*>(v.widget);
+            if (!e && v.widget) e = v.widget->findChild<NumberEdit*>();
+            if (e) e->setPrimary(true);
+        }
+}
+
 void OpPanel::setNumber(const QString& name, double value) {
     for (const Value& v : myValues)
         if (v.name == name)
             if (auto* e = qobject_cast<NumberEdit*>(v.widget)) {
                 QSignalBlocker block(e);
                 e->setValue(value);
-                e->setStyleSheet(QString());  // a valid number now
-                e->setToolTip(QString());
+                e->showValidity();  // a valid number now
             }
 }
 
@@ -835,8 +843,7 @@ void OpPanel::resetParameters() {
         if (auto* e = qobject_cast<NumberEdit*>(v.widget)) {
             QSignalBlocker block(e);
             e->setValue(v.defaultValue);
-            e->setStyleSheet(QString());
-            e->setToolTip(QString());
+            e->showValidity();
         }
     }
     myActive = nullptr;
