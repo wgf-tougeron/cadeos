@@ -93,8 +93,8 @@ public:
     QString resultName() const;
     void setResultName(const QString& name);
     /// "Folder" of the new objects (under the name): a click in it, then a click on a
-    /// folder of the tree (pick: its name, empty if no folder is selected); Del empties
-    /// it (the target folder then).
+    /// folder of the tree (pick: its name, empty if no folder is selected); a click on
+    /// anything else, or Del, empties it (the target folder then).
     void addFolderField(std::function<QString()> pick);
     bool folderChosen() const;
     /// Adds / removes shapes to / from a Set or List field (programmatically).

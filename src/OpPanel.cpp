@@ -676,14 +676,13 @@ TopAbs_ShapeEnum OpPanel::expectedInput() const {
 }
 
 OperationPanel::Pick OpPanel::takeSelection() {
-    if (myFolderActive) {  // a folder of the tree, then back to the fields
+    if (myFolderActive) {  // a folder of the tree (anything else: emptied), then back to the fields
         const QString name = myFolderPick ? myFolderPick() : QString();
-        if (name.isEmpty()) return Pick::None;
         myFolder->setText(name);
         myFolderActive = false;
         refresh();
         emit expectedInputChanged();
-        return Pick::Taken;
+        return name.isEmpty() ? Pick::Same : Pick::Taken;
     }
     // A field filled by buttons: clicks (even in the void) only select.
     // What is selected that is already in the list gets selected in the list
