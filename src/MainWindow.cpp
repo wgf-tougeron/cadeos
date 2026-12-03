@@ -4987,10 +4987,12 @@ void MainWindow::tryStartMouseMode() {
         return;
     const auto shapes = myOpPanel->shapes("shapes");
     if (shapes.empty()) return;
-    // Revolution, rotation in its Axis tab: an axis first (X / Y / Z: the origin's).
-    if ((op == Op::Revolution || (op == Op::Rotation && myOpPanel->currentTab() == 0)) &&
-        myOpPanel->shape("axis").IsNull())
-        return;
+    // Revolution, rotation in its Axis tab, translation / extrusion in their Vector tab: the
+    // axis / vector first (X / Y / Z: the origin's); Two points: no mouse mode.
+    const int tab = myOpPanel->currentTab();
+    if ((op == Op::Revolution || (op == Op::Rotation && tab == 0)) && myOpPanel->shape("axis").IsNull()) return;
+    if ((op == Op::Translation || op == Op::Extrusion) && tab == 1 && myOpPanel->shape("vector").IsNull()) return;
+    if ((op == Op::Translation || op == Op::Extrusion) && tab == 2) return;
     Bnd_Box box;
     for (const TopoDS_Shape& s : shapes) BRepBndLib::Add(s, box);
     if (box.IsVoid()) return;
@@ -5014,8 +5016,7 @@ void MainWindow::tryStartMouseMode() {
     myGrabPassClick = false;
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
-    const QString keys = myGrabExtrude ? "X / Y / Z: axis  |  N: the face's normal  |  B: both sides  |  "
-                                       : "X / Y / Z: axis  |  ";
+    const QString keys = myGrabExtrude ? "X / Y / Z: axis  |  B: both sides  |  " : "X / Y / Z: axis  |  ";
     statusBar()->showMessage("Move the mouse in the view  |  " + keys +
                              "Ctrl: snap  |  Shift + click: a shape more / less  |  Return or a click: validate  |  "
                              "Esc: cancel");
@@ -5026,12 +5027,15 @@ void MainWindow::updateScaleGrab(const QPoint& pixel, bool snap) {
     double factor = std::hypot(pixel.x() - c.x(), pixel.y() - c.y()) / myGrabScaleBase;
     if (snap) factor = std::round(factor * 10) / 10;
     myGrabScaleFactor = factor;
-    if (myGrabAxis < 0 || myGrabAxis > 2) {
-        myOpPanel->setCurrentTab(0);
+    const int tab = myOpPanel->currentTab();
+    if (tab == 0) {
         myOpPanel->setNumber("factor", factor);
+    } else if (tab == 1) {  // X, Y, Z: the axis pressed only (the others 1), or all three
+        const bool one = myGrabAxis >= 0 && myGrabAxis <= 2;
+        for (int k = 0; k < 3; ++k)
+            myOpPanel->setNumber(QString("f") + QChar('x' + k), !one || k == myGrabAxis ? factor : 1.0);
     } else {
-        myOpPanel->setCurrentTab(1);
-        for (int k = 0; k < 3; ++k) myOpPanel->setNumber(QString("f") + QChar('x' + k), k == myGrabAxis ? factor : 1.0);
+        myOpPanel->setNumber("axisFactor", factor);
     }
     statusBar()->showMessage(QString("Factor %1  |  X / Y / Z: along an axis  |  Ctrl: snap  |  "
                                      "Return or a click: validate  |  Esc: cancel").arg(factor));
@@ -5040,6 +5044,7 @@ void MainWindow::updateScaleGrab(const QPoint& pixel, bool snap) {
 
 namespace {
 bool edgeVector(const TopoDS_Shape& edge, gp_Pnt& start, gp_Vec& vector);  // (below)
+gp_Pnt pointOf(const TopoDS_Shape& vertex);                                // (below)
 }  // namespace
 
 /// Rotation / revolution with the mouse: the angle, around the axis, from a reference
@@ -5059,9 +5064,11 @@ void MainWindow::updateRotateGrab(const QPoint& pixel, bool snap) {
         gp_Vec v;
         if (p->shape("axis").IsNull() || !edgeVector(p->shape("axis"), start, v) || v.Magnitude() < 1e-12) return;
         axis = gp_Dir(v);
-    } else {  // around the center: the viewing direction (towards the viewer), or X / Y / Z
-        start = myGrabCenter;
-        axis = camera->Direction().Reversed();
+    } else {  // Point + direction: the point (empty: the shapes' center) and the panel's direction
+        const gp_Vec dir(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
+        if (dir.Magnitude() < 1e-12) return;
+        axis = gp_Dir(dir);
+        start = p->shape("point").IsNull() ? myGrabCenter : pointOf(p->shape("point"));
     }
     // The plane normal to the axis through the shapes' center; its point on the axis.
     const gp_Vec d(axis);
@@ -5112,11 +5119,9 @@ void MainWindow::updateRotateGrab(const QPoint& pixel, bool snap) {
         p->setNumber("angle", degrees);
     } else if (byEdge) {
         p->setNumber("axisAngle", degrees);
-    } else {  // shown in "Point + direction", where it can be edited afterwards
-        p->setFieldShape("point", BRepBuilderAPI_MakeVertex(myGrabCenter).Shape(), "center of the selection");
-        p->setNumber("dirX", axis.X());
-        p->setNumber("dirY", axis.Y());
-        p->setNumber("dirZ", axis.Z());
+    } else {  // Point + direction (an empty point: the center, shown)
+        if (p->shape("point").IsNull())
+            p->setFieldShape("point", BRepBuilderAPI_MakeVertex(myGrabCenter).Shape(), "center of the selection");
         p->setNumber("dirAngle", degrees);
     }
     showGrabLines(at, axis, reference, degrees,
@@ -5199,22 +5204,6 @@ Part* MainWindow::originAxis(int index) {
     return raw;
 }
 
-void MainWindow::setAxisFromKey(int index) {
-    DLOG_SLOW("MainWindow::setAxisFromKey");
-    if (!myOpPanel || (myOp != Op::Rotation && myOp != Op::Revolution)) return;
-    Part* axis = originAxis(index);
-    if (!axis) return;
-    if (myOp == Op::Rotation && myOpPanel->currentTab() != 0) myOpPanel->setCurrentTab(0);  // (empties its fields)
-    myOpPanel->setFieldShape("axis", axis->shape, "Origin/" + axis->name);
-    myGrabHasAngle = false;  // another axis: the angle read again, the reference drawn again
-    updateInputMarker();
-    if (myGrabbing && myGrabStarted)
-        updateGrab(cursorPixel(), QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier);
-    else
-        updateOp();
-    tryStartMouseMode();
-}
-
 void MainWindow::clearGrabLines() {
     for (Handle(AIS_Shape)* line : {&myGrabRefLine, &myGrabTurnLine})
         if (!line->IsNull()) {
@@ -5250,12 +5239,13 @@ bool MainWindow::cursorRay(const QPoint& pixel, gp_Pnt& origin, gp_Dir& directio
 /// Position under the cursor: on the plane facing the camera through the
 /// selection's center (free move), or along the constraint axis (closest
 /// point between the axis and the cursor ray). Relative to the center.
-bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position) const {
+bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position, bool free) const {
     DLOG_SLOW("MainWindow::grabPosition");
     gp_Pnt o;
     gp_Dir d;
     if (!cursorRay(pixel, o, d)) return false;
-    if (myGrabAxis < 0) {
+    const std::optional<gp_Vec> line = free ? std::nullopt : grabConstraint();
+    if (!line) {
         const gp_Dir n = myViewer->view()->Camera()->Direction();
         const double denom = gp_Vec(d).Dot(gp_Vec(n));
         if (std::abs(denom) < 1e-12) return false;
@@ -5263,15 +5253,90 @@ bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position) const {
         position = gp_Vec(myGrabCenter, o.Translated(gp_Vec(d) * t));
         return true;
     }
-    const gp_Vec u = myGrabAxis == 3 ? gp_Vec(myGrabNormal)
-                                     : gp_Vec(myGrabAxis == 0 ? 1 : 0, myGrabAxis == 1 ? 1 : 0,
-                                              myGrabAxis == 2 ? 1 : 0);
+    const gp_Vec u = *line;
     const gp_Vec v(d);
     const gp_Vec w0(o, myGrabCenter);
     const double b = u.Dot(v), c = v.Dot(v), dd = u.Dot(w0), e = v.Dot(w0);
     const double denom = c - b * b;  // u is a unit vector
     if (std::abs(denom) < 1e-9) return false;  // axis seen end-on
     position = u * ((b * e - c * dd) / denom);
+    return true;
+}
+
+std::optional<gp_Vec> MainWindow::grabConstraint() const {
+    if (!myOpPanel || (myOp != Op::Translation && myOp != Op::Extrusion)) return std::nullopt;
+    const int tab = myOpPanel->currentTab();
+    if (tab == 0 && myGrabAxis >= 0 && myGrabAxis <= 2) return gp_Vec(myGrabAxis == 0, myGrabAxis == 1, myGrabAxis == 2);
+    if (tab == 1) {
+        gp_Pnt start;
+        gp_Vec v;
+        if (!myOpPanel->shape("vector").IsNull() && edgeVector(myOpPanel->shape("vector"), start, v) &&
+            v.Magnitude() > 1e-12)
+            return v.Normalized();
+    }
+    if (tab == 3 && myOp == Op::Extrusion) return gp_Vec(myGrabNormal);
+    return std::nullopt;
+}
+
+/// The axis keys, adapted to the operation's tab (they never change the tab; the mouse
+/// mode follows the tab too):
+/// - translation / extrusion: Components: X / Y / Z keep the mouse on that axis (again: free);
+///   Vector: Origin/OX, OY, OZ in its field (the mouse sets the distance along it); Two points,
+///   Normal: nothing;
+/// - rotation: Axis: Origin/OX... in its field; Point + direction: the direction (1, 0, 0)...,
+///   V: the viewing direction; revolution: Origin/OX... in its Axis field;
+/// - scale: X, Y, Z: that factor only (again: all three); Along an axis: Origin/OX... in its
+///   field; Factor: nothing.
+bool MainWindow::axisKey(int key) {
+    DLOG_SLOW("MainWindow::axisKey");
+    OpPanel* p = myOpPanel;
+    if (!p) return false;
+    const int tab = p->currentTab();
+    const int index = key == Qt::Key_X ? 0 : key == Qt::Key_Y ? 1 : key == Qt::Key_Z ? 2 : -1;
+    auto origin = [this, p](const QString& field, int i) {
+        Part* axis = originAxis(i);
+        if (axis) p->setFieldShape(field, axis->shape, "Origin/" + axis->name);
+    };
+    switch (myOp) {
+        case Op::Revolution:
+            if (index < 0) return false;
+            origin("axis", index);
+            break;
+        case Op::Rotation:
+            if (tab == 0) {
+                if (index < 0) return false;
+                origin("axis", index);
+            } else if (index >= 0 || key == Qt::Key_V) {
+                const gp_Dir d = index >= 0 ? gp_Dir(index == 0, index == 1, index == 2)
+                                            : myViewer->view()->Camera()->Direction().Reversed();
+                p->setNumber("dirX", d.X());
+                p->setNumber("dirY", d.Y());
+                p->setNumber("dirZ", d.Z());
+            } else {
+                return false;
+            }
+            break;
+        case Op::Translation:
+        case Op::Extrusion:
+            if (index < 0 || tab == 2 || tab == 3) return false;  // (Two points, Normal: no axis)
+            if (tab == 1) origin("vector", index);
+            else myGrabAxis = myGrabAxis == index ? -1 : index;
+            break;
+        case Op::Scale:
+            if (index < 0 || tab == 0) return false;  // (Factor: the same in every direction)
+            if (tab == 2) origin("axis", index);
+            else myGrabAxis = myGrabAxis == index ? -1 : index;
+            break;
+        default:
+            return false;
+    }
+    myGrabHasAngle = false;  // another axis: the angle read again, the reference drawn again
+    updateInputMarker();
+    if (myGrabbing && myGrabStarted)
+        updateGrab(cursorPixel(), QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier);
+    else
+        updateOp();
+    tryStartMouseMode();
     return true;
 }
 
@@ -5322,25 +5387,26 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
         myViewer->setProbeExcluded({});
         if (snapped) {
             delta = gp_Vec(myGrabCenter, target);
-            if (myGrabAxis >= 0) {  // projected on the axis
-                const gp_Vec u = myGrabAxis == 3 ? gp_Vec(myGrabNormal)
-                                                 : gp_Vec(myGrabAxis == 0, myGrabAxis == 1, myGrabAxis == 2);
-                delta = u * delta.Dot(u);
-            }
+            if (const auto u = grabConstraint()) delta = *u * delta.Dot(*u);  // projected on the line
         }
     }
+    const int tab = myOpPanel->currentTab();
+    if (tab == 2) return;  // Two points: clicked, not moved
+    if (tab == 1 && !grabConstraint()) return;  // Vector: its edge first
     if (!snapped && !grabPosition(pixel, delta)) return;
     statusBar()->showMessage(QString("Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: a vertex, Shift: an edge, "
                                      "Ctrl + Shift: a face%1  |  Return or a click: validate  |  Esc: cancel")
                                  .arg(snapped ? " (snapped)" : ""));
-    if (myGrabExtrude && myGrabAxis == 3) {  // along the normal: the "Normal" tab
-        const double distance = delta.Dot(gp_Vec(myGrabNormal));
-        myOpPanel->setCurrentTab(3);
-        myOpPanel->setNumber("normalDistance", distance);
+    if (tab == 3 && myGrabExtrude) {  // along the normal: the "Normal" tab
+        myOpPanel->setNumber("normalDistance", delta.Dot(gp_Vec(myGrabNormal)));
         updateOp();
         return;
     }
-    myOpPanel->setCurrentTab(0);  // components
+    if (tab == 1) {  // along the vector's edge
+        myOpPanel->setNumber("distance", delta.Dot(*grabConstraint()));
+        updateOp();
+        return;
+    }
     myOpPanel->setNumber("dx", delta.X());
     myOpPanel->setNumber("dy", delta.Y());
     myOpPanel->setNumber("dz", delta.Z());
@@ -5371,26 +5437,12 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
         switch (key->key()) {
             case Qt::Key_X:
             case Qt::Key_Y:
-            case Qt::Key_Z: {
-                // As in Blender, the constraint applies to the whole movement
-                // since the grab started; the same key again removes it.
-                if (myGrabRotation) {  // rotation / revolution: the origin's axis in the Axis field
-                    setAxisFromKey(key->key() - Qt::Key_X);
-                    return true;
-                }
-                const int axis = key->key() - Qt::Key_X;
-                myGrabAxis = axis == myGrabAxis ? -1 : axis;
-                if (myGrabStarted) updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
-                return true;
-            }
+            case Qt::Key_Z:
+            case Qt::Key_V:
+                return axisKey(key->key());
             case Qt::Key_B:  // E: Both sides on / off
                 if (!myGrabExtrude) return false;
                 myOpPanel->setOption("bothSides", !myOpPanel->option("bothSides"));
-                if (myGrabStarted) updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
-                return true;
-            case Qt::Key_N:  // E: along the face's normal
-                if (!myGrabExtrude) return false;
-                myGrabAxis = myGrabAxis == 3 ? -1 : 3;
                 if (myGrabStarted) updateGrab(cursorPixel(), key->modifiers() & Qt::ControlModifier);
                 return true;
             case Qt::Key_Control:  // snapping on, at once (R: 5 degrees)
@@ -5482,12 +5534,9 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
 std::optional<gp_Pnt> MainWindow::grabAnchor() {
     DLOG_SLOW("MainWindow::grabAnchor");
     if (myGrabRotation) return std::nullopt;
-    const int axis = myGrabAxis;
-    myGrabAxis = -1;  // the point of the plane facing the camera
     gp_Vec v;
     std::optional<gp_Pnt> start;
-    if (grabPosition(myGrabStartPixel, v)) start = myGrabCenter.Translated(v);
-    myGrabAxis = axis;
+    if (grabPosition(myGrabStartPixel, v, true)) start = myGrabCenter.Translated(v);  // (on the plane facing the camera)
     return start;
 }
 
@@ -9705,21 +9754,24 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
-    // Rotation / revolution waiting for its axis: X / Y / Z give the origin's.
-    if (!myGrabbing && myOpPanel && (myOp == Op::Rotation || myOp == Op::Revolution) &&
+    // Operations with a mouse mode, outside it: the axis keys too (axisKey: by tab).
+    if (!myGrabbing && myOpPanel &&
+        (myOp == Op::Rotation || myOp == Op::Revolution || myOp == Op::Translation || myOp == Op::Extrusion ||
+         myOp == Op::Scale) &&
         (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)) {
         auto* key = static_cast<QKeyEvent*>(event);
         auto* line = qobject_cast<QLineEdit*>(QApplication::focusWidget());
         const bool typing = line && !line->isReadOnly();
+        const int k = key->key();
         if (!typing && key->modifiers() == Qt::NoModifier &&
-            (key->key() == Qt::Key_X || key->key() == Qt::Key_Y || key->key() == Qt::Key_Z) &&
+            (k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z || k == Qt::Key_V) &&
             QApplication::activeWindow() == this && !QApplication::activePopupWidget()) {
             if (event->type() == QEvent::ShortcutOverride) {
-                event->accept();
-                return true;
+                const bool ours = k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z || (k == Qt::Key_V && myOp == Op::Rotation);
+                if (ours) event->accept();
+                return ours;
             }
-            setAxisFromKey(key->key() - Qt::Key_X);
-            return true;
+            if (axisKey(k)) return true;
         }
     }
     // Sketch: Ctrl / Shift change what the cursor snaps to (no mouse move needed).

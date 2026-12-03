@@ -408,8 +408,6 @@ private:
     /// Origin/OX, OY or OZ (index 0, 1, 2): the axis along X / Y / Z, found in the Origin
     /// folder by its direction (OX, else OX.org, OX.org.org...), created there if none is.
     Part* originAxis(int index);
-    /// Rotation / revolution: X / Y / Z put Origin/OX, OY, OZ in the Axis field.
-    void setAxisFromKey(int index);
     void endGrab();
     void updateGrab(const QPoint& pixel, bool snap);
     QPoint cursorPixel() const;
@@ -418,7 +416,13 @@ private:
     double snapStep() const;
     bool handleGrabEvent(QObject* watched, QEvent* event);
     bool cursorRay(const QPoint& pixel, gp_Pnt& origin, gp_Dir& direction) const;
-    bool grabPosition(const QPoint& pixel, gp_Vec& position) const;
+    /// free: on the plane facing the camera whatever the constraint (grabConstraint).
+    bool grabPosition(const QPoint& pixel, gp_Vec& position, bool free = false) const;
+    /// Translation / extrusion: the line the movement keeps to, from the tab (Components:
+    /// X / Y / Z if one is pressed; Vector: its edge; Normal: the first face's normal).
+    std::optional<gp_Vec> grabConstraint() const;
+    /// X / Y / Z (N, V) in an operation with a mouse mode, adapted to its tab (see the .cpp).
+    bool axisKey(int key);
     bool myGrabbing = false;
     int myGrabAxis = -1;      // -1: free (camera plane), 0 / 1 / 2: X / Y / Z
     bool myGrabRotation = false;  // R (rotation) rather than T (translation)
