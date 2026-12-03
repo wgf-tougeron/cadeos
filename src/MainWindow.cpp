@@ -3092,8 +3092,8 @@ QStringList MainWindow::lockedTouched() const {
     return lockedAmong(parts);
 }
 
-/// Fillets and chamfers are made on the shape scaled up 100 times when the model
-/// is in meters (OpenCascade often fails on small shapes; 100 works best).
+/// The default scale factor of fillets and chamfers (panel field "Scale factor"): the shape is
+/// scaled up 100 times when the model is in meters (OpenCascade often fails on small shapes).
 double MainWindow::filletScale() const {
     return myUnitMeters ? 100.0 : 1.0;
 }
@@ -6192,6 +6192,7 @@ void MainWindow::startOp(Op op) {
             const int uniform = p->addTab("Uniform radius");
             p->addNumber(uniform, "radius", "Radius", prim::baseSize() / 10, 1e-9, 1e9, 4, prim::baseSize() / 100);
             const int variable = p->addTab("Variable radius");
+            p->addNumber(-1, "scale", "Scale factor", filletScale(), 1e-9, 1e9, 4, 10);
             myFilletTables = new QWidget;
             new QVBoxLayout(myFilletTables);
             myFilletTables->layout()->setContentsMargins(0, 0, 0, 0);
@@ -6211,6 +6212,7 @@ void MainWindow::startOp(Op op) {
             }
             const QString d = NumberEdit::format(prim::baseSize() / 10), half = NumberEdit::format(prim::baseSize() / 20);
             myChamferLast = {d, d, half, d, "45", false};
+            p->addNumber(-1, "scale", "Scale factor", filletScale(), 1e-9, 1e9, 4, 10);
             myFilletKeys.clear();
             myChamferValues.clear();
             break;
@@ -7232,7 +7234,11 @@ void MainWindow::updateOp() {
                     myViewer->showOnlyHere(face);
                     myFilletMarks.push_back(face);
                 }
-            const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, values, swapped, &error, filletScale());
+            if (p->number("scale") <= 0) {
+                error = "The scale factor must be positive.";
+                break;
+            }
+            const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, values, swapped, &error, p->number("scale"));
             if (result.IsNull()) break;
             myInPlace.emplace_back(owner, build::simplest(result));
             shape = result;
@@ -7295,7 +7301,11 @@ void MainWindow::updateOp() {
             }
             showFilletMarks(contours, laws, tab == 1 && error.isEmpty());
             if (!error.isEmpty()) break;
-            const TopoDS_Shape result = build::fillet(owner->shape, contours, laws, &error, filletScale());
+            if (p->number("scale") <= 0) {
+                error = "The scale factor must be positive.";
+                break;
+            }
+            const TopoDS_Shape result = build::fillet(owner->shape, contours, laws, &error, p->number("scale"));
             if (result.IsNull()) break;
             myInPlace.emplace_back(owner, build::simplest(result));
             shape = result;
