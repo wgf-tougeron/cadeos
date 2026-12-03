@@ -563,6 +563,10 @@ private:
     std::vector<QLabel*> myInfoValues;
     QLabel* myInfoDetails = nullptr;  // points / vectors: coordinates
     void updateInfo();
+    void scheduleStatusCounts();  // updateStatusCounts soon (once for many changes)
+    void updateStatusCounts();
+    QLabel* myStatusCounts = nullptr;
+    QTimer* myStatusTimer = nullptr;
     QVBoxLayout* myParamsLayout = nullptr;
     QScrollArea* myPropsScroll = nullptr;
     OperationPanel* myPanel = nullptr;                     // open operation panel (any)

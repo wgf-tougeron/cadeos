@@ -1094,9 +1094,14 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     buildShortcutRegistry();
     applyShortcuts();
 
-    statusBar()->showMessage(
-        "Left drag: rotate (in screen plane when started far from center)  |  "
-        "Middle drag: pan  |  Wheel: zoom  |  Ctrl+Left/Middle/Right: zoom/pan/rotate");
+    // Right of the status bar: the selection and what the active view shows.
+    myStatusCounts = new QLabel;
+    myStatusCounts->setObjectName("statusCounts");
+    statusBar()->addPermanentWidget(myStatusCounts);
+    myStatusTimer = new QTimer(this);
+    myStatusTimer->setSingleShot(true);
+    myStatusTimer->setInterval(100);
+    connect(myStatusTimer, &QTimer::timeout, this, &MainWindow::updateStatusCounts);
 
     // Development mode: restore the session saved on the last close.
     bool restored = false;
@@ -5512,6 +5517,7 @@ void MainWindow::updateVisibility() {
     }
     reviveKeptSelection();
     ctx->UpdateCurrentViewer();
+    scheduleStatusCounts();
 }
 
 // ---------------------------------------------------------------------------
@@ -10647,6 +10653,7 @@ void MainWindow::setActiveView(Viewer* view) {
     DLOG_SLOW("MainWindow::setActiveView");
     if (view == myViewer || std::find(myViews.begin(), myViews.end(), view) == myViews.end()) return;
     myViewer = view;
+    scheduleStatusCounts();
     updateCenterActions();
     updateActiveFrame();
     updateVisibility();      // the eyes show the active view
@@ -10769,8 +10776,53 @@ void MainWindow::updateInfo() {
     myInfoDetails->setText(lines.join("<br>"));
 }
 
+void MainWindow::scheduleStatusCounts() {
+    if (myStatusTimer) myStatusTimer->start();
+}
+
+/// The status bar's counts: the selection (objects, sub-shapes by type), then the
+/// objects shown in the active view and their solids, faces, edges and vertices.
+void MainWindow::updateStatusCounts() {
+    DLOG_SLOW("MainWindow::updateStatusCounts");
+    if (!myStatusCounts) return;
+    auto count = [](int n, const char* one, const char* many) {
+        return QString("%1 %2").arg(n).arg(n == 1 ? one : many);
+    };
+    QStringList selection;
+    if (const size_t n = selectedObjects().size()) selection << count(int(n), "object", "objects");
+    int subs[4] = {0, 0, 0, 0};  // solids, faces, edges, vertices
+    for (const SubShape& s : selectedSubShapes())
+        switch (s.shape.ShapeType()) {
+            case TopAbs_SOLID: ++subs[0]; break;
+            case TopAbs_FACE: ++subs[1]; break;
+            case TopAbs_EDGE: ++subs[2]; break;
+            case TopAbs_VERTEX: ++subs[3]; break;
+            default: break;
+        }
+    const char* names[4][2] = {{"solid", "solids"}, {"face", "faces"}, {"edge", "edges"}, {"vertex", "vertices"}};
+    for (int i = 0; i < 4; ++i)
+        if (subs[i]) selection << count(subs[i], names[i][0], names[i][1]);
+    int shown = 0;
+    long long totals[4] = {0, 0, 0, 0};
+    const TopAbs_ShapeEnum types[4] = {TopAbs_SOLID, TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
+    const int view = activeViewId();
+    for (QTreeWidgetItem* it : partItems()) {
+        const Part* p = partOf(it);
+        if (!p || p->kind == PrimKind::Measure || p->shape.IsNull()) continue;
+        if (!p->lookIn(view).visible || !ancestorsVisibleIn(it, view)) continue;
+        ++shown;
+        for (int i = 0; i < 4; ++i) totals[i] += subShapeMap(p, types[i]).Extent();
+    }
+    QStringList what;
+    for (int i = 0; i < 4; ++i) what << count(int(totals[i]), names[i][0], names[i][1]);
+    myStatusCounts->setText(QString("Selected: %1  |  Shown: %2 (%3)")
+                                .arg(selection.isEmpty() ? QString("nothing") : selection.join(", "),
+                                     count(shown, "object", "objects"), what.join(", ")));
+}
+
 void MainWindow::refreshProperties() {
     DLOG_SLOW("MainWindow::refreshProperties");
+    scheduleStatusCounts();
     updateInfo();
     updateDisplayActions();
     while (QLayoutItem* li = myPropsLayout->takeAt(0)) {
