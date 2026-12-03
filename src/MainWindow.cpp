@@ -102,6 +102,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPushButton>
 #include <QSettings>
 #include <QStyledItemDelegate>
@@ -1988,6 +1989,9 @@ void MainWindow::createSidePanel() {
         QMenu menu;
         const QIcon folder = icons::newFolder();
         QTreeWidgetItem* it = myTree->itemAt(pos);
+        // The right-clicked item framed while its menu is open.
+        static_cast<SceneTree*>(myTree)->setMenuItem(it);
+        connect(&menu, &QMenu::aboutToHide, this, [this] { static_cast<SceneTree*>(myTree)->setMenuItem(nullptr); });
         // On a sketch: edit it (it becomes the selection), first.
         if (const Part* p = partOf(it); p && p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {
             menu.addAction(icons::editSketch(), "Edit sketch", this, [this, it] {
@@ -5966,6 +5970,22 @@ void MainWindow::commitOpResult() {
 SceneTree::SceneTree(DropRule rule, QWidget* parent) : QTreeWidget(parent), myRule(std::move(rule)) {}
 
 /// The item the dragged ones would go under (null: the root), from the drop indicator.
+void SceneTree::setMenuItem(QTreeWidgetItem* item) {
+    if (item == myMenuItem) return;
+    myMenuItem = item;
+    viewport()->update();
+}
+
+void SceneTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
+    QTreeWidget::drawRow(painter, option, index);
+    if (!myMenuItem || itemFromIndex(index) != myMenuItem) return;
+    painter->save();
+    painter->setPen(QPen(palette().color(QPalette::Text), 1, Qt::DotLine));
+    painter->setBrush(Qt::NoBrush);
+    painter->drawRect(QRect(0, option.rect.y(), viewport()->width(), option.rect.height()).adjusted(0, 0, -1, -1));
+    painter->restore();
+}
+
 QTreeWidgetItem* SceneTree::dropParent(QDropEvent* e) const {
     QTreeWidgetItem* at = itemAt(e->position().toPoint());
     if (!at) return nullptr;

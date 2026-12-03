@@ -46,14 +46,18 @@ class SceneTree : public QTreeWidget {
 public:
     using DropRule = std::function<bool(const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent)>;
     explicit SceneTree(DropRule rule, QWidget* parent = nullptr);
+    /// The item whose context menu is open: framed with a dotted line (null: none).
+    void setMenuItem(QTreeWidgetItem* item);
 
 protected:
     void dragMoveEvent(QDragMoveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
+    void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 
 private:
     QTreeWidgetItem* dropParent(QDropEvent* e) const;
     DropRule myRule;
+    QTreeWidgetItem* myMenuItem = nullptr;
 };
 
 class MainWindow : public QMainWindow {
