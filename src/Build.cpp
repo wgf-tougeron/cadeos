@@ -1495,6 +1495,19 @@ TopoDS_Shape plane(const gp_Pnt& center, const gp_Vec& normal, double size, QStr
     return BRepBuilderAPI_MakeFace(pln, -size / 2, size / 2, -size / 2, size / 2).Shape();
 }
 
+TopoDS_Shape planeThroughPoints(const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c, double size, QString* error) {
+    if (!(size > 0)) return fail(error, "The size must be positive.");
+    const gp_Vec ab(a, b), ac(a, c);
+    const double scale = std::max({ab.Magnitude(), ac.Magnitude(), gp_Vec(b, c).Magnitude()});
+    if (scale < Precision::Confusion()) return fail(error, "The points are at the same place.");
+    const gp_Vec n = ab.Crossed(ac);
+    if (n.Magnitude() <= 1e-9 * scale * scale) return fail(error, "The points are on one line.");
+    const gp_Pnt center((a.XYZ() + b.XYZ() + c.XYZ()) / 3);
+    const gp_Vec x = ab.Magnitude() > Precision::Confusion() ? ab : ac;
+    const gp_Pln pln(gp_Ax3(center, gp_Dir(n), gp_Dir(x)));
+    return BRepBuilderAPI_MakeFace(pln, -size / 2, size / 2, -size / 2, size / 2).Shape();
+}
+
 TopoDS_Shape rectangle(const gp_Pnt& at, int plane, double width, double height, bool centered,
                        QString* error) {
     if (width <= 0 || height <= 0) return fail(error, "The sizes must be positive.");

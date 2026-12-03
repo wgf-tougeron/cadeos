@@ -6328,6 +6328,10 @@ void MainWindow::startOp(Op op) {
             p->addField(byNormal, single("normal", "Normal", "click a straight edge", TopAbs_EDGE));
             const int onFace = p->addTab("On a face");
             p->addField(onFace, single("face", "Face", "click a face", TopAbs_FACE));
+            const int three = p->addTab("Three points");
+            p->addField(three, single("point1", "Point 1", "click a point", TopAbs_VERTEX));
+            p->addField(three, single("point2", "Point 2", "click a point", TopAbs_VERTEX));
+            p->addField(three, single("point3", "Point 3", "click a point", TopAbs_VERTEX));
             p->addNumber(-1, "size", "Size", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
             break;
         }
@@ -6572,7 +6576,17 @@ void MainWindow::startOp(Op op) {
         if (QWidget* typed = QApplication::focusWidget()) typed->repaint();
         updateOp();
     });
-    openOperationPanel(p, selectedType);
+    TopAbs_ShapeEnum tabType = selectedType;
+    if (op == Op::Plane) {  // three points selected: the plane through them
+        int points = 0, others = 0;
+        for (const SubShape& s : selectedSubShapes()) ++(s.shape.ShapeType() == TopAbs_VERTEX ? points : others);
+        for (Part* part : selectedParts()) ++(part->shape.ShapeType() == TopAbs_VERTEX ? points : others);
+        if (points == 3 && others == 0) {
+            p->setCurrentTab(2);
+            tabType = TopAbs_SHAPE;
+        }
+    }
+    openOperationPanel(p, tabType);
     updateOp();  // status (what to click), preview
 }
 
@@ -7065,6 +7079,14 @@ void MainWindow::updateOp() {
                 gp_Pnt start;
                 if (p->shape("normal").IsNull()) need = "Click the normal (a straight edge).";
                 else if (!edgeVector(p->shape("normal"), start, normal)) error = "The normal must be a straight edge.";
+            } else if (tab == 2) {
+                for (const char* name : {"point1", "point2", "point3"})
+                    if (need.isEmpty() && p->shape(name).IsNull())
+                        need = QString("Click point %1.").arg(QString(name).back());
+                if (need.isEmpty())
+                    shape = build::planeThroughPoints(pointOf(p->shape("point1")), pointOf(p->shape("point2")),
+                                                      pointOf(p->shape("point3")), p->number("size"), &error);
+                break;
             } else if (p->shape("face").IsNull()) {
                 need = "Click a face.";
             } else {

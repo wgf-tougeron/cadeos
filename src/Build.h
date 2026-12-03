@@ -178,6 +178,9 @@ TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
 /// Rectangle face in a plane (0: XY, 1: YZ, 2: ZX) from a corner (or its center).
 /// A square face of side `size` centered on a point, normal to a vector.
 TopoDS_Shape plane(const gp_Pnt& center, const gp_Vec& normal, double size, QString* error);
+/// A square face of side size through three points, centered on their middle, its sides
+/// parallel and perpendicular to the first two points' line.
+TopoDS_Shape planeThroughPoints(const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c, double size, QString* error);
 TopoDS_Shape rectangle(const gp_Pnt& at, int plane, double width, double height, bool centered,
                        QString* error);
 
