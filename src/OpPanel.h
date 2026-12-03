@@ -123,6 +123,8 @@ public:
     bool option(const QString& name) const;
     /// Checks / unchecks an option (no changed() signal; not "touched").
     void setOption(const QString& name, bool checked);
+    /// Grays an option out (its value is then ignored by the operation) or back.
+    void setOptionEnabled(const QString& name, bool enabled);
     /// The user clicked this option at least once.
     bool optionTouched(const QString& name) const;
     bool hasOption(const QString& name) const;

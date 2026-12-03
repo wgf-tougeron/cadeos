@@ -5036,7 +5036,8 @@ void MainWindow::tryStartMouseMode() {
     myGrabPassClick = false;
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
-    const QString keys = myGrabExtrude ? "X / Y / Z: axis  |  B: both sides  |  " : "X / Y / Z: axis  |  ";
+    const QString keys = myGrabExtrude ? "X / Y / Z: axis  |  N: normal  |  B: both sides  |  "
+                         : op == Op::Translation ? "X / Y / Z: axis  |  N: normal  |  " : "X / Y / Z: axis  |  ";
     statusBar()->showMessage("Move the mouse in the view  |  " + keys +
                              "Ctrl: snap  |  Shift + click: a shape more / less  |  Return or a click: validate  |  "
                              "Esc: cancel");
@@ -5285,6 +5286,7 @@ std::optional<gp_Vec> MainWindow::grabConstraint() const {
     if (!myOpPanel || (myOp != Op::Translation && myOp != Op::Extrusion)) return std::nullopt;
     const int tab = myOpPanel->currentTab();
     if (tab == 0 && myGrabAxis >= 0 && myGrabAxis <= 2) return gp_Vec(myGrabAxis == 0, myGrabAxis == 1, myGrabAxis == 2);
+    if (tab == 0 && myGrabAxis == 3) return gp_Vec(myGrabNormal);  // N: along the first face's normal
     if (tab == 1) {
         gp_Pnt start;
         gp_Vec v;
@@ -5298,7 +5300,8 @@ std::optional<gp_Vec> MainWindow::grabConstraint() const {
 
 /// The axis keys, adapted to the operation's tab (they never change the tab; the mouse
 /// mode follows the tab too):
-/// - translation / extrusion: Components: X / Y / Z keep the mouse on that axis (again: free);
+/// - translation / extrusion: Components: X / Y / Z keep the mouse on that axis, N on the normal
+///   of the first face (again: free);
 ///   Vector: Origin/OX, OY, OZ in its field (the mouse sets the distance along it); Two points,
 ///   Normal: nothing;
 /// - rotation: Axis: Origin/OX... in its field; Point + direction: the direction (1, 0, 0)...,
@@ -5333,6 +5336,21 @@ bool MainWindow::axisKey(int key) {
             break;
         case Op::Translation:
         case Op::Extrusion:
+            if (key == Qt::Key_N && tab == 0) {
+                gp_Dir normal;
+                bool found = false;
+                for (const TopoDS_Shape& s : p->shapes("shapes")) {
+                    gp_Pnt origin;
+                    if (s.ShapeType() == TopAbs_FACE && build::faceNormal(s, nullptr, origin, normal, nullptr)) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) return false;
+                myGrabNormal = normal;
+                myGrabAxis = myGrabAxis == 3 ? -1 : 3;
+                break;
+            }
             if (index < 0 || tab == 2 || tab == 3) return false;  // (Two points, Normal: no axis)
             if (tab == 1) origin("vector", index);
             else myGrabAxis = myGrabAxis == index ? -1 : index;
@@ -5454,6 +5472,7 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
             case Qt::Key_Y:
             case Qt::Key_Z:
             case Qt::Key_V:
+            case Qt::Key_N:
                 return axisKey(key->key());
             case Qt::Key_B:  // E: Both sides on / off
                 if (!myGrabExtrude) return false;
@@ -6634,10 +6653,9 @@ void MainWindow::startOp(Op op) {
             myChamferValues.clear();
             break;
         }
-        case Op::Sew:  // in place: each object, or all of them into the first one
+        case Op::Sew:  // one object: sewn in place (or a copy); several: a new object, the inputs kept
             p->addField(-1, {"shapes", "Shapes", "click the objects to sew", K::Set, {}, userMode, true});
             p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
-            p->addOption(-1, "together", "Into one object (the first)", true);
             p->addOption(-1, "nonManifold", "Non-manifold");
             p->addNote(-1, "report");
             break;
@@ -7862,31 +7880,17 @@ void MainWindow::updateOp() {
             const double tolerance = p->number("tolerance");
             const bool nonManifold = p->option("nonManifold");
             int free = 0;
-            std::vector<TopoDS_Shape> results;
-            if (p->option("together")) {
-                std::vector<TopoDS_Shape> all;
-                for (Part* part : parts) all.push_back(part->shape);
-                const TopoDS_Shape result = build::sew(all, tolerance, nonManifold, &free, &error);
-                if (result.IsNull()) break;
-                myInPlace.emplace_back(parts.front(), build::simplest(result));
-                for (size_t i = 1; i < parts.size(); ++i) myInPlaceDeleted.push_back(parts[i]);
-                results.push_back(result);
-            } else {
-                for (Part* part : parts) {
-                    int n = 0;
-                    const TopoDS_Shape result = build::sew({part->shape}, tolerance, nonManifold, &n, &error);
-                    if (result.IsNull()) break;
-                    free += n;
-                    myInPlace.emplace_back(part, build::simplest(result));
-                    results.push_back(result);
-                }
-                if (!error.isEmpty()) {
-                    myInPlace.clear();
-                    break;
-                }
-            }
+            // Several objects: sewn together into a new object, the inputs unchanged
+            // ("Make a copy" grayed out: there is nothing else to do).
+            p->setOptionEnabled("copy", parts.size() < 2);
+            std::vector<TopoDS_Shape> all;
+            for (Part* part : parts) all.push_back(part->shape);
+            const TopoDS_Shape result = build::sew(all, tolerance, nonManifold, &free, &error);
+            if (result.IsNull()) break;
+            if (parts.size() == 1) myInPlace.emplace_back(parts.front(), build::simplest(result));
             p->setNote("report", QString("Free edges: %1").arg(free));
-            shape = oneOrCompound(results);
+            shape = build::simplest(result);
+            kind = kindFor(shape);  // a new object (several objects, Make a copy): named after its type
             break;
         }
         case Op::Split: {
@@ -9799,11 +9803,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         const bool typing = line && !line->isReadOnly();
         const int k = key->key();
         if (!typing && key->modifiers() == Qt::NoModifier &&
-            (k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z || k == Qt::Key_V) &&
+            (k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z || k == Qt::Key_V || k == Qt::Key_N) &&
             QApplication::activeWindow() == this && !QApplication::activePopupWidget()) {
             if (event->type() == QEvent::ShortcutOverride) {
                 const bool ours = k == Qt::Key_X || k == Qt::Key_Y || k == Qt::Key_Z ||
-                                  (k == Qt::Key_V && (myOp == Op::Rotation || myOp == Op::Revolution));
+                                  (k == Qt::Key_V && (myOp == Op::Rotation || myOp == Op::Revolution)) ||
+                                  (k == Qt::Key_N && (myOp == Op::Translation || myOp == Op::Extrusion) &&
+                                   myOpPanel && myOpPanel->currentTab() == 0);
                 if (ours) event->accept();
                 return ours;
             }
