@@ -8168,6 +8168,9 @@ QJsonObject MainWindow::viewsState() const {
     QJsonObject sizes;
     for (const auto& [id, size] : myViewSizes) sizes[QString::number(id)] = QJsonArray{size.width(), size.height()};
     state["sizes"] = sizes;
+    QJsonArray sync;  // synchronized views
+    for (const auto& [one, two] : mySyncPairs) sync.append(QJsonArray{one, two});
+    state["sync"] = sync;
     return state;
 }
 
@@ -8276,12 +8279,26 @@ void MainWindow::restoreViews(const QJsonObject& state) {
         const QJsonObject camera = cameras[QString::number(v->id())].toObject();
         if (!camera.isEmpty()) QTimer::singleShot(0, v, [v, camera] { v->setCameraState(camera); });
     }
+    // Synchronized views (after their cameras).
+    std::vector<std::pair<int, int>> sync;
+    for (const QJsonValue& pair : state["sync"].toArray())
+        if (pair.toArray().size() == 2) sync.emplace_back(pair.toArray()[0].toInt(), pair.toArray()[1].toInt());
+    QTimer::singleShot(0, this, [this, sync] {
+        for (const auto& [one, two] : sync) {
+            const auto has = [this](int id) {
+                return std::any_of(myViews.begin(), myViews.end(), [id](Viewer* v) { return v->id() == id; });
+            };
+            if (has(one) && has(two)) setViewsSynchronized(one, two, true);
+        }
+    });
     for (Viewer* v : myViews)
         if (v->id() == state["active"].toInt()) setActiveView(v);
-    // A layout leaving a view out of sight: the views side by side again.
+    // A layout leaving a view out of sight: the views side by side again. (A view in
+    // tabs behind another one is out of sight on purpose.)
     QTimer::singleShot(0, this, [this] {
         const QRect area = myViewArea->rect();
         for (QDockWidget* d : myViewDocks) {
+            if (!myViewArea->tabifiedDockWidgets(d).isEmpty()) continue;
             const QRect g = d->isFloating() ? QRect() : d->geometry();
             if (d->isHidden() || (!d->isFloating() && (!area.intersects(g) || g.width() < 50 || g.height() < 50))) {
                 dlog::write("layout", QString("%1 out of sight (%2, %3, %4 x %5): views laid out again")
@@ -10118,7 +10135,11 @@ Viewer* MainWindow::addView(int wantedId) {
     dock->setWidget(frame);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
                       (first ? QDockWidget::DockWidgetClosable : QDockWidget::NoDockWidgetFeatures));
-    if (!myViewDocks.empty()) {
+    if (!myViewDocks.empty() && !myViewArea->tabifiedDockWidgets(myViewDocks.back()).isEmpty()) {
+        // The last view in tabs: one more tab, brought to the front.
+        myViewArea->tabifyDockWidget(myViewDocks.back(), dock);
+        QTimer::singleShot(0, dock, [dock] { dock->raise(); });
+    } else if (!myViewDocks.empty()) {
         myViewArea->addDockWidget(Qt::LeftDockWidgetArea, dock);
         myViewArea->splitDockWidget(myViewDocks.back(), dock, Qt::Horizontal);  // side by side
     } else {
