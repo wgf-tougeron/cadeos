@@ -238,6 +238,52 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore };
+    static const std::map<Op, QString>& opTitles();
+    // --- Journal and lineage (MainWindowJournal.cpp) ---
+    /// An operation as the journal keeps it, read from its panel before OK.
+    struct OpRecord {
+        QJsonObject entry;           // operation, tab, inputs (uid + name), values
+        std::vector<qint64> inputs;  // the input objects (owners of the sub-shapes)
+        std::vector<qint64> tools;   // ... of the fields after the first one
+        bool valid = false;
+    };
+    OpRecord recordOperation() const;
+    /// After OK / OK & Continue: the new objects get their parents, everything is journaled.
+    void journalOperation(const OpRecord& record, const std::set<int>& before, const std::set<int>& changed,
+                          const QJsonArray& deleted);
+    void addJournal(QJsonObject entry);
+    /// An action outside the panels (import, paste, sketch...): the objects not in
+    /// `before` are what it made (given these parents when not empty); journaled if it
+    /// made, changed or deleted something.
+    void journalAction(QJsonObject entry, const std::set<int>& before, const std::vector<qint64>& parents = {});
+    std::set<int> partIds() const;
+    /// The objects of these tree items (folders: their content), as journal references.
+    QJsonArray refsOf(const std::vector<QTreeWidgetItem*>& items) const;
+    QJsonObject journalRef(const Part* part) const;  // {uid, name}
+    Part* partByUid(qint64 uid) const;
+    qint64 newUid() { return myNextUid++; }
+    /// These uids, the deleted ones replaced by their own parents (recursively).
+    std::vector<qint64> liveParents(const std::vector<qint64>& uids) const;
+    /// An object about to be deleted: its children take its parents.
+    void inheritParents(const Part* removed);
+    void giveUids();  // after loading: objects without one get one; the counter above all
+    /// The object owning a shape (index 0: the whole object; otherwise the sub-shape's).
+    Part* ownerOf(const TopoDS_Shape& shape, int& index) const;
+    void createJournalDock();
+    void scheduleJournal();
+    void refreshJournal();
+    void journalLinkClicked(const QUrl& url);
+    void journalContextMenu(const QPoint& pos);
+    void redoJournalEntry(int index);
+    qint64 myNextUid = 1;
+    QJsonArray myJournal;
+    std::map<qint64, std::vector<qint64>> myRemovedParents;  // deleted objects' parents (session)
+    QDockWidget* myJournalDock = nullptr;
+    class QTextBrowser* myJournalView = nullptr;
+    class QCheckBox* myJournalFilter = nullptr;
+    bool myJournalQueued = false;
+    QWidget* myTreeRow = nullptr;  // the tree and its lineage arrows
+    class LineageGutter* myLineage = nullptr;
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {
@@ -459,6 +505,7 @@ private:
         std::array<Channel, 4> channels;
         int activeChannel = 0;
         QString label;  // what made this state (shown as "Undo <label>")
+        QJsonArray journal;  // the journal follows undo / redo
     };
     static QString describeChange(const SceneState& before, const SceneState& after);
     QString myNextUndoLabel;  // the next step's name (an operation's), else worked out

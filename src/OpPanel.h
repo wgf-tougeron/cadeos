@@ -27,6 +27,7 @@
 #include "OperationPanel.h"
 
 #include <QColor>
+#include <QJsonArray>
 #include <QStringList>
 #include <memory>
 #include <optional>
@@ -110,6 +111,19 @@ public:
     // --- Values ---
     int currentTab() const;  // -1 without tabs
     void setCurrentTab(int tab);
+    QString currentTabLabel() const;  // empty without tabs
+    /// The input fields shown (common ones, then the current tab's) and what they hold.
+    struct FieldInputs {
+        QString name, label;
+        std::vector<TopoDS_Shape> shapes;
+        QStringList names;
+    };
+    std::vector<FieldInputs> visibleInputs() const;
+    /// The values shown (numbers as typed, choices, options, colors), for the journal:
+    /// [{name, label, value (, index)}]; how the preview is shown is left out.
+    QJsonArray values() const;
+    /// Gives these values (values()) back to the fields of the same names; no changed() signal.
+    void applyValues(const QJsonArray& values);
     std::vector<TopoDS_Shape> shapes(const QString& field) const;
     TopoDS_Shape shape(const QString& field) const;  // first one, or null
     QStringList names(const QString& field) const;
@@ -177,6 +191,7 @@ private:
         int tab = -1;
         QWidget* widget = nullptr;
         double defaultValue = 0;
+        QString label;
     };
 
     QFormLayout* form(int tab);

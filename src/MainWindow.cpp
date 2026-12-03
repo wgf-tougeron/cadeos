@@ -2,6 +2,7 @@
 #include <QJsonDocument>
 #include "CadeosVersion.h"
 #include "MainWindow.h"
+#include "LineageGutter.h"
 #include "Log.h"
 #include <limits>
 #include <queue>
@@ -1327,6 +1328,7 @@ void MainWindow::createActions() {
     viewMenu->addAction(myDock->toggleViewAction());
     viewMenu->addAction(myParamsDock->toggleViewAction());
     viewMenu->addAction(myInfoDock->toggleViewAction());
+    viewMenu->addAction(myJournalDock->toggleViewAction());
 
     // --- Primitives: parametric shapes, by dimension (1D, 2D, 3D) ---
     QMenu* createMenu = menuBar()->addMenu("&Primitives");
@@ -2263,7 +2265,39 @@ void MainWindow::createSidePanel() {
     });
     treeLayout->addWidget(myCameraTree);
     fitCameraTree();
-    treeLayout->addWidget(myTree);
+    // The tree with the lineage arrows of the selected object on its right.
+    myTreeRow = new QWidget;
+    auto* treeRow = new QHBoxLayout(myTreeRow);
+    treeRow->setContentsMargins(0, 0, 0, 0);
+    treeRow->setSpacing(0);
+    treeRow->addWidget(myTree, 1);
+    myLineage = new LineageGutter(myTree, [this] {
+        LineageGutter::Links links;
+        QTreeWidgetItem* current = myTree->currentItem();
+        if (!current || !current->isSelected()) {
+            const auto selected = myTree->selectedItems();
+            current = selected.size() == 1 ? selected.front() : nullptr;
+        }
+        const Part* part = partOf(current);
+        if (!part) return links;
+        links.selected = current;
+        for (qint64 uid : part->parents)
+            if (QTreeWidgetItem* it = itemFor(partByUid(uid))) links.parents.push_back(it);
+        for (const auto& up : myParts)
+            if (std::find(up->parents.begin(), up->parents.end(), part->uid) != up->parents.end())
+                if (QTreeWidgetItem* it = itemFor(up.get())) links.children.push_back(it);
+        return links;
+    });
+    myLineage->setObjectName("lineage");
+    connect(myLineage, &LineageGutter::itemClicked, this, [this](QTreeWidgetItem* item) {
+        for (QTreeWidgetItem* up = item->parent(); up; up = up->parent()) up->setExpanded(true);
+        myTree->clearSelection();
+        item->setSelected(true);
+        myTree->setCurrentItem(item);
+        myTree->scrollToItem(item);
+    });
+    treeRow->addWidget(myLineage);
+    treeLayout->addWidget(myTreeRow);
     // While sketching, the sketch's own tree takes the place of the study's.
     auto* sketchTree = new SketchTreeWidget;
     mySketchTree = sketchTree;
@@ -2366,6 +2400,9 @@ void MainWindow::createSidePanel() {
     connect(myInfoDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
         if (visible) updateInfo();
     });
+    createJournalDock();  // a third tab: every operation, with its inputs and values
+    tabifyDockWidget(myInfoDock, myJournalDock);
+    myParamsDock->raise();
 
     refreshProperties();
 }
@@ -2872,6 +2909,9 @@ void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
 QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetItem* coll) {
     DLOG_SLOW("MainWindow::insertPart");
     if (part->id == 0) part->id = myNextPartId++;
+    // Its uid (loading: given once everything is read, giveUids); a copy gets its own.
+    if (!myLoading && part->uid != 0 && partByUid(part->uid)) part->uid = 0;
+    if (!myLoading && part->uid == 0) part->uid = newUid();
     myNextPartId = std::max(myNextPartId, part->id + 1);
     // A new object appears in the active view only (hidden in the other views),
     // the origin of a new study too; objects loaded or restored by undo keep their looks.
@@ -2964,11 +3004,19 @@ bool MainWindow::removeSelectedSubShapes() {
         results.emplace_back(part, build::simplest(r));
     }
     dlog::write("op", QString("Del: %1 sub-shape(s) removed from %2 object(s)").arg(selected.size()).arg(results.size()));
+    QJsonArray items, changed;
+    for (const SubShape& sub : selected)
+        if (sub.part) items.append(QJsonObject{{"uid", sub.part->uid}, {"name", sub.name}});
+    for (const auto& [part, shape] : results) changed.append(journalRef(part));
     clearSelectionNow();  // the selected sub-shapes are about to disappear
     myInPlace = results;
     myInPlaceDeleted.clear();
     applyInPlace();
     myInPlace.clear();
+    addJournal({{"kind", "edit"},
+                {"title", "Remove sub-shapes"},
+                {"inputs", QJsonArray{QJsonObject{{"label", "Shapes"}, {"items", items}}}},
+                {"changed", changed}});
     return true;
 }
 
@@ -3017,6 +3065,9 @@ void MainWindow::deleteSelection() {
         list->erase(std::remove_if(list->begin(), list->end(), ancestorSelected), list->end());
 
     auto removePart = [this](QTreeWidgetItem* it) { removePartItem(it); };
+    std::vector<QTreeWidgetItem*> doomed = objects;
+    doomed.insert(doomed.end(), collections.begin(), collections.end());
+    const QJsonArray deletedRefs = refsOf(doomed);
 
     QSignalBlocker block(myTree);
     for (QTreeWidgetItem* it : objects) removePart(it);
@@ -3025,6 +3076,7 @@ void MainWindow::deleteSelection() {
     block.unblock();
     ctx->UpdateCurrentViewer();
     refreshProperties();
+    if (!deletedRefs.isEmpty()) addJournal({{"kind", "delete"}, {"title", "Delete"}, {"deleted", deletedRefs}});
     if (!objects.empty() || !collections.empty() || !labels.empty()) setModified(true);
 }
 
@@ -3151,6 +3203,7 @@ void MainWindow::pasteClipboard() {
         for (const auto& [it, open] : expanded) it->setExpanded(open);
     };
     std::vector<QTreeWidgetItem*> pasted;
+    const std::set<int> before = partIds();
     {
         QSignalBlocker block(myTree);
         if (!myClipboard.empty()) {
@@ -3159,6 +3212,8 @@ void MainWindow::pasteClipboard() {
                 if (node.label) return addLabel(node.name, node.style, into);
                 if (node.part) {
                     auto part = std::make_unique<Part>(*node.part);
+                    part->parents = liveParents({node.part->uid});  // a copy: made from the original
+                    part->uid = 0;
                     const auto subColors = part->subColors;
                     const auto subDisplay = part->subDisplay;
                     const auto hiddenFaces = part->hiddenFaces;
@@ -3206,6 +3261,7 @@ void MainWindow::pasteClipboard() {
         if (!pasted.empty()) myTree->setCurrentItem(pasted.back(), kColName, QItemSelectionModel::NoUpdate);
     }
     if (pasted.empty()) return;
+    journalAction({{"kind", "paste"}, {"title", "Paste"}}, before);
     updateVisibility();
     onTreeSelectionChanged();
     setModified(true);
@@ -3216,6 +3272,7 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     Part* p = partOf(it);
     if (!p) return;
     while (it->childCount() > 0) removePartItem(it->child(0));  // its groups
+    inheritParents(p);  // its children take its parents
     const auto& ctx = myViewer->context();
     ctx->Remove(p->ais, Standard_False);
     ctx->Remove(p->edges, Standard_False);
@@ -3375,6 +3432,9 @@ void MainWindow::compoundToCollection() {
     }
     for (QTreeWidgetItem* it : compounds) {
         const Part* compound = partOf(it);
+        const std::set<int> before = partIds();
+        const QJsonArray deletedRefs{journalRef(compound)};
+        const qint64 compoundUid = compound->uid;
         QTreeWidgetItem* parent = it->parent();
         QTreeWidgetItem* coll = addCollection(compound->name, true, true, parent);
         if (parent) {  // next to the compound
@@ -3402,7 +3462,13 @@ void MainWindow::compoundToCollection() {
             insertPart(std::move(part), coll);
         }
         coll->setExpanded(true);
+        journalAction({{"kind", "edit"}, {"title", "Compound to folder"}}, before, {compoundUid});  // before it goes
         removePartItem(it);
+        if (!myJournal.isEmpty()) {  // the compound is gone
+            QJsonObject last = myJournal.last().toObject();
+            last["deleted"] = deletedRefs;
+            myJournal[myJournal.size() - 1] = last;
+        }
     }
     updateVisibility();
     refreshProperties();
@@ -3435,6 +3501,10 @@ void MainWindow::collectionToCompound() {
         return TopoDS_Shape(compound);
     };
     for (QTreeWidgetItem* coll : collections) {
+        const std::set<int> before = partIds();
+        const QJsonArray sources = refsOf({coll});
+        std::vector<qint64> sourceUids;
+        for (const QJsonValue& v : sources) sourceUids.push_back(v.toObject()["uid"].toInteger());
         auto part = std::make_unique<Part>();
         for (int j = 0; j < coll->childCount(); ++j) part->inputs << coll->child(j)->text(kColName);
         part->kind = PrimKind::Compound;
@@ -3453,6 +3523,7 @@ void MainWindow::collectionToCompound() {
                 myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(coll), item);
             }
         }
+        journalAction({{"kind", "edit"}, {"title", "Folder to compound"}, {"deleted", sources}}, before, sourceUids);
         removeCollectionItem(coll);
     }
     updateVisibility();
@@ -3486,6 +3557,10 @@ void MainWindow::clearScene() {
     myCounters.clear();
     myNameCounters.clear();
     myCollectionCounter = 0;
+    myNextUid = 1;
+    myJournal = QJsonArray();
+    myRemovedParents.clear();
+    scheduleJournal();
     ctx->UpdateCurrentViewer();
     refreshProperties();
 }
@@ -3713,7 +3788,14 @@ void MainWindow::okAndContinue() {
     }
     endGrab();
     bakeTransform();
+    const OpRecord record = recordOperation();
+    std::set<int> before, changed;
+    for (const auto& up : myParts) before.insert(up->id);
+    for (const auto& [part, start] : myTransformed) changed.insert(part->id);
+    for (const auto& [part, saved] : myColorOriginals) changed.insert(part->id);
+    for (const auto& [part, saved] : myLookOriginals) changed.insert(part->id);
     commitOpResult();
+    journalOperation(record, before, changed, {});
     myNextUndoLabel = myOpTitle;
     endUndoGroup();
     myNextUndoLabel.clear();
@@ -4781,6 +4863,26 @@ void MainWindow::restoreColors() {
 }
 
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
+/// The name of each operation (panel titles; the journal finds operations by it).
+const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
+    static const std::map<Op, QString> titles = {
+        {Op::Point, "New point"},       {Op::Edge, "New edge"},       {Op::Wire, "New wire"},
+        {Op::Face, "New face"},         {Op::Shell, "New shell"},     {Op::Solid, "New solid"},
+        {Op::CompSolid, "New compsolid"},
+        {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
+        {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
+        {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
+        {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
+        {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"},
+        {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
+        {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
+        {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
+        {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
+        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Sketch, "New sketch"}};
+    return titles;
+}
+
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
     clearFilletMarks();
@@ -4826,10 +4928,16 @@ void MainWindow::finishOperation(bool accept) {
     // Make a copy: the objects stay as they are, the result is a new object.
     const bool copy = accept && myOpPanel && myOpPanel->hasOption("copy") && myOpPanel->option("copy");
     if (copy) {
+        for (const auto& [part, shape] : myInPlace) changed.erase(part->id);
         myInPlace.clear();
         myInPlaceDeleted.clear();
         myInPlaceCopies.Nullify();
     }
+    // The journal: the operation as it is about to be applied (its panel still open).
+    const OpRecord record = accept ? recordOperation() : OpRecord();
+    QJsonArray deletedRefs;
+    if (accept)
+        for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
     if (accept && (myOp == Op::Scale || myOp == Op::Mirror) && !myInPlaceCopies.IsNull()) {
         // The scaled copies of sub-shapes: a new object (the preview reduced to them).
         if (myOpResult) {
@@ -4865,6 +4973,7 @@ void MainWindow::finishOperation(bool accept) {
     updateVisibility();
     setSubShapeTypes({});  // back to "no filter": whole objects
     logSelectionModes("end of the operation");
+    if (accept) journalOperation(record, before, changed, deletedRefs);  // (parents of the new objects too)
     if (accept) {  // the new objects; none: the objects changed in place
         std::vector<QTreeWidgetItem*> made, result;
         for (QTreeWidgetItem* it : partItems())
@@ -6485,21 +6594,7 @@ void MainWindow::startOp(Op op) {
         p->addField(points, single("to", "To", "click a point", TopAbs_VERTEX));
     };
 
-    static const std::map<Op, QString> titles = {
-        {Op::Point, "New point"},       {Op::Edge, "New edge"},       {Op::Wire, "New wire"},
-        {Op::Face, "New face"},         {Op::Shell, "New shell"},     {Op::Solid, "New solid"},
-        {Op::CompSolid, "New compsolid"},
-        {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
-        {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
-        {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
-        {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
-        {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"},
-        {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
-        {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
-        {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
-        {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
-        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Sketch, "New sketch"}};
+    const auto& titles = opTitles();
     const QString title = op == Op::Primitive ? "New " + prim::kindName(myPrimKind).toLower() : titles.at(op);
     myOpTitle = title;
     auto* p = new OpPanel(title, [this] {
@@ -7983,6 +8078,8 @@ void MainWindow::updateOp() {
                 custom = std::make_unique<Part>(*whole);
                 custom->nullifyPresentations();
                 custom->id = 0;
+                custom->uid = 0;
+                custom->parents.clear();
                 custom->setShape(build::copy(whole->geometry));  // independent sub-shapes
             } else {
                 // Whole objects: copies; sub-shapes: copies assembled like their object
@@ -8463,6 +8560,11 @@ void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
                 statusBar()->showMessage(p->name + " is locked.", 4000);
                 return;
             }
+            if (p->name != item->text(kColName))
+                addJournal({{"kind", "rename"},
+                            {"title", "Rename"},
+                            {"from", p->name},
+                            {"changed", QJsonArray{QJsonObject{{"uid", p->uid}, {"name", item->text(kColName)}}}}});
             p->name = item->text(kColName);
             refreshProperties();
         }
@@ -8616,6 +8718,8 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     content.app["activeCollection"] = activePath;  // indices from the root; empty: none
     content.app["views"] = viewsState();
     content.app["cameras"] = camerasState();
+    content.app["nextUid"] = myNextUid;
+    content.app["journal"] = myJournal;
     for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
         content.app[it.key()] = it.value();
 
@@ -8674,6 +8778,10 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         std::max(myCollectionCounter, content.app["collectionCounter"].toInt());
     restoreViews(content.app["views"].toObject());
     restoreCameras(content.app["cameras"].toArray());
+    myNextUid = std::max<qint64>(1, content.app["nextUid"].toInteger(1));
+    giveUids();
+    myJournal = content.app["journal"].toArray();
+    scheduleJournal();
     flattenFolderFlags();  // older studies: what their folders hid, deactivated or locked
     updateVisibility();
     myTree->clearSelection();
@@ -8865,6 +8973,13 @@ void MainWindow::restoreLayout() {
     const auto s = openSettings();
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
+    // A layout saved before the Journal existed: the Journal as a tab next to Info.
+    if (!s->value("window/journalPlaced", false).toBool()) {
+        tabifyDockWidget(myInfoDock, myJournalDock);
+        myJournalDock->show();
+        myParamsDock->raise();
+        s->setValue("window/journalPlaced", true);
+    }
     myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
     setIconSize(s->value("view/iconSize", myIconSize).toInt());
     for (Viewer* v : myViews) v->setRotationZoneRatio(s->value("view/rotationZone", 0.45).toDouble());
@@ -10032,6 +10147,13 @@ void MainWindow::importFiles(const QStringList& files) {
     QStringList failed;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     for (const QString& file : files) {
+        const std::set<int> before = partIds();
+        struct Journal {  // the file's objects, once made
+            MainWindow* w;
+            const std::set<int>& before;
+            QString file;
+            ~Journal() { w->journalAction({{"kind", "import"}, {"title", "Import"}, {"file", file}}, before); }
+        } journal{this, before, QFileInfo(file).fileName()};
         std::vector<shapeio::Item> items;
         bool assembly = false;
         QString error;
@@ -11686,7 +11808,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
         a->setEnabled(false);
         mySketchDisabledActs.push_back(a);
     }
-    myTree->hide();
+    myTreeRow->hide();
     myTreeButtons->hide();
     mySketchTreeKey.clear();
     mySketchTree->setPalette(myTree->palette());  // the selection in the active channel's color
@@ -13059,7 +13181,7 @@ void MainWindow::finishSketch(bool accept) {
     mySketchDisabledActs.clear();
     mySketchTree->hide();
     mySketchTree->clear();
-    myTree->show();
+    myTreeRow->show();
     myTreeButtons->show();
     updateDisplayActions();
     statusBar()->clearMessage();
@@ -13086,9 +13208,11 @@ void MainWindow::finishSketch(bool accept) {
             edited->dashedEdges = auxiliary;
         });
         updateVisibility();
+        addJournal({{"kind", "sketch"}, {"title", "Edit sketch"}, {"changed", QJsonArray{journalRef(edited)}}});
         setModified(true);
         return;
     }
+    const std::set<int> before = partIds();
     auto part = std::make_unique<Part>();
     part->kind = PrimKind::Sketch;
     part->name = QString("Sketch_%1").arg(++myCounters[PrimKind::Sketch]);
@@ -13098,6 +13222,7 @@ void MainWindow::finishSketch(bool accept) {
     part->setShape(shape);
     part->dashedEdges = auxiliary;
     addPart(std::move(part));
+    journalAction({{"kind", "sketch"}, {"title", "New sketch"}}, before);
 }
 
 /// A small dialog asking numbers (and, for a dimension, whether it only

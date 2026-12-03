@@ -57,6 +57,12 @@ struct ParamDef {
 /// A scene object: either a parametric primitive or a shape imported from a file.
 struct Part {
     int id = 0;  // unique in the session (identifies the object across undo / redo)
+    /// Unique in the study, saved, never reused (the journal refers to it, even once the
+    /// object is deleted); 0: not given yet.
+    qint64 uid = 0;
+    /// Its closest existing parents (uids): what it was made from. When a parent is
+    /// deleted, its own parents take its place.
+    std::vector<qint64> parents;
     QString name;
     PrimKind kind = PrimKind::Box;
     std::array<double, 3> base{0, 0, 0};  // base point, see prim::baseLabel()

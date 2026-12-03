@@ -12,6 +12,7 @@
 #include <map>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QJsonObject>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -171,7 +172,7 @@ void OpPanel::addNumber(int tab, const QString& name, const QString& label, doub
     edit->setStep(step);  // wheel: one step; Ctrl + wheel: ten steps
     connect(edit, &NumberEdit::edited, this, &OpPanel::changed);
     form(tab)->addRow(label, edit);
-    myValues.push_back({name, tab, edit, value});
+    myValues.push_back({name, tab, edit, value, label});
 }
 
 void OpPanel::addInteger(int tab, const QString& name, const QString& label, int value) {
@@ -196,7 +197,7 @@ void OpPanel::addInteger(int tab, const QString& name, const QString& label, int
         h->addWidget(b);
     }
     form(tab)->addRow(label, row);
-    myValues.push_back({name, tab, edit, double(value)});
+    myValues.push_back({name, tab, edit, double(value), label});
 }
 
 void OpPanel::addWidget(int tab, QWidget* widget) {
@@ -244,7 +245,7 @@ void OpPanel::addChoice(int tab, const QString& name, const QString& label,
     combo->addItems(items);
     connect(combo, &QComboBox::currentIndexChanged, this, &OpPanel::changed);
     form(tab)->addRow(label, combo);
-    myValues.push_back({name, tab, combo, 0});
+    myValues.push_back({name, tab, combo, 0, label});
 }
 
 void OpPanel::addOption(int tab, const QString& name, const QString& text, bool checked) {
@@ -258,7 +259,7 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
         emit changed();
     });
     form(tab)->addRow(box);
-    myValues.push_back({name, tab, box, 0});
+    myValues.push_back({name, tab, box, 0, text});
 }
 
 void OpPanel::addRow(int tab, const QString& label, QWidget* widget) {
@@ -320,7 +321,7 @@ void OpPanel::addColor(int tab, const QString& name, const QString& label, const
         emit changed();
     });
     form(tab)->addRow(label, button);
-    myValues.push_back({name, tab, button, 0});
+    myValues.push_back({name, tab, button, 0, label});
 }
 
 QColor OpPanel::color(const QString& name) const {
@@ -411,6 +412,66 @@ int OpPanel::currentTab() const {
 
 void OpPanel::setCurrentTab(int tab) {
     if (tab != currentTab()) myTabs->setCurrentIndex(tab);
+}
+
+QString OpPanel::currentTabLabel() const {
+    const int tab = currentTab();
+    return tab >= 0 ? myTabs->tabText(tab).remove('&') : QString();
+}
+
+std::vector<OpPanel::FieldInputs> OpPanel::visibleInputs() const {
+    std::vector<FieldInputs> inputs;
+    for (const Field* f : visibleFields())
+        inputs.push_back({f->spec.name, f->spec.label, f->shapes, f->names});
+    return inputs;
+}
+
+QJsonArray OpPanel::values() const {
+    // How the preview is shown is not part of the operation.
+    static const QStringList ignored = {"preview", "onTop", "showOriginal"};
+    const int tab = currentTab();
+    QJsonArray values;
+    for (const Value& v : myValues) {
+        if ((v.tab >= 0 && v.tab != tab) || ignored.contains(v.name)) continue;
+        QJsonObject o{{"name", v.name}, {"label", QString(v.label).remove('&')}};
+        if (auto* edit = qobject_cast<NumberEdit*>(v.widget)) o["value"] = edit->text().trimmed();
+        else if (auto* combo = qobject_cast<QComboBox*>(v.widget)) {
+            o["value"] = combo->currentText();
+            o["index"] = combo->currentIndex();
+        } else if (auto* box = qobject_cast<QCheckBox*>(v.widget)) {
+            o["value"] = box->isChecked();
+        } else if (v.widget->property("color").isValid()) {
+            o["value"] = v.widget->property("color").value<QColor>().name();
+        } else {
+            continue;
+        }
+        values.append(o);
+    }
+    return values;
+}
+
+void OpPanel::applyValues(const QJsonArray& values) {
+    for (const QJsonValue& item : values) {
+        const QJsonObject o = item.toObject();
+        for (const Value& v : myValues) {
+            if (v.name != o["name"].toString()) continue;
+            if (auto* edit = qobject_cast<NumberEdit*>(v.widget)) {
+                QSignalBlocker block(edit);
+                edit->setText(o["value"].toString());
+                edit->showValidity();
+            } else if (auto* combo = qobject_cast<QComboBox*>(v.widget)) {
+                QSignalBlocker block(combo);
+                const int index = o["index"].toInt(-1);
+                if (index >= 0 && index < combo->count()) combo->setCurrentIndex(index);
+            } else if (auto* box = qobject_cast<QCheckBox*>(v.widget)) {
+                QSignalBlocker block(box);
+                box->setChecked(o["value"].toBool());
+                box->setProperty("touched", true);
+            } else if (v.widget->property("color").isValid()) {
+                setColor(v.name, QColor(o["value"].toString()));
+            }
+        }
+    }
 }
 
 OpPanel::Field* OpPanel::field(const QString& name) const {

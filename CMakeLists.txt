@@ -44,6 +44,7 @@ add_executable(cadeos
   src/OpPanel.cpp src/OpPanel.h
   src/NumberEdit.cpp src/NumberEdit.h src/Palette.h src/Log.cpp src/Log.h src/Splash.cpp src/Splash.h
   src/OperationPanel.h
+  src/MainWindowJournal.cpp src/LineageGutter.cpp src/LineageGutter.h
 )
 # The version shown by the application (splash screen, About, --version): the date of
 # the last commit, its number in that day and its short hash (2026-12-02.7 (5ecb6da)),

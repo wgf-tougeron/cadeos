@@ -114,6 +114,12 @@ QJsonObject recipeOf(const Part& p) {
             r["inputs"] = QJsonArray::fromStringList(p.inputs);
         }
     }
+    if (p.uid != 0) r["uid"] = p.uid;
+    if (!p.parents.empty()) {
+        QJsonArray parents;
+        for (qint64 u : p.parents) parents.append(u);
+        r["parents"] = parents;
+    }
     if (p.transparency != 0) r["transparency"] = p.transparency;
     if (p.front) r["front"] = true;
     if (p.locked) r["locked"] = true;
@@ -188,6 +194,9 @@ void applyRecipe(Part& p, const QJsonObject& r) {
         if (i < params.size()) p.params[i] = params[i].toDouble();
     }
     p.sourceFile = r["sourceFile"].toString();
+    p.uid = r["uid"].toInteger(0);
+    p.parents.clear();
+    for (const QJsonValue& v : r["parents"].toArray()) p.parents.push_back(v.toInteger());
     p.transparency = r["transparency"].toDouble(0);
     p.front = r["front"].toBool(false);
     p.locked = r["locked"].toBool(false);
