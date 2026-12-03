@@ -3486,9 +3486,8 @@ void MainWindow::bakeTransform() {
 }
 
 /// OK & Continue: what the operation makes is created (one undo step), and the
-/// panel stays with its inputs and values for another one (a transformation
-/// starts again from where the objects now are; New group: its list is emptied).
-/// The name goes back to automatic.
+/// panel stays with its values for another one; its input shapes are emptied (the
+/// first field active) and the name goes back to automatic.
 void MainWindow::okAndContinue() {
     DLOG_SLOW("MainWindow::okAndContinue");
     OpPanel* p = myOpPanel;
@@ -3497,19 +3496,17 @@ void MainWindow::okAndContinue() {
         finishOperation(true);
         return;
     }
-    // Moved objects: their shape in "Shapes" changes with their placement.
-    std::vector<std::pair<TopoDS_Shape, Part*>> moved;
-    for (const auto& [part, start] : myTransformed) moved.emplace_back(part->shape, part);
     bakeTransform();
     commitOpResult();
     myNextUndoLabel = myOpTitle;
     endUndoGroup();
     myNextUndoLabel.clear();
     beginUndoGroup();
-    for (const auto& [old, part] : moved) {
-        p->removeFromField("shapes", {old});
-        p->addToField("shapes", {{part->shape, part->name}});
-    }
+    // The next one: every input shape to click again, the values kept.
+    for (auto& [part, start] : myTransformed) setTinted(part, false);
+    myTransformed.clear();
+    myTransformDelta = gp_Trsf();
+    p->clearInputs();
     p->setResultName(QString());
     myColorOriginals.clear();  // the new colors stay
     myLookOriginals.clear();
@@ -4768,15 +4765,11 @@ void MainWindow::onUserSelectionChanged() {
             clearSelectionQuietly();  // the inputs are drawn in white; every click toggles one
         return;
     }
-    // Only a click in the void ends the operation (OK). A click on something the
-    // active field cannot take (another kind of shape, a display decoration such
-    // as an arrow head) leaves the operation open.
+    // A click never ends the operation (OK / Return, Cancel / Esc do): in the void it
+    // does nothing; on something the active field cannot take (another kind of shape,
+    // a display decoration such as an arrow head) it says so.
     const bool hitSomething = myViewer->context()->NbSelected() > 0 || !myTree->selectedItems().isEmpty();
-    if (!hitSomething) {
-        if (myPanel->clearActiveField()) return;  // a Set / List holding shapes: emptied
-        finishOperation();
-        return;
-    }
+    if (!hitSomething) return;
     statusBar()->showMessage("This cannot go into the active field of the operation (see its ◀).",
                              4000);
     if (myPanel->consumesSelection()) clearSelectionQuietly();

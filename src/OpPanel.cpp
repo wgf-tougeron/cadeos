@@ -756,6 +756,19 @@ OperationPanel::Pick OpPanel::takeSelection() {
     return Pick::Taken;
 }
 
+void OpPanel::clearInputs() {
+    for (const auto& f : myFields) {
+        f->shapes.clear();
+        f->names.clear();
+        f->ids.clear();
+    }
+    const auto fields = visibleFields();
+    myActive = fields.empty() ? nullptr : fields.front();
+    refresh();
+    emit expectedInputChanged();
+    emitAllChanged();
+}
+
 bool OpPanel::clearActiveField() {
     if (!myActive || myActive->spec.kind == FieldKind::Single || myActive->spec.manual || myActive->shapes.empty())
         return false;
