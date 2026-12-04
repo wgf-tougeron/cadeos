@@ -9732,12 +9732,24 @@ void MainWindow::showPreferences() {
         if (port < 1024 || port > 65535) return refuse(agentPort, "From 1024 to 65535");
         openSettings()->setValue("agent/enabled", agents->isChecked());
         openSettings()->setValue("agent/port", int(port));
-        if (!startAgentServer(agents->isChecked() ? int(port) : 0)) refuse(agentPort, "Port unavailable");
+        if (!startAgentServer(agents->isChecked() ? int(port) : 0)) refuse(agentPort, "No free port from there");
         else agentPort->setStyleSheet(QString());
     };
     connect(agents, &QCheckBox::toggled, this, applyAgents);
     onCommit(agentPort, applyAgents);
-    form->addRow("Agents (MCP)", agents);
+    auto* agentsRow = new QWidget;
+    auto* agentsLayout = new QHBoxLayout(agentsRow);
+    agentsLayout->setContentsMargins(0, 0, 0, 0);
+    agentsLayout->addWidget(agents, 1);
+    auto* agentsHelp = new QToolButton;
+    agentsHelp->setText("?");
+    connect(agentsHelp, &QToolButton::clicked, this, [this, agentPort, &dialog] {
+        bool ok = false;
+        const double port = agentPort->value(&ok);
+        showAgentHelp(ok ? int(port) : 8765, &dialog);
+    });
+    agentsLayout->addWidget(agentsHelp);
+    form->addRow("Agents (MCP)", agentsRow);
     form->addRow("Agent port", agentPort);
     // Colors: a button per theme color.
     form = colorsPage;

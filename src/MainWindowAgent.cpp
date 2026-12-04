@@ -20,6 +20,11 @@
 #include <TopoDS.hxx>
 #include <QApplication>
 #include <QBuffer>
+#include <QClipboard>
+#include <QDialog>
+#include <QFontDatabase>
+#include <QPlainTextEdit>
+#include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -637,9 +642,14 @@ bool MainWindow::startAgentServer(int port) {
         if (myAgentLabel) myAgentLabel->hide();
         return true;
     }
+    // The first free port from there: several Cadeos open at once each get their own
+    // (8765, 8766, 8767...), always the same few, known to the agents once and for all.
     QString error;
-    if (!myAgentServer->start(quint16(port), &error)) {
-        statusBar()->showMessage(QString("Agents: port %1 unavailable (%2)").arg(port).arg(error), 8000);
+    const int first = port;
+    for (; port < first + 10 && port <= 65535; ++port)
+        if (myAgentServer->start(quint16(port), &error)) break;
+    if (!myAgentServer->running()) {
+        statusBar()->showMessage(QString("Agents: no free port from %1 (%2)").arg(first).arg(error), 8000);
         if (myAgentLabel) myAgentLabel->hide();
         return false;
     }
@@ -923,5 +933,44 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
                                     {"kind", prim::kindId(q->kind)},
                                     {"shapeType", q->shape.IsNull() ? "none" : typeName(q->shape.ShapeType())}});
     return QJsonObject{{"journal", entry}, {"made", made}};
+}
+
+void MainWindow::showAgentHelp(int port, QWidget* parent) {
+    QDialog dialog(parent ? parent : this);
+    dialog.setWindowTitle("Connecting an AI agent");
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* text = new QLabel(
+        QString("With Claude Code: run these lines once in a terminal, then start a new Claude session while "
+                "Cadeos is open. Each Cadeos open at the same time takes the next port (%1, %2, %3...).")
+            .arg(port).arg(port + 1).arg(port + 2));
+    text->setWordWrap(true);
+    layout->addWidget(text);
+    QStringList lines;
+    for (int i = 0; i < 3; ++i)
+        lines << QString("claude mcp add --scope user --transport http %1 http://127.0.0.1:%2/mcp")
+                     .arg(i == 0 ? QString("cadeos") : QString("cadeos-%1").arg(i + 1))
+                     .arg(port + i);
+    auto* command = new QPlainTextEdit(lines.join("\n"));
+    command->setReadOnly(true);
+    command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    command->setLineWrapMode(QPlainTextEdit::NoWrap);
+    command->setFixedHeight(command->fontMetrics().lineSpacing() * 4 + 12);
+    int widest = 0;
+    for (const QString& line : lines) widest = std::max(widest, command->fontMetrics().horizontalAdvance(line));
+    command->setMinimumWidth(widest + 40);
+    layout->addWidget(command);
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    auto* copy = new QPushButton("Copy");
+    connect(copy, &QPushButton::clicked, &dialog, [lines, copy] {
+        QGuiApplication::clipboard()->setText(lines.join("\n") + "\n");
+        copy->setText("Copied");
+    });
+    buttons->addWidget(copy);
+    auto* close = new QPushButton("Close");
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    dialog.exec();
 }
 

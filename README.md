@@ -55,10 +55,16 @@ Cadeos can let an AI agent running on the same computer (Claude Code, Mistral Vi
 [Model Context Protocol](https://modelcontextprotocol.io/)) see the study and work in it: what is selected,
 the objects' geometry and history, an image of the view, and the operations themselves.
 
-1. In Cadeos: Edit > Preferences > Interface, check "Let AI agents connect" (port 8765 by default), or start
-   it with `--agent-port 8765`. The status bar shows "MCP 8765". Only this computer can connect.
-2. Tell the agent where Cadeos is, e.g. for Claude Code:
-   `claude mcp add --transport http cadeos http://127.0.0.1:8765/mcp`
+1. In Cadeos: Edit > Preferences > Interface, check "Let AI agents connect" (or start it with
+   `--agent-port 8765`). The status bar shows "MCP 8765". Only this computer can connect. Each Cadeos open at
+   the same time takes the next free port (8765, 8766, 8767...).
+2. Tell the agent where Cadeos is, once (the "?" next to the check box gives these lines with a Copy button),
+   e.g. for Claude Code:
+   ```sh
+   claude mcp add --scope user --transport http cadeos http://127.0.0.1:8765/mcp
+   claude mcp add --scope user --transport http cadeos-2 http://127.0.0.1:8766/mcp
+   claude mcp add --scope user --transport http cadeos-3 http://127.0.0.1:8767/mcp
+   ```
 3. Ask it, e.g. "In Cadeos, look at the selected object and make the same with 160 mm instead of 120 mm."
 
 While an agent works, Cadeos shows it in the status bar with a Stop button and holds your clicks and keys

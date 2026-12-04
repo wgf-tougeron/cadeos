@@ -87,6 +87,8 @@ public:
     /// The MCP server for AI agents on 127.0.0.1:port (0: stopped); false (and a
     /// message) if it cannot listen.
     bool startAgentServer(int port);
+    /// How to connect an agent (Claude Code): the command to run once, with a Copy button.
+    void showAgentHelp(int port, QWidget* parent);
     void batchExport();  // the selected objects and folders, one file each, in one folder
     /// Draws the objects of the session restored at startup (once the window is shown).
     void drawDeferred();
