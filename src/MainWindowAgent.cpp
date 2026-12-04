@@ -37,6 +37,7 @@
 #include <QScopedValueRollback>
 #include <QTimer>
 #include <QDir>
+#include <QDockWidget>
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
@@ -199,7 +200,12 @@ QJsonObject MainWindow::objectInfo(const Part* p, const QString& subShapes, int 
     const QColor color = QColor::fromRgbF(p->color.Red(), p->color.Green(), p->color.Blue());
     o["color"] = color.name();
     o["visible"] = p->lookIn(activeViewId()).visible;
-    if (p->locked) o["locked"] = true;
+    QJsonArray views;
+    for (int v : viewIds())
+        if (p->lookIn(v).visible) views.append(v);
+    o["visibleIn"] = views;
+    o["selectable"] = p->selectable;
+    if (isLocked(p)) o["locked"] = true;  // (by the user: an agent can neither change nor unlock it)
     QJsonArray parents, children;
     for (qint64 uid : p->parents)
         if (const Part* q = partByUid(uid)) parents.append(journalRef(q));
@@ -342,7 +348,7 @@ void MainWindow::setupAgentServer() {
         "when the user speaks of what is selected; get_object gives the geometry; get_view_image shows what the "
         "user sees. To change the study: begin_work (the user then waits, with a Stop button), run_operation "
         "(list_operations tells what each one asks), delete_objects, rename_object, select, create_folder, "
-        "move_to_folder, then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
+        "move_to_folder, set_visibility, set_selectable (list_views: the 3D views), then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
     using Tool = AgentServer::Tool;
     auto schema = [](const QJsonObject& properties = {}, const QJsonArray& required = {}) {
         QJsonObject s{{"type", "object"}, {"properties", properties}};
@@ -389,8 +395,14 @@ void MainWindow::setupAgentServer() {
     myAgentServer->addTool(Tool{
         "list_objects",
         "The scene tree: folders (with their content) and objects (uid, name, kind, shape type, visible in the active "
-        "view, parent uids).",
+        "view, the views showing it, selectable (active), parent uids).",
         schema(), [this](const QJsonObject&, QString&) {
+            auto visibleIn = [this](const Part* p) {
+                QJsonArray views;
+                for (int v : viewIds())
+                    if (p->lookIn(v).visible) views.append(v);
+                return views;
+            };
             std::function<QJsonValue(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) -> QJsonValue {
                 if (const Part* p = partOf(it)) {
                     QJsonArray parents;
@@ -400,6 +412,9 @@ void MainWindow::setupAgentServer() {
                                        {"kind", prim::kindId(p->kind)},
                                        {"shapeType", p->shape.IsNull() ? "none" : typeName(p->shape.ShapeType())},
                                        {"visible", p->lookIn(activeViewId()).visible},
+                                       {"visibleIn", visibleIn(p)},
+                                       {"selectable", p->selectable},
+                                       {"locked", isLocked(p)},
                                        {"parents", parents}};
                 }
                 if (isLabel(it)) return QJsonValue();
@@ -460,10 +475,21 @@ void MainWindow::setupAgentServer() {
         }});
 
     myAgentServer->addTool(Tool{
-        "get_view_image", "An image (PNG) of the active 3D view, as the user sees it.",
-        schema({{"width", QJsonObject{{"type", "integer"}, {"description", "at most this many pixels wide (default 1000)"}}}}),
+        "get_view_image", "An image (PNG) of a 3D view (default: the active one), as the user sees it.",
+        schema({{"width", QJsonObject{{"type", "integer"}, {"description", "at most this many pixels wide (default 1000)"}}},
+                {"view", QJsonObject{{"type", "integer"}, {"description", "the view's number (list_views)"}}}}),
         [this](const QJsonObject& args, QString& error) {
-            QImage image = myViewer->image();
+            Viewer* viewer = myViewer;
+            if (args.contains("view")) {
+                viewer = nullptr;
+                for (Viewer* v : myViews)
+                    if (v->id() == args["view"].toInt()) viewer = v;
+                if (!viewer) {
+                    error = "No such view (list_views).";
+                    return QJsonArray();
+                }
+            }
+            QImage image = viewer->image();
             if (image.isNull()) {
                 error = "The view could not be captured.";
                 return QJsonArray();
@@ -601,10 +627,13 @@ void MainWindow::setupAgentServer() {
    objects in place (Fillet, Scale, Split, Sewing...) keep their uid; "copy": true makes a new object.
    - folder: a folder path ("dice", "parts/dice") where the new objects go (made if missing)
 5. delete_objects, rename_object, select (to show the user what you mean), create_folder, move_to_folder
-   (folders are the tree's: list_objects shows them).
+   (folders are the tree's: list_objects shows them), set_visibility (per 3D view: list_views),
+   set_selectable (active or not: an inactive object cannot be clicked).
 6. end_work. If an action answers that the user stopped you, stop and tell them.
 
 Hints:
+- Locked objects (locked: true) are the user's protection: they cannot be changed, deleted or renamed, and
+  there is no way for you to unlock them. Ask the user, or work on a copy ("copy": true where offered).
 - "Do as in this file": read_study_file (path) gives its objects and journal; with uid, how that object was
   made. Run the same operations here (run_operation), with this study's objects as inputs.
 - To redo an object with another value: get_history gives the operations and their values; run the
@@ -732,6 +761,73 @@ Hints:
             updateVisibility();
             setModified(true);
             return QJsonArray{AgentServer::text(QString("%1 object(s) moved to %2.").arg(items.size()).arg(path.isEmpty() ? "the root" : path))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "list_views", "The 3D views: their number, title, which one is active, how many objects each shows.", schema(),
+        [this](const QJsonObject&, QString&) {
+            QJsonArray views;
+            for (size_t i = 0; i < myViews.size(); ++i) {
+                const Viewer* v = myViews[i];
+                int shown = 0;
+                for (const auto& up : myParts) shown += up->lookIn(v->id()).visible ? 1 : 0;
+                views.append(QJsonObject{{"view", v->id()},
+                                         {"title", i < myViewDocks.size() ? myViewDocks[i]->windowTitle() : QString()},
+                                         {"active", v == myViewer},
+                                         {"objectsShown", shown}});
+            }
+            return QJsonArray{AgentServer::json(views)};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "set_visibility",
+        "Shows or hides objects (and the content of folders) in a 3D view: the active one by default, a view number, "
+        "or \"all\". Each view has its own visibility.",
+        schema({{"objects", QJsonObject{{"type", "array"}, {"description", "references"}}},
+                {"folders", QJsonObject{{"type", "array"}, {"description", "folder paths: their content"}}},
+                {"visible", QJsonObject{{"type", "boolean"}}},
+                {"view", QJsonObject{{"description", "a view number or \"all\""}}}},
+               {"visible"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            std::vector<Part*> parts;
+            std::vector<int> views;
+            if (!agentTargets(args, parts, error) || !agentViews(args["view"], views, error)) return QJsonArray();
+            const bool visible = args["visible"].toBool();
+            for (Part* p : parts)
+                for (int view : views) {
+                    Part::ViewLook look = p->lookIn(view);
+                    if (visible && !look.visible && p->hasHiddenSubShapes())  // shown again: all its faces
+                        refreshGeometry(p, [p] { p->hiddenFaces.clear(); p->hiddenSolids.clear(); });
+                    look.visible = visible;
+                    p->setLookIn(view, look, viewIds());
+                }
+            updateVisibility();
+            resyncSelection();
+            onTreeSelectionChanged();  // (the eyes)
+            setModified(true);
+            return QJsonArray{AgentServer::text(QString("%1 object(s) %2 in %3 view(s).")
+                                                    .arg(parts.size()).arg(visible ? "shown" : "hidden").arg(views.size()))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "set_selectable",
+        "Activates or deactivates objects (and the content of folders): an inactive object is shown but cannot be "
+        "clicked (the pointer column of the tree).",
+        schema({{"objects", QJsonObject{{"type", "array"}}}, {"folders", QJsonObject{{"type", "array"}}},
+                {"selectable", QJsonObject{{"type", "boolean"}}}},
+               {"selectable"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            std::vector<Part*> parts;
+            if (!agentTargets(args, parts, error)) return QJsonArray();
+            const bool selectable = args["selectable"].toBool();
+            for (Part* p : parts) p->selectable = selectable;
+            updateVisibility();
+            resyncSelection();
+            onTreeSelectionChanged();
+            setModified(true);
+            return QJsonArray{AgentServer::text(QString("%1 object(s) %2.").arg(parts.size()).arg(selectable ? "activated" : "deactivated"))};
         }});
 
     myAgentServer->addTool(Tool{
@@ -1111,6 +1207,12 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     myMouseModeDone = true;
     updateOp();
     if (p->statusIsError()) return fail(p->statusText());
+    if (!(p->hasOption("copy") && p->option("copy"))) {  // what the user locked stays as it is
+        const QStringList locked = lockedTouched();
+        if (!locked.isEmpty())
+            return fail("Locked by the user, not changed: " + locked.join(", ") +
+                        " (ask the user, or use \"copy\": true where the operation offers it).");
+    }
     const QString status = p->statusText();
     const int journalBefore = myJournal.size();
     finishOperation(true);
@@ -1193,5 +1295,46 @@ QTreeWidgetItem* MainWindow::agentFolder(const QString& path, bool create, QStri
     }
     if (!folder) error = "An empty folder path.";
     return folder;
+}
+
+bool MainWindow::agentTargets(const QJsonObject& args, std::vector<Part*>& parts, QString& error) {
+    auto add = [&](Part* p) {
+        if (std::find(parts.begin(), parts.end(), p) == parts.end()) parts.push_back(p);
+    };
+    for (const QJsonValue& v : args["objects"].toArray()) {
+        Part* p = agentObject(v, error);
+        if (!p) return false;
+        add(p);
+    }
+    for (const QJsonValue& v : args["folders"].toArray()) {
+        QTreeWidgetItem* folder = agentFolder(v.toString(), false, error);
+        if (!folder) return false;
+        std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+            if (Part* p = partOf(it)) add(p);
+            for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+        };
+        walk(folder);
+    }
+    if (parts.empty()) error = "No object given (objects, folders).";
+    return !parts.empty();
+}
+
+bool MainWindow::agentViews(const QJsonValue& view, std::vector<int>& views, QString& error) const {
+    if (view.isUndefined() || view.isNull()) {
+        views = {activeViewId()};
+        return true;
+    }
+    if (view.toString() == "all") {
+        views = viewIds();
+        return true;
+    }
+    const int id = view.isDouble() ? view.toInt() : view.toString().toInt();
+    const std::vector<int> ids = viewIds();
+    if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+        error = "No such view (list_views).";
+        return false;
+    }
+    views = {id};
+    return true;
 }
 

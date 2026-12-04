@@ -284,6 +284,10 @@ private:
     /// A folder by its path ("dice", "parts/dice"; empty: none = the root); missing ones
     /// made when `create`. Null (and why) if it cannot be found.
     QTreeWidgetItem* agentFolder(const QString& path, bool create, QString& error);
+    /// The objects of "objects" (references) and "folders" (paths: their content), or false and why.
+    bool agentTargets(const QJsonObject& args, std::vector<Part*>& parts, QString& error);
+    /// The views of "view": missing = the active one, "all" = every one, or a view number.
+    bool agentViews(const QJsonValue& view, std::vector<int>& views, QString& error) const;
     QJsonObject runAgentOperation(const QJsonObject& args, QString& error);
     QString agentRefusal() const;  // why an action cannot be done now (empty: it can)
     bool myAgentStart = false;     // an operation opened by an agent: no selection taken
