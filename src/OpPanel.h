@@ -120,7 +120,8 @@ public:
     };
     std::vector<FieldInputs> visibleInputs() const;
     /// The values shown (numbers as typed, choices, options, colors), for the journal:
-    /// [{name, label, value (, index)}]; how the preview is shown is left out.
+    /// [{name, label, value (, index) (, default: left as the panel started)}]; how the
+    /// preview is shown is left out.
     QJsonArray values() const;
     /// Gives these values (values()) back to the fields of the same names; no changed() signal.
     void applyValues(const QJsonArray& values);

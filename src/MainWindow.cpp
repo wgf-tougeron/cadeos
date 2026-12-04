@@ -2265,14 +2265,9 @@ void MainWindow::createSidePanel() {
     });
     treeLayout->addWidget(myCameraTree);
     fitCameraTree();
-    // The tree with the lineage arrows of the selected object on its right.
-    myTreeRow = new QWidget;
-    auto* treeRow = new QHBoxLayout(myTreeRow);
-    treeRow->setContentsMargins(0, 0, 0, 0);
-    treeRow->setSpacing(0);
-    treeRow->addWidget(myTree, 1);
-    myLineage = new LineageGutter(myTree, [this] {
-        LineageGutter::Links links;
+    // The lineage of the selected object: arrows inside the tree, on its right.
+    static_cast<SceneTree*>(myTree)->setLineage([this] {
+        lineage::Links links;
         QTreeWidgetItem* current = myTree->currentItem();
         if (!current || !current->isSelected()) {
             const auto selected = myTree->selectedItems();
@@ -2288,16 +2283,7 @@ void MainWindow::createSidePanel() {
                 if (QTreeWidgetItem* it = itemFor(up.get())) links.children.push_back(it);
         return links;
     });
-    myLineage->setObjectName("lineage");
-    connect(myLineage, &LineageGutter::itemClicked, this, [this](QTreeWidgetItem* item) {
-        for (QTreeWidgetItem* up = item->parent(); up; up = up->parent()) up->setExpanded(true);
-        myTree->clearSelection();
-        item->setSelected(true);
-        myTree->setCurrentItem(item);
-        myTree->scrollToItem(item);
-    });
-    treeRow->addWidget(myLineage);
-    treeLayout->addWidget(myTreeRow);
+    treeLayout->addWidget(myTree);
     // While sketching, the sketch's own tree takes the place of the study's.
     auto* sketchTree = new SketchTreeWidget;
     mySketchTree = sketchTree;
@@ -3261,7 +3247,16 @@ void MainWindow::pasteClipboard() {
         if (!pasted.empty()) myTree->setCurrentItem(pasted.back(), kColName, QItemSelectionModel::NoUpdate);
     }
     if (pasted.empty()) return;
-    journalAction({{"kind", "paste"}, {"title", "Paste"}}, before);
+    QJsonArray sources;  // the copied objects
+    std::function<void(const ClipNode&)> walk = [&](const ClipNode& node) {
+        if (node.part) sources.append(journalRef(node.part.get()));
+        for (const ClipNode& child : node.children) walk(child);
+    };
+    for (const ClipNode& node : myClipboard) walk(node);
+    QJsonObject paste{{"kind", "paste"}, {"title", "Paste"}};
+    if (!sources.isEmpty())
+        paste["inputs"] = QJsonArray{QJsonObject{{"label", "Copy of"}, {"items", sources}}};
+    journalAction(paste, before);
     updateVisibility();
     onTreeSelectionChanged();
     setModified(true);
@@ -6474,6 +6469,23 @@ void MainWindow::commitOpResult() {
 SceneTree::SceneTree(DropRule rule, QWidget* parent) : QTreeWidget(parent), myRule(std::move(rule)) {}
 
 /// The item the dragged ones would go under (null: the root), from the drop indicator.
+void SceneTree::setLineage(std::function<lineage::Links()> links) {
+    myLineage = std::move(links);
+    auto repaint = [this] { viewport()->update(); };  // the whole height: the arrows cross rows
+    connect(this, &QTreeWidget::itemSelectionChanged, this, repaint);
+    connect(this, &QTreeWidget::currentItemChanged, this, repaint);
+    connect(this, &QTreeWidget::itemExpanded, this, repaint);
+    connect(this, &QTreeWidget::itemCollapsed, this, repaint);
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, repaint);
+}
+
+void SceneTree::paintEvent(QPaintEvent* event) {
+    QTreeWidget::paintEvent(event);
+    if (!myLineage) return;
+    QPainter painter(viewport());
+    lineage::paint(painter, this, myLineage());
+}
+
 void SceneTree::setMenuItem(QTreeWidgetItem* item) {
     if (item == myMenuItem) return;
     myMenuItem = item;
@@ -8781,6 +8793,10 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     myNextUid = std::max<qint64>(1, content.app["nextUid"].toInteger(1));
     giveUids();
     myJournal = content.app["journal"].toArray();
+    for (int i = 0; i < myJournal.size(); ++i) {  // (no times kept: older journals had them)
+        QJsonObject e = myJournal[i].toObject();
+        if (e.remove("time"), true) myJournal[i] = e;
+    }
     scheduleJournal();
     flattenFolderFlags();  // older studies: what their folders hid, deactivated or locked
     updateVisibility();
@@ -11548,6 +11564,7 @@ void MainWindow::updateInfo() {
 
 void MainWindow::scheduleStatusCounts() {
     if (myStatusTimer) myStatusTimer->start();
+    scheduleJournal();  // the history of the selection
 }
 
 /// The status bar's counts: the selection (objects, sub-shapes by type), then the
@@ -11808,7 +11825,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
         a->setEnabled(false);
         mySketchDisabledActs.push_back(a);
     }
-    myTreeRow->hide();
+    myTree->hide();
     myTreeButtons->hide();
     mySketchTreeKey.clear();
     mySketchTree->setPalette(myTree->palette());  // the selection in the active channel's color
@@ -13181,7 +13198,7 @@ void MainWindow::finishSketch(bool accept) {
     mySketchDisabledActs.clear();
     mySketchTree->hide();
     mySketchTree->clear();
-    myTreeRow->show();
+    myTree->show();
     myTreeButtons->show();
     updateDisplayActions();
     statusBar()->clearMessage();

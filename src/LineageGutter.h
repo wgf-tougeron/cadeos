@@ -1,45 +1,24 @@
-// A narrow strip on the right of the scene tree: arrows from the parents of the
-// selected object to it, and from it to its children (what was made from it).
-// An item inside a collapsed folder is reached at the folder's row; an item out of
-// sight, at the top or bottom edge. A click near an arrow's end gives that item.
+// The lineage of the selected object, drawn inside the scene tree on its right side:
+// arrows from its parents to it (blue) and from it to its children (green), on two
+// vertical lines (parents, children), the shortest arrows over the longer ones, a
+// filled circle at the arrow's end. An item inside a collapsed folder is reached at
+// the folder's row; an item out of sight, at the top or bottom edge.
 #pragma once
 
-#include <QWidget>
-#include <functional>
 #include <vector>
 
+class QPainter;
 class QTreeWidget;
 class QTreeWidgetItem;
 
-class LineageGutter : public QWidget {
-    Q_OBJECT
-public:
-    struct Links {
-        QTreeWidgetItem* selected = nullptr;
-        std::vector<QTreeWidgetItem*> parents, children;
-    };
-    /// links: asked at each paint and click (never kept: items come and go).
-    LineageGutter(QTreeWidget* tree, std::function<Links()> links, QWidget* parent = nullptr);
-    QSize sizeHint() const override;
+namespace lineage {
 
-signals:
-    void itemClicked(QTreeWidgetItem* item);
-
-protected:
-    void paintEvent(QPaintEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-
-private:
-    struct Arrow {
-        QTreeWidgetItem* target = nullptr;  // the parent or the child
-        int from = 0, to = 0;               // y in this widget (arrow head at `to`)
-        int lane = 0;
-        bool parent = false;
-    };
-    std::vector<Arrow> arrows() const;
-    /// y of the row showing the item (a collapsed folder's, the edge if out of sight).
-    int rowY(QTreeWidgetItem* item) const;
-
-    QTreeWidget* myTree;
-    std::function<Links()> myLinks;
+struct Links {
+    QTreeWidgetItem* selected = nullptr;
+    std::vector<QTreeWidgetItem*> parents, children;
 };
+
+/// Paints on the tree's viewport (after the rows).
+void paint(QPainter& painter, const QTreeWidget* tree, const Links& links);
+
+}  // namespace lineage

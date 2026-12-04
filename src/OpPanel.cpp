@@ -259,7 +259,7 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
         emit changed();
     });
     form(tab)->addRow(box);
-    myValues.push_back({name, tab, box, 0, text});
+    myValues.push_back({name, tab, box, checked ? 1.0 : 0.0, text});
 }
 
 void OpPanel::addRow(int tab, const QString& label, QWidget* widget) {
@@ -434,17 +434,25 @@ QJsonArray OpPanel::values() const {
     for (const Value& v : myValues) {
         if ((v.tab >= 0 && v.tab != tab) || ignored.contains(v.name)) continue;
         QJsonObject o{{"name", v.name}, {"label", QString(v.label).remove('&')}};
-        if (auto* edit = qobject_cast<NumberEdit*>(v.widget)) o["value"] = edit->text().trimmed();
-        else if (auto* combo = qobject_cast<QComboBox*>(v.widget)) {
+        bool isDefault = false;  // left as the panel started: not shown in the journal
+        if (auto* edit = qobject_cast<NumberEdit*>(v.widget)) {
+            o["value"] = edit->text().trimmed();
+            bool ok = false;
+            const double value = edit->value(&ok);
+            isDefault = ok && value == v.defaultValue;
+        } else if (auto* combo = qobject_cast<QComboBox*>(v.widget)) {
             o["value"] = combo->currentText();
             o["index"] = combo->currentIndex();
+            isDefault = combo->currentIndex() == 0;
         } else if (auto* box = qobject_cast<QCheckBox*>(v.widget)) {
             o["value"] = box->isChecked();
+            isDefault = box->isChecked() == (v.defaultValue != 0);
         } else if (v.widget->property("color").isValid()) {
             o["value"] = v.widget->property("color").value<QColor>().name();
         } else {
             continue;
         }
+        if (isDefault) o["default"] = true;
         values.append(o);
     }
     return values;

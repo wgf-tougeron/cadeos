@@ -6,8 +6,6 @@
 #include "OpPanel.h"
 #include "Viewer.h"
 
-#include <QCheckBox>
-#include <QDateTime>
 #include <QDockWidget>
 #include <QMenu>
 #include <QScrollBar>
@@ -212,8 +210,7 @@ void MainWindow::journalAction(QJsonObject entry, const std::set<int>& before, c
 }
 
 void MainWindow::addJournal(QJsonObject entry) {
-    entry["time"] = QDateTime::currentDateTime().toString(Qt::ISODate);
-    myJournal.append(entry);
+    myJournal.append(entry);  // (no time: the journal tells what was done, not when)
     dlog::write("journal", QString("%1 (%2 entries)").arg(entry["title"].toString()).arg(myJournal.size()));
     scheduleJournal();
 }
@@ -223,34 +220,23 @@ void MainWindow::addJournal(QJsonObject entry) {
 // ---------------------------------------------------------------------------
 
 void MainWindow::createJournalDock() {
-    auto* box = new QWidget;
-    auto* layout = new QVBoxLayout(box);
-    layout->setContentsMargins(4, 4, 4, 4);
-    myJournalFilter = new QCheckBox("Selection only");
-    myJournalFilter->setObjectName("journalSelectionOnly");
-    layout->addWidget(myJournalFilter);
     myJournalView = new QTextBrowser;
     myJournalView->setObjectName("journal");
     myJournalView->setOpenLinks(false);
     myJournalView->setContextMenuPolicy(Qt::CustomContextMenu);
-    layout->addWidget(myJournalView, 1);
-    connect(myJournalFilter, &QCheckBox::toggled, this, [this] { scheduleJournal(); });
     connect(myJournalView, &QTextBrowser::anchorClicked, this, &MainWindow::journalLinkClicked);
     connect(myJournalView, &QWidget::customContextMenuRequested, this, &MainWindow::journalContextMenu);
     myJournalDock = new QDockWidget("Journal", this);
     myJournalDock->setObjectName("JournalDock");
     myJournalDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable |
                                QDockWidget::DockWidgetFloatable);
-    myJournalDock->setWidget(box);
+    myJournalDock->setWidget(myJournalView);
     myJournalDock->setMinimumWidth(280);
     addDockWidget(Qt::LeftDockWidgetArea, myJournalDock);
     connect(myJournalDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
         if (visible) scheduleJournal();
     });
-    // The tree's selection: the filter, and the lineage arrows.
-    connect(myTree, &QTreeWidget::itemSelectionChanged, this, [this] {
-        if (myJournalFilter && myJournalFilter->isChecked()) scheduleJournal();
-    });
+    connect(myTree, &QTreeWidget::itemSelectionChanged, this, [this] { scheduleJournal(); });
 }
 
 void MainWindow::scheduleJournal() {
@@ -262,22 +248,44 @@ void MainWindow::scheduleJournal() {
     });
 }
 
+/// The history of the selected objects: going back through the journal, every entry
+/// that made or changed one of them, then (an entry that made it) everything it was
+/// made from, (an entry that changed it) its tools; in the order it happened.
 void MainWindow::refreshJournal() {
-    if (myLineage) myLineage->update();
+    if (myTree) myTree->viewport()->update();  // the lineage arrows (parents may have changed)
     if (!myJournalView || !myJournalDock->isVisible() || myJournalDock->visibleRegion().isEmpty()) return;
     DLOG_SLOW("MainWindow::refreshJournal");
-    // Selection only: the entries naming a selected object.
-    std::set<qint64> selected;
-    const bool filter = myJournalFilter->isChecked();
-    if (filter) {
-        for (const Part* p : selectedObjects()) selected.insert(p->uid);
-        for (const SubShape& s : selectedSubShapes())
-            if (s.part) selected.insert(s.part->uid);
+    std::set<qint64> wanted;
+    for (const Part* p : selectedObjects()) wanted.insert(p->uid);
+    for (const SubShape& s : selectedSubShapes())
+        if (s.part) wanted.insert(s.part->uid);
+    auto touches = [&](const QJsonArray& refs) {
+        for (const QJsonValue& v : refs)
+            if (wanted.count(v.toObject()["uid"].toInteger())) return true;
+        return false;
+    };
+    std::vector<int> history;
+    for (int i = myJournal.size() - 1; i >= 0 && !wanted.empty(); --i) {
+        const QJsonObject e = myJournal[i].toObject();
+        const bool made = touches(e["made"].toArray());
+        if (!made && !touches(e["changed"].toArray())) continue;
+        history.push_back(i);
+        const QJsonArray fields = e["inputs"].toArray();
+        for (int k = made ? 0 : 1; k < fields.size(); ++k)  // changed: its first field is itself
+            for (const QJsonValue& v : fields[k].toObject()["items"].toArray())
+                if (const qint64 uid = v.toObject()["uid"].toInteger()) wanted.insert(uid);
     }
+    std::reverse(history.begin(), history.end());
+
+    const QString text = palette().color(QPalette::Text).name();
+    myJournalView->document()->setDefaultStyleSheet(
+        QString("a { color: %1; text-decoration: none; } td.k { color: #6f8fc4; padding-right: 10px; }"
+                " td.v { color: %1; font-weight: bold; } .gone { color: gray; }")
+            .arg(text));
     auto ref = [this](const QJsonObject& r) {
         const QString name = r["name"].toString().toHtmlEscaped();
         const qint64 uid = r["uid"].toInteger();
-        if (!partByUid(uid)) return QString("<span style='color:gray'>%1</span>").arg(name);
+        if (!partByUid(uid)) return QString("<span class='gone'>%1</span>").arg(name);
         if (r.contains("index"))
             return QString("<a href='sub:%1:%2:%3:%4'>%5</a>")
                 .arg(uid)
@@ -291,56 +299,37 @@ void MainWindow::refreshJournal() {
         for (const QJsonValue& v : list) out << ref(v.toObject());
         return out.join(", ");
     };
-    auto names = [](const QJsonObject& e, std::set<qint64>& uids) {
-        for (const char* key : {"made", "changed", "deleted"})
-            for (const QJsonValue& v : e[key].toArray()) uids.insert(v.toObject()["uid"].toInteger());
-        for (const QJsonValue& f : e["inputs"].toArray())
-            for (const QJsonValue& v : f.toObject()["items"].toArray()) uids.insert(v.toObject()["uid"].toInteger());
+    auto row = [](const QString& key, const QString& value) {
+        return QString("<tr><td class='k'>%1</td><td class='v'>%2</td></tr>").arg(key.toHtmlEscaped(), value);
     };
     QString html;
-    QString day;
-    for (int i = 0; i < myJournal.size(); ++i) {
+    for (int i : history) {
         const QJsonObject e = myJournal[i].toObject();
-        if (filter) {
-            std::set<qint64> uids;
-            names(e, uids);
-            bool hit = false;
-            for (qint64 u : uids) hit = hit || selected.count(u);
-            if (!hit) continue;
+        QString title = QString("<a name='e%1'><b>%2</b></a>").arg(i).arg(e["title"].toString().toHtmlEscaped());
+        if (e.contains("made")) title += " <span class='gone'>&rarr;</span> " + refs(e["made"].toArray());
+        QString rows;
+        if (e.contains("tab")) rows += row("Mode", e["tab"].toString().toHtmlEscaped());
+        if (e.contains("file")) rows += row("File", e["file"].toString().toHtmlEscaped());
+        if (e.contains("from")) {
+            rows += row("From", e["from"].toString().toHtmlEscaped());
+            rows += row("To", refs(e["changed"].toArray()));
         }
-        const QDateTime time = QDateTime::fromString(e["time"].toString(), Qt::ISODate);
-        const QString d = time.date().toString(Qt::ISODate);
-        if (d != day) {
-            day = d;
-            html += QString("<p style='margin-top:8px'><b>%1</b></p>").arg(d);
-        }
-        QString text = QString("<a name='e%1'><span style='color:gray'>%2</span></a> <b>%3</b>")
-                           .arg(i)
-                           .arg(time.time().toString("hh:mm"), e["title"].toString().toHtmlEscaped());
-        if (e.contains("tab")) text += QString(" <i>(%1)</i>").arg(e["tab"].toString().toHtmlEscaped());
-        if (e.contains("file")) text += " " + e["file"].toString().toHtmlEscaped();
-        if (e.contains("from"))
-            text += QString(" <span style='color:gray'>%1</span> &rarr;").arg(e["from"].toString().toHtmlEscaped());
         for (const QJsonValue& f : e["inputs"].toArray()) {
             const QJsonObject field = f.toObject();
-            text += QString("<br>&nbsp;&nbsp;%1: %2")
-                        .arg(field["label"].toString().toHtmlEscaped(), refs(field["items"].toArray()));
+            rows += row(field["label"].toString(), refs(field["items"].toArray()));
         }
-        QStringList values;
         for (const QJsonValue& v : e["values"].toArray()) {
             const QJsonObject o = v.toObject();
+            if (o["default"].toBool()) continue;  // only what was set
             const QJsonValue value = o["value"];
-            const QString shown = value.isBool() ? (value.toBool() ? "yes" : "no") : value.toString();
-            values << QString("%1: %2").arg(o["label"].toString(), shown).toHtmlEscaped();
+            rows += row(o["label"].toString(),
+                        (value.isBool() ? QString(value.toBool() ? "yes" : "no") : value.toString()).toHtmlEscaped());
         }
-        if (!values.isEmpty()) text += "<br>&nbsp;&nbsp;" + values.join(" &middot; ");
-        if (e.contains("made")) text += "<br>&nbsp;&nbsp;&rarr; " + refs(e["made"].toArray());
-        if (e.contains("changed")) text += "<br>&nbsp;&nbsp;Changed: " + refs(e["changed"].toArray());
-        if (e.contains("deleted")) text += "<br>&nbsp;&nbsp;Deleted: " + refs(e["deleted"].toArray());
-        html += "<p>" + text + "</p>";
+        if (e.contains("deleted")) rows += row("Deleted", refs(e["deleted"].toArray()));
+        html += QString("<p style='margin-top:10px; margin-bottom:2px'>%1</p>").arg(title);
+        if (!rows.isEmpty()) html += "<table style='margin-left:10px' cellspacing='0' cellpadding='1'>" + rows + "</table>";
     }
     myJournalView->setHtml(html);
-    myJournalView->verticalScrollBar()->setValue(myJournalView->verticalScrollBar()->maximum());
 }
 
 void MainWindow::journalLinkClicked(const QUrl& url) {

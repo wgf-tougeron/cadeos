@@ -2,6 +2,7 @@
 
 #include "Archive.h"
 #include "Build.h"
+#include "LineageGutter.h"
 #include "MeshExport.h"
 #include "Model.h"
 #include "ShapeIO.h"
@@ -49,16 +50,20 @@ public:
     explicit SceneTree(DropRule rule, QWidget* parent = nullptr);
     /// The item whose context menu is open: framed with a dotted line (null: none).
     void setMenuItem(QTreeWidgetItem* item);
+    /// The lineage arrows of the selected object (asked at each paint).
+    void setLineage(std::function<lineage::Links()> links);
 
 protected:
     void dragMoveEvent(QDragMoveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
     void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     QTreeWidgetItem* dropParent(QDropEvent* e) const;
     DropRule myRule;
     QTreeWidgetItem* myMenuItem = nullptr;
+    std::function<lineage::Links()> myLineage;
 };
 
 class MainWindow : public QMainWindow {
@@ -280,10 +285,7 @@ private:
     std::map<qint64, std::vector<qint64>> myRemovedParents;  // deleted objects' parents (session)
     QDockWidget* myJournalDock = nullptr;
     class QTextBrowser* myJournalView = nullptr;
-    class QCheckBox* myJournalFilter = nullptr;
     bool myJournalQueued = false;
-    QWidget* myTreeRow = nullptr;  // the tree and its lineage arrows
-    class LineageGutter* myLineage = nullptr;
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {
