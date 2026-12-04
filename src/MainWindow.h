@@ -250,6 +250,7 @@ private:
         QJsonObject entry;           // operation, tab, inputs (uid + name), values
         std::vector<qint64> inputs;  // the input objects (owners of the sub-shapes)
         std::vector<qint64> tools;   // ... of the fields after the first one
+        std::vector<qint64> snaps;   // what the values were snapped to
         bool valid = false;
     };
     OpRecord recordOperation() const;
@@ -280,12 +281,27 @@ private:
     void journalLinkClicked(const QUrl& url);
     void journalContextMenu(const QPoint& pos);
     void redoJournalEntry(int index);
+    /// A journal reference to an object, or to its sub-shape (name "Box_1:face_3").
+    QJsonObject shapeRef(const Part* part, const TopoDS_Shape& sub) const;
+    /// Left of the status bar: the keys and modifiers usable now (snapping, axes...).
+    void scheduleKeyHints();
+    void updateKeyHints();
+    QLabel* myKeyHints = nullptr;
+    bool myKeyHintsQueued = false;
+    /// What the view's last probe / snap took its point from (empty: nothing).
+    QJsonObject snapRef(const Viewer* view) const;
+    /// What the operation's values were snapped to (point on a face, grab onto a vertex...):
+    /// journaled as "Snapped to", parents of what it makes or moves.
+    QJsonArray mySnapRefs;
+    QJsonArray mySketchSnapRefs;  // the sketch's: snapped outside it, projected edges
+    QJsonArray mySketchInputs;    // New sketch: its panel's fields (plane, origin)
     qint64 myNextUid = 1;
     QJsonArray myJournal;
     std::map<qint64, std::vector<qint64>> myRemovedParents;  // deleted objects' parents (session)
     QDockWidget* myJournalDock = nullptr;
     class QTextBrowser* myJournalView = nullptr;
     bool myJournalQueued = false;
+    std::vector<QString> myJournalCopies;  // the values the journal's copy buttons give (link "copy:<i>")
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {

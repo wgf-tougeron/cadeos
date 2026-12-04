@@ -6,10 +6,15 @@
 #include "OpPanel.h"
 #include "Viewer.h"
 
+#include <QClipboard>
 #include <QDockWidget>
+#include <QGuiApplication>
+#include <QPainter>
+#include <QStatusBar>
 #include <QMenu>
 #include <QScrollBar>
 #include <QTextBlock>
+#include <QTextDocumentFragment>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QTreeWidget>
@@ -104,6 +109,36 @@ Part* MainWindow::ownerOf(const TopoDS_Shape& shape, int& index) const {
 // Recording
 // ---------------------------------------------------------------------------
 
+QJsonObject MainWindow::shapeRef(const Part* part, const TopoDS_Shape& sub) const {
+    if (!part) return {};
+    int index = 0;
+    if (!sub.IsNull() && !sub.IsSame(part->shape)) {
+        const TopTools_IndexedMapOfShape& map = subShapeMap(part, sub.ShapeType());
+        index = map.FindIndex(sub);
+        for (int i = 1; i <= map.Extent() && index == 0; ++i)
+            if (map(i).IsPartner(sub)) index = i;
+    }
+    if (index == 0) return journalRef(part);
+    static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
+        {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"}, {TopAbs_FACE, "face"}, {TopAbs_SOLID, "solid"}};
+    const auto type = typeNames.find(sub.ShapeType());
+    return QJsonObject{{"uid", part->uid},
+                       {"name", QString("%1:%2_%3")
+                                    .arg(part->name, type != typeNames.end() ? type->second : "shape")
+                                    .arg(index)},
+                       {"type", int(sub.ShapeType())},
+                       {"index", index},
+                       {"geom", part->geomKey}};
+}
+
+QJsonObject MainWindow::snapRef(const Viewer* view) const {
+    Handle(AIS_InteractiveObject) object;
+    TopoDS_Shape shape;
+    view->lastSnap(object, shape);
+    if (object.IsNull()) return {};
+    return shapeRef(partOf(itemOf(object)), shape);
+}
+
 MainWindow::OpRecord MainWindow::recordOperation() const {
     OpRecord record;
     const OpPanel* p = myOpPanel;
@@ -138,6 +173,13 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
         first = false;
         if (!items.isEmpty()) inputs.append(QJsonObject{{"label", f.label}, {"items", items}});
     }
+    if (!mySnapRefs.isEmpty()) {  // what the values were snapped to
+        inputs.append(QJsonObject{{"label", "Snapped to"}, {"items", mySnapRefs}});
+        for (const QJsonValue& v : mySnapRefs) {
+            addUnique(record.inputs, v.toObject()["uid"].toInteger());
+            addUnique(record.snaps, v.toObject()["uid"].toInteger());
+        }
+    }
     if (!inputs.isEmpty()) e["inputs"] = inputs;
     const QJsonArray values = p->values();
     if (!values.isEmpty()) e["values"] = values;
@@ -152,6 +194,7 @@ void MainWindow::journalOperation(const OpRecord& record, const std::set<int>& b
     QJsonObject e = record.entry;
     const std::vector<qint64> parents = liveParents(record.inputs);
     const std::vector<qint64> tools = liveParents(record.tools);
+    const std::vector<qint64> snaps = liveParents(record.snaps);
     const bool inPlace = e["inPlace"].toBool();
     e.remove("inPlace");
     QJsonArray made, modified;
@@ -167,6 +210,8 @@ void MainWindow::journalOperation(const OpRecord& record, const std::set<int>& b
             if (inPlace)
                 for (qint64 uid : tools)
                     if (uid != part->uid) addUnique(part->parents, uid);
+            for (qint64 uid : snaps)  // moved onto something: made from it too
+                if (uid != part->uid) addUnique(part->parents, uid);
             modified.append(journalRef(part));
         }
     }
@@ -279,9 +324,23 @@ void MainWindow::refreshJournal() {
 
     const QString text = palette().color(QPalette::Text).name();
     myJournalView->document()->setDefaultStyleSheet(
-        QString("a { color: %1; text-decoration: none; } td.k { color: #6f8fc4; padding-right: 10px; }"
-                " td.v { color: %1; font-weight: bold; } .gone { color: gray; }")
+        QString("a { color: %1; text-decoration: none; } td.k { color: #6f8fc4; font-weight: bold; padding-right: 4px; }"
+                " td.c { padding-right: 6px; } td.v { color: %1; } .gone { color: gray; }")
             .arg(text));
+    {  // the copy button: two sheets, drawn at the screen's scale
+        const qreal ratio = myJournalView->devicePixelRatioF();
+        QImage icon(QSize(12, 12) * ratio, QImage::Format_ARGB32_Premultiplied);
+        icon.setDevicePixelRatio(ratio);
+        icon.fill(Qt::transparent);
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(0x80, 0x88, 0x96), 1));
+        painter.setBrush(palette().color(QPalette::Base));
+        painter.drawRoundedRect(QRectF(0.5, 0.5, 7, 8), 1, 1);
+        painter.drawRoundedRect(QRectF(3.5, 3.5, 7, 8), 1, 1);
+        myJournalView->document()->addResource(QTextDocument::ImageResource, QUrl("journal-copy"), icon);
+    }
+    myJournalCopies.clear();
     auto ref = [this](const QJsonObject& r) {
         const QString name = r["name"].toString().toHtmlEscaped();
         const qint64 uid = r["uid"].toInteger();
@@ -299,8 +358,14 @@ void MainWindow::refreshJournal() {
         for (const QJsonValue& v : list) out << ref(v.toObject());
         return out.join(", ");
     };
-    auto row = [](const QString& key, const QString& value) {
-        return QString("<tr><td class='k'>%1</td><td class='v'>%2</td></tr>").arg(key.toHtmlEscaped(), value);
+    // A row: the name, a button copying the value (as text), the value.
+    auto row = [this](const QString& key, const QString& value) {
+        myJournalCopies.push_back(QTextDocumentFragment::fromHtml(value).toPlainText());
+        return QString("<tr><td class='k'>%1</td><td class='c'><a href='copy:%2'><img src='journal-copy'></a></td>"
+                       "<td class='v'>%3</td></tr>")
+            .arg(key.toHtmlEscaped())
+            .arg(myJournalCopies.size() - 1)
+            .arg(value);
     };
     QString html;
     for (int i : history) {
@@ -326,7 +391,8 @@ void MainWindow::refreshJournal() {
                         (value.isBool() ? QString(value.toBool() ? "yes" : "no") : value.toString()).toHtmlEscaped());
         }
         if (e.contains("deleted")) rows += row("Deleted", refs(e["deleted"].toArray()));
-        html += QString("<p style='margin-top:10px; margin-bottom:2px'>%1</p>").arg(title);
+        if (!html.isEmpty()) html += "<hr>";  // a line between operations
+        html += QString("<p style='margin-top:4px; margin-bottom:2px'>%1</p>").arg(title);
         if (!rows.isEmpty()) html += "<table style='margin-left:10px' cellspacing='0' cellpadding='1'>" + rows + "</table>";
     }
     myJournalView->setHtml(html);
@@ -335,6 +401,14 @@ void MainWindow::refreshJournal() {
 void MainWindow::journalLinkClicked(const QUrl& url) {
     const QStringList parts = url.toString().split(':');
     if (parts.size() < 2) return;
+    if (parts[0] == "copy") {  // a value into the clipboard
+        const size_t i = parts[1].toUInt();
+        if (i < myJournalCopies.size()) {
+            QGuiApplication::clipboard()->setText(myJournalCopies[i]);
+            statusBar()->showMessage("Copied: " + myJournalCopies[i], 2000);
+        }
+        return;
+    }
     Part* part = partByUid(parts[1].toLongLong());
     QTreeWidgetItem* item = itemFor(part);
     if (!item) return;

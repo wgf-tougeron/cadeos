@@ -1096,6 +1096,10 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     applyShortcuts();
     applyToolbarLabels();
 
+    // Left of the status bar: the keys usable now (hidden while a message is shown).
+    myKeyHints = new QLabel;
+    myKeyHints->setObjectName("keyHints");
+    statusBar()->addWidget(myKeyHints, 1);
     // Right of the status bar: the selection and what the active view shows.
     myStatusCounts = new QLabel;
     myStatusCounts->setObjectName("statusCounts");
@@ -3791,6 +3795,7 @@ void MainWindow::okAndContinue() {
     for (const auto& [part, saved] : myLookOriginals) changed.insert(part->id);
     commitOpResult();
     journalOperation(record, before, changed, {});
+    mySnapRefs = QJsonArray();
     myNextUndoLabel = myOpTitle;
     endUndoGroup();
     myNextUndoLabel.clear();
@@ -4880,6 +4885,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
 
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
+    scheduleKeyHints();
     clearFilletMarks();
     myFilletTables = nullptr;  // deleted with the panel
     myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
@@ -4888,6 +4894,7 @@ void MainWindow::finishOperation(bool accept) {
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
         if (accept && mySketchPlaneChoice) {
+            mySketchInputs = recordOperation().entry["inputs"].toArray();  // journaled with the sketch
             const gp_Ax3 plane = *mySketchPlaneChoice;
             QTimer::singleShot(0, this, [this, plane] { enterSketch(plane, nullptr); });
         }
@@ -5140,11 +5147,7 @@ void MainWindow::tryStartMouseMode() {
     myGrabPassClick = false;
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
-    const QString keys = myGrabExtrude ? "X / Y / Z: axis  |  N: normal  |  B: both sides  |  "
-                         : op == Op::Translation ? "X / Y / Z: axis  |  N: normal  |  " : "X / Y / Z: axis  |  ";
-    statusBar()->showMessage("Move the mouse in the view  |  " + keys +
-                             "Ctrl: snap  |  Shift + click: a shape more / less  |  Return or a click: validate  |  "
-                             "Esc: cancel");
+    scheduleKeyHints();
 }
 
 void MainWindow::updateScaleGrab(const QPoint& pixel, bool snap) {
@@ -5162,8 +5165,6 @@ void MainWindow::updateScaleGrab(const QPoint& pixel, bool snap) {
     } else {
         myOpPanel->setNumber("axisFactor", factor);
     }
-    statusBar()->showMessage(QString("Factor %1  |  X / Y / Z: along an axis  |  Ctrl: snap  |  "
-                                     "Return or a click: validate  |  Esc: cancel").arg(factor));
     updateOp();
 }
 
@@ -5345,6 +5346,7 @@ void MainWindow::endGrab() {
     clearGrabLines();
     myViewer->context()->UpdateCurrentViewer();
     statusBar()->clearMessage();
+    scheduleKeyHints();
 }
 
 /// Ray going through a pixel of the view (physical pixels).
@@ -5522,18 +5524,19 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
         snapped = myViewer->snapAt(pixel, gSnapPixels * myViewer->devicePixelRatioF(), target,
                                    ctrl && shift ? TopAbs_FACE : ctrl ? TopAbs_VERTEX : TopAbs_EDGE);
         myViewer->setProbeExcluded({});
+        const QJsonObject ref = snapped ? snapRef(myViewer) : QJsonObject();
+        mySnapRefs = ref.isEmpty() ? QJsonArray() : QJsonArray{ref};
         if (snapped) {
             delta = gp_Vec(myGrabCenter, target);
             if (const auto u = grabConstraint()) delta = *u * delta.Dot(*u);  // projected on the line
         }
+    } else {
+        mySnapRefs = QJsonArray();  // the free cursor
     }
     const int tab = myOpPanel->currentTab();
     if (tab == 2) return;  // Two points: clicked, not moved
     if (tab == 1 && !grabConstraint()) return;  // Vector: its edge first
     if (!snapped && !grabPosition(pixel, delta)) return;
-    statusBar()->showMessage(QString("Move the mouse  |  X / Y / Z: constrain to an axis  |  Ctrl: a vertex, Shift: an edge, "
-                                     "Ctrl + Shift: a face%1  |  Return or a click: validate  |  Esc: cancel")
-                                 .arg(snapped ? " (snapped)" : ""));
     if (tab == 3 && myGrabExtrude) {  // along the normal: the "Normal" tab
         myOpPanel->setNumber("normalDistance", delta.Dot(gp_Vec(myGrabNormal)));
         updateOp();
@@ -6628,6 +6631,7 @@ void MainWindow::startOp(Op op) {
                     connect(edit, &NumberEdit::edited, this, [this] {
                         if (!myPointLive || myProbeFilling) return;  // typed by the user: no longer live
                         myPointLive = false;
+                        mySnapRefs = QJsonArray();
                         for (Viewer* v : myViews) v->setPointProbe(false);
                     });
             const int onEdge = p->addTab("On edge");
@@ -7152,8 +7156,10 @@ void MainWindow::startOp(Op op) {
         if (mouseValues.contains(edit->objectName()))
             connect(edit, &NumberEdit::edited, this, [this] {
                 if (myGrabbing) endGrab();
+                mySnapRefs = QJsonArray();  // typed: no longer snapped
             });
     myMouseModeDone = false;
+    mySnapRefs = QJsonArray();
     openOperationPanel(p, tabType);
     updateOp();  // status (what to click), preview
     tryStartMouseMode();
@@ -7162,6 +7168,7 @@ void MainWindow::startOp(Op op) {
 /// Recomputes the result of the operation from the panel's inputs and values.
 void MainWindow::updateOp() {
     DLOG_SLOW("MainWindow::updateOp");
+    scheduleKeyHints();
     // "Show original" toggled: the white inputs shown / hidden.
     if (myOpPanel && myOpPanel->option("showOriginal") != myShowOriginal) {
         myShowOriginal = myOpPanel->option("showOriginal");
@@ -11243,17 +11250,23 @@ void MainWindow::connectViewer(Viewer* view) {
         myProbeFilling = false;
         updateOp();
     };
-    connect(view, &Viewer::pointProbed, this, [this, fill](bool found, const gp_Pnt& point) {
+    auto snapOf = [this, view] {  // the face / edge / vertex the point comes from
+        const QJsonObject ref = snapRef(view);
+        mySnapRefs = ref.isEmpty() ? QJsonArray() : QJsonArray{ref};
+    };
+    connect(view, &Viewer::pointProbed, this, [this, fill, snapOf](bool found, const gp_Pnt& point) {
         if (myOp != Op::Point || !myOpPanel || !myPointLive) return;
         if (!found) return;  // in the void: nothing changes
         if (point.IsEqual(myProbePoint, 0) && myProbeFound) return;
+        snapOf();
         myProbeFound = true;
         myProbePoint = point;
         dlog::write("probe", QString("under the cursor: %1, %2, %3").arg(point.X()).arg(point.Y()).arg(point.Z()));
         fill(point);
     });
-    connect(view, &Viewer::pointClicked, this, [this, fill](bool found, const gp_Pnt& point) {
+    connect(view, &Viewer::pointClicked, this, [this, fill, snapOf](bool found, const gp_Pnt& point) {
         if (myOp != Op::Point || !myOpPanel || !myPointLive || !found) return;  // a click in the void: still live
+        snapOf();
         myPointLive = false;  // fixed: the values can still be edited
         for (Viewer* v : myViews) v->setPointProbe(false);
         myProbePoint = point;
@@ -11263,6 +11276,7 @@ void MainWindow::connectViewer(Viewer* view) {
     connect(view, &Viewer::rotationCenterChanged, this, [this] { updateCenterActions(); });
     connect(view, &Viewer::circleSelectionChanged, this, [this](bool on) {
         if (myCircleAct && myCircleAct->isChecked() != on) myCircleAct->setChecked(on);
+        scheduleKeyHints();
     });
 }
 
@@ -11562,8 +11576,65 @@ void MainWindow::updateInfo() {
     myInfoDetails->setText(lines.join("<br>"));
 }
 
+void MainWindow::scheduleKeyHints() {
+    if (myKeyHintsQueued) return;
+    myKeyHintsQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        myKeyHintsQueued = false;
+        updateKeyHints();
+    });
+}
+
+/// The keys and modifiers that do something now and that nothing on screen shows.
+void MainWindow::updateKeyHints() {
+    if (!myKeyHints) return;
+    QStringList h;
+    using T = SketchTool;
+    const int tab = myOpPanel ? myOpPanel->currentTab() : -1;
+    if (mySketching) {
+        const bool drawing = mySketchTool >= T::Point && mySketchTool <= T::BSpline;
+        if (drawing) h << "Ctrl: snap to a point" << "Shift: snap to a curve";
+        if (mySketchTool == T::Spline || mySketchTool == T::BSpline) h << "Return or right click: end the spline";
+        if (mySketchTool == T::None) h << "Shift + click: add to the selection" << "Double click on a dimension: edit it";
+        h << "Esc: back";
+    } else if (myOpPanel) {
+        if (myOp == Op::Point && myPointLive && tab == 0)
+            h << "The point under the cursor" << "Shift: on an edge" << "Ctrl: on a vertex" << "Click: fix it";
+        switch (myOp) {
+            case Op::Translation:
+            case Op::Extrusion:
+                if (tab == 0) h << "X / Y / Z: along an axis" << "N: along the normal";
+                if (tab == 1) h << "X / Y / Z: the origin's axis as vector";
+                if (myGrabbing) {
+                    h << "Ctrl: onto a vertex" << "Shift: onto an edge" << "Ctrl + Shift: onto a face";
+                    if (myOp == Op::Extrusion) h << "B: both sides";
+                }
+                break;
+            case Op::Rotation:
+            case Op::Revolution:
+                if (tab == 0) h << "X / Y / Z: the origin's axis";
+                if (tab == 1) h << "X / Y / Z: direction" << "V: the view's direction";
+                if (myGrabbing) h << "Ctrl: steps of 5°";
+                break;
+            case Op::Scale:
+                if (tab == 1) h << "X / Y / Z: that factor only";
+                if (tab == 2) h << "X / Y / Z: the origin's axis";
+                if (myGrabbing) h << "Ctrl: steps of 0.1";
+                break;
+            default:
+                break;
+        }
+        if (myGrabbing)
+            h << "Shift + click: a shape more / less" << "Right drag: turn the view" << "Click or Return: validate";
+    } else if (myViewer && myViewer->circleSelection()) {
+        h << "Wheel: radius" << "Ctrl + wheel: zoom" << "Shift: remove" << "Esc or O: leave";
+    }
+    myKeyHints->setText(h.join("   |   "));
+}
+
 void MainWindow::scheduleStatusCounts() {
     if (myStatusTimer) myStatusTimer->start();
+    scheduleKeyHints();
     scheduleJournal();  // the history of the selection
 }
 
@@ -11790,9 +11861,12 @@ void MainWindow::editSelectedSketch() {
 /// active view faces the plane; the left button draws.
 void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     DLOG_SLOW("MainWindow::enterSketch");
+    scheduleKeyHints();
     if (mySketching) return;
     finishOperation();
     mySketchEdited = edited;
+    if (edited) mySketchInputs = QJsonArray();
+    mySketchSnapRefs = QJsonArray();
     clearSelectionNow();
     mySketch = sketch::Sketch();
     mySketch.plane = plane;
@@ -11842,6 +11916,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
 }
 
 void MainWindow::setSketchTool(SketchTool tool) {
+    scheduleKeyHints();
     DLOG_SLOW("MainWindow::setSketchTool");
     // Projecting: the other objects' edges can be picked meanwhile, within the
     // snap distance (not the 3 pixels of ordinary clicks), highlighted under the cursor.
@@ -12344,6 +12419,10 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     mySketchClicks.push_back(p);
     mySketchClickRefs.push_back(snapped);
     mySketchClickExternal.push_back(external);
+    if (external) {  // snapped to another object: journaled with the sketch, a parent of it
+        const QJsonObject ref = snapRef(myViewer);
+        if (!ref.isEmpty() && !mySketchSnapRefs.contains(ref)) mySketchSnapRefs.append(ref);
+    }
     // The anchors of the element's points that were snapped outside the sketch.
     auto anchorsOf = [this](const std::vector<std::pair<P, int>>& points) {
         std::vector<std::pair<P, gp_Pnt2d>> anchors;
@@ -13166,6 +13245,7 @@ void MainWindow::updateSketchDisplay() {
 /// step; nothing if it is empty); the toolbars come back.
 void MainWindow::finishSketch(bool accept) {
     DLOG_SLOW("MainWindow::finishSketch");
+    scheduleKeyHints();
     if (!mySketching) return;
     if (accept) finishSketchSpline();  // a spline being drawn is kept
     if (mySketchTool == SketchTool::Project) {
@@ -13225,7 +13305,15 @@ void MainWindow::finishSketch(bool accept) {
             edited->dashedEdges = auxiliary;
         });
         updateVisibility();
-        addJournal({{"kind", "sketch"}, {"title", "Edit sketch"}, {"changed", QJsonArray{journalRef(edited)}}});
+        QJsonObject entry{{"kind", "sketch"}, {"title", "Edit sketch"}, {"changed", QJsonArray{journalRef(edited)}}};
+        if (!mySketchSnapRefs.isEmpty()) {
+            entry["inputs"] = QJsonArray{QJsonObject{{"label", "Snapped to"}, {"items", mySketchSnapRefs}}};
+            for (const QJsonValue& v : mySketchSnapRefs)
+                if (const qint64 uid = v.toObject()["uid"].toInteger(); uid != edited->uid)
+                    if (std::find(edited->parents.begin(), edited->parents.end(), uid) == edited->parents.end())
+                        edited->parents.push_back(uid);
+        }
+        addJournal(entry);
         setModified(true);
         return;
     }
@@ -13239,7 +13327,17 @@ void MainWindow::finishSketch(bool accept) {
     part->setShape(shape);
     part->dashedEdges = auxiliary;
     addPart(std::move(part));
-    journalAction({{"kind", "sketch"}, {"title", "New sketch"}}, before);
+    // Its plane / origin and what it was snapped to: the sketch's inputs and parents.
+    QJsonArray inputs = mySketchInputs;
+    if (!mySketchSnapRefs.isEmpty()) inputs.append(QJsonObject{{"label", "Snapped to"}, {"items", mySketchSnapRefs}});
+    std::vector<qint64> parents;
+    for (const QJsonValue& f : inputs)
+        for (const QJsonValue& v : f.toObject()["items"].toArray())
+            if (const qint64 uid = v.toObject()["uid"].toInteger()) parents.push_back(uid);
+    QJsonObject entry{{"kind", "sketch"}, {"title", "New sketch"}};
+    if (!inputs.isEmpty()) entry["inputs"] = inputs;
+    journalAction(entry, before, parents);
+    mySketchInputs = QJsonArray();
 }
 
 /// A small dialog asking numbers (and, for a dimension, whether it only
@@ -13427,6 +13525,10 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
     if (picked.IsNull() || picked.ShapeType() != TopAbs_EDGE) {
         statusBar()->showMessage("Project an edge: click an edge of another object.", 4000);
         return;
+    }
+    {  // the projected edge: journaled with the sketch, its object a parent of it
+        const QJsonObject ref = shapeRef(partOf(itemOf(ctx->DetectedInteractive())), picked);
+        if (!ref.isEmpty() && !mySketchSnapRefs.contains(ref)) mySketchSnapRefs.append(ref);
     }
     using E = sketch::Element;
     using P = sketch::Ref::Part;

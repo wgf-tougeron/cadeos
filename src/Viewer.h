@@ -208,6 +208,12 @@ public:
         myProbeTarget = -1;
         return found;
     }
+    /// What the last probe / snap took its point from: the object (its selection
+    /// carrier) and the face, edge or vertex (null: nothing, or a point in the void).
+    void lastSnap(Handle(AIS_InteractiveObject)& object, TopoDS_Shape& shape) const {
+        object = mySnapObject;
+        shape = mySnapShape;
+    }
     /// Shown but inactive objects under a pixel (physical), nearest first.
     std::vector<Handle(AIS_InteractiveObject)> inactiveAt(const QPoint& pixel);
     /// The last right click (context menu): where, and whether it was on something active.
@@ -345,6 +351,8 @@ private:
     int myProbeTarget = -1;
     QPoint myContextPixel;
     bool myContextHit = false;
+    Handle(AIS_InteractiveObject) mySnapObject;  // the last probe's (lastSnap)
+    TopoDS_Shape mySnapShape;
     std::vector<const AIS_InteractiveObject*> myProbeExcluded;
     bool myPickingCenter = false;
     bool myShowCenter = false;
