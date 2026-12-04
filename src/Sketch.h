@@ -32,6 +32,9 @@ struct Element {
     double r = 0;
     std::vector<gp_Pnt2d> points;
     bool interpolate = true;
+    // An interpolated spline's tangent imposed at its start / end (a direction; its length does not matter).
+    bool hasStartTangent = false, hasEndTangent = false;
+    gp_Vec2d startTangent, endTangent;
     Handle(Geom2d_BSplineCurve) curve;  // Curve: in plane coordinates (never changed)
     bool auxiliary = false;  // a reference: drawn "---- - ----"
 };

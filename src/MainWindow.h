@@ -298,7 +298,9 @@ private:
     bool agentPlane(const QJsonValue& plane, const QJsonValue& origin, gp_Ax3& ax, QJsonArray& inputs, QString& error);
     /// Elements and constraints (get_sketch's format) into `s` (its plane set), each one checked,
     /// then solved; false and why.
-    bool agentSketchContent(const QJsonValue& elements, const QJsonValue& constraints, sketch::Sketch& s, QString& error);
+    bool agentSketchContent(const QJsonValue& elements, const QJsonValue& constraints, sketch::Sketch& s, QString& error,
+                            bool autoCoincident = true);
+    int myAgentCoincidentsAdded = 0;  // by the last agentSketchContent
     /// What get_sketch shows: plane, numbered elements, constraints with measured values, freedom.
     QJsonObject agentSketchJson(const sketch::Sketch& s) const;
     QJsonObject runAgentOperation(const QJsonObject& args, QString& error);

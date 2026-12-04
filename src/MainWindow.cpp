@@ -7290,9 +7290,8 @@ void MainWindow::startOp(Op op) {
     // Every operation that can make a new object (or folder): its name can be
     // given (translation / rotation: copies of sub-shapes; Detach: the detached
     // object). Only those changing objects in place have none.
-    const bool onlyChangesObjects = op == Op::Scale || op == Op::Mirror || op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
-                                    op == Op::AddSubShapes || op == Op::ChangeColor ||
-                                    op == Op::Transparency || op == Op::Deflection;
+    // (In-place operations too: with "Make a copy" they make a new object.)
+    const bool onlyChangesObjects = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection;
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();

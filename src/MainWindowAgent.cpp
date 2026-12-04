@@ -669,8 +669,10 @@ Hints:
   there is no way for you to unlock them. Ask the user, or work on a copy ("copy": true where offered).
 - Sketches: create_sketch (plane "XY", "XZ", "YZ", a planar face or {origin, normal, xDirection}), elements in
   the plane's coordinates [u, v]: segment {a, b}, arc {center, start, end} (counterclockwise), circle {center,
-  radius}, point {at}, ellipse {center, vertex, otherRadius}, spline {points, interpolate}; "auxiliary": true for
-  construction lines. Constraints refer to elements by index: {"type", "first": [element, part], "second": ...},
+  radius}, point {at}, ellipse {center, vertex, otherRadius}, spline {points, interpolate, startTangent /
+  endTangent: [du, dv] imposed at its ends (interpolated splines), e.g. to join another curve smoothly};
+  "auxiliary": true for construction lines. Ends at the same place are made coincident automatically (they share
+  their vertex: closed contours; "autoCoincident": false to keep them apart). Constraints refer to elements by index: {"type", "first": [element, part], "second": ...},
   part = "start", "end", "center", "curve" (element -1 = the plane's origin); types: coincident, horizontal,
   vertical, parallel, perpendicular, tangent, equal, distance, horizontalDistance, verticalDistance, radius,
   angle (degrees), anchor (a point fixed at "target"); dimensions take "value" (or "measure": true). Example,
@@ -905,6 +907,7 @@ Hints:
                 {"origin", QJsonObject{{"description", "[x, y, z] or a point (reference), projected on the plane"}}},
                 {"elements", QJsonObject{{"type", "array"}}},
                 {"constraints", QJsonObject{{"type", "array"}}},
+                {"autoCoincident", QJsonObject{{"type", "boolean"}, {"description", "ends at the same place made coincident (default true)"}}},
                 {"name", QJsonObject{{"type", "string"}}},
                 {"folder", QJsonObject{{"type", "string"}}}},
                {"plane"}),
@@ -917,7 +920,8 @@ Hints:
             sketch::Sketch s;
             QJsonArray inputs;
             if (!agentPlane(args["plane"], args["origin"], s.plane, inputs, error)) return QJsonArray();
-            if (!agentSketchContent(args["elements"], args["constraints"], s, error)) return QJsonArray();
+            if (!agentSketchContent(args["elements"], args["constraints"], s, error, args["autoCoincident"].toBool(true)))
+                return QJsonArray();
             QString why;
             std::vector<int> auxiliary;
             TopoDS_Shape shape;
@@ -945,8 +949,9 @@ Hints:
             if (!inputs.isEmpty()) entry["inputs"] = inputs;
             journalAction(entry, before, parents);
             setModified(true);
-            return QJsonArray{AgentServer::json(QJsonObject{{"uid", part->uid}, {"name", part->name},
-                                                            {"freedom", sketch::freedom(s)}})};
+            QJsonObject made{{"uid", part->uid}, {"name", part->name}, {"freedom", sketch::freedom(s)}};
+            if (myAgentCoincidentsAdded > 0) made["coincidentsAdded"] = myAgentCoincidentsAdded;
+            return QJsonArray{AgentServer::json(made)};
         }});
 
     myAgentServer->addTool(Tool{
@@ -957,7 +962,8 @@ Hints:
         schema({{"object", QJsonObject{{"description", "uid or name"}}},
                 {"dimensions", QJsonObject{{"type", "array"}, {"description", "[{index, value}]: constraints by index"}}},
                 {"elements", QJsonObject{{"type", "array"}}},
-                {"constraints", QJsonObject{{"type", "array"}}}},
+                {"constraints", QJsonObject{{"type", "array"}}},
+                {"autoCoincident", QJsonObject{{"type", "boolean"}}}},
                {"object"}),
         [this, refusal](const QJsonObject& args, QString& error) {
             if (refusal(error)) return QJsonArray();
@@ -1005,7 +1011,7 @@ Hints:
             const QJsonValue constraints = args.contains("constraints") ? args["constraints"]
                                            : args.contains("elements") && !args.contains("dimensions") ? QJsonValue(QJsonArray())
                                                                                                          : now["constraints"];
-            if (!agentSketchContent(elements, constraints, s, error)) return QJsonArray();
+            if (!agentSketchContent(elements, constraints, s, error, args["autoCoincident"].toBool(true))) return QJsonArray();
             QString why;
             std::vector<int> auxiliary;
             TopoDS_Shape shape;
@@ -1838,7 +1844,8 @@ bool MainWindow::agentPlane(const QJsonValue& plane, const QJsonValue& origin, g
 }
 
 bool MainWindow::agentSketchContent(const QJsonValue& elementsValue, const QJsonValue& constraintsValue,
-                                    sketch::Sketch& s, QString& error) {
+                                    sketch::Sketch& s, QString& error, bool autoCoincident) {
+    myAgentCoincidentsAdded = 0;
     static const QStringList types{"coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal",
                                    "distance", "horizontalDistance", "verticalDistance", "radius", "angle", "anchor"};
     static const QStringList parts{"start", "end", "center", "curve", "point"};
@@ -1911,6 +1918,51 @@ bool MainWindow::agentSketchContent(const QJsonValue& elementsValue, const QJson
         if (constraint.type == sketch::Constraint::Type::Anchor && !c.contains("target"))
             constraint.target = sketch::pointOf(s, constraint.first);
         s.constraints.push_back(constraint);
+    }
+    // Ends at the same place (without a constraint saying so): made coincident, so that they
+    // share their vertex (a contour is closed).
+    if (autoCoincident) {
+        std::vector<std::pair<sketch::Ref, gp_Pnt2d>> ends;
+        using T = sketch::Element::Type;
+        for (int i = 0; i < int(s.elements.size()); ++i) {
+            const T type = s.elements[i].type;
+            if (type == T::Segment || type == T::Arc || type == T::Spline || type == T::Curve) {
+                ends.push_back({sketch::Ref{i, sketch::Ref::Part::Start}, sketch::pointOf(s, {i, sketch::Ref::Part::Start})});
+                ends.push_back({sketch::Ref{i, sketch::Ref::Part::End}, sketch::pointOf(s, {i, sketch::Ref::Part::End})});
+            } else if (type == T::Point) {
+                ends.push_back({sketch::Ref{i, sketch::Ref::Part::Start}, sketch::pointOf(s, {i, sketch::Ref::Part::Start})});
+            }
+        }
+        double size = 0;
+        for (const auto& [r, p] : ends) size = std::max({size, std::abs(p.X()), std::abs(p.Y())});
+        const double tolerance = std::max(1e-9, size * 1e-7);
+        // Groups of points already coincident (union-find): one constraint more per pair of groups.
+        std::vector<int> group(ends.size());
+        for (size_t i = 0; i < ends.size(); ++i) group[i] = int(i);
+        std::function<int(int)> root = [&](int i) { return group[i] == i ? i : group[i] = root(group[i]); };
+        auto indexOf = [&](const sketch::Ref& r) {
+            for (size_t i = 0; i < ends.size(); ++i)
+                if (ends[i].first == r) return int(i);
+            return -1;
+        };
+        for (const sketch::Constraint& c : s.constraints)
+            if (c.type == sketch::Constraint::Type::Coincident) {
+                const int a = indexOf(c.first), b = indexOf(c.second);
+                if (a >= 0 && b >= 0) group[root(a)] = root(b);
+            }
+        for (size_t i = 0; i < ends.size(); ++i)
+            for (size_t j = i + 1; j < ends.size(); ++j) {
+                if (ends[i].first.element == ends[j].first.element) continue;
+                if (ends[i].second.Distance(ends[j].second) > tolerance || root(int(i)) == root(int(j))) continue;
+                sketch::Constraint c;
+                c.type = sketch::Constraint::Type::Coincident;
+                c.first = ends[i].first;
+                c.second = ends[j].first;
+                if (!sketch::fits(s, c)) continue;
+                s.constraints.push_back(c);
+                group[root(int(i))] = root(int(j));
+                ++myAgentCoincidentsAdded;
+            }
     }
     if (!sketch::solve(s)) {
         error = "The constraints cannot all hold together (conflicting, or a value that cannot be reached).";

@@ -9,6 +9,8 @@
 #include <Geom2d_Circle.hxx>
 #include <Geom2d_Ellipse.hxx>
 #include <Geom2dAPI_Interpolate.hxx>
+#include <TColStd_HArray1OfBoolean.hxx>
+#include <TColgp_Array1OfVec2d.hxx>
 #include <TColStd_Array1OfInteger.hxx>
 #include <TColStd_Array1OfReal.hxx>
 #include <TColgp_Array1OfPnt2d.hxx>
@@ -106,6 +108,20 @@ Handle(Geom2d_Curve) curve2dOf(const Element& e) {
                 for (int i = 0; i < n; ++i) pts->SetValue(i + 1, e.points[i]);
                 if (e.interpolate) {
                     Geom2dAPI_Interpolate interpolation(pts, Standard_False, 1e-9);
+                    if (e.hasStartTangent || e.hasEndTangent) {  // tangents imposed at its ends
+                        TColgp_Array1OfVec2d tangents(1, n);
+                        Handle(TColStd_HArray1OfBoolean) flags = new TColStd_HArray1OfBoolean(1, n, Standard_False);
+                        for (int i = 1; i <= n; ++i) tangents(i) = gp_Vec2d(0, 0);
+                        if (e.hasStartTangent && e.startTangent.Magnitude() > tiny) {
+                            tangents(1) = e.startTangent;
+                            flags->SetValue(1, Standard_True);
+                        }
+                        if (e.hasEndTangent && e.endTangent.Magnitude() > tiny) {
+                            tangents(n) = e.endTangent;
+                            flags->SetValue(n, Standard_True);
+                        }
+                        interpolation.Load(tangents, flags, Standard_True);
+                    }
                     interpolation.Perform();
                     if (!interpolation.IsDone()) return nullptr;
                     return Handle(Geom2d_Curve)(interpolation.Curve());
@@ -961,6 +977,8 @@ QJsonObject toJson(const Sketch& s) {
         } else if (e.type == Element::Type::Spline) {
             o["type"] = "spline";
             o["interpolate"] = e.interpolate;
+            if (e.hasStartTangent) o["startTangent"] = QJsonArray{e.startTangent.X(), e.startTangent.Y()};
+            if (e.hasEndTangent) o["endTangent"] = QJsonArray{e.endTangent.X(), e.endTangent.Y()};
             QJsonArray points;
             for (const gp_Pnt2d& q : e.points) points.append(uv(q));
             o["points"] = points;
@@ -1042,6 +1060,13 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
         } else if (type == "spline") {
             e.type = Element::Type::Spline;
             e.interpolate = o["interpolate"].toBool(true);
+            for (const auto& [key, has, tangent] : {std::tuple{"startTangent", &e.hasStartTangent, &e.startTangent},
+                                                    std::tuple{"endTangent", &e.hasEndTangent, &e.endTangent}})
+                if (o.contains(key)) {
+                    const QJsonArray t = o[key].toArray();
+                    *has = t.size() == 2;
+                    *tangent = gp_Vec2d(t.at(0).toDouble(), t.at(1).toDouble());
+                }
             for (const QJsonValue& q : o["points"].toArray()) e.points.push_back(uvOf(q));
             if (e.points.size() < 2) continue;
         } else if (type == "curve") {
