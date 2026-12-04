@@ -338,7 +338,7 @@ QJsonArray MainWindow::operationCatalog() {
     const QScopedValueRollback describing(myDescribing, true);  // no preview computed, nothing drawn
     const QScopedValueRollback agent(myAgentStart, true);       // no selection taken
     for (const auto& [op, title] : opTitles()) {
-        if (op == Op::Sketch || op == Op::Primitive) continue;
+        if (op == Op::Sketch || op == Op::Primitive || agentHidden(op)) continue;
         startOp(op);
         describe(QJsonObject{{"op", title}});
     }
@@ -677,8 +677,8 @@ Hints:
   a 120 x 80 rectangle with a corner at the origin: four segments chained by coincident ends, horizontal /
   vertical, a coincident of segment 0's start with [-1, "start"], distance 120 on segment 0 (first [0, "curve"]
   alone: its length), 80 on segment 1.
-  get_sketch shows a sketch (and the degrees of freedom left); edit_sketch gives it new elements / constraints
-  (e.g. a dimension's new value). A sketch's lines are then used by run_operation (New face, Extrusion...).
+  get_sketch shows a sketch (and the degrees of freedom left); edit_sketch changes it: {"dimensions": [{"index":
+  9, "value": 160}]} for dimensions, or new elements / constraints. A sketch's lines are then used by run_operation (New face, Extrusion...).
 - "Do as in this file": read_study_file (path) gives its objects and journal; with uid, how that object was
   made. Run the same operations here (run_operation), with this study's objects as inputs.
 - To redo an object with another value: get_history gives the operations and their values; run the
@@ -951,10 +951,11 @@ Hints:
 
     myAgentServer->addTool(Tool{
         "edit_sketch",
-        "Changes a sketch object: elements (all of them, get_sketch's format) and / or constraints (all of them). "
-        "Elements given without constraints: the sketch has none. To change a dimension: get_sketch, change its "
-        "value, give the constraints back.",
+        "Changes a sketch object: dimensions [{index, value}] (only these dimensions change: the simplest way), or "
+        "elements (all of them, get_sketch's format) and / or constraints (all of them). Elements given without "
+        "constraints: the sketch has none.",
         schema({{"object", QJsonObject{{"description", "uid or name"}}},
+                {"dimensions", QJsonObject{{"type", "array"}, {"description", "[{index, value}]: constraints by index"}}},
                 {"elements", QJsonObject{{"type", "array"}}},
                 {"constraints", QJsonObject{{"type", "array"}}}},
                {"object"}),
@@ -976,12 +977,34 @@ Hints:
                 return QJsonArray();
             }
             if (p->placement.Form() != gp_Identity) current.plane.Transform(p->placement);
-            const QJsonObject now = sketch::toJson(current);
+            QJsonObject now = sketch::toJson(current);
+            // Dimensions changed by index: the rest as it is.
+            if (args.contains("dimensions")) {
+                QJsonArray constraints = now["constraints"].toArray();
+                for (const QJsonValue& v : args["dimensions"].toArray()) {
+                    const QJsonObject d = v.toObject();
+                    const int index = d["index"].toInt(-1);
+                    if (index < 0 || index >= int(current.constraints.size()) ||
+                        !sketch::isDimension(current.constraints[index].type)) {
+                        error = QString("No dimension %1 (get_sketch numbers the constraints).").arg(index);
+                        return QJsonArray();
+                    }
+                    if (!d["value"].isDouble()) {
+                        error = QString("Dimension %1: a number for its value.").arg(index);
+                        return QJsonArray();
+                    }
+                    QJsonObject c = constraints[index].toObject();
+                    c["value"] = d["value"].toDouble();
+                    constraints[index] = c;
+                }
+                now["constraints"] = constraints;
+            }
             sketch::Sketch s;
             s.plane = current.plane;
             const QJsonValue elements = args.contains("elements") ? args["elements"] : now["elements"];
             const QJsonValue constraints = args.contains("constraints") ? args["constraints"]
-                                           : args.contains("elements") ? QJsonValue(QJsonArray()) : now["constraints"];
+                                           : args.contains("elements") && !args.contains("dimensions") ? QJsonValue(QJsonArray())
+                                                                                                         : now["constraints"];
             if (!agentSketchContent(elements, constraints, s, error)) return QJsonArray();
             QString why;
             std::vector<int> auxiliary;
@@ -1510,7 +1533,11 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
         return {};
     }
     if (*op == Op::Sketch) {
-        error = "Sketches are not available to agents yet.";
+        error = "Sketches: create_sketch / edit_sketch.";
+        return {};
+    }
+    if (agentHidden(*op)) {
+        error = "Unknown operation " + name + " (list_operations gives them).";
         return {};
     }
     // The inputs first: a wrong reference changes nothing.
@@ -1921,6 +1948,16 @@ QJsonObject MainWindow::agentSketchJson(const sketch::Sketch& s) const {
     for (int i = 0; i < constraints.size() && i < int(s.constraints.size()); ++i) {
         QJsonObject c = constraints[i].toObject();
         c["index"] = i;
+        // A segment's length (a distance from its start to its end): shown as it is given, the segment alone.
+        const sketch::Constraint& k = s.constraints[i];
+        using T = sketch::Constraint::Type;
+        if ((k.type == T::Distance || k.type == T::HorizontalDistance || k.type == T::VerticalDistance) &&
+            k.first.element >= 0 && k.first.element == k.second.element &&
+            k.first.part == sketch::Ref::Part::Start && k.second.part == sketch::Ref::Part::End &&
+            s.elements[k.first.element].type == sketch::Element::Type::Segment) {
+            c["first"] = QJsonArray{k.first.element, "curve"};
+            c.remove("second");
+        }
         if (sketch::isDimension(s.constraints[i].type)) c["measured"] = clean(sketch::measured(s, s.constraints[i]));
         constraints[i] = c;
     }

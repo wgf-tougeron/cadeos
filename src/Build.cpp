@@ -55,6 +55,14 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepOffsetAPI_MakePipe.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
+#include <BRepLib.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <Geom2d_Line.hxx>
+#include <gp_Elips.hxx>
+#include <GC_MakeArcOfEllipse.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <GProp_GProps.hxx>
@@ -1541,6 +1549,157 @@ bool faceNormal(const TopoDS_Shape& face, const gp_Pnt* near, gp_Pnt& origin, gp
 TopoDS_Shape circle(const gp_Pnt& center, const gp_Dir& normal, double radius, QString* error) {
     if (radius <= 0) return fail(error, "The radius must be positive.");
     return BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(center, normal), radius)).Shape();
+}
+
+namespace {
+/// The ellipse's frame: x along the projection of xDirection on the plane.
+bool ellipseFrame(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, gp_Ax2& frame) {
+    const gp_Vec n(normal);
+    gp_Vec x = gp_Vec(xDirection) - n * gp_Vec(xDirection).Dot(n);
+    if (x.Magnitude() < 1e-9) {  // along the normal: any direction in the plane
+        x = n.Crossed(std::abs(n.X()) < 0.9 ? gp_Vec(1, 0, 0) : gp_Vec(0, 1, 0));
+        if (x.Magnitude() < 1e-12) return false;
+    }
+    frame = gp_Ax2(center, normal, gp_Dir(x));
+    return true;
+}
+}  // namespace
+
+TopoDS_Shape ellipse(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,
+                     double minorRadius, QString* error) {
+    return ellipseArc(center, normal, xDirection, majorRadius, minorRadius, 0, 360, error);
+}
+
+TopoDS_Shape ellipseArc(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,
+                        double minorRadius, double startDeg, double endDeg, QString* error) {
+    if (majorRadius <= 0 || minorRadius <= 0) return fail(error, "The radii must be positive.");
+    try {
+        gp_Ax2 frame;
+        if (!ellipseFrame(center, normal, xDirection, frame)) return fail(error, "The directions are not valid.");
+        double offset = 0;  // OpenCascade: the major radius along X; otherwise turned by 90 degrees
+        if (minorRadius > majorRadius) {
+            std::swap(majorRadius, minorRadius);
+            frame.Rotate(gp_Ax1(center, normal), M_PI / 2);
+            offset = -90;
+        }
+        const gp_Elips e(frame, majorRadius, minorRadius);
+        if (std::abs(endDeg - startDeg) >= 360 - 1e-9) return BRepBuilderAPI_MakeEdge(e).Shape();
+        const double a0 = (startDeg + offset) * M_PI / 180, a1 = (endDeg + offset) * M_PI / 180;
+        if (std::abs(a1 - a0) < 1e-12) return fail(error, "The start and end angles are the same.");
+        GC_MakeArcOfEllipse arc(e, a0, a1, Standard_True);
+        if (!arc.IsDone()) return fail(error, "This arc cannot be made.");
+        return BRepBuilderAPI_MakeEdge(arc.Value()).Shape();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
+namespace {
+/// An edge or a wire as a wire (a path, a profile).
+TopoDS_Wire asWire(const TopoDS_Shape& shape) {
+    if (shape.IsNull()) return TopoDS_Wire();
+    if (shape.ShapeType() == TopAbs_WIRE) return TopoDS::Wire(shape);
+    if (shape.ShapeType() == TopAbs_EDGE) return BRepBuilderAPI_MakeWire(TopoDS::Edge(shape)).Wire();
+    // Several edges / wires (a compound, a sketch): joined into one wire if they connect.
+    BRepBuilderAPI_MakeWire maker;
+    for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) maker.Add(TopoDS::Edge(ex.Current()));
+    return maker.IsDone() ? maker.Wire() : TopoDS_Wire();
+}
+}  // namespace
+
+TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, QString* error) {
+    try {
+        const TopoDS_Wire spine = asWire(path);
+        if (spine.IsNull()) return fail(error, "The path must be an edge or connected edges (a wire).");
+        BRepOffsetAPI_MakePipe pipe(spine, profile);
+        pipe.Build();
+        if (!pipe.IsDone() || pipe.Shape().IsNull()) return fail(error, "The sweep failed.");
+        return pipe.Shape();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("The sweep failed (OpenCascade: %1).").arg(f.GetMessageString()));
+    }
+}
+
+namespace {
+/// One closed or open wire swept helically: along the axis (the spine), turned by an auxiliary
+/// helix (exact screw motion, whatever the profile's distance to the axis).
+TopoDS_Shape helicalWire(const TopoDS_Wire& wire, const gp_Ax1& axis, double pitch, double turns, bool leftHanded,
+                         bool solid, QString* error) {
+    const double height = pitch * turns;
+    const gp_Pnt o = axis.Location();
+    const TopoDS_Edge line = BRepBuilderAPI_MakeEdge(o, o.Translated(gp_Vec(axis.Direction()) * height)).Edge();
+    // The auxiliary helix: on a cylinder of radius 1 (any radius gives the same turning).
+    const gp_Ax3 frame(o, axis.Direction());
+    Handle(Geom_CylindricalSurface) cylinder = new Geom_CylindricalSurface(frame, 1.0);
+    const double angle = 2 * M_PI * turns * (leftHanded ? -1 : 1);
+    const gp_Dir2d along(angle, height);
+    Handle(Geom2d_Line) line2d = new Geom2d_Line(gp_Pnt2d(0, 0), along);
+    const double length = std::hypot(angle, height);
+    TopoDS_Edge helix = BRepBuilderAPI_MakeEdge(line2d, cylinder, 0, length).Edge();
+    BRepLib::BuildCurves3d(helix);
+    BRepOffsetAPI_MakePipeShell pipe(BRepBuilderAPI_MakeWire(line).Wire());
+    pipe.SetMode(BRepBuilderAPI_MakeWire(helix).Wire(), Standard_False, BRepFill_NoContact);
+    pipe.Add(wire, Standard_False, Standard_False);
+    pipe.Build();
+    if (!pipe.IsDone()) {
+        fail(error, "The helical sweep failed.");
+        return TopoDS_Shape();
+    }
+    if (solid && !pipe.MakeSolid()) {
+        fail(error, "The helical sweep could not be closed into a solid.");
+        return TopoDS_Shape();
+    }
+    return pipe.Shape();
+}
+}  // namespace
+
+TopoDS_Shape helicalSweep(const TopoDS_Shape& profile, const gp_Ax1& axis, double pitch, double turns,
+                          bool leftHanded, QString* error) {
+    if (std::abs(pitch) < 1e-12) return fail(error, "The pitch must not be 0.");
+    if (turns <= 0) return fail(error, "The number of turns must be positive.");
+    try {
+        // Faces: their outer wire swept into a solid, their holes' solids cut out.
+        std::vector<TopoDS_Shape> results;
+        bool faces = false;
+        for (TopExp_Explorer ex(profile, TopAbs_FACE); ex.More(); ex.Next()) {
+            faces = true;
+            const TopoDS_Face face = TopoDS::Face(ex.Current());
+            const TopoDS_Wire outer = BRepTools::OuterWire(face);
+            TopoDS_Shape body = helicalWire(outer, axis, pitch, turns, leftHanded, true, error);
+            if (body.IsNull()) return TopoDS_Shape();
+            for (TopExp_Explorer w(face, TopAbs_WIRE); w.More(); w.Next()) {
+                if (w.Current().IsSame(outer)) continue;
+                const TopoDS_Shape hole = helicalWire(TopoDS::Wire(w.Current()), axis, pitch, turns, leftHanded, true, error);
+                if (hole.IsNull()) return TopoDS_Shape();
+                body = BRepAlgoAPI_Cut(body, hole).Shape();
+            }
+            results.push_back(body);
+        }
+        if (!faces) {  // lines: each wire (or the connected edges) swept into a surface
+            bool wires = false;
+            for (TopExp_Explorer ex(profile, TopAbs_WIRE); ex.More(); ex.Next()) {
+                wires = true;
+                const TopoDS_Shape s = helicalWire(TopoDS::Wire(ex.Current()), axis, pitch, turns, leftHanded, false, error);
+                if (s.IsNull()) return TopoDS_Shape();
+                results.push_back(s);
+            }
+            for (TopExp_Explorer ex(profile, TopAbs_EDGE, TopAbs_WIRE); ex.More() && !wires; ex.Next()) {
+                const TopoDS_Shape s = helicalWire(BRepBuilderAPI_MakeWire(TopoDS::Edge(ex.Current())).Wire(), axis,
+                                                   pitch, turns, leftHanded, false, error);
+                if (s.IsNull()) return TopoDS_Shape();
+                results.push_back(s);
+            }
+        }
+        if (results.empty()) return fail(error, "Nothing to sweep: edges, wires or faces.");
+        if (results.size() == 1) return results.front();
+        TopoDS_Compound all;
+        BRep_Builder builder;
+        builder.MakeCompound(all);
+        for (const TopoDS_Shape& s : results) builder.Add(all, s);
+        return all;
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("The helical sweep failed (OpenCascade: %1).").arg(f.GetMessageString()));
+    }
 }
 
 TopoDS_Shape circle3(const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c, QString* error) {

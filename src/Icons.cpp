@@ -597,6 +597,63 @@ QIcon sew() {
     }, true);
 }
 
+QIcon ellipse() {
+    return render([](QPainter& p) {
+        p.setPen(QPen(QColor(30, 36, 48), 4));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QRectF(6, 18, 52, 28));
+    }, true);
+}
+
+QIcon ellipseArc() {
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 4, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(6, 18, 52, 28), 0, 180 * 16);  // the upper half
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawEllipse(QPointF(6, 32), 4, 4);
+        p.drawEllipse(QPointF(58, 32), 4, 4);
+    }, true);
+}
+
+QIcon sweep() {
+    // A profile (magenta) and the tube it leaves along a curved path.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        QPainterPath tube;
+        tube.moveTo(12, 50);
+        tube.cubicTo(20, 20, 40, 52, 54, 16);
+        p.setPen(QPen(QColor(150, 155, 165), 14, Qt::SolidLine, Qt::RoundCap));
+        p.drawPath(tube);
+        p.setPen(QPen(ink, 2, Qt::DashLine));
+        p.drawPath(tube);
+        p.setPen(QPen(ink, 3));
+        p.setBrush(QColor(210, 63, 210));
+        p.drawEllipse(QPointF(12, 50), 8, 8);
+    }, true);
+}
+
+QIcon helix() {
+    // A coil around a vertical axis.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(QColor(150, 155, 165), 2, Qt::DashLine));
+        p.drawLine(QPointF(32, 4), QPointF(32, 60));
+        QPainterPath coil;
+        for (int i = 0; i <= 160; ++i) {
+            const double t = i / 160.0 * 3 * 2 * M_PI;
+            const QPointF q(32 + 20 * std::sin(t), 54 - i / 160.0 * 44 + 5 * std::cos(t));
+            if (i == 0) coil.moveTo(q);
+            else coil.lineTo(q);
+        }
+        p.setPen(QPen(ink, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(coil);
+    }, true);
+}
+
 QIcon resetColor() {
     // Two arcs turning clockwise in a circle, each ending with an arrow head.
     return render([](QPainter& p) {

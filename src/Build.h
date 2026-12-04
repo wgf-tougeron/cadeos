@@ -172,6 +172,19 @@ bool closestPoints(const TopoDS_Shape& a, const TopoDS_Shape& b, gp_Pnt& onA, gp
 /// Circle (edge) of a center, a normal and a radius; through three points.
 TopoDS_Shape circle(const gp_Pnt& center, const gp_Dir& normal, double radius, QString* error);
 TopoDS_Shape circle3(const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c, QString* error);
+/// Ellipse (edge) of a center, a normal, the direction of its major radius (in the plane: its
+/// projection) and its two radii (the larger one along xDirection); an arc of it from a start to an
+/// end angle (degrees, counterclockwise about the normal, 0 along xDirection).
+TopoDS_Shape ellipse(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,
+                     double minorRadius, QString* error);
+TopoDS_Shape ellipseArc(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,
+                        double minorRadius, double startDeg, double endDeg, QString* error);
+/// A profile (edge, wire, face, shell...) swept along a path (an edge or a wire).
+TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, QString* error);
+/// A profile swept along a helix: turning about `axis` while moving along it by `pitch` per turn,
+/// `turns` turns (fractions allowed); left-handed: turning the other way. Faces give solids.
+TopoDS_Shape helicalSweep(const TopoDS_Shape& profile, const gp_Ax1& axis, double pitch, double turns,
+                          bool leftHanded, QString* error);
 /// Arc (edge) through three points (start, on the arc, end); or of a center,
 /// from a start point to the direction of an end point (counterclockwise).
 TopoDS_Shape arc3(const gp_Pnt& start, const gp_Pnt& middle, const gp_Pnt& end, QString* error);

@@ -1412,6 +1412,7 @@ void MainWindow::createActions() {
     std::vector<QAction*> advancedActs;
     for (const auto& [o, icon, label] : std::initializer_list<std::tuple<Op, QIcon, const char*>>{
              {Op::Circle, icons::circle(), "New circle"}, {Op::Arc, icons::arc(), "New arc"},
+             {Op::Ellipse, icons::ellipse(), "New ellipse"}, {Op::EllipseArc, icons::ellipseArc(), "New ellipse arc"},
              {Op::Block, icons::block(), "New block"}, {Op::Filling, icons::filling(), "New filling"}}) {
         const Op op = o;
         advancedActs.push_back(advancedMenu->addAction(icon, label, this, [this, op] { startOp(op); }));
@@ -1441,6 +1442,8 @@ void MainWindow::createActions() {
     QAction* revolutionAct = generateMenu->addAction(icons::revolution(), "Revolution", this,
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
+    generateActs.push_back(generateMenu->addAction(icons::sweep(), "Sweep", this, [this] { startOp(Op::Sweep); }));
+    generateActs.push_back(generateMenu->addAction(icons::helix(), "Helical extrusion", this, [this] { startOp(Op::Helix); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");
@@ -5046,7 +5049,9 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
-        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Sketch, "New sketch"}};
+        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Sketch, "New sketch"},
+        {Op::Ellipse, "New ellipse"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
+        {Op::Helix, "Helical extrusion"}};
     return titles;
 }
 
@@ -7085,6 +7090,32 @@ void MainWindow::startOp(Op op) {
             p->addField(c, single("to", "Towards", "click a point giving the end direction", TopAbs_VERTEX));
             break;
         }
+        case Op::Ellipse:
+        case Op::EllipseArc: {
+            p->addField(-1, single("center", "Center", "origin", TopAbs_VERTEX));
+            p->addField(-1, single("axis", "Normal", "Z", TopAbs_EDGE));
+            p->addField(-1, single("xAxis", "Major direction", "X", TopAbs_EDGE));
+            p->addNumber(-1, "majorRadius", "Major radius", prim::baseSize() / 2, 0, 1e9, 4, prim::baseSize() / 10);
+            p->addNumber(-1, "minorRadius", "Minor radius", prim::baseSize() / 4, 0, 1e9, 4, prim::baseSize() / 10);
+            if (op == Op::EllipseArc) {
+                p->addNumber(-1, "startAngle", "Start angle (°)", 0, -360, 360, 3, 1);
+                p->addNumber(-1, "endAngle", "End angle (°)", 180, -360, 360, 3, 1);
+            }
+            break;
+        }
+        case Op::Sweep:
+            p->addField(-1, shapesField("click the profiles to sweep"));
+            p->addField(-1, {"path", "Path", "click the path (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
+                             TopAbs_EDGE});
+            break;
+        case Op::Helix:
+            p->addField(-1, shapesField("click the profiles"));
+            p->addField(-1, single("origin", "Origin", "origin", TopAbs_VERTEX));
+            p->addField(-1, single("axis", "Axis", "Z", TopAbs_EDGE));
+            p->addNumber(-1, "pitch", "Pitch (per turn)", prim::baseSize() / 5, -1e9, 1e9, 4, prim::baseSize() / 20);
+            p->addNumber(-1, "turns", "Turns", 3, 0, 1e6, 3, 1);
+            p->addOption(-1, "leftHanded", "Left-handed");
+            break;
         case Op::Plane: {
             // A square face: centered on a point, normal to a vector; or on a face
             // (its center, its normal).
@@ -7363,7 +7394,7 @@ void MainWindow::startOp(Op op) {
         p->setPrimary({"dx", "dy", "dz", "distance", "normalDistance", "x", "y", "z", "position", "u", "v", "angle",
                        "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width",
                        "uMin", "uMax", "vMin", "vMax",
-                       "height"});
+                       "height", "majorRadius", "minorRadius", "startAngle", "endAngle", "pitch", "turns"});
         if (op == Op::Sew) p->setPrimary({"tolerance"});
     }
     TopAbs_ShapeEnum tabType = selectedType;
@@ -7407,7 +7438,8 @@ void MainWindow::updateOp() {
     OpPanel* p = myOpPanel;
     if (!p) return;
     // Several shapes processed one by one: one result each (into a collection).
-    myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate ||
+    myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate || myOp == Op::Sweep ||
+                   myOp == Op::Helix ||
                    myOp == Op::Projection || myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation ||
                    myOp == Op::MoveTo) &&
                       p->shapes("shapes").size() > 1 ||
@@ -7927,6 +7959,74 @@ void MainWindow::updateOp() {
             if (pts.size() < 3) need = "Click the three points.";
             else shape = tab == 0 ? build::arc3(pts[0], pts[1], pts[2], &error)
                                   : build::arcCenter(pts[0], pts[1], pts[2], &error);
+            break;
+        }
+        case Op::Ellipse:
+        case Op::EllipseArc: {
+            kind = PrimKind::Edge;
+            baseName = myOp == Op::Ellipse ? "Ellipse" : "EllipseArc";
+            const gp_Pnt center = p->shape("center").IsNull() ? gp::Origin() : pointOf(p->shape("center"));
+            gp_Vec normal(0, 0, 1), x(1, 0, 0);
+            gp_Pnt start;
+            if (!p->shape("axis").IsNull() && !edgeVector(p->shape("axis"), start, normal))
+                error = "The normal must be a straight edge.";
+            if (!p->shape("xAxis").IsNull() && !edgeVector(p->shape("xAxis"), start, x))
+                error = "The major direction must be a straight edge.";
+            if (error.isEmpty())
+                shape = myOp == Op::Ellipse
+                            ? build::ellipse(center, gp_Dir(normal), gp_Dir(x), p->number("majorRadius"),
+                                             p->number("minorRadius"), &error)
+                            : build::ellipseArc(center, gp_Dir(normal), gp_Dir(x), p->number("majorRadius"),
+                                                p->number("minorRadius"), p->number("startAngle"), p->number("endAngle"),
+                                                &error);
+            break;
+        }
+        case Op::Sweep:
+        case Op::Helix: {
+            baseName = myOp == Op::Sweep ? "Sweep" : "Helix";
+            const auto sources = p->shapes("shapes");
+            if (sources.empty()) {
+                need = "Click the profiles.";
+                break;
+            }
+            TopoDS_Shape path;
+            gp_Ax1 axis(gp::Origin(), gp::DZ());
+            if (myOp == Op::Sweep) {
+                const auto edges = p->shapes("path");
+                if (edges.empty()) {
+                    need = "Click the path.";
+                    break;
+                }
+                TopoDS_Compound all;
+                BRep_Builder builder;
+                builder.MakeCompound(all);
+                for (const TopoDS_Shape& e : edges) builder.Add(all, e);
+                path = edges.size() == 1 ? edges.front() : TopoDS_Shape(all);
+            } else {
+                gp_Pnt origin = p->shape("origin").IsNull() ? gp::Origin() : pointOf(p->shape("origin"));
+                gp_Vec direction(0, 0, 1);
+                if (!p->shape("axis").IsNull()) {
+                    gp_Pnt start;
+                    if (!edgeVector(p->shape("axis"), start, direction)) {
+                        error = "The axis must be a straight edge.";
+                        break;
+                    }
+                    if (p->shape("origin").IsNull()) origin = start;  // on the axis
+                }
+                axis = gp_Ax1(origin, gp_Dir(direction));
+            }
+            std::vector<TopoDS_Shape> results;
+            for (const TopoDS_Shape& src : sources) {
+                const TopoDS_Shape r = myOp == Op::Sweep
+                                           ? build::sweep(src, path, &error)
+                                           : build::helicalSweep(src, axis, p->number("pitch"), p->number("turns"),
+                                                                 p->option("leftHanded"), &error);
+                if (r.IsNull()) break;
+                results.push_back(r);
+            }
+            if (!error.isEmpty()) break;
+            shape = oneOrCompound(results);
+            kind = kindFor(shape);
             break;
         }
         case Op::Plane: {

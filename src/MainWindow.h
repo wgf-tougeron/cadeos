@@ -258,7 +258,10 @@ private:
                     Extrusion, Translation, Rotation, Duplicate, Scale, Split, Fuse, Common,
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
-                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore };
+                    Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
+                    Ellipse, EllipseArc, Sweep, Helix };
+    /// Not offered to agents yet (being validated by the user).
+    static bool agentHidden(Op op) { return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix; }
     static const std::map<Op, QString>& opTitles();
     // --- Agents (MainWindowAgent.cpp): the MCP server's tools ---
     void setupAgentServer();
