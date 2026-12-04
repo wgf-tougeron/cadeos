@@ -65,7 +65,8 @@ the objects' geometry and history, an image of the view, and the operations them
    claude mcp add --scope user --transport http cadeos-2 http://127.0.0.1:8766/mcp
    claude mcp add --scope user --transport http cadeos-3 http://127.0.0.1:8767/mcp
    ```
-3. Ask it, e.g. "In Cadeos, look at the selected object and make the same with 160 mm instead of 120 mm."
+3. Ask it, e.g. "In Cadeos, look at the selected object and make the same with 160 mm instead of 120 mm", or
+   "Look how the bracket was made in ~/work/bracket.cdos and do the same here" (it can read study files).
 
 While an agent works, Cadeos shows it in the status bar with a Stop button and holds your clicks and keys
 (the camera stays free); everything it did is then one step you can undo.

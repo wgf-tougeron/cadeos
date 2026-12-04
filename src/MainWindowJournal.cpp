@@ -296,6 +296,11 @@ void MainWindow::scheduleJournal() {
 }
 
 std::vector<int> MainWindow::historyOf(std::set<qint64> wanted) const {
+    return historyIn(myJournal, std::move(wanted));
+}
+
+std::vector<int> MainWindow::historyIn(const QJsonArray& journal, std::set<qint64> wanted) {
+    const QJsonArray& myJournal = journal;
     auto touches = [&](const QJsonArray& refs) {
         for (const QJsonValue& v : refs)
             if (wanted.count(v.toObject()["uid"].toInteger())) return true;

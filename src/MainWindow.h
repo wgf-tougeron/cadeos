@@ -265,6 +265,7 @@ private:
     /// The journal entries leading to these objects' state (indices, in order): the
     /// entries that made or changed them, back through what they were made from.
     std::vector<int> historyOf(std::set<qint64> uids) const;
+    static std::vector<int> historyIn(const QJsonArray& journal, std::set<qint64> uids);  // any journal (a file's)
     /// What an agent needs about an object (geometry summary, lineage...); subShapes:
     /// "faces", "edges", "vertices" or "solids" listed with their geometry (at most `max`).
     QJsonObject objectInfo(const Part* part, const QString& subShapes, int max) const;

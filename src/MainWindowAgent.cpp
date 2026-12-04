@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "MainWindow.h"
 #include "OpPanel.h"
+#include "Study.h"
 #include "Viewer.h"
 
 #include <BRepAdaptor_Curve.hxx>
@@ -20,6 +21,10 @@
 #include <TopoDS.hxx>
 #include <QApplication>
 #include <QBuffer>
+#include <QMenuBar>
+#include <QMenu>
+#include <QToolBar>
+#include <QCursor>
 #include <QClipboard>
 #include <QDialog>
 #include <QFontDatabase>
@@ -31,6 +36,7 @@
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QTimer>
+#include <QDir>
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
@@ -505,6 +511,75 @@ void MainWindow::setupAgentServer() {
         }});
 
     myAgentServer->addTool(Tool{
+        "read_study_file",
+        "Reads another Cadeos study file (*.cdos) without opening it: its objects (uid, name, kind, shape type, "
+        "bounding box, parents) and its journal. With uid: that object's history in the file (how it was made, "
+        "operations and values); with journal = true: the whole journal. To do the same in the open study, run the "
+        "same operations (run_operation) on the matching objects here.",
+        schema({{"path", QJsonObject{{"type", "string"}, {"description", "the .cdos file (absolute, or ~/...)"}}},
+                {"uid", QJsonObject{{"type", "integer"}}},
+                {"journal", QJsonObject{{"type", "boolean"}}}},
+               {"path"}),
+        [](const QJsonObject& args, QString& error) {
+            QString path = args["path"].toString().trimmed();
+            if (path.startsWith("~/")) path = QDir::homePath() + path.mid(1);
+            if (!QFileInfo::exists(path)) {
+                error = "No such file: " + path;
+                return QJsonArray();
+            }
+            std::vector<study::LoadedEntry> entries;
+            study::Content content;
+            if (!study::load(path, entries, content, &error)) return QJsonArray();
+            std::function<QJsonValue(const study::LoadedEntry&)> walk = [&](const study::LoadedEntry& e) -> QJsonValue {
+                if (e.label) return QJsonValue();
+                if (e.part) {
+                    const Part& p = *e.part;
+                    QJsonArray parents;
+                    for (qint64 u : p.parents) parents.append(u);
+                    QJsonObject o{{"uid", p.uid},
+                                  {"name", p.name},
+                                  {"kind", prim::kindId(p.kind)},
+                                  {"shapeType", p.shape.IsNull() ? "none" : typeName(p.shape.ShapeType())},
+                                  {"parents", parents}};
+                    if (!p.shape.IsNull()) {
+                        Bnd_Box box;
+                        BRepBndLib::Add(p.shape, box);
+                        if (!box.IsVoid()) {
+                            double x0, y0, z0, x1, y1, z1;
+                            box.Get(x0, y0, z0, x1, y1, z1);
+                            o["boundingBox"] = QJsonObject{{"min", xyz(gp_Pnt(x0, y0, z0))}, {"max", xyz(gp_Pnt(x1, y1, z1))}};
+                        }
+                    }
+                    return o;
+                }
+                QJsonArray children;
+                for (const auto& c : e.children)
+                    if (const QJsonValue v = walk(c); !v.isNull()) children.append(v);
+                return QJsonObject{{"folder", e.collection}, {"children", children}};
+            };
+            QJsonArray tree;
+            for (const auto& e : entries)
+                if (const QJsonValue v = walk(e); !v.isNull()) tree.append(v);
+            QJsonArray journal = content.app["journal"].toArray();
+            for (int i = 0; i < journal.size(); ++i) {  // (older journals had times)
+                QJsonObject e = journal[i].toObject();
+                e.remove("time");
+                journal[i] = e;
+            }
+            QJsonObject result{{"file", QFileInfo(path).fileName()},
+                               {"objects", tree},
+                               {"journalEntries", journal.size()}};
+            if (args.contains("uid")) {
+                QJsonArray history;
+                for (int i : historyIn(journal, {args["uid"].toInteger()})) history.append(journal[i]);
+                result["history"] = history;
+            }
+            if (args["journal"].toBool()) result["journal"] = journal;
+            if (journal.isEmpty()) result["note"] = "This study has no journal (saved before Cadeos kept one).";
+            return QJsonArray{AgentServer::json(result)};
+        }});
+
+    myAgentServer->addTool(Tool{
         "get_guide", "How to act on Cadeos (read it once before the first change).", schema(),
         [](const QJsonObject&, QString&) {
             return QJsonArray{AgentServer::text(QString::fromUtf8(R"GUIDE(# Acting on Cadeos
@@ -528,6 +603,8 @@ void MainWindow::setupAgentServer() {
 6. end_work. If an action answers that the user stopped you, stop and tell them.
 
 Hints:
+- "Do as in this file": read_study_file (path) gives its objects and journal; with uid, how that object was
+  made. Run the same operations here (run_operation), with this study's objects as inputs.
 - To redo an object with another value: get_history gives the operations and their values; run the
   same operation with the new value on the same inputs, then delete_objects the old result if asked.
 - Measures are objects too (get_measures); a measure's parents are what it measures.
@@ -729,7 +806,18 @@ void MainWindow::beginAgentWork(const QString& message) {
     myAgentBannerText->setText("Agent working" + (message.isEmpty() ? QString() : ": " + message));
     myAgentBanner->show();
     if (!myAgentWorking) {
+        // Nothing looks clickable meanwhile: the widget under the cursor left, no hover in the views.
+        if (QWidget* under = QApplication::widgetAt(QCursor::pos())) {
+            QEvent leave(QEvent::Leave);
+            QCoreApplication::sendEvent(under, &leave);
+            under->update();
+        }
+        for (Viewer* v : myViews) {
+            v->setHoverEnabled(false);
+            v->context()->ClearDetected(Standard_True);
+        }
         myAgentWorking = true;
+        menuBar()->setEnabled(false);  // grayed: nothing to choose meanwhile (keys are held too)
         finishOperation();
         beginUndoGroup();  // everything until end_work: one step
         dlog::write("agent", "work begins: " + message);
@@ -744,6 +832,8 @@ void MainWindow::endAgentWork(bool stoppedByUser) {
     if (stoppedByUser) myAgentStopped = true;
     if (!myAgentWorking) return;
     myAgentWorking = false;
+    menuBar()->setEnabled(true);
+    for (Viewer* v : myViews) v->setHoverEnabled(myHoverAct->isChecked());
     if (myPanel) finishOperation(false);
     myNextUndoLabel = "Agent";
     endUndoGroup();
@@ -758,6 +848,15 @@ bool MainWindow::agentInputBlocked(QObject* watched, QEvent* event) const {
     auto* w = qobject_cast<QWidget*>(watched);
     if (!w || w->window() != this) return false;  // dialogs...
     if (myAgentBanner && (w == myAgentBanner || myAgentBanner->isAncestorOf(w))) return false;
+    // The 3D views' own button bars (standard views, fit...): the views can still be handled.
+    for (QWidget* up = w; up; up = up->parentWidget())
+        if (qobject_cast<QToolBar*>(up) && up->parentWidget() && up->parentWidget()->objectName() == "viewFrame")
+            return false;
+    for (QWidget* up = w; up; up = up->parentWidget())  // (their menus: synchronize...)
+        if (auto* menu = qobject_cast<QMenu*>(up); menu && menu->parentWidget())
+            for (QWidget* owner = menu->parentWidget(); owner; owner = owner->parentWidget())
+                if (qobject_cast<QToolBar*>(owner) && owner->parentWidget() && owner->parentWidget()->objectName() == "viewFrame")
+                    return false;
     switch (event->type()) {
         case QEvent::ShortcutOverride:
             event->accept();  // no shortcut...
@@ -778,7 +877,18 @@ bool MainWindow::agentInputBlocked(QObject* watched, QEvent* event) const {
         case QEvent::ContextMenu:
         case QEvent::DragEnter:
         case QEvent::Drop:
-            return true;
+        case QEvent::ToolTip:
+        case QEvent::Enter:
+        case QEvent::Leave:
+        case QEvent::HoverEnter:
+        case QEvent::HoverMove:
+        case QEvent::HoverLeave:
+            return true;  // nothing looks clickable meanwhile
+        case QEvent::MouseMove: {  // the camera's drags in the views only
+            bool inView = false;
+            for (QWidget* up = w; up && !inView; up = up->parentWidget()) inView = qobject_cast<Viewer*>(up) != nullptr;
+            return !inView;
+        }
         default:
             return false;
     }
