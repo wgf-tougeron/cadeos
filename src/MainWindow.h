@@ -316,6 +316,7 @@ private:
     void scheduleKeyHints();
     void updateKeyHints();
     QLabel* myKeyHints = nullptr;
+    bool myApplyingPanelMode = false;  // the selection mode set by the panel's field, not by the user
     bool myPolygonSelecting = false;  // a polygon selection being drawn (its keys shown)
     bool myKeyHintsQueued = false;
     /// What the view's last probe / snap took its point from (empty: nothing).

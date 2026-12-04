@@ -1329,7 +1329,7 @@ void MainWindow::createActions() {
                                            [this] { startOp(Op::ChangeColor); });
     myRandomColorsAct = viewMenu->addAction(icons::randomColors(), "Set random colors", this,
                                             &MainWindow::setRandomColors);
-    myResetColorAct = viewMenu->addAction(icons::changeColor(), "Reset color", this, &MainWindow::resetColors);
+    myResetColorAct = viewMenu->addAction(icons::resetColor(), "Reset color", this, &MainWindow::resetColors);
     myTransparencyAct = viewMenu->addAction(icons::transparency(), "Transparency", this,
                                             [this] { startOp(Op::Transparency); });
     myDeflectionAct = viewMenu->addAction(icons::deflection(), "Display precision", this,
@@ -4711,10 +4711,11 @@ void MainWindow::setRandomColors() {
         return std::make_tuple(rank(a.part), a.key) < std::make_tuple(rank(b.part), b.key);
     });
     if (parts.empty() && subs.empty()) return;
-    // Pastel: the palette's colors half way to white.
+    // Matte: the palette's colors less saturated and a little darker.
     auto pastel = [](quint32 c) {
-        auto mix = [](quint32 v) { return quint32(std::lround(v + (255 - v) * 0.45)); };
-        return (mix((c >> 16) & 0xFF) << 16) | (mix((c >> 8) & 0xFF) << 8) | mix(c & 0xFF);
+        float h, s, v;
+        QColor(QRgb(c)).getHsvF(&h, &s, &v);
+        return quint32(QColor::fromHsvF(h, s * 0.6f, v * 0.82f).rgb() & 0xFFFFFF);
     };
     int next = 0;
     std::set<Part*> changed;
@@ -5217,6 +5218,7 @@ void MainWindow::applyPanelSelectionMode() {
     DLOG_SLOW("MainWindow::applyPanelSelectionMode");
     if (!myPanel) return;
     const TopAbs_ShapeEnum expected = myPanel->expectedInput();
+    const QScopedValueRollback applying(myApplyingPanelMode, true);
     if (expected == OperationPanel::kUserSelectionMode)
         setSubShapeTypes(mySubShapeTypesBefore);
     else
@@ -6227,6 +6229,10 @@ void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
     else
         mySubShapeTypes.erase(type);
     if (myWholeObjectsAct) myWholeObjectsAct->setChecked(mySubShapeTypes.empty());
+    // Chosen by the user while a field takes "what the user selects" (Detach's
+    // sub-shapes...): that field keeps this mode after each click.
+    if (myPanel && !myApplyingPanelMode && myPanel->expectedInput() == OperationPanel::kUserSelectionMode)
+        mySubShapeTypesBefore = mySubShapeTypes;
     updateVisibility();  // overlays and selection modes
     logSelectionModes(QString("%1 %2").arg(selectable ? "+" : "-").arg(int(type)));
     resyncSelection();

@@ -597,6 +597,32 @@ QIcon sew() {
     }, true);
 }
 
+QIcon resetColor() {
+    // Two arcs turning clockwise in a circle, each ending with an arrow head.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        const QRectF circle(12, 12, 40, 40);
+        p.setPen(QPen(ink, 5, Qt::SolidLine, Qt::FlatCap));
+        p.setBrush(Qt::NoBrush);
+        // Qt's angles: counterclockwise from 3 o'clock, in 1/16 degree.
+        p.drawArc(circle, 200 * 16, -150 * 16);  // upper arc, from left to right
+        p.drawArc(circle, 20 * 16, -150 * 16);   // lower arc, from right to left
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        auto head = [&](double angleDeg) {  // at the end of an arc, pointing clockwise
+            const double a = angleDeg * M_PI / 180;
+            const QPointF c(32 + 20 * std::cos(a), 32 - 20 * std::sin(a));
+            const QPointF along(std::sin(a), std::cos(a));  // clockwise tangent (y down)
+            const QPointF out(std::cos(a), -std::sin(a));
+            const QPointF tip = c + along * 9;
+            const QPointF polygon[] = {tip, c - along * 3 + out * 9, c - along * 3 - out * 9};
+            p.drawPolygon(polygon, 3);
+        };
+        head(50);   // the upper arc ends at 50 degrees
+        head(230);  // the lower one at 230 degrees
+    }, true);
+}
+
 QIcon restore() {
     // A trimmed face (magenta) and the whole surface it lies on, dashed around it.
     return render([](QPainter& p) {

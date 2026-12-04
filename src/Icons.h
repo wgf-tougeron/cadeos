@@ -70,6 +70,7 @@ QIcon selectionAdd();
 QIcon selectionRemove();
 QIcon selectionEmpty();
 QIcon changeColor();
+QIcon resetColor();  // two arrows turning in a circle ("update")
 QIcon circle();
 QIcon disk();
 QIcon arc();
