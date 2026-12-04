@@ -321,7 +321,9 @@ QJsonArray MainWindow::operationCatalog() {
 void MainWindow::setupAgentServer() {
     if (myAgentServer) return;
     myAgentServer = new AgentServer(this);
+    connect(myAgentServer, &AgentServer::toolFinished, this, [this] { myAgentActing = false; });
     connect(myAgentServer, &AgentServer::toolCalled, this, [this](const QString& name) {
+        myAgentActing = true;
         dlog::write("agent", "tool " + name);
         statusBar()->showMessage("Agent: " + name, 2000);
     });

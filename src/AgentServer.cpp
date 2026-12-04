@@ -199,6 +199,7 @@ QJsonValue AgentServer::handle(const QJsonObject& request) {
             } catch (...) {
                 error = "Internal error in " + name + ".";
             }
+            emit toolFinished(name);
             if (!error.isEmpty())
                 return rpcResult(id, QJsonObject{{"content", QJsonArray{text(error)}}, {"isError", true}});
             return rpcResult(id, QJsonObject{{"content", content}, {"isError", false}});

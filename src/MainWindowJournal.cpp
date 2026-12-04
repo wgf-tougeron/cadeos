@@ -256,6 +256,7 @@ void MainWindow::journalAction(QJsonObject entry, const std::set<int>& before, c
 }
 
 void MainWindow::addJournal(QJsonObject entry) {
+    if (myAgentActing) entry["agent"] = true;  // done by an AI agent (shown in orange)
     myJournal.append(entry);  // (no time: the journal tells what was done, not when)
     dlog::write("journal", QString("%1 (%2 entries)").arg(entry["title"].toString()).arg(myJournal.size()));
     scheduleJournal();
@@ -329,6 +330,7 @@ void MainWindow::refreshJournal(bool keepScroll) {
     const QString text = palette().color(QPalette::Text).name();
     myJournalView->document()->setDefaultStyleSheet(
         QString("a { color: %1; text-decoration: none; } td.k { color: #6f8fc4; font-weight: bold; padding-right: 4px; }"
+                " td.a { color: #d0802a; font-weight: bold; padding-right: 4px; }"
                 " td.c { padding-right: 6px; } td.v { color: %1; } .gone { color: gray; }")
             .arg(text));
     {  // the copy button: two sheets, drawn at the screen's scale
@@ -380,17 +382,19 @@ void MainWindow::refreshJournal(bool keepScroll) {
         return out.join(", ");
     };
     // A row: the name, a button copying the value (as text), the value.
-    auto row = [this](const QString& key, const QString& value) {
+    bool byAgent = false;  // the entry being written: an agent's (its names in orange)
+    auto row = [this, &byAgent](const QString& key, const QString& value) {
         myJournalCopies.push_back(QTextDocumentFragment::fromHtml(value).toPlainText());
-        return QString("<tr><td class='k'>%1</td><td class='c'><a href='copy:%2'><img src='journal-copy'></a></td>"
+        return QString("<tr><td class='%4'>%1</td><td class='c'><a href='copy:%2'><img src='journal-copy'></a></td>"
                        "<td class='v'>%3</td></tr>")
             .arg(key.toHtmlEscaped())
             .arg(myJournalCopies.size() - 1)
-            .arg(value);
+            .arg(value, byAgent ? "a" : "k");
     };
     QString html;
     for (int i : history) {
         const QJsonObject e = myJournal[i].toObject();
+        byAgent = e["agent"].toBool();
         // A fold per operation: the triangle or the name folds / unfolds it.
         const bool folded = myJournalFolded.count(i) > 0;
         QString title = QString("<a href='fold:%1'><img src='%2'></a> <a name='e%1' href='fold:%1'><b>%3</b></a>")

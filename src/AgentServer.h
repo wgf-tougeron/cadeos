@@ -47,6 +47,7 @@ public:
 signals:
     /// A tool was called (its name), for the log / status.
     void toolCalled(const QString& name);
+    void toolFinished(const QString& name);
 
 private:
     void onReadyRead(QTcpSocket* socket);
