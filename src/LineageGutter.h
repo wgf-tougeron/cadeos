@@ -1,10 +1,14 @@
 // The lineage of the selected object, drawn inside the scene tree on its right side:
 // arrows from its parents to it (blue) and from it to its children (green), on two
-// vertical lines (parents, children), the shortest arrows over the longer ones, a
-// filled circle at the arrow's end. An item inside a collapsed folder is reached at
-// the folder's row; an item out of sight, at the top or bottom edge.
+// vertical lines (parents nearer to the names, children further right), the shortest
+// arrows over the longer ones. Each arrow ends at the other object's row with a filled
+// circle; all the circles are on one vertical (the children's branches are longer).
+// An item inside a collapsed folder is reached at the folder's row; an item out of
+// sight, at the top or bottom edge. The arrow under the cursor is drawn twice as thick;
+// a click on it gives its object.
 #pragma once
 
+#include <QPoint>
 #include <vector>
 
 class QPainter;
@@ -18,7 +22,17 @@ struct Links {
     std::vector<QTreeWidgetItem*> parents, children;
 };
 
-/// Paints on the tree's viewport (after the rows).
-void paint(QPainter& painter, const QTreeWidget* tree, const Links& links);
+struct Arrow {
+    QTreeWidgetItem* target = nullptr;  // the parent or the child
+    int self = 0, far = 0;              // rows (y in the viewport): the selected object's, the other's
+    bool parent = false;
+};
+
+/// The arrows in drawing order (the longest first).
+std::vector<Arrow> arrows(const QTreeWidget* tree, const Links& links);
+/// The arrow under a point of the viewport (the one drawn on top), -1 if none.
+int arrowAt(const QTreeWidget* tree, const std::vector<Arrow>& arrows, const QPoint& pos);
+/// Paints on the tree's viewport (after the rows); `hovered`: drawn thick, on top.
+void paint(QPainter& painter, const QTreeWidget* tree, const std::vector<Arrow>& arrows, int hovered);
 
 }  // namespace lineage

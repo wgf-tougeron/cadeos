@@ -12,6 +12,10 @@ namespace {
 const QColor kParentColor(0x2f, 0x6f, 0xd0);  // from a parent to the selected object
 const QColor kChildColor(0x2e, 0x9a, 0x4a);   // from the selected object to a child
 
+// x of the circles and of the two vertical lines, from the viewport's right edge.
+double bulletX(const QTreeWidget* tree) { return tree->viewport()->width() - 22.5; }
+double laneX(const QTreeWidget* tree, bool parent) { return tree->viewport()->width() - (parent ? 14.5 : 6.5); }
+
 /// y of the row showing the item (a collapsed folder's), at the edge if out of sight.
 int rowY(const QTreeWidget* tree, QTreeWidgetItem* item) {
     QTreeWidgetItem* shown = item;
@@ -19,45 +23,69 @@ int rowY(const QTreeWidget* tree, QTreeWidgetItem* item) {
         if (!it->isExpanded()) shown = it;
     const QRect r = tree->visualItemRect(shown);
     const int height = tree->viewport()->height();
-    if (!r.isValid()) return 3;
-    return std::clamp(r.center().y(), 3, height - 4);
+    if (!r.isValid()) return 4;
+    return std::clamp(r.center().y(), 4, height - 5);
+}
+
+/// The two ends' y: apart by 6 pixels when both rows are the same (a small loop).
+void ends(const Arrow& a, double& self, double& far) {
+    self = a.self;
+    far = a.far;
+    if (std::abs(far - self) < 1) {
+        far -= 3;
+        self += 3;
+    }
 }
 
 }  // namespace
 
-void paint(QPainter& painter, const QTreeWidget* tree, const Links& links) {
-    if (!links.selected) return;
-    struct Arrow {
-        int from, to;
-        bool parent;
-    };
-    std::vector<Arrow> arrows;
+std::vector<Arrow> arrows(const QTreeWidget* tree, const Links& links) {
+    std::vector<Arrow> list;
+    if (!links.selected) return list;
     const int self = rowY(tree, links.selected);
-    for (QTreeWidgetItem* p : links.parents) arrows.push_back({rowY(tree, p), self, true});
-    for (QTreeWidgetItem* c : links.children) arrows.push_back({self, rowY(tree, c), false});
-    // The longest first: the shortest are drawn over them.
-    std::stable_sort(arrows.begin(), arrows.end(),
-                     [](const Arrow& a, const Arrow& b) { return std::abs(a.to - a.from) > std::abs(b.to - b.from); });
-    const int width = tree->viewport()->width();
+    for (QTreeWidgetItem* p : links.parents) list.push_back({p, self, rowY(tree, p), true});
+    for (QTreeWidgetItem* c : links.children) list.push_back({c, self, rowY(tree, c), false});
+    std::stable_sort(list.begin(), list.end(),
+                     [](const Arrow& a, const Arrow& b) { return std::abs(a.far - a.self) > std::abs(b.far - b.self); });
+    return list;
+}
+
+int arrowAt(const QTreeWidget* tree, const std::vector<Arrow>& arrows, const QPoint& pos) {
+    const double bx = bulletX(tree);
+    for (int i = int(arrows.size()) - 1; i >= 0; --i) {  // the one on top first
+        const Arrow& a = arrows[i];
+        const double lane = laneX(tree, a.parent);
+        double self, far;
+        ends(a, self, far);
+        const bool onLine = std::abs(pos.x() - lane) <= 3 && pos.y() >= std::min(self, far) - 3 &&
+                            pos.y() <= std::max(self, far) + 3;
+        const bool onFarEnd = std::abs(pos.y() - far) <= 4 && pos.x() >= bx - 5 && pos.x() <= lane + 3;
+        if (onLine || onFarEnd) return i;
+    }
+    return -1;
+}
+
+void paint(QPainter& painter, const QTreeWidget* tree, const std::vector<Arrow>& arrows, int hovered) {
     painter.setRenderHint(QPainter::Antialiasing);
-    for (const Arrow& a : arrows) {
+    const double bx = bulletX(tree);
+    auto draw = [&](const Arrow& a, bool thick) {
         const QColor color = a.parent ? kParentColor : kChildColor;
-        const double x = a.parent ? width - 13.5 : width - 6.5;  // one vertical line each
-        const double tick = 7;
-        double y0 = a.from, y1 = a.to;
-        if (std::abs(y1 - y0) < 1) {  // the same row (inside one collapsed folder): a small loop
-            y0 -= 3;
-            y1 += 3;
-        }
-        painter.setPen(QPen(color, 1.5));
+        const double lane = laneX(tree, a.parent);
+        double self, far;
+        ends(a, self, far);
+        painter.setPen(QPen(color, thick ? 3.0 : 1.5));
         painter.setBrush(Qt::NoBrush);
         QPolygonF line;
-        line << QPointF(x - tick, y0) << QPointF(x, y0) << QPointF(x, y1) << QPointF(x - tick, y1);
+        line << QPointF(bx, far) << QPointF(lane, far) << QPointF(lane, self) << QPointF(bx, self);
         painter.drawPolyline(line);
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
-        painter.drawEllipse(QPointF(x - tick, y1), 2.6, 2.6);
-    }
+        const double r = thick ? 3.6 : 2.6;
+        painter.drawEllipse(QPointF(bx, far), r, r);  // at the other object's row
+    };
+    for (int i = 0; i < int(arrows.size()); ++i)
+        if (i != hovered) draw(arrows[i], false);
+    if (hovered >= 0 && hovered < int(arrows.size())) draw(arrows[hovered], true);
 }
 
 }  // namespace lineage

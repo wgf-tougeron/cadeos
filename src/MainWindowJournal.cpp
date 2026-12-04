@@ -338,7 +338,24 @@ void MainWindow::refreshJournal() {
         painter.setBrush(palette().color(QPalette::Base));
         painter.drawRoundedRect(QRectF(0.5, 0.5, 7, 8), 1, 1);
         painter.drawRoundedRect(QRectF(3.5, 3.5, 7, 8), 1, 1);
+        painter.end();
         myJournalView->document()->addResource(QTextDocument::ImageResource, QUrl("journal-copy"), icon);
+        for (const bool open : {true, false}) {  // the fold triangles
+            QImage fold(QSize(10, 10) * ratio, QImage::Format_ARGB32_Premultiplied);
+            fold.setDevicePixelRatio(ratio);
+            fold.fill(Qt::transparent);
+            QPainter p(&fold);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0x70, 0x78, 0x86));
+            QPolygonF t;
+            if (open) t << QPointF(1, 2.5) << QPointF(9, 2.5) << QPointF(5, 7.5);
+            else t << QPointF(2.5, 1) << QPointF(7.5, 5) << QPointF(2.5, 9);
+            p.drawPolygon(t);
+            p.end();
+            myJournalView->document()->addResource(QTextDocument::ImageResource,
+                                                   QUrl(open ? "journal-open" : "journal-folded"), fold);
+        }
     }
     myJournalCopies.clear();
     auto ref = [this](const QJsonObject& r) {
@@ -370,7 +387,12 @@ void MainWindow::refreshJournal() {
     QString html;
     for (int i : history) {
         const QJsonObject e = myJournal[i].toObject();
-        QString title = QString("<a name='e%1'><b>%2</b></a>").arg(i).arg(e["title"].toString().toHtmlEscaped());
+        // A fold per operation: the triangle or the name folds / unfolds it.
+        const bool folded = myJournalFolded.count(i) > 0;
+        QString title = QString("<a href='fold:%1'><img src='%2'></a> <a name='e%1' href='fold:%1'><b>%3</b></a>")
+                            .arg(i)
+                            .arg(folded ? "journal-folded" : "journal-open")
+                            .arg(e["title"].toString().toHtmlEscaped());
         if (e.contains("made")) title += " <span class='gone'>&rarr;</span> " + refs(e["made"].toArray());
         QString rows;
         if (e.contains("tab")) rows += row("Mode", e["tab"].toString().toHtmlEscaped());
@@ -391,16 +413,24 @@ void MainWindow::refreshJournal() {
                         (value.isBool() ? QString(value.toBool() ? "yes" : "no") : value.toString()).toHtmlEscaped());
         }
         if (e.contains("deleted")) rows += row("Deleted", refs(e["deleted"].toArray()));
-        if (!html.isEmpty()) html += "<hr>";  // a line between operations
-        html += QString("<p style='margin-top:4px; margin-bottom:2px'>%1</p>").arg(title);
-        if (!rows.isEmpty()) html += "<table style='margin-left:10px' cellspacing='0' cellpadding='1'>" + rows + "</table>";
+        html += QString("<p style='margin-top:6px; margin-bottom:2px'>%1</p>").arg(title);
+        if (!rows.isEmpty() && !folded)
+            html += "<table style='margin-left:14px' cellspacing='0' cellpadding='1'>" + rows + "</table>";
     }
+    const int scroll = myJournalView->verticalScrollBar()->value();  // (a fold keeps the place)
     myJournalView->setHtml(html);
+    myJournalView->verticalScrollBar()->setValue(scroll);
 }
 
 void MainWindow::journalLinkClicked(const QUrl& url) {
     const QStringList parts = url.toString().split(':');
     if (parts.size() < 2) return;
+    if (parts[0] == "fold") {  // an operation folded / unfolded
+        const int i = parts[1].toInt();
+        if (!myJournalFolded.erase(i)) myJournalFolded.insert(i);
+        refreshJournal();
+        return;
+    }
     if (parts[0] == "copy") {  // a value into the clipboard
         const size_t i = parts[1].toUInt();
         if (i < myJournalCopies.size()) {

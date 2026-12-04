@@ -2286,6 +2286,12 @@ void MainWindow::createSidePanel() {
             if (std::find(up->parents.begin(), up->parents.end(), part->uid) != up->parents.end())
                 if (QTreeWidgetItem* it = itemFor(up.get())) links.children.push_back(it);
         return links;
+    }, [this](QTreeWidgetItem* item) {  // a click on an arrow: its object
+        for (QTreeWidgetItem* up = item->parent(); up; up = up->parent()) up->setExpanded(true);
+        myTree->clearSelection();
+        item->setSelected(true);
+        myTree->setCurrentItem(item);
+        myTree->scrollToItem(item);
     });
     treeLayout->addWidget(myTree);
     // While sketching, the sketch's own tree takes the place of the study's.
@@ -3558,6 +3564,7 @@ void MainWindow::clearScene() {
     myCollectionCounter = 0;
     myNextUid = 1;
     myJournal = QJsonArray();
+    myJournalFolded.clear();
     myRemovedParents.clear();
     scheduleJournal();
     ctx->UpdateCurrentViewer();
@@ -6472,8 +6479,10 @@ void MainWindow::commitOpResult() {
 SceneTree::SceneTree(DropRule rule, QWidget* parent) : QTreeWidget(parent), myRule(std::move(rule)) {}
 
 /// The item the dragged ones would go under (null: the root), from the drop indicator.
-void SceneTree::setLineage(std::function<lineage::Links()> links) {
+void SceneTree::setLineage(std::function<lineage::Links()> links, std::function<void(QTreeWidgetItem*)> clicked) {
     myLineage = std::move(links);
+    myLineageClicked = std::move(clicked);
+    viewport()->setMouseTracking(true);  // the arrow under the cursor
     auto repaint = [this] { viewport()->update(); };  // the whole height: the arrows cross rows
     connect(this, &QTreeWidget::itemSelectionChanged, this, repaint);
     connect(this, &QTreeWidget::currentItemChanged, this, repaint);
@@ -6486,7 +6495,52 @@ void SceneTree::paintEvent(QPaintEvent* event) {
     QTreeWidget::paintEvent(event);
     if (!myLineage) return;
     QPainter painter(viewport());
-    lineage::paint(painter, this, myLineage());
+    const auto arrows = lineage::arrows(this, myLineage());
+    lineage::paint(painter, this, arrows, myHoveredArrow < int(arrows.size()) ? myHoveredArrow : -1);
+}
+
+void SceneTree::hoverArrow(int index) {
+    if (index == myHoveredArrow) return;
+    myHoveredArrow = index;
+    if (index >= 0) viewport()->setCursor(Qt::PointingHandCursor);
+    else viewport()->unsetCursor();
+    viewport()->update();
+}
+
+void SceneTree::mouseMoveEvent(QMouseEvent* event) {
+    if (myLineage && event->buttons() == Qt::NoButton)
+        hoverArrow(lineage::arrowAt(this, lineage::arrows(this, myLineage()), event->position().toPoint()));
+    if (myArrowPressed) return;
+    QTreeWidget::mouseMoveEvent(event);
+}
+
+void SceneTree::mousePressEvent(QMouseEvent* event) {
+    if (myLineage && event->button() == Qt::LeftButton) {
+        const auto arrows = lineage::arrows(this, myLineage());
+        const int i = lineage::arrowAt(this, arrows, event->position().toPoint());
+        if (i >= 0) {  // an arrow: its object, not the row under it
+            myArrowPressed = true;
+            hoverArrow(-1);
+            if (myLineageClicked) myLineageClicked(arrows[i].target);
+            event->accept();
+            return;
+        }
+    }
+    QTreeWidget::mousePressEvent(event);
+}
+
+void SceneTree::mouseReleaseEvent(QMouseEvent* event) {
+    if (myArrowPressed) {
+        myArrowPressed = false;
+        event->accept();
+        return;
+    }
+    QTreeWidget::mouseReleaseEvent(event);
+}
+
+void SceneTree::leaveEvent(QEvent* event) {
+    hoverArrow(-1);
+    QTreeWidget::leaveEvent(event);
 }
 
 void SceneTree::setMenuItem(QTreeWidgetItem* item) {

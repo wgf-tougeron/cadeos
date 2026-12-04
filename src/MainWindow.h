@@ -50,20 +50,29 @@ public:
     explicit SceneTree(DropRule rule, QWidget* parent = nullptr);
     /// The item whose context menu is open: framed with a dotted line (null: none).
     void setMenuItem(QTreeWidgetItem* item);
-    /// The lineage arrows of the selected object (asked at each paint).
-    void setLineage(std::function<lineage::Links()> links);
+    /// The lineage arrows of the selected object (asked at each paint); a click on an
+    /// arrow gives its object (the parent or the child) to `clicked`.
+    void setLineage(std::function<lineage::Links()> links, std::function<void(QTreeWidgetItem*)> clicked);
 
 protected:
     void dragMoveEvent(QDragMoveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
     void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     void paintEvent(QPaintEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
     QTreeWidgetItem* dropParent(QDropEvent* e) const;
     DropRule myRule;
     QTreeWidgetItem* myMenuItem = nullptr;
     std::function<lineage::Links()> myLineage;
+    std::function<void(QTreeWidgetItem*)> myLineageClicked;
+    int myHoveredArrow = -1;
+    bool myArrowPressed = false;  // the press was on an arrow: its release is ours too
+    void hoverArrow(int index);
 };
 
 class MainWindow : public QMainWindow {
@@ -301,7 +310,8 @@ private:
     QDockWidget* myJournalDock = nullptr;
     class QTextBrowser* myJournalView = nullptr;
     bool myJournalQueued = false;
-    std::vector<QString> myJournalCopies;  // the values the journal's copy buttons give (link "copy:<i>")
+    std::vector<QString> myJournalCopies;
+    std::set<int> myJournalFolded;  // the journal's entries folded (their title only)  // the values the journal's copy buttons give (link "copy:<i>")
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).
     struct Look {
