@@ -18,6 +18,7 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <gp_Quaternion.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
@@ -217,11 +218,28 @@ QJsonObject MainWindow::objectInfo(const Part* p, const QString& subShapes, int 
             children.append(journalRef(up.get()));
     o["parents"] = parents;
     o["children"] = children;
-    if (p->isParametric()) {  // a primitive: its parameters
-        QJsonObject params{{prim::baseLabel(p->kind), QJsonArray{p->base[0], p->base[1], p->base[2]}}};
+    const bool placed = p->placement.Form() != gp_Identity;
+    if (placed) {  // moved / turned since it was made: its shape is its geometry so placed
+        gp_Vec axis;
+        double angle = 0;
+        p->placement.GetRotation().GetVectorAndAngle(axis, angle);
+        QJsonObject pl{{"translation", xyz(p->placement.TranslationPart())}};
+        if (std::abs(angle) > 1e-12) {
+            pl["rotationAxis"] = xyz(gp_Dir(axis));
+            pl["rotationAngleDeg"] = clean(angle * 180 / M_PI);
+        }
+        o["placement"] = pl;
+    }
+    if (p->isParametric()) {  // a primitive: its parameters (before its placement)
+        const gp_Pnt base(p->base[0], p->base[1], p->base[2]);
+        QJsonObject params{{prim::baseLabel(p->kind), xyz(base)}};
         const auto defs = prim::params(p->kind);
         for (size_t i = 0; i < defs.size() && i < 3; ++i) params[defs[i].label] = p->params[i];
+        if (placed) params["note"] = "before the placement; placed: see placedBase / axis";
         o["parameters"] = params;
+        if (placed) o["placedBase"] = xyz(base.Transformed(p->placement));
+        if (p->kind == PrimKind::Cylinder || p->kind == PrimKind::Cone || p->kind == PrimKind::Torus)
+            o["axis"] = xyz(gp::DZ().Transformed(p->placement));
     }
     if (p->kind == PrimKind::Measure) {
         static const char* types[] = {"distance", "dx", "dy", "dz", "angle", "radius"};
@@ -351,7 +369,7 @@ void MainWindow::setupAgentServer() {
         "when the user speaks of what is selected; get_object gives the geometry; get_view_image shows what the "
         "user sees. To change the study: begin_work (the user then waits, with a Stop button), run_operation "
         "(list_operations tells what each one asks), delete_objects, rename_object, select, create_folder, "
-        "move_to_folder, create_sketch / get_sketch / edit_sketch, set_visibility, set_selectable (list_views: the 3D views), then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
+        "move_to_folder, create_sketch / get_sketch / edit_sketch, set_display, set_colors, set_visibility, set_selectable (list_views: the 3D views), then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
     using Tool = AgentServer::Tool;
     auto schema = [](const QJsonObject& properties = {}, const QJsonArray& required = {}) {
         QJsonObject s{{"type", "object"}, {"properties", properties}};
@@ -632,9 +650,12 @@ void MainWindow::setupAgentServer() {
    - folder: a folder path ("dice", "parts/dice") where the new objects go (made if missing)
 5. delete_objects, rename_object, select (to show the user what you mean), create_folder, move_to_folder
    (folders are the tree's: list_objects shows them), set_visibility (per 3D view: list_views),
-   set_selectable (active or not: an inactive object cannot be clicked). All of these, showing and hiding
+   set_selectable (active or not: an inactive object cannot be clicked), set_display (points, edges,
+   faces, connections per view), set_colors (random / reset). All of these, showing and hiding
    included, are undone by Ctrl+Z like the operations (one step for a whole begin_work ... end_work).
-6. end_work. If an action answers that the user stopped you, stop and tell them.
+6. end_work. If an action answers that the user stopped you, stop and tell them. Several agents may use the
+   same Cadeos: while one works (begin_work ... end_work), the others' changes are refused until it is done
+   (reading stays free).
 
 Hints:
 - Tool schemas: if a parameter the guide names seems missing, read the tool's schema again (get_study gives
@@ -657,6 +678,9 @@ Hints:
   made. Run the same operations here (run_operation), with this study's objects as inputs.
 - To redo an object with another value: get_history gives the operations and their values; run the
   same operation with the new value on the same inputs, then delete_objects the old result if asked.
+- Cylinder, cone, torus: their "Axis" (an edge) or "Axis DX / DY / DZ" values give their direction (Z by
+  default). An object moved or turned keeps its parameters as made and gets a placement: get_object shows the
+  placement, the placed base and the axis.
 - Measures are objects too (get_measures); a measure's parents are what it measures.
 - A sub-shape name is only valid while its object is unchanged: read it again after a change.
 )GUIDE"))};
@@ -673,17 +697,26 @@ Hints:
         "end_work is one undo step. Ends by itself after 2 minutes without a call.",
         schema({{"message", QJsonObject{{"type", "string"}, {"description", "what you are doing, a few words"}}}}),
         [this](const QJsonObject& args, QString& error) {
+            if (myAgentWorking && myAgentServer->currentSession() != myAgentOwner) {
+                error = "Another agent is working (\"" + myAgentMessage + "\"): wait until it is done, or ask the user.";
+                return QJsonArray();
+            }
             if (myPanel || mySketching) {
                 error = "The user is in an operation or a sketch: ask them to finish it first.";
                 return QJsonArray();
             }
+            myAgentOwner = myAgentServer->currentSession();
             beginAgentWork(args["message"].toString());
             return QJsonArray{AgentServer::text("Working. Call end_work when done.")};
         }});
 
     myAgentServer->addTool(Tool{
         "end_work", "Ends the piece of work: the user gets Cadeos back; it is one undo step for them.", schema(),
-        [this](const QJsonObject&, QString&) {
+        [this](const QJsonObject&, QString& error) {
+            if (myAgentWorking && myAgentServer->currentSession() != myAgentOwner) {
+                error = "This work is another agent's: only it can end it.";
+                return QJsonArray();
+            }
             const bool was = myAgentWorking;
             endAgentWork(false);
             return QJsonArray{AgentServer::text(was ? "Done: the user has Cadeos back." : "No work was going on.")};
@@ -969,6 +1002,79 @@ Hints:
         }});
 
     myAgentServer->addTool(Tool{
+        "set_display",
+        "How objects (and the content of folders) are drawn in a 3D view (the active one, a number, or \"all\"): "
+        "points, edges, faces, connections (shared edges dashed, wire junctions / free ends marked), each true or "
+        "false (those not given stay). Wireframe = edges without faces; shading with edges = both. Undoable.",
+        schema({{"objects", QJsonObject{{"type", "array"}}}, {"folders", QJsonObject{{"type", "array"}}},
+                {"points", QJsonObject{{"type", "boolean"}}}, {"edges", QJsonObject{{"type", "boolean"}}},
+                {"faces", QJsonObject{{"type", "boolean"}}}, {"connections", QJsonObject{{"type", "boolean"}}},
+                {"view", QJsonObject{{"description", "a view number or \"all\""}}}}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            std::vector<Part*> parts;
+            std::vector<int> views;
+            if (!agentTargets(args, parts, error) || !agentViews(args["view"], views, error)) return QJsonArray();
+            const std::pair<const char*, int> flags[] = {
+                {"points", kShowPoints}, {"edges", kShowEdges}, {"faces", kShowFaces}, {"connections", kShowConnections}};
+            for (Part* p : parts)
+                for (int view : views) {
+                    Part::ViewLook look = p->lookIn(view);
+                    int display = look.display;
+                    for (const auto& [key, flag] : flags)
+                        if (args.contains(key)) display = args[key].toBool() ? display | flag : display & ~flag;
+                    if (display == look.display && p->subDisplay.empty()) continue;
+                    look.display = display;
+                    refreshGeometry(p, [p, look, view, ids = viewIds()] {
+                        p->setLookIn(view, look, ids);
+                        p->subDisplay.clear();
+                    }, false);
+                }
+            updateVisibility();
+            updateDisplayActions();
+            setModified(true);
+            return QJsonArray{AgentServer::text(QString("%1 object(s) drawn anew in %2 view(s).").arg(parts.size()).arg(views.size()))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "set_colors",
+        "Colors: \"random\" (matte colors, the same for the same objects in tree order) or \"reset\" (their default "
+        "color back), for objects, folders' content or sub-shapes (Box_1:face_3). One color for some shapes: "
+        "run_operation \"Change color\". Undoable.",
+        schema({{"objects", QJsonObject{{"type", "array"}, {"description", "objects or sub-shapes"}}},
+                {"folders", QJsonObject{{"type", "array"}}},
+                {"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"random", "reset"}}}}},
+               {"mode"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            std::vector<Part*> parts;
+            std::vector<SubShape> subs;
+            for (const QJsonValue& v : args["objects"].toArray()) {
+                std::pair<TopoDS_Shape, QString> shape;
+                if (!agentRef(v, shape, error)) return QJsonArray();
+                int index = 0;
+                Part* owner = ownerOf(shape.first, index);
+                if (!owner) continue;
+                if (index == 0) parts.push_back(owner);
+                else subs.push_back({owner, shape.first, shape.second});
+            }
+            if (args.contains("folders")) {
+                QJsonObject onlyFolders{{"folders", args["folders"]}};
+                std::vector<Part*> inFolders;
+                if (!agentTargets(onlyFolders, inFolders, error)) return QJsonArray();
+                for (Part* p : inFolders)
+                    if (std::find(parts.begin(), parts.end(), p) == parts.end()) parts.push_back(p);
+            }
+            if (parts.empty() && subs.empty()) {
+                error = "No object given (objects, folders).";
+                return QJsonArray();
+            }
+            if (args["mode"].toString() == "reset") resetColorsFor(parts, subs);
+            else randomColorsFor(parts, subs);
+            return QJsonArray{AgentServer::text(QString("%1 object(s), %2 sub-shape(s) colored.").arg(parts.size()).arg(subs.size()))};
+        }});
+
+    myAgentServer->addTool(Tool{
         "rename_object", "Renames an object.",
         schema({{"object", QJsonObject{{"description", "uid or name"}}}, {"name", QJsonObject{{"type", "string"}}}},
                {"object", "name"}),
@@ -992,7 +1098,8 @@ Hints:
     myAgentServer->addTool(Tool{
         "select", "Selects objects and sub-shapes in Cadeos (to show the user); an empty list empties the selection.",
         schema({{"shapes", QJsonObject{{"type", "array"}, {"description", "references"}}}}, {"shapes"}),
-        [this](const QJsonObject& args, QString& error) {
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
             if (myPanel || mySketching) {
                 error = "The user is in an operation or a sketch.";
                 return QJsonArray();
@@ -1059,6 +1166,8 @@ bool MainWindow::startAgentServer(int port) {
 // ---------------------------------------------------------------------------
 
 QString MainWindow::agentRefusal() const {
+    if (myAgentWorking && myAgentServer && myAgentServer->currentSession() != myAgentOwner)
+        return "Another agent is working (\"" + myAgentMessage + "\"): wait until it is done, or ask the user.";
     if (myAgentStopped) return "The user pressed Stop: stop here and tell them (begin_work starts a new piece of work).";
     if (!myAgentWorking && (myPanel || mySketching)) return "The user is in an operation or a sketch: ask them to finish it.";
     return QString();
@@ -1088,7 +1197,10 @@ void MainWindow::beginAgentWork(const QString& message) {
             statusBar()->showMessage("The agent stopped answering: Cadeos is yours again.", 8000);
         });
     }
-    myAgentBannerText->setText("Agent working" + (message.isEmpty() ? QString() : ": " + message));
+    myAgentMessage = message;
+    const QString client = myAgentServer ? myAgentServer->clientName(myAgentOwner) : QString();
+    myAgentBannerText->setText("Agent" + (client.isEmpty() ? QString() : " (" + client + ")") + " working" +
+                               (message.isEmpty() ? QString() : ": " + message));
     myAgentBanner->show();
     if (!myAgentWorking) {
         // Nothing looks clickable meanwhile: the widget under the cursor left, no hover in the views.
@@ -1350,6 +1462,8 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     myMouseModeDone = true;
     updateOp();
     if (p->statusIsError()) return fail(p->statusText());
+    // Something missing (the panel says what to click), except a result's information.
+    if (!p->statusText().isEmpty() && *op != Op::ClosestPoints) return fail("Missing: " + p->statusText());
     if (!(p->hasOption("copy") && p->option("copy"))) {  // what the user locked stays as it is
         const QStringList locked = lockedTouched();
         if (!locked.isEmpty())

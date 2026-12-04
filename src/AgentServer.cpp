@@ -167,8 +167,15 @@ void AgentServer::onReadyRead(QTcpSocket* socket) {
         if (initialize) {
             const QByteArray id = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
             mySessions.insert(id);
+            myClients.insert(id, request["params"].toObject()["clientInfo"].toObject()["name"].toString());
             headers = "Mcp-Session-Id: " + id + "\r\n";
         }
+        if (myBusy && request["method"].toString() == "tools/call") {  // (a call arriving inside another one)
+            reply(socket, 200, QJsonDocument(rpcError(request["id"], -32002, "Cadeos is busy with another call: try again"))
+                                   .toJson(QJsonDocument::Compact));
+            continue;
+        }
+        myCurrentSession = session;
         const QJsonValue answer = handle(request);
         if (answer.isNull()) reply(socket, 202, QByteArray());
         else reply(socket, 200, QJsonDocument(answer.toObject()).toJson(QJsonDocument::Compact), "application/json", headers);
@@ -217,11 +224,13 @@ QJsonValue AgentServer::handle(const QJsonObject& request) {
             emit toolCalled(name);
             QString error;
             QJsonArray content;
+            myBusy = true;
             try {
                 content = t.run(params["arguments"].toObject(), error);
             } catch (...) {
                 error = "Internal error in " + name + ".";
             }
+            myBusy = false;
             emit toolFinished(name);
             if (!error.isEmpty())
                 return rpcResult(id, QJsonObject{{"content", QJsonArray{text(error)}}, {"isError", true}});

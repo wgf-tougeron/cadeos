@@ -471,7 +471,7 @@ QJsonObject OpPanel::describe() const {
         {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},     {TopAbs_FACE, "face"},
         {TopAbs_SHELL, "shell"},   {TopAbs_SOLID, "solid"}, {TopAbs_COMPSOLID, "compsolid"},
         {TopAbs_COMPOUND, "compound"}, {TopAbs_SHAPE, "shape"}};
-    static const QStringList optional = {"optional", "geometric center", "origin"};
+    static const QStringList optional = {"optional", "geometric center", "origin", "Z"};
     static const QStringList ignored = {"preview", "onTop", "showOriginal"};
     QJsonArray tabs;
     for (int i = 0; i < myTabs->count(); ++i) tabs.append(myTabs->tabText(i).remove('&'));
@@ -794,7 +794,7 @@ void OpPanel::activateFirstEmpty() {
 /// A required field (not "optional", no default) on the blue of the main values; the
 /// active one outlined.
 QString OpPanel::fieldStyle(const Field* f, bool active) const {
-    static const QStringList optional = {"optional", "geometric center", "origin"};
+    static const QStringList optional = {"optional", "geometric center", "origin", "Z"};
     QStringList parts;
     if (!optional.contains(f->spec.placeholder)) parts << "background-color: #cfe0ff; color: black";
     if (active) parts << kOutline;

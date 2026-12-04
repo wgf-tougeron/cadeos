@@ -305,6 +305,8 @@ private:
     bool myAgentActing = false;    // an agent's tool is running: what it journals is marked "agent"     // panels opened only to be described: nothing computed or shown
     bool myAgentWorking = false;
     bool myAgentStopped = false;   // the user pressed Stop: actions refused until begin_work
+    QByteArray myAgentOwner;       // the session (agent) whose work it is: the others wait
+    QString myAgentMessage;
     QWidget* myAgentBanner = nullptr;
     QLabel* myAgentBannerText = nullptr;
     QTimer* myAgentIdle = nullptr;  // an agent silent for long: its work ends
@@ -395,6 +397,8 @@ private:
     /// The selected objects take their default color back (their sub-shapes' colors
     /// dropped); selected sub-shapes lose their own color.
     void resetColors();
+    void randomColorsFor(std::vector<Part*> parts, const std::vector<SubShape>& subShapes);
+    void resetColorsFor(const std::vector<Part*>& parts, const std::vector<SubShape>& subShapes);
     void sortSelectionByName();  // within each folder, from the first selected one's place
     void toggleConnections();  // View > Connections: on the selected objects
     void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences

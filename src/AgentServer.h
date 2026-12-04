@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QHash>
 #include <QSet>
 #include <functional>
 #include <map>
@@ -44,6 +45,10 @@ public:
     static QJsonObject text(const QString& text);
     static QJsonObject json(const QJsonValue& value);  // as indented text
     static QJsonObject image(const QByteArray& png);
+    /// During a tool call: the caller's session (its Mcp-Session-Id; empty without one) and
+    /// its name (the clientInfo it gave at initialize).
+    QByteArray currentSession() const { return myCurrentSession; }
+    QString clientName(const QByteArray& session) const { return myClients.value(session); }
 
 signals:
     /// A tool was called (its name), for the log / status.
@@ -63,4 +68,7 @@ private:
     /// Sessions given by initialize (Mcp-Session-Id): a Cadeos started again knows none, so a
     /// client still using an old one is told so (404) and starts again, reading the tools anew.
     QSet<QByteArray> mySessions;
+    QHash<QByteArray, QString> myClients;  // session -> client name
+    QByteArray myCurrentSession;
+    bool myBusy = false;  // a tool is running (a request arriving meanwhile is told so)
 };

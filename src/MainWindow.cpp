@@ -3870,7 +3870,8 @@ void MainWindow::okAndContinue() {
     const OpRecord record = recordOperation();
     std::set<int> before, changed;
     for (const auto& up : myParts) before.insert(up->id);
-    for (const auto& [part, start] : myTransformed) changed.insert(part->id);
+    if (transformInProgress())
+        for (const auto& [part, start] : myTransformed) changed.insert(part->id);
     for (const auto& [part, saved] : myColorOriginals) changed.insert(part->id);
     for (const auto& [part, saved] : myLookOriginals) changed.insert(part->id);
     commitOpResult();
@@ -4705,14 +4706,17 @@ void MainWindow::selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked
 void MainWindow::setRandomColors() {
     DLOG_SLOW("MainWindow::setRandomColors");
     finishOperation();
+    randomColorsFor(selectedObjects(), selectedSubShapes());
+}
+
+void MainWindow::randomColorsFor(std::vector<Part*> parts, const std::vector<SubShape>& subShapes) {
     std::vector<Part*> order;  // tree order
     for (QTreeWidgetItem* it : partItems()) order.push_back(partOf(it));
     auto rank = [&](const Part* p) { return std::find(order.begin(), order.end(), p) - order.begin(); };
-    std::vector<Part*> parts = selectedObjects();
     std::sort(parts.begin(), parts.end(), [&](const Part* a, const Part* b) { return rank(a) < rank(b); });
     struct Sub { Part* part; Part::SubKey key; };
     std::vector<Sub> subs;
-    for (const SubShape& s : selectedSubShapes()) {
+    for (const SubShape& s : subShapes) {
         int index = 0;
         if (Part* owner = subShapeOwner(s.shape, index))
             if (std::find(parts.begin(), parts.end(), owner) == parts.end())
@@ -4798,13 +4802,17 @@ void MainWindow::sortSelectionByName() {
 void MainWindow::resetColors() {
     DLOG_SLOW("MainWindow::resetColors");
     finishOperation();
+    resetColorsFor(selectedObjects(), selectedSubShapes());
+}
+
+void MainWindow::resetColorsFor(const std::vector<Part*>& parts, const std::vector<SubShape>& subShapes) {
     std::set<Part*> changed;
-    for (Part* p : selectedObjects()) {
+    for (Part* p : parts) {
         p->color = defaultColor(p->kind);
         p->subColors.clear();
         changed.insert(p);
     }
-    for (const SubShape& s : selectedSubShapes()) {
+    for (const SubShape& s : subShapes) {
         int index = 0;
         Part* owner = subShapeOwner(s.shape, index);
         if (owner && !changed.count(owner) && owner->subColors.erase({s.shape.ShapeType(), index})) changed.insert(owner);
@@ -5069,7 +5077,8 @@ void MainWindow::finishOperation(bool accept) {
         for (const auto& up : myParts) before.insert(up->id);
         for (const auto& [part, saved] : myColorOriginals) changed.insert(part->id);
         for (const auto& [part, saved] : myLookOriginals) changed.insert(part->id);
-        for (const auto& [part, start] : myTransformed) changed.insert(part->id);
+        if (transformInProgress())  // (a movement of nothing changes nothing)
+            for (const auto& [part, start] : myTransformed) changed.insert(part->id);
         for (const auto& [part, shape] : myInPlace) changed.insert(part->id);
     }
     if (myOp == Op::ChangeColor && !accept) restoreColors();
@@ -7044,6 +7053,13 @@ void MainWindow::startOp(Op op) {
             for (size_t i = 0; i < defs.size(); ++i)
                 p->addNumber(-1, QString("p%1").arg(i), defs[i].label, defs[i].defaultValue,
                              defs[i].minValue, 1e9, 4, b / 10);
+            if (myPrimKind == PrimKind::Cylinder || myPrimKind == PrimKind::Cone || myPrimKind == PrimKind::Torus) {
+                // Its axis: a straight edge, or a direction (Z by default).
+                p->addField(-1, single("axis", "Axis", "Z", TopAbs_EDGE));
+                p->addNumber(-1, "dirX", "Axis DX", 0, -1e9, 1e9, 4, 1);
+                p->addNumber(-1, "dirY", "Axis DY", 0, -1e9, 1e9, 4, 1);
+                p->addNumber(-1, "dirZ", "Axis DZ", 1, -1e9, 1e9, 4, 1);
+            }
             break;
         }
         case Op::Circle:
@@ -7186,7 +7202,8 @@ void MainWindow::startOp(Op op) {
             p->addField(axis, single("axis", "Axis", "click a straight edge", TopAbs_EDGE));
             p->addNumber(axis, "axisAngle", "Angle (°)", 0, -360, 360, 3, 1);
             const int typed = p->addTab("Point + direction");
-            p->addField(typed, single("point", "Point", "click a point", TopAbs_VERTEX));
+            // Empty: the shapes' center (like the mouse mode).
+            p->addField(typed, single("point", "Point", "geometric center", TopAbs_VERTEX));
             p->addNumber(typed, "dirX", "DX", 0, -1e6, 1e6, 3, 1);
             p->addNumber(typed, "dirY", "DY", 0, -1e6, 1e6, 3, 1);
             p->addNumber(typed, "dirZ", "DZ", 1, -1e6, 1e6, 3, 1);
@@ -7844,6 +7861,26 @@ void MainWindow::updateOp() {
                 custom->params[2] = std::abs(c.Z() - a.Z());
             }
             custom->base = {at.X(), at.Y(), at.Z()};
+            // Cylinder, cone, torus: along their axis (an edge, or the direction typed),
+            // a rotation of their placement about the base point (their parameters stay).
+            if (p->fieldTab("axis") != -2) {
+                gp_Vec d(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
+                if (!p->shape("axis").IsNull()) {
+                    gp_Pnt start;
+                    if (!edgeVector(p->shape("axis"), start, d)) error = "The axis must be a straight edge.";
+                }
+                if (error.isEmpty() && d.Magnitude() < 1e-12) error = "The axis direction is null.";
+                if (!error.isEmpty()) {
+                    custom.reset();
+                    break;
+                }
+                const gp_Dir dir(d);
+                gp_Trsf turn;
+                if (dir.IsOpposite(gp::DZ(), 1e-12)) turn.SetRotation(gp_Ax1(at, gp::DX()), M_PI);
+                else if (!dir.IsEqual(gp::DZ(), 1e-12))
+                    turn.SetRotation(gp_Ax1(at, gp::DZ().Crossed(dir)), gp::DZ().Angle(dir));
+                custom->placement = turn;
+            }
             try {
                 custom->setShape(custom->buildShape());
             } catch (const Standard_Failure&) {
@@ -8470,8 +8507,21 @@ void MainWindow::updateTransformOp() {
         } else {
             angle = p->number("dirAngle");
             direction.SetCoord(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
-            if (p->shape("point").IsNull()) need = "Click the point of the axis.";
-            else origin = pointOf(p->shape("point"));
+            if (!p->shape("point").IsNull()) {
+                origin = pointOf(p->shape("point"));
+            } else if (myOp == Op::Rotation) {  // the shapes' center (their box's, like the mouse mode)
+                Bnd_Box box;
+                for (const TopoDS_Shape& s : p->shapes("shapes")) BRepBndLib::Add(s, box);
+                if (box.IsVoid()) {
+                    need = "Click the point of the axis.";
+                } else {
+                    double x0, y0, z0, x1, y1, z1;
+                    box.Get(x0, y0, z0, x1, y1, z1);
+                    origin = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+                }
+            } else {
+                need = "Click the point of the axis.";
+            }
             if (direction.Magnitude() < 1e-12) error = "The direction is null.";
         }
         if (need.isEmpty() && error.isEmpty())
