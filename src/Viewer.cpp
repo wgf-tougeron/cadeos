@@ -896,6 +896,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
         myPolygon = {p};
         myContext->ClearDetected(Standard_False);
         updateSelectionOverlay();
+        if (myMode == Mode::PolygonSelect) emit polygonSelection(true);
         return;
     }
     if (myCameraLocked) {  // keyboard navigation: clicks still select
@@ -955,6 +956,7 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         myMode = myShiftAtPress ? Mode::PolygonSelect : Mode::BoxSelect;
         myPolygon = {myPressPos};
         myContext->ClearDetected(Standard_False);
+        if (myMode == Mode::PolygonSelect) emit polygonSelection(true);
     }
 
     if (myMode == Mode::PendingClick && !myDraggedDimension.IsNull() &&
@@ -1994,6 +1996,7 @@ void Viewer::finishBoxSelection() {
 void Viewer::finishPolygonSelection() {
     DLOG_SLOW("Viewer::finishPolygonSelection");
     myMode = Mode::None;
+    emit polygonSelection(false);
     clearOverlay();
     std::vector<QPoint> polygon = myPolygon;
     myPolygon.clear();

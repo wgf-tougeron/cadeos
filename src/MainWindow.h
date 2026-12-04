@@ -286,7 +286,8 @@ private:
     Part* ownerOf(const TopoDS_Shape& shape, int& index) const;
     void createJournalDock();
     void scheduleJournal();
-    void refreshJournal();
+    /// keepScroll: where it was (a fold); otherwise at the end (the latest operation).
+    void refreshJournal(bool keepScroll = false);
     void journalLinkClicked(const QUrl& url);
     void journalContextMenu(const QPoint& pos);
     void redoJournalEntry(int index);
@@ -296,6 +297,7 @@ private:
     void scheduleKeyHints();
     void updateKeyHints();
     QLabel* myKeyHints = nullptr;
+    bool myPolygonSelecting = false;  // a polygon selection being drawn (its keys shown)
     bool myKeyHintsQueued = false;
     /// What the view's last probe / snap took its point from (empty: nothing).
     QJsonObject snapRef(const Viewer* view) const;

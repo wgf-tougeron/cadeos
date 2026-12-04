@@ -11332,6 +11332,10 @@ void MainWindow::connectViewer(Viewer* view) {
         if (myCircleAct && myCircleAct->isChecked() != on) myCircleAct->setChecked(on);
         scheduleKeyHints();
     });
+    connect(view, &Viewer::polygonSelection, this, [this](bool on) {
+        myPolygonSelecting = on;
+        updateKeyHints();
+    });
 }
 
 /// With several 3D views, the active one is framed in blue (the frame of the
@@ -11639,51 +11643,55 @@ void MainWindow::scheduleKeyHints() {
     });
 }
 
-/// The keys and modifiers that do something now and that nothing on screen shows.
+/// The keys and modifiers that do something now and that nothing on screen shows:
+/// as few words as possible.
 void MainWindow::updateKeyHints() {
     if (!myKeyHints) return;
     QStringList h;
     using T = SketchTool;
     const int tab = myOpPanel ? myOpPanel->currentTab() : -1;
-    if (mySketching) {
-        const bool drawing = mySketchTool >= T::Point && mySketchTool <= T::BSpline;
-        if (drawing) h << "Ctrl: snap to a point" << "Shift: snap to a curve";
-        if (mySketchTool == T::Spline || mySketchTool == T::BSpline) h << "Return or right click: end the spline";
-        if (mySketchTool == T::None) h << "Shift + click: add to the selection" << "Double click on a dimension: edit it";
-        h << "Esc: back";
+    const bool left = !myViewer || myViewer->leftDragSelects();  // left drag selects (else right drag)
+    if (myPolygonSelecting) {
+        h << (left ? "Right click: vertex" : "Click: vertex") << "Release: close";
+    } else if (mySketching) {
+        if (mySketchTool >= T::Point && mySketchTool <= T::BSpline) h << "Ctrl: point" << "Shift: curve";
+        if (mySketchTool == T::Spline || mySketchTool == T::BSpline) h << "Return: end";
+        if (mySketchTool == T::None) h << "Shift: add";
     } else if (myOpPanel) {
-        if (myOp == Op::Point && myPointLive && tab == 0)
-            h << "The point under the cursor" << "Shift: on an edge" << "Ctrl: on a vertex" << "Click: fix it";
+        if (myOp == Op::Point && myPointLive && tab == 0) h << "Shift: edge" << "Ctrl: vertex" << "Click: fix";
         switch (myOp) {
             case Op::Translation:
             case Op::Extrusion:
-                if (tab == 0) h << "X / Y / Z: along an axis" << "N: along the normal";
-                if (tab == 1) h << "X / Y / Z: the origin's axis as vector";
+                if (tab == 0) h << "X / Y / Z: axis" << "N: normal";
+                if (tab == 1) h << "X / Y / Z: axis";
                 if (myGrabbing) {
-                    h << "Ctrl: onto a vertex" << "Shift: onto an edge" << "Ctrl + Shift: onto a face";
+                    h << "Ctrl: vertex" << "Shift: edge" << "Ctrl + Shift: face";
                     if (myOp == Op::Extrusion) h << "B: both sides";
                 }
                 break;
             case Op::Rotation:
             case Op::Revolution:
-                if (tab == 0) h << "X / Y / Z: the origin's axis";
-                if (tab == 1) h << "X / Y / Z: direction" << "V: the view's direction";
-                if (myGrabbing) h << "Ctrl: steps of 5°";
+                if (tab == 0) h << "X / Y / Z: axis";
+                if (tab == 1) h << "X / Y / Z / V: direction";
+                if (myGrabbing) h << "Ctrl: 5\u00b0";
                 break;
             case Op::Scale:
-                if (tab == 1) h << "X / Y / Z: that factor only";
-                if (tab == 2) h << "X / Y / Z: the origin's axis";
-                if (myGrabbing) h << "Ctrl: steps of 0.1";
+                if (tab == 1) h << "X / Y / Z: one factor";
+                if (tab == 2) h << "X / Y / Z: axis";
+                if (myGrabbing) h << "Ctrl: 0.1";
                 break;
             default:
                 break;
         }
-        if (myGrabbing)
-            h << "Shift + click: a shape more / less" << "Right drag: turn the view" << "Click or Return: validate";
+        if (myGrabbing) h << "Shift + click: add / remove";
     } else if (myViewer && myViewer->circleSelection()) {
-        h << "Wheel: radius" << "Ctrl + wheel: zoom" << "Shift: remove" << "Esc or O: leave";
+        h << "Wheel: radius" << "Shift: remove" << "O: leave";
+    } else {  // selecting
+        const bool selected = !myTree->selectedItems().isEmpty() || (myViewer && myViewer->context()->NbSelected() > 0);
+        if (selected) h << "Shift + click: more" << "Ctrl + click: path";
+        h << (left ? "Drag: box" : "Right drag: box") << (left ? "Shift + drag: polygon" : "Shift + right drag: polygon");
     }
-    myKeyHints->setText(h.join("   |   "));
+    myKeyHints->setText(h.join("  \u00b7  "));
 }
 
 void MainWindow::scheduleStatusCounts() {
@@ -13343,10 +13351,13 @@ void MainWindow::finishSketch(bool accept) {
     Part* edited = mySketchEdited;
     mySketchEdited = nullptr;
     if (edited) updateVisibility();  // shown again
-    if (!accept || mySketch.elements.empty()) return;
+    if (!accept) return;
     QString error;
     std::vector<int> auxiliary;
-    const TopoDS_Shape shape = sketch::build(mySketch, &error, &auxiliary);
+    // Empty: an empty shape (a plane prepared for later), like any empty object.
+    TopoDS_Compound empty;
+    BRep_Builder().MakeCompound(empty);
+    const TopoDS_Shape shape = mySketch.elements.empty() ? TopoDS_Shape(empty) : sketch::build(mySketch, &error, &auxiliary);
     if (shape.IsNull()) {
         QMessageBox::warning(this, "Sketch", "The sketch makes no shape: " + error);
         return;

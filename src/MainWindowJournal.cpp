@@ -296,7 +296,7 @@ void MainWindow::scheduleJournal() {
 /// The history of the selected objects: going back through the journal, every entry
 /// that made or changed one of them, then (an entry that made it) everything it was
 /// made from, (an entry that changed it) its tools; in the order it happened.
-void MainWindow::refreshJournal() {
+void MainWindow::refreshJournal(bool keepScroll) {
     if (myTree) myTree->viewport()->update();  // the lineage arrows (parents may have changed)
     if (!myJournalView || !myJournalDock->isVisible() || myJournalDock->visibleRegion().isEmpty()) return;
     DLOG_SLOW("MainWindow::refreshJournal");
@@ -417,9 +417,10 @@ void MainWindow::refreshJournal() {
         if (!rows.isEmpty() && !folded)
             html += "<table style='margin-left:14px' cellspacing='0' cellpadding='1'>" + rows + "</table>";
     }
-    const int scroll = myJournalView->verticalScrollBar()->value();  // (a fold keeps the place)
+    QScrollBar* bar = myJournalView->verticalScrollBar();
+    const int scroll = bar->value();
     myJournalView->setHtml(html);
-    myJournalView->verticalScrollBar()->setValue(scroll);
+    bar->setValue(keepScroll ? scroll : bar->maximum());  // a fold keeps the place; otherwise the latest
 }
 
 void MainWindow::journalLinkClicked(const QUrl& url) {
@@ -428,7 +429,7 @@ void MainWindow::journalLinkClicked(const QUrl& url) {
     if (parts[0] == "fold") {  // an operation folded / unfolded
         const int i = parts[1].toInt();
         if (!myJournalFolded.erase(i)) myJournalFolded.insert(i);
-        refreshJournal();
+        refreshJournal(true);
         return;
     }
     if (parts[0] == "copy") {  // a value into the clipboard

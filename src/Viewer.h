@@ -239,6 +239,8 @@ signals:
     /// Ctrl + left click without drag on something (Ctrl + left drag zooms):
     /// what was under the cursor (shortest path selection, see MainWindow).
     void pathClicked(const Handle(SelectMgr_EntityOwner)& owner);
+    /// A polygon selection starts (true) or ends (false).
+    void polygonSelection(bool active);
     /// Point probe: the point under the cursor (found = false: nothing there).
     void pointProbed(bool found, const gp_Pnt& point);
     /// Point probe: a click (no drag) there.
