@@ -6,6 +6,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrl>
+#include <QUuid>
 
 namespace {
 
@@ -98,13 +99,14 @@ void AgentServer::onReadyRead(QTcpSocket* socket) {
         const QList<QByteArray> first = lines.value(0).trimmed().split(' ');
         const QByteArray method = first.value(0), target = first.value(1);
         qsizetype length = 0;
-        QByteArray origin;
+        QByteArray origin, session;
         for (int i = 1; i < lines.size(); ++i) {
             const int colon = lines[i].indexOf(':');
             if (colon < 0) continue;
             const QByteArray key = lines[i].left(colon).trimmed().toLower(), value = lines[i].mid(colon + 1).trimmed();
             if (key == "content-length") length = value.toLongLong();
             else if (key == "origin") origin = value;
+            else if (key == "mcp-session-id") session = value;
         }
         if (length < 0 || length > 64 * 1024 * 1024) {
             socket->disconnectFromHost();
@@ -125,6 +127,11 @@ void AgentServer::onReadyRead(QTcpSocket* socket) {
         const QByteArray path = target.split('?').value(0);
         if (path != "/mcp" && path != "/") {
             reply(socket, 404, R"({"error":"not found: use /mcp"})");
+            continue;
+        }
+        if (method == "DELETE") {  // the client ends its session
+            mySessions.remove(session);
+            reply(socket, 200, QByteArray());
             continue;
         }
         if (method != "POST") {  // no server-sent events stream
@@ -148,19 +155,35 @@ void AgentServer::onReadyRead(QTcpSocket* socket) {
             else reply(socket, 200, QJsonDocument(answers).toJson(QJsonDocument::Compact));
             continue;
         }
-        const QJsonValue answer = handle(doc.object());
+        const QJsonObject request = doc.object();
+        const bool initialize = request["method"].toString() == "initialize";
+        if (!initialize && !session.isEmpty() && !mySessions.contains(session)) {
+            // A session of an earlier run (Cadeos started again): the client must start again.
+            reply(socket, 404, QJsonDocument(rpcError(request["id"], -32001, "Session not found: initialize again"))
+                                   .toJson(QJsonDocument::Compact));
+            continue;
+        }
+        QByteArray headers;
+        if (initialize) {
+            const QByteArray id = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+            mySessions.insert(id);
+            headers = "Mcp-Session-Id: " + id + "\r\n";
+        }
+        const QJsonValue answer = handle(request);
         if (answer.isNull()) reply(socket, 202, QByteArray());
-        else reply(socket, 200, QJsonDocument(answer.toObject()).toJson(QJsonDocument::Compact));
+        else reply(socket, 200, QJsonDocument(answer.toObject()).toJson(QJsonDocument::Compact), "application/json", headers);
     }
 }
 
-void AgentServer::reply(QTcpSocket* socket, int status, const QByteArray& body, const QByteArray& contentType) {
+void AgentServer::reply(QTcpSocket* socket, int status, const QByteArray& body, const QByteArray& contentType,
+                        const QByteArray& extraHeaders) {
     static const std::map<int, const char*> reasons = {
         {200, "OK"}, {202, "Accepted"}, {400, "Bad Request"}, {403, "Forbidden"}, {404, "Not Found"},
         {405, "Method Not Allowed"}};
     QByteArray head = "HTTP/1.1 " + QByteArray::number(status) + " " + reasons.at(status) + "\r\n";
     if (!body.isEmpty()) head += "Content-Type: " + contentType + "\r\n";
-    if (status == 405) head += "Allow: POST\r\n";
+    if (status == 405) head += "Allow: POST, DELETE\r\n";
+    head += extraHeaders;
     head += "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n";
     socket->write(head + body);
 }

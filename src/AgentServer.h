@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <functional>
 #include <map>
 
@@ -51,11 +52,15 @@ signals:
 
 private:
     void onReadyRead(QTcpSocket* socket);
-    void reply(QTcpSocket* socket, int status, const QByteArray& body, const QByteArray& contentType = "application/json");
+    void reply(QTcpSocket* socket, int status, const QByteArray& body, const QByteArray& contentType = "application/json",
+               const QByteArray& extraHeaders = QByteArray());
     QJsonValue handle(const QJsonObject& request);  // null: a notification (no answer)
 
     QTcpServer* myServer = nullptr;
     QString myInstructions;
     std::vector<Tool> myTools;
     std::map<QTcpSocket*, QByteArray> myBuffers;
+    /// Sessions given by initialize (Mcp-Session-Id): a Cadeos started again knows none, so a
+    /// client still using an old one is told so (404) and starts again, reading the tools anew.
+    QSet<QByteArray> mySessions;
 };
