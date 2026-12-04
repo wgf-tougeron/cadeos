@@ -172,7 +172,9 @@ private:
     void restoreLayout();
     void showPreferences();
     void setIconSize(int pixels);
-    void setIsoLines(int count);  // preference: isolines per direction in wireframe
+    void setIsoLines(int count);
+    /// The display precision of the objects without their own (coefficient), applied.
+    void setDefaultPrecision(double coefficient);  // preference: isolines per direction in wireframe
     void setUnitMeters(bool meters);  // preference: model length unit (base size 1 m / 1000 mm)
     void loadTheme();
     void saveTheme();
@@ -349,12 +351,17 @@ private:
     void setRandomColors();
     void selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked);
     QAction* myRandomColorsAct = nullptr;
+    QAction* myResetColorAct = nullptr;
+    /// The selected objects take their default color back (their sub-shapes' colors
+    /// dropped); selected sub-shapes lose their own color.
+    void resetColors();
+    void sortSelectionByName();  // within each folder, from the first selected one's place
     void toggleConnections();  // View > Connections: on the selected objects
     void setLineStyle(int pointSize, double edgeWidth, double isoWidth);  // preferences
     int myPreviewDisplay = kDefaultDisplay;   // panel's Preview buttons: what the preview shows
     void operationFollowsActiveView();  // preview, inputs, moved objects: in the active view
     bool myShowOriginal = true;  // panel's "Show original" (the white inputs)
-    int myPreviewLevel = 3;  // panel's preview detail: precision level n (coefficient 10^-n; 3 = the default)
+    double myPreviewLevel = 3;  // panel's preview detail: precision level n (coefficient 10^-n; 3 = the default)
     QString myPreviewCountKey;  // the inputs whose vertices were counted (preview limit)
     int myPreviewCount = 0;
     int myOpResultDisplay = kDefaultDisplay;  // the preview object's own display (back on OK)

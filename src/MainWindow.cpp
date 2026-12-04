@@ -1,4 +1,5 @@
 #include <QFontComboBox>
+#include <QCollator>
 #include <QJsonDocument>
 #include "CadeosVersion.h"
 #include "MainWindow.h"
@@ -402,7 +403,9 @@ TopoDS_Shape edgesOf(const TopoDS_Shape& shape) {
 int gPointSize = 11;
 double gEdgeWidth = 1.5;
 double gIsoWidth = 1.0;
-double gSnapPixels = 10;  // preference "Snap distance": New point "On click"
+double gSnapPixels = 10;
+/// Display precision of the objects without their own (preference, level n: 10^-n).
+double gDefaultDeflection = 0.001;  // preference "Snap distance": New point "On click"
 double gPreviewLimit = 20000;  // preference "Preview limit": inputs with more vertices get no automatic preview
 // Preferences > Operations: how the options of the operation panels start.
 struct OperationOptions {
@@ -412,7 +415,7 @@ struct OperationOptions {
     bool preview = true;
     int onTop = 0;  // preview on top: 0 when it has no face, 1 always, 2 never
     int previewDisplay = kShowEdges | kShowFaces;
-    int previewLevel = 3;
+    double previewLevel = 3;
 };
 OperationOptions gOptions;
 
@@ -575,7 +578,7 @@ double deviationAngle(double coefficient) {
 void meshSubDeflection(Part& part) {
     if (part.subDeflection.empty() || part.shape.IsNull()) return;
     const auto own = part.faceValues(part.subDeflection);
-    const double objectCoef = part.deflection > 0 ? part.deflection : 0.001;
+    const double objectCoef = part.deflection > 0 ? part.deflection : gDefaultDeflection;
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(part.shape, TopAbs_FACE, faces);
     std::map<double, TopoDS_Compound, std::greater<double>> groups;  // coarse first
@@ -649,15 +652,11 @@ void applyAppearance(Part& part) {
     applySubAppearance(part);  // after: faces with a transparency of their own
     for (const Handle(AIS_Shape)& o : {part.ais, part.edges, part.subEdges, part.subShaded}) {
         if (o.IsNull()) continue;
-        if (part.deflection > 0) {
-            o->SetOwnDeviationCoefficient(part.deflection);
-            // The angle tolerance follows (20° at the default 0.001), so that a
-            // coarse precision is coarse on curved faces too.
-            o->SetOwnDeviationAngle(deviationAngle(part.deflection));
-        } else {
-            o->SetOwnDeviationCoefficient();  // back to the defaults
-            o->SetOwnDeviationAngle();
-        }
+        // Its own precision, or the preferences' default. The angle tolerance follows
+        // (20° at 0.001), so that a coarse precision is coarse on curved faces too.
+        const double coefficient = part.deflection > 0 ? part.deflection : gDefaultDeflection;
+        o->SetOwnDeviationCoefficient(coefficient);
+        o->SetOwnDeviationAngle(deviationAngle(coefficient));
         // Not "changed since before" for OpenCascade: it would clear the shape's
         // mesh and mesh it again on one core; Cadeos meshes it (meshForDisplay)
         // and clears it itself when the precision changes (BRepTools::Clean).
@@ -1330,6 +1329,7 @@ void MainWindow::createActions() {
                                            [this] { startOp(Op::ChangeColor); });
     myRandomColorsAct = viewMenu->addAction(icons::randomColors(), "Set random colors", this,
                                             &MainWindow::setRandomColors);
+    myResetColorAct = viewMenu->addAction(icons::changeColor(), "Reset color", this, &MainWindow::resetColors);
     myTransparencyAct = viewMenu->addAction(icons::transparency(), "Transparency", this,
                                             [this] { startOp(Op::Transparency); });
     myDeflectionAct = viewMenu->addAction(icons::deflection(), "Display precision", this,
@@ -2202,6 +2202,7 @@ void MainWindow::createSidePanel() {
             addDisplayMenu(menu);
             menu.addAction(myChangeColorAct);
             menu.addAction(myRandomColorsAct);
+            menu.addAction(myResetColorAct);
             menu.addAction(myTransparencyAct);
             menu.addAction(myDeflectionAct);
             menu.addSeparator();
@@ -2209,6 +2210,13 @@ void MainWindow::createSidePanel() {
                            [this, it] { myTree->editItem(it, kColName); })->setShortcut(myRenameAct->shortcut());
             menu.addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Delete", this,
                            &MainWindow::deleteSelection)->setShortcut(QKeySequence::Delete);
+        }
+        if (myTree->selectedItems().size() >= 2) {
+            menu.addSeparator();
+            menu.addAction("Sort by name", this, [this] {
+                sortSelectionByName();
+                myKeepMenuSelection = true;
+            });
         }
         menu.exec(myTree->viewport()->mapToGlobal(pos));
         if (before && !myPanel && !myKeepMenuSelection) restoreSelection(*before);  // (an operation opened takes it)
@@ -2235,6 +2243,34 @@ void MainWindow::createSidePanel() {
     connect(saveCameraButton, &QPushButton::clicked, this, &MainWindow::saveCamera);
     treeButtons->addWidget(saveCameraButton);
     treeLayout->addWidget(myTreeButtons);
+    // A narrow tree: the buttons show their icon only (their name stays the tooltip).
+    {
+        struct Narrow : QObject {
+            std::function<void()> fit;
+            bool eventFilter(QObject*, QEvent* e) override {
+                if (e->type() == QEvent::Resize) fit();
+                return false;
+            }
+        };
+        auto* narrow = new Narrow;
+        narrow->setParent(myTreeButtons);
+        const std::vector<QPushButton*> buttons{newColl, newLabelButton, saveCameraButton};
+        for (QPushButton* b : buttons) b->setProperty("fullText", b->text());
+        narrow->fit = [this, buttons] {
+            int needed = 0;
+            for (QPushButton* b : buttons) {
+                QPushButton probe(b->icon(), b->property("fullText").toString());
+                needed += probe.sizeHint().width() + 6;
+            }
+            const bool iconsOnly = myTreeButtons->width() < needed;
+            for (QPushButton* b : buttons) {
+                const QString full = b->property("fullText").toString();
+                b->setText(iconsOnly ? QString() : full);
+                b->setToolTip(iconsOnly ? full : QString());
+            }
+        };
+        myTreeButtons->installEventFilter(narrow);
+    }
     // Saved cameras: a folder of their own above the tree (double click: applied to the
     // active view; renamed, reordered by drag and drop, deleted).
     myCameraTree = new QTreeWidget;
@@ -2354,7 +2390,7 @@ void MainWindow::createSidePanel() {
     myDock->setObjectName("SceneDock");
     myDock->setFeatures(features);
     myDock->setWidget(treeBox);
-    myDock->setMinimumWidth(280);
+    myDock->setMinimumWidth(120);  // narrow: the buttons above show their icon only
     addDockWidget(Qt::RightDockWidgetArea, myDock);  // the tree on the right, Parameters / Info on the left
 
     auto* params = new QWidget;
@@ -3799,8 +3835,23 @@ void MainWindow::okAndContinue() {
     DLOG_SLOW("MainWindow::okAndContinue");
     OpPanel* p = myOpPanel;
     if (!p) return;
-    if (!myInPlace.empty()) {  // the objects themselves change: their inputs would be stale
+    if (!myInPlace.empty() || !myInPlaceDeleted.empty()) {
+        // The objects themselves change (Detach, Scale, Fillet...): OK, then the same
+        // operation again, its tab and values kept, its fields empty.
+        const Op op = myOp;
+        const PrimKind prim = myPrimKind;
+        const int tab = p->currentTab();
+        const QJsonArray values = p->values();
         finishOperation(true);
+        if (myOpPanel) return;
+        clearSelectionNow();  // (OK selects the result: not an input of the next one)
+        myPrimKind = prim;
+        startOp(op);
+        if (!myOpPanel) return;
+        if (tab >= 0) myOpPanel->setCurrentTab(tab);
+        myOpPanel->applyValues(values);
+        updateOp();
+        tryStartMouseMode();
         return;
     }
     endGrab();
@@ -4115,6 +4166,7 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     }
     menu.addAction(myChangeColorAct);
     menu.addAction(myRandomColorsAct);
+    menu.addAction(myResetColorAct);
     menu.addAction(myTransparencyAct);
     menu.addAction(myDeflectionAct);
     if (!parts.empty()) {
@@ -4659,17 +4711,93 @@ void MainWindow::setRandomColors() {
         return std::make_tuple(rank(a.part), a.key) < std::make_tuple(rank(b.part), b.key);
     });
     if (parts.empty() && subs.empty()) return;
+    // Pastel: the palette's colors half way to white.
+    auto pastel = [](quint32 c) {
+        auto mix = [](quint32 v) { return quint32(std::lround(v + (255 - v) * 0.45)); };
+        return (mix((c >> 16) & 0xFF) << 16) | (mix((c >> 8) & 0xFF) << 8) | mix(c & 0xFF);
+    };
     int next = 0;
     std::set<Part*> changed;
     for (Part* p : parts) {
-        p->color = fromRgb(palette::color(next++));
+        p->color = fromRgb(pastel(palette::color(next++)));
         p->subColors.clear();
         changed.insert(p);
     }
     for (const Sub& s : subs) {
-        s.part->subColors[s.key] = palette::color(next++);
+        s.part->subColors[s.key] = pastel(palette::color(next++));
         changed.insert(s.part);
     }
+    for (Part* p : changed) refreshGeometry(p, [] {}, false);
+    updateVisibility();
+    setModified(true);
+}
+
+/// The selected tree items sorted by name (numbers in names by value) within each
+/// folder, from the place of the first selected one there; the others stay in order.
+void MainWindow::sortSelectionByName() {
+    DLOG_SLOW("MainWindow::sortSelectionByName");
+    finishOperation();
+    const auto selected = myTree->selectedItems();
+    std::map<QTreeWidgetItem*, std::vector<QTreeWidgetItem*>> byParent;  // null: the root
+    for (QTreeWidgetItem* it : selected) byParent[it->parent()].push_back(it);
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    // Expanded folders stay expanded (taking an item out folds it).
+    std::vector<QTreeWidgetItem*> expanded;
+    std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+        if (it->isExpanded()) expanded.push_back(it);
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+    };
+    for (QTreeWidgetItem* it : selected) walk(it);
+    bool moved = false;
+    {
+        QSignalBlocker block(myTree);
+        for (auto& [parent, items] : byParent) {
+            if (items.size() < 2) continue;
+            auto indexOf = [&](QTreeWidgetItem* it) {
+                return parent ? parent->indexOfChild(it) : myTree->indexOfTopLevelItem(it);
+            };
+            int first = std::numeric_limits<int>::max();
+            for (QTreeWidgetItem* it : items) first = std::min(first, indexOf(it));
+            std::stable_sort(items.begin(), items.end(), [&](QTreeWidgetItem* a, QTreeWidgetItem* b) {
+                return collator.compare(a->text(kColName), b->text(kColName)) < 0;
+            });
+            for (QTreeWidgetItem* it : items) {  // out, then back in name order
+                if (parent) parent->takeChild(parent->indexOfChild(it));
+                else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
+            }
+            int at = first;
+            for (QTreeWidgetItem* it : items) {
+                if (parent) parent->insertChild(at++, it);
+                else myTree->insertTopLevelItem(at++, it);
+            }
+            moved = true;
+        }
+        for (QTreeWidgetItem* it : expanded) it->setExpanded(true);
+        for (QTreeWidgetItem* it : selected) it->setSelected(true);
+    }
+    if (!moved) return;
+    myItemIndexValid = false;
+    updateCutMarks();
+    setModified(true);
+}
+
+void MainWindow::resetColors() {
+    DLOG_SLOW("MainWindow::resetColors");
+    finishOperation();
+    std::set<Part*> changed;
+    for (Part* p : selectedObjects()) {
+        p->color = defaultColor(p->kind);
+        p->subColors.clear();
+        changed.insert(p);
+    }
+    for (const SubShape& s : selectedSubShapes()) {
+        int index = 0;
+        Part* owner = subShapeOwner(s.shape, index);
+        if (owner && !changed.count(owner) && owner->subColors.erase({s.shape.ShapeType(), index})) changed.insert(owner);
+    }
+    if (changed.empty()) return;
     for (Part* p : changed) refreshGeometry(p, [] {}, false);
     updateVisibility();
     setModified(true);
@@ -4726,8 +4854,9 @@ void MainWindow::updateLookOp() {
     // Precision level n: deviation coefficient 10^-n.
     const double v = precision ? std::pow(10.0, -value) : value / 100.0;
     if (precision)  // 0.00001 rather than 1e-05
-        p->setNote("coefficient", QString("Deflection coefficient: %1")
-                                      .arg(QString::number(v, 'f', std::clamp(int(std::lround(value)), 0, 300))));
+        p->setNote("coefficient",
+                   QString("Deflection coefficient: %1")
+                       .arg(QString::number(v, 'f', std::clamp(int(std::ceil(value)) + (value == std::round(value) ? 0 : 2), 0, 300))));
     // The wanted look of every object touched since the operation started,
     // from its look before it; only objects whose look really changes are
     // drawn again (a new precision means a new tessellation: slow).
@@ -4746,10 +4875,10 @@ void MainWindow::updateLookOp() {
         if (!wanted.count(part)) wanted[part] = myLookOriginals[part];
         return wanted[part];
     };
-    auto equal = [precision](double a, double b) {  // deflection 0 = the default 0.001
+    auto equal = [precision](double a, double b) {  // deflection 0 = the default (preferences)
         if (precision) {
-            a = a > 0 ? a : 0.001;
-            b = b > 0 ? b : 0.001;
+            a = a > 0 ? a : gDefaultDeflection;
+            b = b > 0 ? b : gDefaultDeflection;
         }
         return std::abs(a - b) <= 1e-12 * std::max(std::abs(a), std::abs(b));
     };
@@ -6309,7 +6438,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     const bool connections = myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid;
     myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0);
     // Its level of detail (the panel's Detail; the object made gets the default).
-    myOpResult->deflection = myPreviewLevel == 3 ? 0.0 : std::pow(10.0, -myPreviewLevel);
+    myOpResult->deflection = std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
     meshForDisplay(*myOpResult);  // (OpenCascade's own meshing is off)
     tint(*myOpResult, true);  // in the preview color until the operation is validated
@@ -7059,9 +7188,10 @@ void MainWindow::startOp(Op op) {
             const bool any = !lookTargets().empty();
             if (op == Op::Transparency) {  // in percent
                 p->addNumber(-1, "value", "Transparency (%)", any ? selectedLook(false) * 100 : 50, 0, 100, 1, 10);
-            } else {  // precision level n = deviation coefficient 10^-n (3: the default 0.001)
+            } else {  // precision level n = deviation coefficient 10^-n, by half levels
                 const double coef = selectedLook(true);
-                p->addInteger(-1, "value", "Precision level", int(std::lround(-std::log10(coef > 0 ? coef : 0.001))));
+                const double level = -std::log10(coef > 0 ? coef : gDefaultDeflection);
+                p->addStepped(-1, "value", "Precision level", std::round(level * 2) / 2, 0.5);
                 p->addNote(-1, "coefficient");
             }
             myLookOriginals.clear();
@@ -7156,14 +7286,13 @@ void MainWindow::startOp(Op op) {
         h->addWidget(new QLabel("Detail"));
         auto* level = new NumberEdit(myPreviewLevel);
         level->setObjectName("previewLevel");
-        level->setIntegerOnly(true);
-        level->setStep(1);
+        level->setStep(0.5);
         level->setMaximumWidth(34);
         connect(level, &NumberEdit::edited, this, [this, level] {
             bool ok = false;
             const double v = level->value(&ok);
             if (!ok) return;  // red field: nothing changes
-            myPreviewLevel = int(v);
+            myPreviewLevel = v;
             updateOp();
         });
         h->addWidget(level);
@@ -7174,7 +7303,7 @@ void MainWindow::startOp(Op op) {
             connect(b, &QToolButton::clicked, level, [level, delta] {
                 bool ok = false;
                 const double v = level->value(&ok);
-                level->setValue(ok ? std::round(v) + delta : 3);  // edited() follows
+                level->setValue(ok ? std::round(v * 2) / 2 + delta * 0.5 : 3);  // edited() follows; half levels
             });
             h->addWidget(b);
         }
@@ -9061,6 +9190,8 @@ void MainWindow::restoreLayout() {
     const auto s = openSettings();
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
+    // (Restoring a dock gives it its content's minimum width: the tree can be narrow.)
+    myDock->setMinimumWidth(120);
     // A layout saved before the Journal existed: the Journal as a tab next to Info.
     if (!s->value("window/journalPlaced", false).toBool()) {
         tabifyDockWidget(myInfoDock, myJournalDock);
@@ -9087,7 +9218,8 @@ void MainWindow::restoreLayout() {
     gOptions.preview = s->value("operations/preview", true).toBool();
     gOptions.onTop = s->value("operations/onTop", 0).toInt();
     gOptions.previewDisplay = s->value("operations/previewDisplay", kShowEdges | kShowFaces).toInt();
-    gOptions.previewLevel = s->value("operations/previewLevel", 3).toInt();
+    gOptions.previewLevel = s->value("operations/previewLevel", 3).toDouble();
+    gDefaultDeflection = std::pow(10.0, -s->value("view/precisionLevel", 3.0).toDouble());
     gLabelStyle = QJsonDocument::fromJson(s->value("labels/style").toString().toUtf8()).object();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
@@ -9250,6 +9382,21 @@ void MainWindow::setLineStyle(int pointSize, double edgeWidth, double isoWidth) 
     myViewer->setSelectedEdgeWidth(edgeWidth + 1);
     for (const auto& up : myParts)
         if (!up->ais.IsNull()) refreshGeometry(up.get(), [] {}, false);
+    updateVisibility();
+}
+
+void MainWindow::setDefaultPrecision(double coefficient) {
+    DLOG_SLOW("MainWindow::setDefaultPrecision");
+    if (std::abs(coefficient - gDefaultDeflection) <= 1e-15) return;
+    gDefaultDeflection = coefficient;
+    for (const auto& up : myParts) {  // the objects without a precision of their own
+        Part* p = up.get();
+        if (p->deflection > 0 || p->ais.IsNull()) continue;
+        refreshGeometry(p, [p] {
+            BRepTools::Clean(p->shape);  // tessellated again with the new precision
+            p->meshDeflection = 0;
+        }, false);
+    }
     updateVisibility();
 }
 
@@ -9424,6 +9571,19 @@ void MainWindow::showPreferences() {
         scheduleLayoutSave();
     });
     form->addRow("Isolines (wireframe)", isos);
+    // The display precision of objects without their own: level n = coefficient 10^-n.
+    auto* precision = new NumberEdit(-std::log10(gDefaultDeflection));
+    precision->setStep(0.5);
+    onCommit(precision, [this, precision, refuse] {
+        bool ok = false;
+        const double level = precision->value(&ok);
+        if (!ok) return;
+        if (level < 0 || level > 12) return refuse(precision, "From 0 to 12");
+        precision->setStyleSheet(QString());
+        openSettings()->setValue("view/precisionLevel", level);
+        setDefaultPrecision(std::pow(10.0, -level));
+    });
+    form->addRow("Display precision (level)", precision);
     // Point size (whole pixels), edge and isoline widths: positive.
     const std::tuple<const char*, const char*, double, bool> styles[] = {
         {"Point size", "view/pointSize", double(gPointSize), true},
@@ -9515,13 +9675,12 @@ void MainWindow::showPreferences() {
     previewShowsRow->addStretch();
     form->addRow("Preview shows", previewShows);
     auto* detail = new NumberEdit(gOptions.previewLevel);
-    detail->setIntegerOnly(true);
-    detail->setStep(1);
+    detail->setStep(0.5);
     onCommit(detail, [detail] {
         bool ok = false;
         const double v = detail->value(&ok);
         if (!ok) return;
-        gOptions.previewLevel = int(v);
+        gOptions.previewLevel = v;
         openSettings()->setValue("operations/previewLevel", gOptions.previewLevel);
     });
     form->addRow("Preview detail", detail);
@@ -10400,7 +10559,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     c.folder = settings->value("export/folder", QDir::homePath()).toString();
     c.format = std::max<int>(0, kExportFormats.indexOf(settings->value("export/format", "STL").toString()));
     c.mesh.absolute = settings->value("export/absolute", false).toBool();
-    c.mesh.level = settings->value("export/level", 4).toInt();
+    c.mesh.level = settings->value("export/level", 4).toDouble();
     c.mesh.deflection = settings->value("export/deflection", 0.001).toDouble();
     c.mesh.angleDeg = settings->value("export/angle", 10).toDouble();
     c.ascii = settings->value("export/ascii", false).toBool();
@@ -10434,7 +10593,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     auto* byValues = new QRadioButton("Deflection and angle");
     (c.mesh.absolute ? byValues : byLevel)->setChecked(true);
     auto* level = new NumberEdit(c.mesh.level);
-    level->setIntegerOnly(true);
+    level->setStep(0.5);  // half levels
     auto* levelRow = new QHBoxLayout;
     levelRow->addWidget(byLevel);
     levelRow->addWidget(level, 1);
@@ -10445,7 +10604,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
         connect(b, &QToolButton::clicked, level, [level, delta] {
             bool ok = false;
             const double v = level->value(&ok);
-            level->setValue(ok ? std::round(v) + delta : 4);
+            level->setValue(ok ? std::round(v * 2) / 2 + delta * 0.5 : 4);
         });
         levelRow->addWidget(b);
     }
@@ -10486,7 +10645,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     // What the level gives, for one of the shapes (it depends on each one's size).
     auto update = [&] {
         bool ok = false;
-        const int n = int(level->value(&ok));
+        const double n = level->value(&ok);
         double d = 0, a = 0;
         if (ok && !sample.shape.IsNull()) meshexport::levelValues(sample.shape, n, d, a);
         levelNote->setText(ok ? QString("10^-%1 of each object's size (%2: deflection %3, angle %4%5)")
@@ -10514,7 +10673,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     if (dialog.exec() != QDialog::Accepted) return false;
 
     bool levelOk = false, deflectionOk = false, angleOk = false;
-    const int levelValue = int(level->value(&levelOk));
+    const double levelValue = level->value(&levelOk);
     const double deflectionValue = deflection->value(&deflectionOk), angleValue = angle->value(&angleOk);
     c.folder = folder->text();
     c.format = format->currentIndex();

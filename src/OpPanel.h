@@ -76,6 +76,8 @@ public:
                    double max, int decimals, double step);
     /// A whole number with "-" / "+" buttons (and the wheel), any value accepted.
     void addInteger(int tab, const QString& name, const QString& label, int value);
+    /// Like addInteger, by steps of `step` (0.5: half levels); any value typed is kept.
+    void addStepped(int tab, const QString& name, const QString& label, double value, double step);
     /// A line of text for information (setNote changes it).
     void addNote(int tab, const QString& name);
     void addWidget(int tab, QWidget* widget);  // a widget of the caller's (a row of its own)

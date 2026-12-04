@@ -176,28 +176,32 @@ void OpPanel::addNumber(int tab, const QString& name, const QString& label, doub
 }
 
 void OpPanel::addInteger(int tab, const QString& name, const QString& label, int value) {
+    addStepped(tab, name, label, value, 1);
+}
+
+void OpPanel::addStepped(int tab, const QString& name, const QString& label, double value, double step) {
     auto* row = new QWidget;
     auto* h = new QHBoxLayout(row);
     h->setContentsMargins(0, 0, 0, 0);
     auto* edit = new NumberEdit(value);
     edit->setObjectName(name);
-    edit->setIntegerOnly(true);
-    edit->setStep(1);
+    edit->setIntegerOnly(step == std::round(step));
+    edit->setStep(step);
     connect(edit, &NumberEdit::edited, this, &OpPanel::changed);
     h->addWidget(edit, 1);
     for (int delta : {-1, 1}) {
         auto* b = new QToolButton;
         b->setText(delta < 0 ? QString::fromUtf8("\u2212") : QString("+"));
         b->setAutoRepeat(true);
-        connect(b, &QToolButton::clicked, edit, [edit, delta] {
+        connect(b, &QToolButton::clicked, edit, [edit, delta, step] {
             bool ok = false;
             const double v = edit->value(&ok);
-            edit->setValue(ok ? std::round(v) + delta : 0);  // edited() follows
+            edit->setValue(ok ? std::round(v / step) * step + delta * step : 0);  // edited() follows
         });
         h->addWidget(b);
     }
     form(tab)->addRow(label, row);
-    myValues.push_back({name, tab, edit, double(value), label});
+    myValues.push_back({name, tab, edit, value, label});
 }
 
 void OpPanel::addWidget(int tab, QWidget* widget) {

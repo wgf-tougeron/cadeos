@@ -289,7 +289,7 @@ QByteArray vtk(const Mesh& mesh, const QString& name, bool ascii, double scale) 
 
 }  // namespace
 
-void levelValues(const TopoDS_Shape& shape, int level, double& deflection, double& angleDeg) {
+void levelValues(const TopoDS_Shape& shape, double level, double& deflection, double& angleDeg) {
     const double coef = std::pow(10.0, -level);
     deflection = coef * sizeOf(shape);
     // Like the display precision: 20 degrees at the coefficient 0.001, finer

@@ -18,13 +18,13 @@ struct Settings {
     /// bounding box diagonal), the angle follows (like the display precision);
     /// absolute: the values below.
     bool absolute = false;
-    int level = 4;
+    double level = 4;  // half levels too (4.5: 10^-4.5)
     double deflection = 0.001;  // model units (absolute)
     double angleDeg = 10;       // degrees (absolute)
 };
 
 /// The deflection and angle (degrees) a level gives for a shape.
-void levelValues(const TopoDS_Shape& shape, int level, double& deflection, double& angleDeg);
+void levelValues(const TopoDS_Shape& shape, double level, double& deflection, double& angleDeg);
 
 struct Report {
     int triangles = 0;
