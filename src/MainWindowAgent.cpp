@@ -29,6 +29,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QTimer>
 #include <QFileInfo>
 #include <QImage>
@@ -299,6 +300,8 @@ QJsonArray MainWindow::operationCatalog() {
         finishOperation(false);
     };
     const PrimKind kind = myPrimKind;
+    const QScopedValueRollback describing(myDescribing, true);  // no preview computed, nothing drawn
+    const QScopedValueRollback agent(myAgentStart, true);       // no selection taken
     for (const auto& [op, title] : opTitles()) {
         if (op == Op::Sketch || op == Op::Primitive) continue;
         startOp(op);
@@ -464,17 +467,39 @@ void MainWindow::setupAgentServer() {
 
     myAgentServer->addTool(Tool{
         "list_operations",
-        "Every operation Cadeos has (op name, primitive id for New primitive) and what its panel asks: tabs (the "
-        "different ways of defining it), input fields (name, label, single / set / list of shapes, accepted types, tab, "
-        "optional) and values (name, label, number / integer / choice / option / color, tab, default). Tab -1: common "
-        "to all tabs.",
-        schema(), [this](const QJsonObject&, QString& error) {
+        "Without op: every operation Cadeos has (op, primitive id for New primitive, title, tabs). With op (and "
+        "primitive): what its panel asks: tabs (the ways of defining it), input fields (name, label, single / set / "
+        "list of shapes, accepted types, tab, optional) and values (name, label, number / integer / choice / option / "
+        "color, tab, default). Tab -1: common to all tabs.",
+        schema({{"op", QJsonObject{{"type", "string"}}}, {"primitive", QJsonObject{{"type", "string"}}}}),
+        [this](const QJsonObject& args, QString& error) {
             const QJsonArray catalog = operationCatalog();
             if (catalog.isEmpty()) {
                 error = "Not now: an operation or a sketch is open in Cadeos.";
                 return QJsonArray();
             }
-            return QJsonArray{AgentServer::json(catalog)};
+            const QString op = args["op"].toString(), primitive = args["primitive"].toString();
+            if (op.isEmpty()) {  // the short list
+                QJsonArray list;
+                for (const QJsonValue& v : catalog) {
+                    const QJsonObject o = v.toObject();
+                    QJsonObject item{{"op", o["op"]}};
+                    if (o.contains("primitive")) item["primitive"] = o["primitive"];
+                    if (o.contains("title")) item["title"] = o["title"];
+                    if (o.contains("tabs")) item["tabs"] = o["tabs"];
+                    list.append(item);
+                }
+                return QJsonArray{AgentServer::json(list)};
+            }
+            for (const QJsonValue& v : catalog) {
+                const QJsonObject o = v.toObject();
+                const bool sameOp = o["op"].toString().compare(op, Qt::CaseInsensitive) == 0 ||
+                                    o["title"].toString().compare(op, Qt::CaseInsensitive) == 0;
+                if (sameOp && (primitive.isEmpty() || o["primitive"].toString() == primitive))
+                    return QJsonArray{AgentServer::json(o)};
+            }
+            error = "Unknown operation " + op + " (list_operations without op gives them).";
+            return QJsonArray();
         }});
 
     myAgentServer->addTool(Tool{
@@ -485,7 +510,8 @@ void MainWindow::setupAgentServer() {
 1. begin_work with a short message: the user sees "Agent working: <message>" and a Stop button; their
    clicks and keys wait (they can still turn the camera). Everything until end_work is ONE undo step.
 2. Look first: get_selection, get_object (with sub_shapes for faces / edges), get_history, get_view_image.
-3. list_operations once: each operation's tabs (ways of defining it), fields (shapes it takes) and values.
+3. list_operations: every operation and its tabs; list_operations with op (and primitive): the fields (shapes
+   it takes) and values of that one.
 4. run_operation:
    - op: the name list_operations gives ("Extrusion", "Fillet", "New primitive" with primitive "box"...)
    - tab: index or label ("Components", "Vector"...), when the operation has tabs

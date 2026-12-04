@@ -3735,6 +3735,7 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     beginUndoGroup();
     mySubShapeTypesBefore = mySubShapeTypes;
     if (myAgentStart) {  // opened by an agent: it gives the inputs itself
+        if (myDescribing) return;  // only described: the view is left as it is
         applyPanelSelectionMode();
         updateInputMarker();
         return;
@@ -7378,6 +7379,7 @@ void MainWindow::startOp(Op op) {
 /// Recomputes the result of the operation from the panel's inputs and values.
 void MainWindow::updateOp() {
     DLOG_SLOW("MainWindow::updateOp");
+    if (myDescribing) return;  // (operationCatalog: no preview)
     scheduleKeyHints();
     // "Show original" toggled: the white inputs shown / hidden.
     if (myOpPanel && myOpPanel->option("showOriginal") != myShowOriginal) {
