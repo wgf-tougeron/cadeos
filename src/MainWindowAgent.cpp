@@ -7,18 +7,21 @@
 #include "MainWindow.h"
 #include "OpPanel.h"
 #include "Study.h"
+#include "Sketch.h"
 #include "Viewer.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepGProp.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <QApplication>
 #include <QBuffer>
 #include <QMenuBar>
@@ -348,7 +351,7 @@ void MainWindow::setupAgentServer() {
         "when the user speaks of what is selected; get_object gives the geometry; get_view_image shows what the "
         "user sees. To change the study: begin_work (the user then waits, with a Stop button), run_operation "
         "(list_operations tells what each one asks), delete_objects, rename_object, select, create_folder, "
-        "move_to_folder, set_visibility, set_selectable (list_views: the 3D views), then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
+        "move_to_folder, create_sketch / get_sketch / edit_sketch, set_visibility, set_selectable (list_views: the 3D views), then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
     using Tool = AgentServer::Tool;
     auto schema = [](const QJsonObject& properties = {}, const QJsonArray& required = {}) {
         QJsonObject s{{"type", "object"}, {"properties", properties}};
@@ -638,6 +641,18 @@ Hints:
   Cadeos's version; a Cadeos started again may have new tools).
 - Locked objects (locked: true) are the user's protection: they cannot be changed, deleted or renamed, and
   there is no way for you to unlock them. Ask the user, or work on a copy ("copy": true where offered).
+- Sketches: create_sketch (plane "XY", "XZ", "YZ", a planar face or {origin, normal, xDirection}), elements in
+  the plane's coordinates [u, v]: segment {a, b}, arc {center, start, end} (counterclockwise), circle {center,
+  radius}, point {at}, ellipse {center, vertex, otherRadius}, spline {points, interpolate}; "auxiliary": true for
+  construction lines. Constraints refer to elements by index: {"type", "first": [element, part], "second": ...},
+  part = "start", "end", "center", "curve" (element -1 = the plane's origin); types: coincident, horizontal,
+  vertical, parallel, perpendicular, tangent, equal, distance, horizontalDistance, verticalDistance, radius,
+  angle (degrees), anchor (a point fixed at "target"); dimensions take "value" (or "measure": true). Example,
+  a 120 x 80 rectangle with a corner at the origin: four segments chained by coincident ends, horizontal /
+  vertical, a coincident of segment 0's start with [-1, "start"], distance 120 on segment 0 (first [0, "curve"]
+  alone: its length), 80 on segment 1.
+  get_sketch shows a sketch (and the degrees of freedom left); edit_sketch gives it new elements / constraints
+  (e.g. a dimension's new value). A sketch's lines are then used by run_operation (New face, Extrusion...).
 - "Do as in this file": read_study_file (path) gives its objects and journal; with uid, how that object was
   made. Run the same operations here (run_operation), with this study's objects as inputs.
 - To redo an object with another value: get_history gives the operations and their values; run the
@@ -751,19 +766,7 @@ Hints:
                 if (!p) return QJsonArray();
                 items.push_back(itemFor(p));
             }
-            {
-                QSignalBlocker block(myTree);
-                for (QTreeWidgetItem* it : items) {
-                    if (QTreeWidgetItem* parent = it->parent()) parent->removeChild(it);
-                    else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
-                    if (folder) folder->addChild(it);
-                    else myTree->addTopLevelItem(it);
-                }
-                if (folder) folder->setExpanded(true);
-            }
-            myItemIndexValid = false;
-            updateVisibility();
-            setModified(true);
+            agentMoveItems(items, folder);
             return QJsonArray{AgentServer::text(QString("%1 object(s) moved to %2.").arg(items.size()).arg(path.isEmpty() ? "the root" : path))};
         }});
 
@@ -833,6 +836,136 @@ Hints:
             onTreeSelectionChanged();
             setModified(true);
             return QJsonArray{AgentServer::text(QString("%1 object(s) %2.").arg(parts.size()).arg(selectable ? "activated" : "deactivated"))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "get_sketch",
+        "A sketch object's content: its plane (origin, normal, xDirection: X of the sketch; Y = normal x X), its "
+        "elements (numbered from 0; coordinates in the plane) and constraints (dimensions with their value and the "
+        "measured one), and the degrees of freedom left (0: fully constrained). edit_sketch takes the same format.",
+        schema({{"object", QJsonObject{{"description", "uid or name"}}}}, {"object"}),
+        [this](const QJsonObject& args, QString& error) {
+            Part* p = agentObject(args["object"], error);
+            if (!p) return QJsonArray();
+            sketch::Sketch s;
+            if (p->kind != PrimKind::Sketch || !sketch::fromJson(p->sketch, s)) {
+                error = p->name + " is not a sketch.";
+                return QJsonArray();
+            }
+            if (p->placement.Form() != gp_Identity) s.plane.Transform(p->placement);  // moved since
+            QJsonObject o = agentSketchJson(s);
+            o["uid"] = p->uid;
+            o["name"] = p->name;
+            return QJsonArray{AgentServer::json(o)};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "create_sketch",
+        "Makes a sketch object (see get_guide, Sketches): a plane, elements in its coordinates, constraints and "
+        "dimensions; Cadeos solves them and makes its lines. An empty sketch (a plane ready for later) is allowed.",
+        schema({{"plane", QJsonObject{{"description", "\"XY\", \"XZ\", \"YZ\", {origin, normal, xDirection} or a planar face"}}},
+                {"origin", QJsonObject{{"description", "[x, y, z] or a point (reference), projected on the plane"}}},
+                {"elements", QJsonObject{{"type", "array"}}},
+                {"constraints", QJsonObject{{"type", "array"}}},
+                {"name", QJsonObject{{"type", "string"}}},
+                {"folder", QJsonObject{{"type", "string"}}}},
+               {"plane"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            if (myPanel || mySketching) {
+                error = "The user is in an operation or a sketch.";
+                return QJsonArray();
+            }
+            sketch::Sketch s;
+            QJsonArray inputs;
+            if (!agentPlane(args["plane"], args["origin"], s.plane, inputs, error)) return QJsonArray();
+            if (!agentSketchContent(args["elements"], args["constraints"], s, error)) return QJsonArray();
+            QString why;
+            std::vector<int> auxiliary;
+            TopoDS_Shape shape;
+            if (s.elements.empty()) {
+                TopoDS_Compound empty;
+                BRep_Builder().MakeCompound(empty);
+                shape = empty;
+            } else {
+                shape = sketch::build(s, &why, &auxiliary);
+            }
+            if (shape.IsNull()) {
+                error = "The sketch makes no shape: " + why;
+                return QJsonArray();
+            }
+            QTreeWidgetItem* folder = nullptr;
+            if (!args["folder"].toString().isEmpty() && !(folder = agentFolder(args["folder"].toString(), true, error)))
+                return QJsonArray();
+            const std::set<int> before = partIds();
+            Part* part = makeSketchObject(s, shape, auxiliary, args["name"].toString().trimmed());
+            if (folder) agentMoveItems({itemFor(part)}, folder);
+            std::vector<qint64> parents;
+            for (const QJsonValue& f : inputs)
+                for (const QJsonValue& v : f.toObject()["items"].toArray()) parents.push_back(v.toObject()["uid"].toInteger());
+            QJsonObject entry{{"kind", "sketch"}, {"title", "New sketch"}};
+            if (!inputs.isEmpty()) entry["inputs"] = inputs;
+            journalAction(entry, before, parents);
+            setModified(true);
+            return QJsonArray{AgentServer::json(QJsonObject{{"uid", part->uid}, {"name", part->name},
+                                                            {"freedom", sketch::freedom(s)}})};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "edit_sketch",
+        "Changes a sketch object: elements (all of them, get_sketch's format) and / or constraints (all of them). "
+        "Elements given without constraints: the sketch has none. To change a dimension: get_sketch, change its "
+        "value, give the constraints back.",
+        schema({{"object", QJsonObject{{"description", "uid or name"}}},
+                {"elements", QJsonObject{{"type", "array"}}},
+                {"constraints", QJsonObject{{"type", "array"}}}},
+               {"object"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            if (myPanel || mySketching) {
+                error = "The user is in an operation or a sketch.";
+                return QJsonArray();
+            }
+            Part* p = agentObject(args["object"], error);
+            if (!p) return QJsonArray();
+            sketch::Sketch current;
+            if (p->kind != PrimKind::Sketch || !sketch::fromJson(p->sketch, current)) {
+                error = p->name + " is not a sketch.";
+                return QJsonArray();
+            }
+            if (isLocked(p)) {
+                error = p->name + " is locked by the user.";
+                return QJsonArray();
+            }
+            if (p->placement.Form() != gp_Identity) current.plane.Transform(p->placement);
+            const QJsonObject now = sketch::toJson(current);
+            sketch::Sketch s;
+            s.plane = current.plane;
+            const QJsonValue elements = args.contains("elements") ? args["elements"] : now["elements"];
+            const QJsonValue constraints = args.contains("constraints") ? args["constraints"]
+                                           : args.contains("elements") ? QJsonValue(QJsonArray()) : now["constraints"];
+            if (!agentSketchContent(elements, constraints, s, error)) return QJsonArray();
+            QString why;
+            std::vector<int> auxiliary;
+            TopoDS_Shape shape;
+            if (s.elements.empty()) {
+                TopoDS_Compound empty;
+                BRep_Builder().MakeCompound(empty);
+                shape = empty;
+            } else {
+                shape = sketch::build(s, &why, &auxiliary);
+            }
+            if (shape.IsNull()) {
+                error = "The sketch makes no shape: " + why;
+                return QJsonArray();
+            }
+            updateSketchObject(p, s, shape, auxiliary);
+            addJournal({{"kind", "sketch"}, {"title", "Edit sketch"}, {"changed", QJsonArray{journalRef(p)}}});
+            setModified(true);
+            QJsonObject o = agentSketchJson(s);
+            o["uid"] = p->uid;
+            o["name"] = p->name;
+            return QJsonArray{AgentServer::json(o)};
         }});
 
     myAgentServer->addTool(Tool{
@@ -1194,7 +1327,12 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     }
     for (const auto& [field, shapes] : inputs) {
         const int tab = p->fieldTab(field);
-        if (tab == -2) return fail("No field " + field + " in " + myOpTitle + ".");
+        if (tab == -2) {
+            QStringList names;
+            for (const QJsonValue& f : p->describe()["fields"].toArray())
+                names << f.toObject()["name"].toString() + " (" + f.toObject()["label"].toString() + ")";
+            return fail("No field " + field + " in " + myOpTitle + "; fields: " + names.join(", ") + ".");
+        }
         if (tab >= 0 && tab != p->currentTab()) return fail(QString("The field %1 is in another tab (%2).").arg(field).arg(tab));
         QString why;
         if (!p->setFieldShapes(field, shapes, &why)) return fail(why);
@@ -1341,5 +1479,221 @@ bool MainWindow::agentViews(const QJsonValue& view, std::vector<int>& views, QSt
     }
     views = {id};
     return true;
+}
+
+void MainWindow::agentMoveItems(const std::vector<QTreeWidgetItem*>& items, QTreeWidgetItem* folder) {
+    {
+        QSignalBlocker block(myTree);
+        for (QTreeWidgetItem* it : items) {
+            if (QTreeWidgetItem* parent = it->parent()) parent->removeChild(it);
+            else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
+            if (folder) folder->addChild(it);
+            else myTree->addTopLevelItem(it);
+        }
+        if (folder) folder->setExpanded(true);
+    }
+    myItemIndexValid = false;
+    updateVisibility();
+    setModified(true);
+}
+
+namespace {
+bool vec3(const QJsonValue& v, gp_XYZ& out) {
+    const QJsonArray a = v.toArray();
+    if (a.size() != 3) return false;
+    out.SetCoord(a[0].toDouble(), a[1].toDouble(), a[2].toDouble());
+    return true;
+}
+}  // namespace
+
+bool MainWindow::agentPlane(const QJsonValue& plane, const QJsonValue& origin, gp_Ax3& ax, QJsonArray& inputs,
+                            QString& error) {
+    gp_Pnt at(0, 0, 0);
+    bool hasOrigin = false;
+    if (gp_XYZ xyz; vec3(origin, xyz)) {
+        at = gp_Pnt(xyz);
+        hasOrigin = true;
+    } else if (!origin.isUndefined() && !origin.isNull()) {  // a point
+        std::pair<TopoDS_Shape, QString> point;
+        if (!agentRef(origin, point, error)) return false;
+        if (point.first.ShapeType() != TopAbs_VERTEX) {
+            error = point.second + " is not a point.";
+            return false;
+        }
+        at = BRep_Tool::Pnt(TopoDS::Vertex(point.first));
+        hasOrigin = true;
+        int index = 0;
+        if (Part* owner = ownerOf(point.first, index))
+            inputs.append(QJsonObject{{"label", "Origin"}, {"items", QJsonArray{shapeRef(owner, point.first)}}});
+    }
+    try {
+        const QString name = plane.toString().toUpper();
+        if (name == "XY") ax = gp_Ax3(at, gp::DZ(), gp::DX());
+        else if (name == "XZ") ax = gp_Ax3(at, gp_Dir(0, -1, 0), gp::DX());  // X right, Z up
+        else if (name == "YZ") ax = gp_Ax3(at, gp::DX(), gp::DY());          // Y right, Z up
+        else if (plane.isObject() && plane.toObject().contains("normal")) {
+            const QJsonObject o = plane.toObject();
+            gp_XYZ p0(0, 0, 0), n, x;
+            vec3(o["origin"], p0);
+            if (!vec3(o["normal"], n) || !vec3(o["xDirection"], x)) {
+                error = "A plane {origin, normal, xDirection}: three numbers each.";
+                return false;
+            }
+            ax = gp_Ax3(hasOrigin ? at : gp_Pnt(p0), gp_Dir(n), gp_Dir(x));
+        } else {  // a planar face
+            std::pair<TopoDS_Shape, QString> face;
+            if (!agentRef(plane, face, error)) return false;
+            if (face.first.ShapeType() != TopAbs_FACE) {
+                error = "The plane: \"XY\", \"XZ\", \"YZ\", {origin, normal, xDirection} or a planar face.";
+                return false;
+            }
+            BRepAdaptor_Surface surface(TopoDS::Face(face.first));
+            if (surface.GetType() != GeomAbs_Plane) {
+                error = face.second + " is not planar.";
+                return false;
+            }
+            gp_Ax3 pos = surface.Plane().Position();
+            if (face.first.Orientation() == TopAbs_REVERSED) pos.ZReverse();  // its outward side
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(face.first, props);
+            const gp_Pnt center = props.CentreOfMass();
+            gp_Pnt o = hasOrigin ? at : center;
+            // On the plane: the origin projected.
+            const gp_Vec off(pos.Location(), o);
+            o = o.Translated(-gp_Vec(pos.Direction()) * off.Dot(gp_Vec(pos.Direction())));
+            ax = gp_Ax3(o, pos.Direction(), pos.XDirection());
+            int index = 0;
+            if (Part* owner = ownerOf(face.first, index))
+                inputs.prepend(QJsonObject{{"label", "Plane"}, {"items", QJsonArray{shapeRef(owner, face.first)}}});
+            return true;
+        }
+        if (name != "XY" && name != "XZ" && name != "YZ" && !plane.isObject()) {
+            error = "The plane: \"XY\", \"XZ\", \"YZ\", {origin, normal, xDirection} or a planar face.";
+            return false;
+        }
+    } catch (const Standard_Failure&) {
+        error = "This plane is not valid (null or parallel directions).";
+        return false;
+    }
+    return true;
+}
+
+bool MainWindow::agentSketchContent(const QJsonValue& elementsValue, const QJsonValue& constraintsValue,
+                                    sketch::Sketch& s, QString& error) {
+    static const QStringList types{"coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal",
+                                   "distance", "horizontalDistance", "verticalDistance", "radius", "angle", "anchor"};
+    static const QStringList parts{"start", "end", "center", "curve", "point"};
+    QJsonObject base = sketch::toJson(s);  // its plane
+    base.remove("elements");
+    base.remove("constraints");
+    // Elements, one by one (each must be read).
+    s.elements.clear();
+    s.constraints.clear();
+    const QJsonArray elements = elementsValue.toArray();
+    for (int i = 0; i < elements.size(); ++i) {
+        QJsonObject one = base;
+        one["elements"] = QJsonArray{elements[i]};
+        sketch::Sketch read;
+        if (!sketch::fromJson(one, read) || read.elements.size() != 1) {
+            error = QString("Element %1 cannot be read: segment {a, b}, arc {center, start, end} (counterclockwise), "
+                            "circle {center, radius}, point {at}, ellipse {center, vertex, otherRadius}, spline "
+                            "{points, interpolate}; points as [u, v] in the plane.").arg(i);
+            return false;
+        }
+        s.elements.push_back(read.elements.front());
+    }
+    // Constraints, one by one: their type, references (element, part) and whether they fit.
+    const QJsonArray constraints = constraintsValue.toArray();
+    for (int i = 0; i < constraints.size(); ++i) {
+        QJsonObject c = constraints[i].toObject();
+        const QString type = c["type"].toString();
+        // A length: a distance on a segment alone = from its start to its end.
+        if ((type == "distance" || type == "horizontalDistance" || type == "verticalDistance") && !c.contains("second")) {
+            const QJsonArray first = c["first"].toArray();
+            const int element = first.at(0).toInt(-2);
+            if (element >= 0 && element < int(s.elements.size()) &&
+                s.elements[element].type == sketch::Element::Type::Segment) {
+                c["first"] = QJsonArray{element, "start"};
+                c["second"] = QJsonArray{element, "end"};
+            }
+        }
+        if (!types.contains(type)) {
+            error = QString("Constraint %1: no type %2 (%3).").arg(i).arg(type, types.join(", "));
+            return false;
+        }
+        for (const char* key : {"first", "second"}) {
+            if (!c.contains(key)) continue;
+            const QJsonArray r = c[key].toArray();
+            const int element = r.at(0).toInt(-2);
+            if (r.size() < 2 || element < -1 || element >= int(s.elements.size()) || !parts.contains(r.at(1).toString())) {
+                error = QString("Constraint %1: %2 must be [element (-1: the origin), \"start\" | \"end\" | \"center\" | "
+                                "\"curve\" | \"point\" (with its index for a spline's point)].").arg(i).arg(key);
+                return false;
+            }
+        }
+        QJsonObject one = base;
+        one["elements"] = sketch::toJson(s)["elements"];
+        one["constraints"] = QJsonArray{c};
+        sketch::Sketch read;
+        if (!sketch::fromJson(one, read) || read.constraints.size() != 1) {
+            error = QString("Constraint %1 cannot be read.").arg(i);
+            return false;
+        }
+        sketch::Constraint constraint = read.constraints.front();
+        if (sketch::arity(constraint.type) == 2 && !c.contains("second")) {
+            error = QString("Constraint %1 (%2) takes two references: first and second.").arg(i).arg(type);
+            return false;
+        }
+        if (!sketch::fits(s, constraint)) {
+            error = QString("Constraint %1 (%2) does not fit these references (their kinds).").arg(i).arg(type);
+            return false;
+        }
+        if (sketch::isDimension(constraint.type) && !c.contains("value")) constraint.value = sketch::measured(s, constraint);
+        if (constraint.type == sketch::Constraint::Type::Anchor && !c.contains("target"))
+            constraint.target = sketch::pointOf(s, constraint.first);
+        s.constraints.push_back(constraint);
+    }
+    if (!sketch::solve(s)) {
+        error = "The constraints cannot all hold together (conflicting, or a value that cannot be reached).";
+        return false;
+    }
+    return true;
+}
+
+QJsonObject MainWindow::agentSketchJson(const sketch::Sketch& s) const {
+    // Numbers without the noise of the last digits (-1e-16 for 0).
+    std::function<QJsonValue(const QJsonValue&)> tidy = [&](const QJsonValue& v) -> QJsonValue {
+        if (v.isDouble()) return clean(v.toDouble());
+        if (v.isArray()) {
+            QJsonArray a;
+            for (const QJsonValue& x : v.toArray()) a.append(tidy(x));
+            return a;
+        }
+        if (v.isObject()) {
+            QJsonObject o;
+            const QJsonObject in = v.toObject();
+            for (auto it = in.begin(); it != in.end(); ++it) o[it.key()] = tidy(it.value());
+            return o;
+        }
+        return v;
+    };
+    QJsonObject o = tidy(sketch::toJson(s)).toObject();
+    QJsonArray elements = o["elements"].toArray();
+    for (int i = 0; i < elements.size(); ++i) {
+        QJsonObject e = elements[i].toObject();
+        e["index"] = i;
+        elements[i] = e;
+    }
+    o["elements"] = elements;
+    QJsonArray constraints = o["constraints"].toArray();
+    for (int i = 0; i < constraints.size() && i < int(s.constraints.size()); ++i) {
+        QJsonObject c = constraints[i].toObject();
+        c["index"] = i;
+        if (sketch::isDimension(s.constraints[i].type)) c["measured"] = clean(sketch::measured(s, s.constraints[i]));
+        constraints[i] = c;
+    }
+    o["constraints"] = constraints;
+    o["freedom"] = sketch::freedom(s);
+    return o;
 }
 

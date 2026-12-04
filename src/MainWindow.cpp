@@ -13587,13 +13587,7 @@ void MainWindow::finishSketch(bool accept) {
         return;
     }
     if (edited) {  // the same object, its new lines (where it was placed: none now)
-        refreshGeometry(edited, [&] {
-            edited->placement = gp_Trsf();
-            edited->sketch = sketch::toJson(mySketch);
-            edited->setShape(shape);
-            edited->dashedEdges = auxiliary;
-        });
-        updateVisibility();
+        updateSketchObject(edited, mySketch, shape, auxiliary);
         QJsonObject entry{{"kind", "sketch"}, {"title", "Edit sketch"}, {"changed", QJsonArray{journalRef(edited)}}};
         if (!mySketchSnapRefs.isEmpty()) {
             entry["inputs"] = QJsonArray{QJsonObject{{"label", "Snapped to"}, {"items", mySketchSnapRefs}}};
@@ -13607,15 +13601,7 @@ void MainWindow::finishSketch(bool accept) {
         return;
     }
     const std::set<int> before = partIds();
-    auto part = std::make_unique<Part>();
-    part->kind = PrimKind::Sketch;
-    part->name = QString("Sketch_%1").arg(++myCounters[PrimKind::Sketch]);
-    part->color = occColor(gTheme.lines);  // lines, like new edges and wires
-    part->display = kShowPoints | kShowEdges;  // its points (ends, centers) shown too
-    part->sketch = sketch::toJson(mySketch);
-    part->setShape(shape);
-    part->dashedEdges = auxiliary;
-    addPart(std::move(part));
+    makeSketchObject(mySketch, shape, auxiliary, QString());
     // Its plane / origin and what it was snapped to: the sketch's inputs and parents.
     QJsonArray inputs = mySketchInputs;
     if (!mySketchSnapRefs.isEmpty()) inputs.append(QJsonObject{{"label", "Snapped to"}, {"items", mySketchSnapRefs}});
@@ -13627,6 +13613,32 @@ void MainWindow::finishSketch(bool accept) {
     if (!inputs.isEmpty()) entry["inputs"] = inputs;
     journalAction(entry, before, parents);
     mySketchInputs = QJsonArray();
+}
+
+Part* MainWindow::makeSketchObject(const sketch::Sketch& s, const TopoDS_Shape& shape, const std::vector<int>& auxiliary,
+                                   const QString& name) {
+    auto part = std::make_unique<Part>();
+    part->kind = PrimKind::Sketch;
+    ++myCounters[PrimKind::Sketch];
+    part->name = name.isEmpty() ? QString("Sketch_%1").arg(myCounters[PrimKind::Sketch]) : name;
+    part->color = occColor(gTheme.lines);  // lines, like new edges and wires
+    part->display = kShowPoints | kShowEdges;  // its points (ends, centers) shown too
+    part->sketch = sketch::toJson(s);
+    part->setShape(shape);
+    part->dashedEdges = auxiliary;
+    addPart(std::move(part));
+    return myParts.back().get();
+}
+
+void MainWindow::updateSketchObject(Part* part, const sketch::Sketch& s, const TopoDS_Shape& shape,
+                                    const std::vector<int>& auxiliary) {
+    refreshGeometry(part, [&] {
+        part->placement = gp_Trsf();  // (the plane was moved with it)
+        part->sketch = sketch::toJson(s);
+        part->setShape(shape);
+        part->dashedEdges = auxiliary;
+    });
+    updateVisibility();
 }
 
 /// A small dialog asking numbers (and, for a dimension, whether it only

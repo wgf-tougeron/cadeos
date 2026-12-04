@@ -658,10 +658,27 @@ bool OpPanel::setFieldShapes(const QString& name, const std::vector<std::pair<To
         }
         return true;
     }
+    // Like a click: a bigger shape (a compound, a sketch...) gives its sub-shapes of the
+    // field's first accepted type.
+    std::vector<std::pair<TopoDS_Shape, QString>> given;
+    static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
+        {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"}, {TopAbs_WIRE, "wire"}, {TopAbs_FACE, "face"},
+        {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"}};
+    for (const auto& [shape, label] : shapes) {
+        if (shape.IsNull() || accepts(f, shape.ShapeType()) || !f->spec.explode || f->spec.accepted.empty()) {
+            given.emplace_back(shape, label);
+            continue;
+        }
+        const TopAbs_ShapeEnum type = f->spec.accepted.front();
+        TopTools_IndexedMapOfShape subs;
+        TopExp::MapShapes(shape, type, subs);
+        for (int i = 1; i <= subs.Extent(); ++i)
+            given.emplace_back(subs(i), QString("%1:%2_%3").arg(label, typeNames.count(type) ? typeNames.at(type) : "shape").arg(i));
+    }
     f->shapes.clear();
     f->names.clear();
     f->ids.clear();
-    addToField(name, shapes);
+    addToField(name, given);
     return true;
 }
 

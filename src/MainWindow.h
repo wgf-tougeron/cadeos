@@ -288,6 +288,16 @@ private:
     bool agentTargets(const QJsonObject& args, std::vector<Part*>& parts, QString& error);
     /// The views of "view": missing = the active one, "all" = every one, or a view number.
     bool agentViews(const QJsonValue& view, std::vector<int>& views, QString& error) const;
+    void agentMoveItems(const std::vector<QTreeWidgetItem*>& items, QTreeWidgetItem* folder);  // null: the root
+    // Sketches for agents (MainWindowAgent.cpp).
+    /// A plane: "XY" / "XZ" / "YZ", {origin, normal, xDirection}, or a planar face (reference);
+    /// `origin`: [x, y, z] or a point (reference), projected on it.
+    bool agentPlane(const QJsonValue& plane, const QJsonValue& origin, gp_Ax3& ax, QJsonArray& inputs, QString& error);
+    /// Elements and constraints (get_sketch's format) into `s` (its plane set), each one checked,
+    /// then solved; false and why.
+    bool agentSketchContent(const QJsonValue& elements, const QJsonValue& constraints, sketch::Sketch& s, QString& error);
+    /// What get_sketch shows: plane, numbered elements, constraints with measured values, freedom.
+    QJsonObject agentSketchJson(const sketch::Sketch& s) const;
     QJsonObject runAgentOperation(const QJsonObject& args, QString& error);
     QString agentRefusal() const;  // why an action cannot be done now (empty: it can)
     bool myAgentStart = false;     // an operation opened by an agent: no selection taken
@@ -851,6 +861,13 @@ private:
     void enterSketch(const gp_Ax3& plane, Part* edited);  // the sketch mode
     void editSelectedSketch();
     Part* selectedSketch() const;  // the one selected sketch object, if any
+    /// A new sketch object (Sketch_n, or that name) made of this sketch and its shape; added like
+    /// any new object (target folder).
+    Part* makeSketchObject(const sketch::Sketch& s, const TopoDS_Shape& shape, const std::vector<int>& auxiliary,
+                           const QString& name);
+    /// A sketch object takes this sketch and its shape (placement reset).
+    void updateSketchObject(Part* part, const sketch::Sketch& s, const TopoDS_Shape& shape,
+                            const std::vector<int>& auxiliary);
     std::optional<gp_Ax3> mySketchPlaneChoice;  // New sketch's panel: its plane and origin
     Part* mySketchEdited = nullptr;  // a sketch object edited again (hidden meanwhile)
     void finishSketch(bool accept);
