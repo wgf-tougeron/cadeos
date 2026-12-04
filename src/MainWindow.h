@@ -302,6 +302,7 @@ private:
     QString agentRefusal() const;  // why an action cannot be done now (empty: it can)
     bool myAgentStart = false;     // an operation opened by an agent: no selection taken
     bool myDescribing = false;
+    QString myOpWarning;  // what looks wrong in the result made (shown, given to agents)
     bool myAgentActing = false;    // an agent's tool is running: what it journals is marked "agent"     // panels opened only to be described: nothing computed or shown
     bool myAgentWorking = false;
     bool myAgentStopped = false;   // the user pressed Stop: actions refused until begin_work

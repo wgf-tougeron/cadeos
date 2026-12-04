@@ -129,8 +129,10 @@ TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_
 
 enum class BooleanOp { Fuse, Common, Cut };
 /// Fuse / Common: of all the shapes; Cut: the shapes minus the tools.
+/// `warning`: what looks wrong in a result made all the same (OpenCascade's warnings; a fusion of
+/// solids still giving several solids: tangent or only touching surfaces).
 TopoDS_Shape boolean(BooleanOp op, const std::vector<TopoDS_Shape>& shapes,
-                     const std::vector<TopoDS_Shape>& tools, QString* error);
+                     const std::vector<TopoDS_Shape>& tools, QString* error, QString* warning = nullptr);
 
 /// Removes sub-shapes from a shape, with what depends on them (the edges and
 /// faces through a removed vertex, the faces bordered by a removed edge); a

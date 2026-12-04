@@ -1186,7 +1186,7 @@ TopoDS_Shape commonOfTwo(const TopoDS_Shape& a, const TopoDS_Shape& b, QString* 
 }  // namespace
 
 TopoDS_Shape boolean(BooleanOp op, const std::vector<TopoDS_Shape>& shapes,
-                     const std::vector<TopoDS_Shape>& tools, QString* error) {
+                     const std::vector<TopoDS_Shape>& tools, QString* error, QString* warning) {
     try {
         if (op == BooleanOp::Common) {  // of any dimensions: what all of them share
             if (shapes.size() < 2) return fail(error, "Select two shapes or more.");
@@ -1213,7 +1213,22 @@ TopoDS_Shape boolean(BooleanOp op, const std::vector<TopoDS_Shape>& shapes,
         algo->Build();
         if (!algo->IsDone() || algo->HasErrors()) return fail(error, "The boolean operation failed.");
         if (op == BooleanOp::Fuse) algo->SimplifyResult();  // no seams between fused faces
-        return algo->Shape();
+        const TopoDS_Shape result = algo->Shape();
+        if (warning) {
+            QStringList what;
+            if (algo->HasWarnings()) what << "OpenCascade reported problems (tangent or coincident surfaces?)";
+            if (op == BooleanOp::Fuse) {
+                int inputs = 0, solids = 0;
+                for (const auto* list : {&shapes, &tools})
+                    for (const TopoDS_Shape& s : *list)
+                        for (TopExp_Explorer ex(s, TopAbs_SOLID); ex.More(); ex.Next()) ++inputs;
+                for (TopExp_Explorer ex(result, TopAbs_SOLID); ex.More(); ex.Next()) ++solids;
+                if (inputs > 1 && solids > 1)
+                    what << QString("the result has %1 solids, not one (apart, only touching, or tangent surfaces?)").arg(solids);
+            }
+            *warning = what.join("; ");
+        }
+        return result;
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }

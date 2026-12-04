@@ -7397,6 +7397,7 @@ void MainWindow::startOp(Op op) {
 void MainWindow::updateOp() {
     DLOG_SLOW("MainWindow::updateOp");
     if (myDescribing) return;  // (operationCatalog: no preview)
+    myOpWarning.clear();
     scheduleKeyHints();
     // "Show original" toggled: the white inputs shown / hidden.
     if (myOpPanel && myOpPanel->option("showOriginal") != myShowOriginal) {
@@ -8326,7 +8327,7 @@ void MainWindow::updateOp() {
             if (myOp != Op::Cut && p->shapes("shapes").size() < 2) need = "Click two shapes or more.";
             else if (myOp == Op::Cut && p->shapes("shapes").empty()) need = "Click the shapes to cut.";
             else if (myOp == Op::Cut && p->shapes("tools").empty()) need = "Click the tools.";
-            else shape = build::boolean(op, p->shapes("shapes"), p->shapes("tools"), &error);
+            else shape = build::boolean(op, p->shapes("shapes"), p->shapes("tools"), &error, &myOpWarning);
             if (!shape.IsNull()) kind = kindFor(shape);
             break;
         }
@@ -8439,7 +8440,7 @@ void MainWindow::updateOp() {
         clearOpResult();
         return;
     }
-    p->setStatus(myOp == Op::ClosestPoints ? need : QString(), false);
+    p->setStatus(myOp == Op::ClosestPoints ? need : myOpWarning.isEmpty() ? QString() : "Warning: " + myOpWarning, false);
     if (myOp != Op::Compound && myOp != Op::ClosestPoints) {  // the simplest type (an explicit New compound stays one)
         const TopoDS_Shape simple = build::simplest(shape);
         if (!simple.IsSame(shape)) kind = kindFor(simple);

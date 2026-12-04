@@ -19,6 +19,7 @@
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <gp_Quaternion.hxx>
+#include <V3d_TypeOfOrientation.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
@@ -52,6 +53,7 @@
 namespace {
 
 constexpr int kColName = 0;  // name column of the scene tree (see MainWindow.cpp)
+constexpr int kRoleCollLocked = Qt::UserRole + 9;  // a folder locking its content (see MainWindow.cpp)
 
 const char* typeName(TopAbs_ShapeEnum type) {
     switch (type) {
@@ -369,7 +371,7 @@ void MainWindow::setupAgentServer() {
         "when the user speaks of what is selected; get_object gives the geometry; get_view_image shows what the "
         "user sees. To change the study: begin_work (the user then waits, with a Stop button), run_operation "
         "(list_operations tells what each one asks), delete_objects, rename_object, select, create_folder, "
-        "move_to_folder, create_sketch / get_sketch / edit_sketch, set_display, set_colors, set_visibility, set_selectable (list_views: the 3D views), then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
+        "move_to_folder, create_sketch / get_sketch / edit_sketch, set_display, set_colors, set_camera, rename_folder, delete_folders, set_visibility, set_selectable (list_views: the 3D views), then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
     using Tool = AgentServer::Tool;
     auto schema = [](const QJsonObject& properties = {}, const QJsonArray& required = {}) {
         QJsonObject s{{"type", "object"}, {"properties", properties}};
@@ -645,13 +647,16 @@ void MainWindow::setupAgentServer() {
    - values: {value name: value} (numbers, true / false for options, the text or index of a choice,
      "#rrggbb" for colors); values not given keep their default
    - name: the new object's name (optional)
-   It answers with the journal entry: what was made / changed / deleted (uids). Operations that change
+   It answers with the journal entry: what was made / changed / deleted (uids), and a "warning" when the
+   result was made but looks wrong (a fusion still giving several solids: tangent or touching surfaces): check
+   it (get_object counts) before going on. Operations that change
    objects in place (Fillet, Scale, Split, Sewing...) keep their uid; "copy": true makes a new object.
    - folder: a folder path ("dice", "parts/dice") where the new objects go (made if missing)
 5. delete_objects, rename_object, select (to show the user what you mean), create_folder, move_to_folder
    (folders are the tree's: list_objects shows them), set_visibility (per 3D view: list_views),
    set_selectable (active or not: an inactive object cannot be clicked), set_display (points, edges,
-   faces, connections per view), set_colors (random / reset). All of these, showing and hiding
+   faces, connections per view), set_colors (random / reset), rename_folder, delete_folders, set_camera
+   (standard views, fit all or on objects: then get_view_image). All of these, showing and hiding
    included, are undone by Ctrl+Z like the operations (one step for a whole begin_work ... end_work).
 6. end_work. If an action answers that the user stopped you, stop and tell them. Several agents may use the
    same Cadeos: while one works (begin_work ... end_work), the others' changes are refused until it is done
@@ -1075,6 +1080,115 @@ Hints:
         }});
 
     myAgentServer->addTool(Tool{
+        "set_camera",
+        "Points a 3D view's camera (the active one, or a view number): a standard view (front, back, left, right, top, "
+        "bottom, iso, opposite iso) and / or a fit (\"all\": what is shown; or objects / sub-shapes given: framed on "
+        "them). Then get_view_image shows it. (The camera is not part of undo.)",
+        schema({{"view", QJsonObject{{"type", "integer"}}},
+                {"standard", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"front", "back", "left", "right", "top",
+                                                                                 "bottom", "iso", "opposite iso"}}}},
+                {"fit", QJsonObject{{"description", "\"all\", or a list of references to frame"}}}}),
+        [this](const QJsonObject& args, QString& error) {
+            Viewer* viewer = myViewer;
+            if (args.contains("view")) {
+                viewer = nullptr;
+                for (Viewer* v : myViews)
+                    if (v->id() == args["view"].toInt()) viewer = v;
+                if (!viewer) {
+                    error = "No such view (list_views).";
+                    return QJsonArray();
+                }
+            }
+            if (args.contains("standard")) {
+                static const std::map<QString, V3d_TypeOfOrientation> views = {
+                    {"front", V3d_Yneg}, {"back", V3d_Ypos}, {"left", V3d_Xneg}, {"right", V3d_Xpos}, {"top", V3d_Zpos},
+                    {"bottom", V3d_Zneg}, {"iso", V3d_XnegYnegZpos}, {"opposite iso", V3d_XposYposZneg}};
+                const auto it = views.find(args["standard"].toString().toLower());
+                if (it == views.end()) {
+                    error = "standard: front, back, left, right, top, bottom, iso or opposite iso.";
+                    return QJsonArray();
+                }
+                viewer->setStandardView(it->second);
+            }
+            const QJsonValue fit = args["fit"];
+            if (fit.isString() && fit.toString() == "all") {
+                viewer->fitAll();
+            } else if (fit.isArray()) {
+                Bnd_Box box;
+                for (const QJsonValue& v : fit.toArray()) {
+                    std::pair<TopoDS_Shape, QString> shape;
+                    if (!agentRef(v, shape, error)) return QJsonArray();
+                    BRepBndLib::Add(shape.first, box);
+                }
+                if (box.IsVoid()) {
+                    error = "Nothing to frame.";
+                    return QJsonArray();
+                }
+                viewer->fitBox(box);
+            } else if (!fit.isUndefined() && !fit.isNull()) {
+                error = "fit: \"all\" or a list of references.";
+                return QJsonArray();
+            }
+            return QJsonArray{AgentServer::text(QString("View %1 set.").arg(viewer->id()))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "rename_folder", "Renames a folder (its path).",
+        schema({{"folder", QJsonObject{{"type", "string"}}}, {"name", QJsonObject{{"type", "string"}}}}, {"folder", "name"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            QTreeWidgetItem* folder = agentFolder(args["folder"].toString(), false, error);
+            const QString name = args["name"].toString().trimmed();
+            if (!folder) return QJsonArray();
+            if (name.isEmpty() || name.contains('/')) {
+                error = "A folder name, without /.";
+                return QJsonArray();
+            }
+            folder->setText(kColName, name);
+            setModified(true);
+            return QJsonArray{AgentServer::text("Renamed " + name + ".")};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "delete_folders", "Deletes folders with everything in them (refused if something in them is locked).",
+        schema({{"folders", QJsonObject{{"type", "array"}}}}, {"folders"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            std::vector<QTreeWidgetItem*> folders;
+            for (const QJsonValue& v : args["folders"].toArray()) {
+                QTreeWidgetItem* folder = agentFolder(v.toString(), false, error);
+                if (!folder) return QJsonArray();
+                if (!folder->parent() && folder->text(kColName) == "Origin") {
+                    error = "The Origin folder stays (ask the user).";
+                    return QJsonArray();
+                }
+                bool locked = folder->data(kColName, kRoleCollLocked).toBool();
+                std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+                    if (const Part* p = partOf(it); p && isLocked(p)) locked = true;
+                    for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+                };
+                walk(folder);
+                if (locked) {
+                    error = v.toString() + " holds locked objects (the user's protection).";
+                    return QJsonArray();
+                }
+                folders.push_back(folder);
+            }
+            const QJsonArray refs = refsOf(folders);
+            {
+                QSignalBlocker block(myTree);
+                for (QTreeWidgetItem* f : folders) removeCollectionItem(f);
+            }
+            myItemIndexValid = false;
+            if (!refs.isEmpty()) addJournal({{"kind", "delete"}, {"title", "Delete"}, {"deleted", refs}});
+            myViewer->context()->UpdateCurrentViewer();
+            updateVisibility();
+            refreshProperties();
+            setModified(true);
+            return QJsonArray{AgentServer::text(QString("%1 folder(s) and %2 object(s) deleted.").arg(folders.size()).arg(refs.size()))};
+        }});
+
+    myAgentServer->addTool(Tool{
         "rename_object", "Renames an object.",
         schema({{"object", QJsonObject{{"description", "uid or name"}}}, {"name", QJsonObject{{"type", "string"}}}},
                {"object", "name"}),
@@ -1463,7 +1577,9 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     updateOp();
     if (p->statusIsError()) return fail(p->statusText());
     // Something missing (the panel says what to click), except a result's information.
-    if (!p->statusText().isEmpty() && *op != Op::ClosestPoints) return fail("Missing: " + p->statusText());
+    const QString warning = myOpWarning;
+    if (!p->statusText().isEmpty() && *op != Op::ClosestPoints && warning.isEmpty())
+        return fail("Missing: " + p->statusText());
     if (!(p->hasOption("copy") && p->option("copy"))) {  // what the user locked stays as it is
         const QStringList locked = lockedTouched();
         if (!locked.isEmpty())
@@ -1487,7 +1603,9 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
                                     {"name", q->name},
                                     {"kind", prim::kindId(q->kind)},
                                     {"shapeType", q->shape.IsNull() ? "none" : typeName(q->shape.ShapeType())}});
-    return QJsonObject{{"journal", entry}, {"made", made}};
+    QJsonObject result{{"journal", entry}, {"made", made}};
+    if (!warning.isEmpty()) result["warning"] = warning;  // made all the same: look at it
+    return result;
 }
 
 void MainWindow::showAgentHelp(int port, QWidget* parent) {
