@@ -269,6 +269,23 @@ private:
     QJsonArray operationCatalog();  // every operation's panel described (built once)
     static bool measureOf(const Part& part, double& value);
     static std::vector<PrimKind> primitiveKinds();
+    // An agent at work (begin_work ... end_work): the user's clicks and keys are
+    // held (the camera stays free), a banner with Stop, one undo step for it all.
+    void beginAgentWork(const QString& message);
+    void endAgentWork(bool stoppedByUser);
+    bool agentInputBlocked(QObject* watched, QEvent* event) const;
+    /// An agent's reference to a shape: a uid, "Box_1", "Box_1:face_3", "12:face:3" or
+    /// {uid, type, index}; the shape and its name, or false and why.
+    bool agentRef(const QJsonValue& ref, std::pair<TopoDS_Shape, QString>& shape, QString& error) const;
+    Part* agentObject(const QJsonValue& ref, QString& error) const;  // a whole object only
+    QJsonObject runAgentOperation(const QJsonObject& args, QString& error);
+    QString agentRefusal() const;  // why an action cannot be done now (empty: it can)
+    bool myAgentStart = false;     // an operation opened by an agent: no selection taken
+    bool myAgentWorking = false;
+    bool myAgentStopped = false;   // the user pressed Stop: actions refused until begin_work
+    QWidget* myAgentBanner = nullptr;
+    QLabel* myAgentBannerText = nullptr;
+    QTimer* myAgentIdle = nullptr;  // an agent silent for long: its work ends
     class AgentServer* myAgentServer = nullptr;
     QLabel* myAgentLabel = nullptr;  // status bar: the port agents connect to
     QJsonArray myOpCatalog;

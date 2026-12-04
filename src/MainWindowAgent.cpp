@@ -18,7 +18,13 @@
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <QApplication>
 #include <QBuffer>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QTimer>
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
@@ -315,10 +321,12 @@ void MainWindow::setupAgentServer() {
         "Cadeos is a B-Rep CAD application (OpenCascade) open on the user's screen. Every object has a uid "
         "(stable, never reused) and a name; its sub-shapes are named like Box_1:face_3 (index from 1 in the "
         "object's map of faces, edges, vertices or solids). Lengths are in the study's length unit (get_study), "
-        "angles in degrees, Z is up. Objects know their closest existing parents (what they were made from); the "
-        "journal records every operation with its inputs and values (get_history: how an object was built). "
-        "Start with get_selection when the user speaks of what is selected; get_object gives the geometry; "
-        "get_view_image shows what the user sees. Read only for now: no tool changes the study.");
+        "angles in degrees, Z is up. Objects know their closest existing parents; the journal records every "
+        "operation with its inputs and values (get_history: how an object was built). Start with get_selection "
+        "when the user speaks of what is selected; get_object gives the geometry; get_view_image shows what the "
+        "user sees. To change the study: begin_work (the user then waits, with a Stop button), run_operation "
+        "(list_operations tells what each one asks), delete_objects, rename_object, select, then end_work: all of "
+        "it is one step the user can undo. Read get_guide once before acting.");
     using Tool = AgentServer::Tool;
     auto schema = [](const QJsonObject& properties = {}, const QJsonArray& required = {}) {
         QJsonObject s{{"type", "object"}, {"properties", properties}};
@@ -463,6 +471,163 @@ void MainWindow::setupAgentServer() {
             }
             return QJsonArray{AgentServer::json(catalog)};
         }});
+
+    myAgentServer->addTool(Tool{
+        "get_guide", "How to act on Cadeos (read it once before the first change).", schema(),
+        [](const QJsonObject&, QString&) {
+            return QJsonArray{AgentServer::text(QString::fromUtf8(R"GUIDE(# Acting on Cadeos
+
+1. begin_work with a short message: the user sees "Agent working: <message>" and a Stop button; their
+   clicks and keys wait (they can still turn the camera). Everything until end_work is ONE undo step.
+2. Look first: get_selection, get_object (with sub_shapes for faces / edges), get_history, get_view_image.
+3. list_operations once: each operation's tabs (ways of defining it), fields (shapes it takes) and values.
+4. run_operation:
+   - op: the name list_operations gives ("Extrusion", "Fillet", "New primitive" with primitive "box"...)
+   - tab: index or label ("Components", "Vector"...), when the operation has tabs
+   - inputs: {field name: [references]}; a reference is a uid (12), a name ("Box_1"), a sub-shape
+     ("Box_1:face_3", "12:face:3") or {"uid": 12, "type": "face", "index": 3}
+   - values: {value name: value} (numbers, true / false for options, the text or index of a choice,
+     "#rrggbb" for colors); values not given keep their default
+   - name: the new object's name (optional)
+   It answers with the journal entry: what was made / changed / deleted (uids). Operations that change
+   objects in place (Fillet, Scale, Split, Sewing...) keep their uid; "copy": true makes a new object.
+5. delete_objects, rename_object, select (to show the user what you mean).
+6. end_work. If an action answers that the user stopped you, stop and tell them.
+
+Hints:
+- To redo an object with another value: get_history gives the operations and their values; run the
+  same operation with the new value on the same inputs, then delete_objects the old result if asked.
+- Measures are objects too (get_measures); a measure's parents are what it measures.
+- A sub-shape name is only valid while its object is unchanged: read it again after a change.
+)GUIDE"))};
+        }});
+
+    auto refusal = [this](QString& error) {
+        error = agentRefusal();
+        return !error.isEmpty();
+    };
+
+    myAgentServer->addTool(Tool{
+        "begin_work",
+        "Starts a piece of work: the user sees your message and a Stop button, their input waits; everything until "
+        "end_work is one undo step. Ends by itself after 2 minutes without a call.",
+        schema({{"message", QJsonObject{{"type", "string"}, {"description", "what you are doing, a few words"}}}}),
+        [this](const QJsonObject& args, QString& error) {
+            if (myPanel || mySketching) {
+                error = "The user is in an operation or a sketch: ask them to finish it first.";
+                return QJsonArray();
+            }
+            beginAgentWork(args["message"].toString());
+            return QJsonArray{AgentServer::text("Working. Call end_work when done.")};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "end_work", "Ends the piece of work: the user gets Cadeos back; it is one undo step for them.", schema(),
+        [this](const QJsonObject&, QString&) {
+            const bool was = myAgentWorking;
+            endAgentWork(false);
+            return QJsonArray{AgentServer::text(was ? "Done: the user has Cadeos back." : "No work was going on.")};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "run_operation",
+        "Runs an operation as if the user filled its panel and pressed OK (see get_guide). Answers with the journal "
+        "entry (what was made / changed / deleted).",
+        schema({{"op", QJsonObject{{"type", "string"}}},
+                {"primitive", QJsonObject{{"type", "string"}, {"description", "for New primitive: box, cylinder..."}}},
+                {"tab", QJsonObject{{"description", "index or label"}}},
+                {"inputs", QJsonObject{{"type", "object"}, {"description", "field name -> reference or list of references"}}},
+                {"values", QJsonObject{{"type", "object"}, {"description", "value name -> value"}}},
+                {"name", QJsonObject{{"type", "string"}}}},
+               {"op"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            const QJsonObject result = runAgentOperation(args, error);
+            if (!error.isEmpty()) return QJsonArray();
+            return QJsonArray{AgentServer::json(result)};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "delete_objects", "Deletes whole objects (references: uids or names).",
+        schema({{"objects", QJsonObject{{"type", "array"}}}}, {"objects"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            std::vector<Part*> parts;
+            for (const QJsonValue& v : args["objects"].toArray()) {
+                Part* p = agentObject(v, error);
+                if (!p) return QJsonArray();
+                if (isLocked(p)) {
+                    error = p->name + " is locked.";
+                    return QJsonArray();
+                }
+                if (std::find(parts.begin(), parts.end(), p) == parts.end()) parts.push_back(p);
+            }
+            QJsonArray refs;
+            for (Part* p : parts) refs.append(journalRef(p));
+            for (Part* p : parts) removePartItem(itemFor(p));
+            if (!refs.isEmpty()) addJournal({{"kind", "delete"}, {"title", "Delete"}, {"deleted", refs}});
+            myViewer->context()->UpdateCurrentViewer();
+            updateVisibility();
+            refreshProperties();
+            setModified(true);
+            return QJsonArray{AgentServer::json(QJsonObject{{"deleted", refs}})};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "rename_object", "Renames an object.",
+        schema({{"object", QJsonObject{{"description", "uid or name"}}}, {"name", QJsonObject{{"type", "string"}}}},
+               {"object", "name"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            Part* p = agentObject(args["object"], error);
+            const QString name = args["name"].toString().trimmed();
+            if (!p) return QJsonArray();
+            if (name.isEmpty()) {
+                error = "An empty name.";
+                return QJsonArray();
+            }
+            itemFor(p)->setText(kColName, name);  // journaled, refused if locked (onItemChanged)
+            if (p->name != name) {
+                error = p->name + " is locked.";
+                return QJsonArray();
+            }
+            return QJsonArray{AgentServer::json(journalRef(p))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "select", "Selects objects and sub-shapes in Cadeos (to show the user); an empty list empties the selection.",
+        schema({{"shapes", QJsonObject{{"type", "array"}, {"description", "references"}}}}, {"shapes"}),
+        [this](const QJsonObject& args, QString& error) {
+            if (myPanel || mySketching) {
+                error = "The user is in an operation or a sketch.";
+                return QJsonArray();
+            }
+            Channel c;
+            for (const QJsonValue& v : args["shapes"].toArray()) {
+                std::pair<TopoDS_Shape, QString> shape;
+                if (!agentRef(v, shape, error)) return QJsonArray();
+                int index = 0;
+                Part* owner = ownerOf(shape.first, index);
+                if (!owner) continue;
+                if (index == 0) c.parts.push_back(owner->id);
+                else c.subShapes.push_back({owner->id, shape.first, shape.second});
+            }
+            restoreSelection(c);
+            noteChange();
+            return QJsonArray{AgentServer::text(QString("%1 selected.").arg(c.parts.size() + c.subShapes.size()))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "undo", "Undoes the last step (not during a piece of work: end_work first).", schema(),
+        [this, refusal](const QJsonObject&, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            if (myAgentWorking) {
+                error = "Not during a piece of work: end_work first (it is then one step).";
+                return QJsonArray();
+            }
+            undo();
+            return QJsonArray{AgentServer::text("Undone.")};
+        }});
 }
 
 bool MainWindow::startAgentServer(int port) {
@@ -488,3 +653,275 @@ bool MainWindow::startAgentServer(int port) {
     myAgentLabel->show();
     return true;
 }
+
+// ---------------------------------------------------------------------------
+// Acting
+// ---------------------------------------------------------------------------
+
+QString MainWindow::agentRefusal() const {
+    if (myAgentStopped) return "The user pressed Stop: stop here and tell them (begin_work starts a new piece of work).";
+    if (!myAgentWorking && (myPanel || mySketching)) return "The user is in an operation or a sketch: ask them to finish it.";
+    return QString();
+}
+
+void MainWindow::beginAgentWork(const QString& message) {
+    myAgentStopped = false;
+    if (!myAgentBanner) {
+        myAgentBanner = new QWidget;
+        myAgentBanner->setObjectName("agentBanner");
+        myAgentBanner->setStyleSheet("QWidget#agentBanner { background: #f2c14e; border-radius: 3px; }"
+                                     " QLabel { color: black; font-weight: bold; }");
+        auto* h = new QHBoxLayout(myAgentBanner);
+        h->setContentsMargins(8, 1, 2, 1);
+        myAgentBannerText = new QLabel;
+        h->addWidget(myAgentBannerText);
+        auto* stop = new QPushButton("Stop");
+        stop->setObjectName("agentStop");
+        h->addWidget(stop);
+        connect(stop, &QPushButton::clicked, this, [this] { endAgentWork(true); });
+        statusBar()->insertPermanentWidget(0, myAgentBanner);
+        myAgentIdle = new QTimer(this);
+        myAgentIdle->setSingleShot(true);
+        myAgentIdle->setInterval(120000);
+        connect(myAgentIdle, &QTimer::timeout, this, [this] {
+            endAgentWork(false);
+            statusBar()->showMessage("The agent stopped answering: Cadeos is yours again.", 8000);
+        });
+    }
+    myAgentBannerText->setText("Agent working" + (message.isEmpty() ? QString() : ": " + message));
+    myAgentBanner->show();
+    if (!myAgentWorking) {
+        myAgentWorking = true;
+        finishOperation();
+        beginUndoGroup();  // everything until end_work: one step
+        dlog::write("agent", "work begins: " + message);
+    }
+    myAgentIdle->start();
+    updateKeyHints();
+}
+
+void MainWindow::endAgentWork(bool stoppedByUser) {
+    if (myAgentIdle) myAgentIdle->stop();
+    if (myAgentBanner) myAgentBanner->hide();
+    if (stoppedByUser) myAgentStopped = true;
+    if (!myAgentWorking) return;
+    myAgentWorking = false;
+    if (myPanel) finishOperation(false);
+    myNextUndoLabel = "Agent";
+    endUndoGroup();
+    myNextUndoLabel.clear();
+    dlog::write("agent", stoppedByUser ? "work stopped by the user" : "work ends");
+    updateKeyHints();
+}
+
+/// While an agent works: the user's keys and clicks wait (the camera stays free: wheel,
+/// middle and right buttons in the 3D views), except on the banner (Stop).
+bool MainWindow::agentInputBlocked(QObject* watched, QEvent* event) const {
+    auto* w = qobject_cast<QWidget*>(watched);
+    if (!w || w->window() != this) return false;  // dialogs...
+    if (myAgentBanner && (w == myAgentBanner || myAgentBanner->isAncestorOf(w))) return false;
+    switch (event->type()) {
+        case QEvent::ShortcutOverride:
+            event->accept();  // no shortcut...
+            return true;
+        case QEvent::KeyPress:
+        case QEvent::KeyRelease:
+            return true;  // ...and no key
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick: {
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            bool inView = false;
+            for (QWidget* up = w; up && !inView; up = up->parentWidget()) inView = qobject_cast<Viewer*>(up) != nullptr;
+            const bool camera = inView && (mouse->button() == Qt::MiddleButton ||
+                                           (mouse->button() == Qt::RightButton && myViewer->leftDragSelects()));
+            return !camera;
+        }
+        case QEvent::ContextMenu:
+        case QEvent::DragEnter:
+        case QEvent::Drop:
+            return true;
+        default:
+            return false;
+    }
+}
+
+Part* MainWindow::agentObject(const QJsonValue& ref, QString& error) const {
+    std::pair<TopoDS_Shape, QString> shape;
+    if (!agentRef(ref, shape, error)) return nullptr;
+    Part* p = wholePartOf(shape.first);
+    if (!p) error = shape.second + " is not a whole object.";
+    return p;
+}
+
+bool MainWindow::agentRef(const QJsonValue& ref, std::pair<TopoDS_Shape, QString>& out, QString& error) const {
+    const Part* part = nullptr;
+    QString type;
+    int index = 0;
+    auto byName = [&](const QString& name) -> const Part* {
+        const Part* found = nullptr;
+        for (const auto& up : myParts)
+            if (up->name == name) {
+                if (found) {
+                    error = "Several objects are named " + name + ": use the uid.";
+                    return nullptr;
+                }
+                found = up.get();
+            }
+        if (!found) error = "No object named " + name + ".";
+        return found;
+    };
+    auto object = [&](const QString& text) -> const Part* {  // a uid or a name
+        bool number = false;
+        const qint64 uid = text.toLongLong(&number);
+        if (number) {
+            const Part* p = partByUid(uid);
+            if (!p) error = QString("No object with the uid %1.").arg(uid);
+            return p;
+        }
+        return byName(text);
+    };
+    if (ref.isDouble()) {
+        part = partByUid(ref.toInteger());
+        if (!part) error = QString("No object with the uid %1.").arg(ref.toInteger());
+    } else if (ref.isObject()) {
+        const QJsonObject o = ref.toObject();
+        part = o["uid"].isDouble() ? partByUid(o["uid"].toInteger()) : object(o["uid"].toString());
+        if (!part && error.isEmpty()) error = "No such object.";
+        type = o["type"].toString();
+        index = o["index"].toInt();
+    } else if (ref.isString()) {
+        const QString text = ref.toString().trimmed();
+        const QStringList parts = text.split(':');
+        if (parts.size() == 3) {  // 12:face:3
+            part = object(parts[0]);
+            type = parts[1];
+            index = parts[2].toInt();
+        } else if (parts.size() == 2) {  // Box_1:face_3
+            part = object(parts[0]);
+            const int underscore = parts[1].lastIndexOf('_');
+            type = parts[1].left(underscore);
+            index = parts[1].mid(underscore + 1).toInt();
+        } else {
+            part = object(text);
+        }
+    } else {
+        error = "A reference is a uid, a name, \"Box_1:face_3\" or {uid, type, index}.";
+    }
+    if (!part) return false;
+    if (type.isEmpty()) {
+        out = {part->shape, part->name};
+        return true;
+    }
+    static const std::map<QString, TopAbs_ShapeEnum> types = {
+        {"vertex", TopAbs_VERTEX}, {"edge", TopAbs_EDGE}, {"wire", TopAbs_WIRE}, {"face", TopAbs_FACE},
+        {"shell", TopAbs_SHELL}, {"solid", TopAbs_SOLID}};
+    const auto t = types.find(type.toLower());
+    if (t == types.end()) {
+        error = "Unknown sub-shape type " + type + ".";
+        return false;
+    }
+    const TopTools_IndexedMapOfShape& map = subShapeMap(part, t->second);
+    if (index < 1 || index > map.Extent()) {
+        error = QString("%1 has %2 %3(s): no %3 %4.").arg(part->name).arg(map.Extent()).arg(t->first).arg(index);
+        return false;
+    }
+    out = {map(index), QString("%1:%2_%3").arg(part->name, t->first).arg(index)};
+    return true;
+}
+
+QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& error) {
+    // The operation, by its name (or a primitive's).
+    const QString name = args["op"].toString().trimmed();
+    std::optional<Op> op;
+    PrimKind prim = myPrimKind;
+    for (const auto& [o, title] : opTitles())
+        if (title.compare(name, Qt::CaseInsensitive) == 0) op = o;
+    if (op == Op::Primitive || !op) {
+        const QString id = args["primitive"].toString();
+        for (PrimKind k : primitiveKinds())
+            if ((!id.isEmpty() && prim::kindId(k) == id) ||
+                ("New " + prim::kindName(k)).compare(name, Qt::CaseInsensitive) == 0) {
+                op = k == PrimKind::Point ? Op::Point : Op::Primitive;
+                prim = k;
+            }
+    }
+    if (!op || (*op == Op::Primitive && args["primitive"].toString().isEmpty() && !name.startsWith("New ", Qt::CaseInsensitive))) {
+        error = "Unknown operation " + name + " (list_operations gives them).";
+        return {};
+    }
+    if (*op == Op::Sketch) {
+        error = "Sketches are not available to agents yet.";
+        return {};
+    }
+    // The inputs first: a wrong reference changes nothing.
+    std::map<QString, std::vector<std::pair<TopoDS_Shape, QString>>> inputs;
+    const QJsonObject given = args["inputs"].toObject();
+    for (auto it = given.begin(); it != given.end(); ++it) {
+        const QJsonArray refs = it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()};
+        for (const QJsonValue& v : refs) {
+            std::pair<TopoDS_Shape, QString> shape;
+            if (!agentRef(v, shape, error)) return {};
+            inputs[it.key()].push_back(shape);
+        }
+    }
+    if (myAgentIdle && myAgentWorking) myAgentIdle->start();
+    const Channel before = captureSelection();
+    clearSelectionNow();  // the panel takes the agent's inputs only
+    myPrimKind = prim;
+    myAgentStart = true;
+    startOp(*op);
+    myAgentStart = false;
+    OpPanel* p = myOpPanel;
+    auto fail = [&](const QString& why) {
+        error = why;
+        if (myPanel) finishOperation(false);
+        restoreSelection(before);
+        return QJsonObject();
+    };
+    if (!p) return fail("The operation could not start (locked objects?).");
+    myMouseModeDone = true;  // no mouse mode, no live point: the values are given
+    myPointLive = false;
+    for (Viewer* v : myViews) v->setPointProbe(false);
+    if (args.contains("tab")) {
+        const QJsonObject d = p->describe();
+        const QJsonArray tabs = d["tabs"].toArray();
+        int tab = args["tab"].isDouble() ? args["tab"].toInt() : -1;
+        for (int i = 0; i < tabs.size() && tab < 0; ++i)
+            if (tabs[i].toString().compare(args["tab"].toString(), Qt::CaseInsensitive) == 0) tab = i;
+        if (tab < 0 || tab >= tabs.size()) return fail("No tab " + args["tab"].toVariant().toString() + ".");
+        p->setCurrentTab(tab);
+    }
+    for (const auto& [field, shapes] : inputs) {
+        const int tab = p->fieldTab(field);
+        if (tab == -2) return fail("No field " + field + " in " + myOpTitle + ".");
+        if (tab >= 0 && tab != p->currentTab()) return fail(QString("The field %1 is in another tab (%2).").arg(field).arg(tab));
+        QString why;
+        if (!p->setFieldShapes(field, shapes, &why)) return fail(why);
+    }
+    QString why;
+    if (!p->setValues(args["values"].toObject(), &why)) return fail(why);
+    if (args.contains("name")) p->setResultName(args["name"].toString());
+    myMouseModeDone = true;
+    updateOp();
+    if (p->statusIsError()) return fail(p->statusText());
+    const QString status = p->statusText();
+    const int journalBefore = myJournal.size();
+    finishOperation(true);
+    if (myPanel) return fail("Not done: " + status);
+    if (myJournal.size() == journalBefore) {
+        restoreSelection(before);
+        error = "Nothing was done" + (status.isEmpty() ? QString(".") : ": " + status);
+        return {};
+    }
+    QJsonObject entry = myJournal.last().toObject();
+    QJsonArray made;
+    for (const QJsonValue& v : entry["made"].toArray())
+        if (const Part* q = partByUid(v.toObject()["uid"].toInteger()))
+            made.append(QJsonObject{{"uid", q->uid},
+                                    {"name", q->name},
+                                    {"kind", prim::kindId(q->kind)},
+                                    {"shapeType", q->shape.IsNull() ? "none" : typeName(q->shape.ShapeType())}});
+    return QJsonObject{{"journal", entry}, {"made", made}};
+}
+

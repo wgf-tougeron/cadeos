@@ -215,6 +215,7 @@ void MainWindow::journalOperation(const OpRecord& record, const std::set<int>& b
             modified.append(journalRef(part));
         }
     }
+    if (made.isEmpty() && modified.isEmpty() && deleted.isEmpty()) return;  // OK on nothing: nothing done
     if (!made.isEmpty()) e["made"] = made;
     if (!modified.isEmpty()) e["changed"] = modified;
     if (!deleted.isEmpty()) e["deleted"] = deleted;

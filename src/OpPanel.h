@@ -130,6 +130,18 @@ public:
     /// What the panel asks (for agents): its tabs, fields (name, label, kind, accepted
     /// types, tab, optional) and values (name, label, type, tab, default, choices).
     QJsonObject describe() const;
+    // --- Filled by an agent (no clicks) ---
+    /// The field's tab (-1: common), or -2 if there is no such field.
+    int fieldTab(const QString& field) const;
+    /// The field holds these shapes (a Single field: the first); false if the field
+    /// does not exist or does not take one of them (why in `error`).
+    bool setFieldShapes(const QString& field, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes,
+                        QString* error);
+    /// Values by name: numbers (or their text), choices (text or index), options
+    /// (true / false), colors ("#rrggbb"); false and why if one cannot be given.
+    bool setValues(const QJsonObject& values, QString* error);
+    QString statusText() const;
+    bool statusIsError() const { return myStatusError; }
     std::vector<TopoDS_Shape> shapes(const QString& field) const;
     TopoDS_Shape shape(const QString& field) const;  // first one, or null
     QStringList names(const QString& field) const;
@@ -220,6 +232,7 @@ private:
     QTabWidget* myTabs = nullptr;
     std::vector<QWidget*> myPages;
     QLabel* myStatus = nullptr;
+    bool myStatusError = false;
     QLineEdit* myName = nullptr;
     QLineEdit* myFolder = nullptr;
     std::function<QString()> myFolderPick;

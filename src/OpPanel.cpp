@@ -616,7 +616,108 @@ QStringList OpPanel::inputNames() const {
     return names;
 }
 
+QString OpPanel::statusText() const {
+    return myStatus->text();
+}
+
+int OpPanel::fieldTab(const QString& name) const {
+    const Field* f = field(name);
+    return f ? f->tab : -2;
+}
+
+bool OpPanel::setFieldShapes(const QString& name, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes,
+                             QString* error) {
+    Field* f = field(name);
+    if (!f) {
+        if (error) *error = "No field " + name + ".";
+        return false;
+    }
+    for (const auto& [shape, label] : shapes)
+        if (!shape.IsNull() && !accepts(f, shape.ShapeType()) && !(f->spec.explode && f->spec.kind != FieldKind::Single)) {
+            if (error) *error = QString("%1 does not take %2.").arg(f->spec.label, label);
+            return false;
+        }
+    if (f->spec.kind == FieldKind::Single) {
+        if (shapes.size() > 1) {
+            if (error) *error = f->spec.label + " takes one shape.";
+            return false;
+        }
+        if (shapes.empty()) {
+            f->shapes.clear();
+            f->names.clear();
+            f->ids.clear();
+            refresh();
+            emitAllChanged();
+        } else {
+            setFieldShape(name, shapes.front().first, shapes.front().second);
+            emitAllChanged();
+        }
+        return true;
+    }
+    f->shapes.clear();
+    f->names.clear();
+    f->ids.clear();
+    addToField(name, shapes);
+    return true;
+}
+
+bool OpPanel::setValues(const QJsonObject& values, QString* error) {
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        // By name, else by the label shown (in the current tab or common to all).
+        const Value* found = nullptr;
+        for (const Value& v : myValues)
+            if (v.name == it.key()) found = &v;
+        for (const Value& v : myValues)
+            if (!found && (v.tab < 0 || v.tab == currentTab()) &&
+                QString(v.label).remove('&').compare(it.key(), Qt::CaseInsensitive) == 0)
+                found = &v;
+        if (!found) {
+            QStringList names;
+            static const QStringList ignored = {"preview", "onTop", "showOriginal"};
+            for (const Value& v : myValues)
+                if ((v.tab < 0 || v.tab == currentTab()) && !ignored.contains(v.name))
+                    names << v.name + " (" + QString(v.label).remove('&') + ")";
+            if (error) *error = "No value " + it.key() + " here; values: " + names.join(", ") + ".";
+            return false;
+        }
+        const QJsonValue value = it.value();
+        if (auto* edit = qobject_cast<NumberEdit*>(found->widget)) {
+            QSignalBlocker block(edit);
+            if (value.isDouble()) edit->setValue(value.toDouble());
+            else edit->setText(value.toString());
+            edit->showValidity();
+            if (!edit->isValid()) {
+                if (error) *error = it.key() + ": not a number.";
+                return false;
+            }
+        } else if (auto* combo = qobject_cast<QComboBox*>(found->widget)) {
+            int index = value.isDouble() ? value.toInt() : combo->findText(value.toString(), Qt::MatchFixedString);
+            if (index < 0 || index >= combo->count()) {
+                QStringList items;
+                for (int i = 0; i < combo->count(); ++i) items << combo->itemText(i);
+                if (error) *error = it.key() + ": one of " + items.join(", ") + ".";
+                return false;
+            }
+            QSignalBlocker block(combo);
+            combo->setCurrentIndex(index);
+        } else if (auto* box = qobject_cast<QCheckBox*>(found->widget)) {
+            QSignalBlocker block(box);
+            box->setChecked(value.isBool() ? value.toBool() : value.toVariant().toBool());
+            box->setProperty("touched", true);
+        } else if (found->widget->property("color").isValid()) {
+            const QColor c(value.toString());
+            if (!c.isValid()) {
+                if (error) *error = it.key() + ": a color like #3080c0.";
+                return false;
+            }
+            setColor(found->name, c);
+        }
+    }
+    return true;
+}
+
 void OpPanel::setStatus(const QString& text, bool error) {
+    myStatusError = error;
     myStatus->setStyleSheet(error ? "color: #a03000" : "color: palette(mid)");
     myStatus->setText(text);
 }

@@ -19,6 +19,8 @@ It is in early development: the interface and the study file format may still ch
 - Measures (distances, angles, radii), display modes, colors, transparency, display precision.
 - Import / export: BREP, STEP (assemblies with names and colors), IGES.
 - Studies saved as SQLite files (`*.cdos`); undo / redo of everything, the selection included.
+- A journal of every operation with its inputs and values, and the lineage of each object (its parents).
+- AI agents running on the same computer can look at the study and work in it (see below).
 
 ## Building (Ubuntu 24.04+, Linux Mint 22+)
 
@@ -46,6 +48,21 @@ a menu entry (`--prefix DIR`: into `DIR/bin`; `--uninstall` removes them). It bu
 
 Other distributions: install CMake, a C++17 compiler, Qt 6 (Widgets, Sql with its SQLite driver), X11 and
 Open CASCADE 7.6 or later, with their development files (see `dependencies.txt`), then run `./build.sh`.
+
+## AI agents (MCP)
+
+Cadeos can let an AI agent running on the same computer (Claude Code, Mistral Vibe or any client of the
+[Model Context Protocol](https://modelcontextprotocol.io/)) see the study and work in it: what is selected,
+the objects' geometry and history, an image of the view, and the operations themselves.
+
+1. In Cadeos: Edit > Preferences > Interface, check "Let AI agents connect" (port 8765 by default), or start
+   it with `--agent-port 8765`. The status bar shows "MCP 8765". Only this computer can connect.
+2. Tell the agent where Cadeos is, e.g. for Claude Code:
+   `claude mcp add --transport http cadeos http://127.0.0.1:8765/mcp`
+3. Ask it, e.g. "In Cadeos, look at the selected object and make the same with 160 mm instead of 120 mm."
+
+While an agent works, Cadeos shows it in the status bar with a Stop button and holds your clicks and keys
+(the camera stays free); everything it did is then one step you can undo.
 
 ## License
 

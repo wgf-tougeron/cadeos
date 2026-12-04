@@ -3729,6 +3729,11 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     myParamsDock->show();  // the panel must be visible (it may have been closed)
     beginUndoGroup();
     mySubShapeTypesBefore = mySubShapeTypes;
+    if (myAgentStart) {  // opened by an agent: it gives the inputs itself
+        applyPanelSelectionMode();
+        updateInputMarker();
+        return;
+    }
     panel->selectTabFor(selectedType);  // takes the selected input if it changes the tab
     applyPanelSelectionMode();
     // Several selection channels used: channel i fills field i.
@@ -10100,6 +10105,7 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     DLOG_SLOW("MainWindow::eventFilter");
+    if (myAgentWorking && agentInputBlocked(watched, event)) return true;  // an agent at work
     // The wheel over the operation panel only scrolls it: a tab, a field or a list
     // changes with the wheel only when it has the focus (clicked on purpose).
     if (event->type() == QEvent::Wheel && myPanelBox) {
@@ -11843,6 +11849,10 @@ void MainWindow::scheduleKeyHints() {
 void MainWindow::updateKeyHints() {
     if (!myKeyHints) return;
     QStringList h;
+    if (myAgentWorking) {  // the keys wait
+        myKeyHints->clear();
+        return;
+    }
     using T = SketchTool;
     const int tab = myOpPanel ? myOpPanel->currentTab() : -1;
     const bool left = !myViewer || myViewer->leftDragSelects();  // left drag selects (else right drag)
