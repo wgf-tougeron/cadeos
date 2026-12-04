@@ -100,6 +100,7 @@ public:
     /// anything else, or Del, empties it (the target folder then).
     void addFolderField(std::function<QString()> pick);
     bool folderChosen() const;
+    void setFolderName(const QString& name);  // (an agent's choice; the caller knows the folder)
     /// Adds / removes shapes to / from a Set or List field (programmatically).
     void addToField(const QString& field, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
     void removeFromField(const QString& field, const std::vector<TopoDS_Shape>& shapes);

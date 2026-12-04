@@ -341,8 +341,8 @@ void MainWindow::setupAgentServer() {
         "operation with its inputs and values (get_history: how an object was built). Start with get_selection "
         "when the user speaks of what is selected; get_object gives the geometry; get_view_image shows what the "
         "user sees. To change the study: begin_work (the user then waits, with a Stop button), run_operation "
-        "(list_operations tells what each one asks), delete_objects, rename_object, select, then end_work: all of "
-        "it is one step the user can undo. Read get_guide once before acting.");
+        "(list_operations tells what each one asks), delete_objects, rename_object, select, create_folder, "
+        "move_to_folder, then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
     using Tool = AgentServer::Tool;
     auto schema = [](const QJsonObject& properties = {}, const QJsonArray& required = {}) {
         QJsonObject s{{"type", "object"}, {"properties", properties}};
@@ -599,7 +599,9 @@ void MainWindow::setupAgentServer() {
    - name: the new object's name (optional)
    It answers with the journal entry: what was made / changed / deleted (uids). Operations that change
    objects in place (Fillet, Scale, Split, Sewing...) keep their uid; "copy": true makes a new object.
-5. delete_objects, rename_object, select (to show the user what you mean).
+   - folder: a folder path ("dice", "parts/dice") where the new objects go (made if missing)
+5. delete_objects, rename_object, select (to show the user what you mean), create_folder, move_to_folder
+   (folders are the tree's: list_objects shows them).
 6. end_work. If an action answers that the user stopped you, stop and tell them.
 
 Hints:
@@ -648,7 +650,8 @@ Hints:
                 {"tab", QJsonObject{{"description", "index or label"}}},
                 {"inputs", QJsonObject{{"type", "object"}, {"description", "field name -> reference or list of references"}}},
                 {"values", QJsonObject{{"type", "object"}, {"description", "value name -> value"}}},
-                {"name", QJsonObject{{"type", "string"}}}},
+                {"name", QJsonObject{{"type", "string"}}},
+                {"folder", QJsonObject{{"type", "string"}, {"description", "folder path for the new objects (made if missing)"}}}},
                {"op"}),
         [this, refusal](const QJsonObject& args, QString& error) {
             if (refusal(error)) return QJsonArray();
@@ -681,6 +684,54 @@ Hints:
             refreshProperties();
             setModified(true);
             return QJsonArray{AgentServer::json(QJsonObject{{"deleted", refs}})};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "create_folder", "Makes a folder (in the tree), at the root or in another folder (path like \"parts/dice\").",
+        schema({{"name", QJsonObject{{"type", "string"}}}, {"in", QJsonObject{{"type", "string"}, {"description", "parent folder path"}}}},
+               {"name"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            const QString name = args["name"].toString().trimmed();
+            if (name.isEmpty() || name.contains('/')) {
+                error = "A folder name, without /.";
+                return QJsonArray();
+            }
+            const QString in = args["in"].toString().trimmed();
+            const QString path = in.isEmpty() ? name : in + "/" + name;
+            QTreeWidgetItem* folder = agentFolder(path, true, error);
+            if (!folder) return QJsonArray();
+            return QJsonArray{AgentServer::text("Folder " + path + " ready.")};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "move_to_folder", "Moves whole objects into a folder (path; empty: the root of the tree), at its end.",
+        schema({{"objects", QJsonObject{{"type", "array"}}}, {"folder", QJsonObject{{"type", "string"}}}}, {"objects", "folder"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            const QString path = args["folder"].toString().trimmed();
+            QTreeWidgetItem* folder = path.isEmpty() ? nullptr : agentFolder(path, true, error);
+            if (!path.isEmpty() && !folder) return QJsonArray();
+            std::vector<QTreeWidgetItem*> items;
+            for (const QJsonValue& v : args["objects"].toArray()) {
+                Part* p = agentObject(v, error);
+                if (!p) return QJsonArray();
+                items.push_back(itemFor(p));
+            }
+            {
+                QSignalBlocker block(myTree);
+                for (QTreeWidgetItem* it : items) {
+                    if (QTreeWidgetItem* parent = it->parent()) parent->removeChild(it);
+                    else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
+                    if (folder) folder->addChild(it);
+                    else myTree->addTopLevelItem(it);
+                }
+                if (folder) folder->setExpanded(true);
+            }
+            myItemIndexValid = false;
+            updateVisibility();
+            setModified(true);
+            return QJsonArray{AgentServer::text(QString("%1 object(s) moved to %2.").arg(items.size()).arg(path.isEmpty() ? "the root" : path))};
         }});
 
     myAgentServer->addTool(Tool{
@@ -1050,6 +1101,13 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     QString why;
     if (!p->setValues(args["values"].toObject(), &why)) return fail(why);
     if (args.contains("name")) p->setResultName(args["name"].toString());
+    if (!args["folder"].toString().isEmpty()) {  // the new objects go there (made if missing)
+        QString why;
+        QTreeWidgetItem* folder = agentFolder(args["folder"].toString(), true, why);
+        if (!folder) return fail(why);
+        myOpFolder = folder;
+        p->setFolderName(folder->text(kColName));
+    }
     myMouseModeDone = true;
     updateOp();
     if (p->statusIsError()) return fail(p->statusText());
@@ -1110,5 +1168,30 @@ void MainWindow::showAgentHelp(int port, QWidget* parent) {
     buttons->addWidget(close);
     layout->addLayout(buttons);
     dialog.exec();
+}
+
+QTreeWidgetItem* MainWindow::agentFolder(const QString& path, bool create, QString& error) {
+    QTreeWidgetItem* folder = nullptr;
+    for (const QString& name : path.split('/', Qt::SkipEmptyParts)) {
+        QTreeWidgetItem* found = nullptr;
+        const int count = folder ? folder->childCount() : myTree->topLevelItemCount();
+        for (int i = 0; i < count && !found; ++i) {
+            QTreeWidgetItem* it = folder ? folder->child(i) : myTree->topLevelItem(i);
+            if (isCollection(it) && !isLabel(it) && it->text(kColName) == name) found = it;
+        }
+        if (!found) {
+            if (!create) {
+                error = "No folder " + path + ".";
+                return nullptr;
+            }
+            found = addCollection(name, true, true, folder);
+            found->setExpanded(true);
+            myItemIndexValid = false;
+            setModified(true);
+        }
+        folder = found;
+    }
+    if (!folder) error = "An empty folder path.";
+    return folder;
 }
 

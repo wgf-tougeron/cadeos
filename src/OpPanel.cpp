@@ -90,6 +90,10 @@ bool OpPanel::folderChosen() const {
     return myFolder && !myFolder->text().isEmpty();
 }
 
+void OpPanel::setFolderName(const QString& name) {
+    if (myFolder) myFolder->setText(name);
+}
+
 void OpPanel::setResultName(const QString& name) {
     if (myName) myName->setText(name);
 }

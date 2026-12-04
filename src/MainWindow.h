@@ -281,6 +281,9 @@ private:
     /// {uid, type, index}; the shape and its name, or false and why.
     bool agentRef(const QJsonValue& ref, std::pair<TopoDS_Shape, QString>& shape, QString& error) const;
     Part* agentObject(const QJsonValue& ref, QString& error) const;  // a whole object only
+    /// A folder by its path ("dice", "parts/dice"; empty: none = the root); missing ones
+    /// made when `create`. Null (and why) if it cannot be found.
+    QTreeWidgetItem* agentFolder(const QString& path, bool create, QString& error);
     QJsonObject runAgentOperation(const QJsonObject& args, QString& error);
     QString agentRefusal() const;  // why an action cannot be done now (empty: it can)
     bool myAgentStart = false;     // an operation opened by an agent: no selection taken
