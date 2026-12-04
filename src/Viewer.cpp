@@ -666,9 +666,17 @@ QImage Viewer::image(bool trihedron, ImageBackground background) const {
 }
 
 QImage Viewer::image() const {
+    return image(0);
+}
+
+QImage Viewer::image(int width) const {
     DLOG_SLOW("Viewer::image");
     Standard_Integer w = 0, h = 0;
     myView->Window()->Size(w, h);
+    if (width > 0 && w > 0) {  // rendered at that size (off screen), not stretched
+        h = std::max(1, int(std::lround(double(h) * width / w)));
+        w = width;
+    }
     Image_PixMap pix;
     if (w <= 0 || h <= 0 || !myView->ToPixMap(pix, w, h, Graphic3d_BT_RGB)) return QImage();
     QImage im(int(pix.Width()), int(pix.Height()), QImage::Format_RGB32);

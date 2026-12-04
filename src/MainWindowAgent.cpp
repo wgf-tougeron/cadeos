@@ -475,8 +475,10 @@ void MainWindow::setupAgentServer() {
         }});
 
     myAgentServer->addTool(Tool{
-        "get_view_image", "An image (PNG) of a 3D view (default: the active one), as the user sees it.",
-        schema({{"width", QJsonObject{{"type", "integer"}, {"description", "at most this many pixels wide (default 1000)"}}},
+        "get_view_image",
+        "An image (PNG) of a 3D view (default: the active one), as the user sees it, rendered at the width asked "
+        "(the view's proportions kept).",
+        schema({{"width", QJsonObject{{"type", "integer"}, {"description", "pixels wide, 64 to 2000 (default 1000)"}}},
                 {"view", QJsonObject{{"type", "integer"}, {"description", "the view's number (list_views)"}}}}),
         [this](const QJsonObject& args, QString& error) {
             Viewer* viewer = myViewer;
@@ -489,13 +491,12 @@ void MainWindow::setupAgentServer() {
                     return QJsonArray();
                 }
             }
-            QImage image = viewer->image();
+            const int width = std::clamp(args["width"].toInt(1000), 64, 2000);
+            QImage image = viewer->image(width);
             if (image.isNull()) {
                 error = "The view could not be captured.";
                 return QJsonArray();
             }
-            const int width = std::max(64, args["width"].toInt(1000));
-            if (image.width() > width) image = image.scaledToWidth(width, Qt::SmoothTransformation);
             return QJsonArray{AgentServer::image(png(image))};
         }});
 
@@ -628,10 +629,13 @@ void MainWindow::setupAgentServer() {
    - folder: a folder path ("dice", "parts/dice") where the new objects go (made if missing)
 5. delete_objects, rename_object, select (to show the user what you mean), create_folder, move_to_folder
    (folders are the tree's: list_objects shows them), set_visibility (per 3D view: list_views),
-   set_selectable (active or not: an inactive object cannot be clicked).
+   set_selectable (active or not: an inactive object cannot be clicked). All of these, showing and hiding
+   included, are undone by Ctrl+Z like the operations (one step for a whole begin_work ... end_work).
 6. end_work. If an action answers that the user stopped you, stop and tell them.
 
 Hints:
+- Tool schemas: if a parameter the guide names seems missing, read the tool's schema again (get_study gives
+  Cadeos's version; a Cadeos started again may have new tools).
 - Locked objects (locked: true) are the user's protection: they cannot be changed, deleted or renamed, and
   there is no way for you to unlock them. Ask the user, or work on a copy ("copy": true where offered).
 - "Do as in this file": read_study_file (path) gives its objects and journal; with uid, how that object was
@@ -782,7 +786,8 @@ Hints:
     myAgentServer->addTool(Tool{
         "set_visibility",
         "Shows or hides objects (and the content of folders) in a 3D view: the active one by default, a view number, "
-        "or \"all\". Each view has its own visibility.",
+        "or \"all\". Each view has its own visibility. Undoable like any change (Ctrl+Z; inside begin_work / end_work: "
+        "part of that one step).",
         schema({{"objects", QJsonObject{{"type", "array"}, {"description", "references"}}},
                 {"folders", QJsonObject{{"type", "array"}, {"description", "folder paths: their content"}}},
                 {"visible", QJsonObject{{"type", "boolean"}}},
@@ -813,7 +818,7 @@ Hints:
     myAgentServer->addTool(Tool{
         "set_selectable",
         "Activates or deactivates objects (and the content of folders): an inactive object is shown but cannot be "
-        "clicked (the pointer column of the tree).",
+        "clicked (the pointer column of the tree). Undoable (Ctrl+Z) like set_visibility.",
         schema({{"objects", QJsonObject{{"type", "array"}}}, {"folders", QJsonObject{{"type", "array"}}},
                 {"selectable", QJsonObject{{"type", "boolean"}}}},
                {"selectable"}),

@@ -141,6 +141,8 @@ public:
     /// button held; given back by sketchRegion.
     void startRegionSelection(const QPoint& from);
     QImage image() const;
+    /// The view rendered `width` pixels wide (its proportions kept; 0: its own size).
+    QImage image(int width) const;
     enum class ImageBackground { View, White, Transparent };
     QImage image(bool trihedron, ImageBackground background) const;
     void resizeLater();  // the window's new size read again a bit later (X applies it late)
