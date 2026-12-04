@@ -125,6 +125,9 @@ public:
     QJsonArray values() const;
     /// Gives these values (values()) back to the fields of the same names; no changed() signal.
     void applyValues(const QJsonArray& values);
+    /// What the panel asks (for agents): its tabs, fields (name, label, kind, accepted
+    /// types, tab, optional) and values (name, label, type, tab, default, choices).
+    QJsonObject describe() const;
     std::vector<TopoDS_Shape> shapes(const QString& field) const;
     TopoDS_Shape shape(const QString& field) const;  // first one, or null
     QStringList names(const QString& field) const;

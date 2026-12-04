@@ -43,6 +43,9 @@ int main(int argc, char** argv) {
     parser.addOption(writeIcons);
     QCommandLineOption noSplash("no-splash", "Start without the splash screen.");
     parser.addOption(noSplash);
+    QCommandLineOption agentPort("agent-port",
+                                 "Let AI agents connect (MCP server on 127.0.0.1:<port>), for this run.", "port");
+    parser.addOption(agentPort);
     parser.addVersionOption();
     parser.addPositionalArgument("study", "A study to open (*.cdos).", "[study]");
     parser.process(app);
@@ -67,6 +70,7 @@ int main(int argc, char** argv) {
     }
     MainWindow w(parser.value(devStudy));
     w.show();
+    if (parser.isSet(agentPort)) w.startAgentServer(parser.value(agentPort).toInt());
     // The objects drawn once the window is there (after the splash screen: drawing
     // blocks the event loop).
     QTimer::singleShot(splashScreen ? 1600 : 0, &w, [&w] { w.drawDeferred(); });

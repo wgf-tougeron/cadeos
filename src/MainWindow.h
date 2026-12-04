@@ -84,6 +84,9 @@ public:
     /// Opens a study file (as File > Open; given on the command line); false and a
     /// message if it cannot.
     bool openStudyFile(const QString& path);
+    /// The MCP server for AI agents on 127.0.0.1:port (0: stopped); false (and a
+    /// message) if it cannot listen.
+    bool startAgentServer(int port);
     void batchExport();  // the selected objects and folders, one file each, in one folder
     /// Draws the objects of the session restored at startup (once the window is shown).
     void drawDeferred();
@@ -253,6 +256,20 @@ private:
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore };
     static const std::map<Op, QString>& opTitles();
+    // --- Agents (MainWindowAgent.cpp): the MCP server's tools ---
+    void setupAgentServer();
+    /// The journal entries leading to these objects' state (indices, in order): the
+    /// entries that made or changed them, back through what they were made from.
+    std::vector<int> historyOf(std::set<qint64> uids) const;
+    /// What an agent needs about an object (geometry summary, lineage...); subShapes:
+    /// "faces", "edges", "vertices" or "solids" listed with their geometry (at most `max`).
+    QJsonObject objectInfo(const Part* part, const QString& subShapes, int max) const;
+    QJsonArray operationCatalog();  // every operation's panel described (built once)
+    static bool measureOf(const Part& part, double& value);
+    static std::vector<PrimKind> primitiveKinds();
+    class AgentServer* myAgentServer = nullptr;
+    QLabel* myAgentLabel = nullptr;  // status bar: the port agents connect to
+    QJsonArray myOpCatalog;
     // --- Journal and lineage (MainWindowJournal.cpp) ---
     /// An operation as the journal keeps it, read from its panel before OK.
     struct OpRecord {

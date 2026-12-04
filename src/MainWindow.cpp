@@ -1050,6 +1050,14 @@ std::unique_ptr<QSettings> openSettings() {
 constexpr int kLayoutVersion = 3;  // 2: separate Scene and Parameters docks; 3: menus regrouped
 }  // namespace
 
+bool MainWindow::measureOf(const Part& part, double& value) {
+    return measureValue(part, value);
+}
+
+std::vector<PrimKind> MainWindow::primitiveKinds() {
+    return {std::begin(kPrimitives), std::end(kPrimitives)};
+}
+
 MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPath) {
     // Diagnostic log: the terminal, and in development mode cadeos.log next to the study.
     if (!devStudyPath.isEmpty())
@@ -1108,6 +1116,9 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     myStatusTimer->setSingleShot(true);
     myStatusTimer->setInterval(100);
     connect(myStatusTimer, &QTimer::timeout, this, &MainWindow::updateStatusCounts);
+    // AI agents (preference): the MCP server on this computer.
+    if (openSettings()->value("agent/enabled", false).toBool())
+        QTimer::singleShot(0, this, [this] { startAgentServer(openSettings()->value("agent/port", 8765).toInt()); });
 
     // Development mode: restore the session saved on the last close.
     bool restored = false;
@@ -9539,6 +9550,25 @@ void MainWindow::showPreferences() {
     pixel->setChecked(openSettings()->value("ui/pixelIcons", true).toBool());
     connect(pixel, &QCheckBox::toggled, this, [](bool on) { openSettings()->setValue("ui/pixelIcons", on); });
     form->addRow("Icons", pixel);
+    // AI agents on this computer (MCP server on 127.0.0.1).
+    auto* agents = new QCheckBox("Let AI agents connect (this computer only)");
+    agents->setChecked(openSettings()->value("agent/enabled", false).toBool());
+    auto* agentPort = new NumberEdit(openSettings()->value("agent/port", 8765).toInt());
+    agentPort->setIntegerOnly(true);
+    auto applyAgents = [this, agents, agentPort, refuse] {
+        bool ok = false;
+        const double port = agentPort->value(&ok);
+        if (!ok) return;
+        if (port < 1024 || port > 65535) return refuse(agentPort, "From 1024 to 65535");
+        openSettings()->setValue("agent/enabled", agents->isChecked());
+        openSettings()->setValue("agent/port", int(port));
+        if (!startAgentServer(agents->isChecked() ? int(port) : 0)) refuse(agentPort, "Port unavailable");
+        else agentPort->setStyleSheet(QString());
+    };
+    connect(agents, &QCheckBox::toggled, this, applyAgents);
+    onCommit(agentPort, applyAgents);
+    form->addRow("Agents (MCP)", agents);
+    form->addRow("Agent port", agentPort);
     // Colors: a button per theme color.
     form = colorsPage;
     const std::pair<QColor*, const char*> colors[] = {

@@ -12,7 +12,7 @@ endif()
 # optimized anyway. Release stays the default for deployment.
 set(CMAKE_CXX_FLAGS_DEV "-O0" CACHE STRING "Flags of the Dev build type")
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Sql Network)
 # OpenCascade CMake targets are not used: on Ubuntu they needlessly require
 # libtbb-dev. The shared libraries are linked directly instead.
 set(OpenCASCADE_INCLUDE_DIR /usr/include/opencascade)
@@ -45,6 +45,7 @@ add_executable(cadeos
   src/NumberEdit.cpp src/NumberEdit.h src/Palette.h src/Log.cpp src/Log.h src/Splash.cpp src/Splash.h
   src/OperationPanel.h
   src/MainWindowJournal.cpp src/LineageGutter.cpp src/LineageGutter.h
+  src/MainWindowAgent.cpp src/AgentServer.cpp src/AgentServer.h
 )
 # The version shown by the application (splash screen, About, --version): the date of
 # the last commit, its number in that day and its short hash (2026-12-02.7 (5ecb6da)),
@@ -88,6 +89,7 @@ target_precompile_headers(cadeos PRIVATE
 target_link_libraries(cadeos PRIVATE
   Qt6::Widgets
   Qt6::Sql
+  Qt6::Network
   X11
   ${OCCT_LIB_FILES}
 )

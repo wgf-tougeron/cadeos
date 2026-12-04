@@ -293,17 +293,7 @@ void MainWindow::scheduleJournal() {
     });
 }
 
-/// The history of the selected objects: going back through the journal, every entry
-/// that made or changed one of them, then (an entry that made it) everything it was
-/// made from, (an entry that changed it) its tools; in the order it happened.
-void MainWindow::refreshJournal(bool keepScroll) {
-    if (myTree) myTree->viewport()->update();  // the lineage arrows (parents may have changed)
-    if (!myJournalView || !myJournalDock->isVisible() || myJournalDock->visibleRegion().isEmpty()) return;
-    DLOG_SLOW("MainWindow::refreshJournal");
-    std::set<qint64> wanted;
-    for (const Part* p : selectedObjects()) wanted.insert(p->uid);
-    for (const SubShape& s : selectedSubShapes())
-        if (s.part) wanted.insert(s.part->uid);
+std::vector<int> MainWindow::historyOf(std::set<qint64> wanted) const {
     auto touches = [&](const QJsonArray& refs) {
         for (const QJsonValue& v : refs)
             if (wanted.count(v.toObject()["uid"].toInteger())) return true;
@@ -321,6 +311,19 @@ void MainWindow::refreshJournal(bool keepScroll) {
                 if (const qint64 uid = v.toObject()["uid"].toInteger()) wanted.insert(uid);
     }
     std::reverse(history.begin(), history.end());
+    return history;
+}
+
+/// The history of the selected objects (historyOf), with its folds and links.
+void MainWindow::refreshJournal(bool keepScroll) {
+    if (myTree) myTree->viewport()->update();  // the lineage arrows (parents may have changed)
+    if (!myJournalView || !myJournalDock->isVisible() || myJournalDock->visibleRegion().isEmpty()) return;
+    DLOG_SLOW("MainWindow::refreshJournal");
+    std::set<qint64> wanted;
+    for (const Part* p : selectedObjects()) wanted.insert(p->uid);
+    for (const SubShape& s : selectedSubShapes())
+        if (s.part) wanted.insert(s.part->uid);
+    const std::vector<int> history = historyOf(wanted);
 
     const QString text = palette().color(QPalette::Text).name();
     myJournalView->document()->setDefaultStyleSheet(

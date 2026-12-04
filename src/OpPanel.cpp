@@ -458,6 +458,55 @@ QJsonArray OpPanel::values() const {
     return values;
 }
 
+QJsonObject OpPanel::describe() const {
+    static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
+        {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},     {TopAbs_FACE, "face"},
+        {TopAbs_SHELL, "shell"},   {TopAbs_SOLID, "solid"}, {TopAbs_COMPSOLID, "compsolid"},
+        {TopAbs_COMPOUND, "compound"}, {TopAbs_SHAPE, "shape"}};
+    static const QStringList optional = {"optional", "geometric center", "origin"};
+    static const QStringList ignored = {"preview", "onTop", "showOriginal"};
+    QJsonArray tabs;
+    for (int i = 0; i < myTabs->count(); ++i) tabs.append(myTabs->tabText(i).remove('&'));
+    QJsonArray fields;
+    for (const auto& f : myFields) {
+        QJsonArray accepts;
+        for (TopAbs_ShapeEnum t : f->spec.accepted) accepts.append(typeNames.count(t) ? typeNames.at(t) : "shape");
+        QJsonObject o{{"name", f->spec.name},
+                      {"label", f->spec.label},
+                      {"kind", f->spec.kind == FieldKind::Single ? "single" : f->spec.kind == FieldKind::Set ? "set" : "list"},
+                      {"accepts", accepts.isEmpty() ? QJsonArray{"any"} : accepts},
+                      {"tab", f->tab},
+                      {"hint", f->spec.placeholder}};
+        if (optional.contains(f->spec.placeholder)) o["optional"] = true;
+        fields.append(o);
+    }
+    QJsonArray values;
+    for (const Value& v : myValues) {
+        if (ignored.contains(v.name)) continue;
+        QJsonObject o{{"name", v.name}, {"label", QString(v.label).remove('&')}, {"tab", v.tab}};
+        if (auto* edit = qobject_cast<NumberEdit*>(v.widget)) {
+            o["type"] = edit->integerOnly() ? "integer" : "number";
+            o["default"] = v.defaultValue;
+        } else if (auto* combo = qobject_cast<QComboBox*>(v.widget)) {
+            o["type"] = "choice";
+            QJsonArray items;
+            for (int i = 0; i < combo->count(); ++i) items.append(combo->itemText(i));
+            o["choices"] = items;
+        } else if (qobject_cast<QCheckBox*>(v.widget)) {
+            o["type"] = "option";
+            o["default"] = v.defaultValue != 0;
+        } else if (v.widget->property("color").isValid()) {
+            o["type"] = "color";
+        } else {
+            continue;
+        }
+        values.append(o);
+    }
+    QJsonObject d{{"fields", fields}, {"values", values}};
+    if (!tabs.isEmpty()) d["tabs"] = tabs;
+    return d;
+}
+
 void OpPanel::applyValues(const QJsonArray& values) {
     for (const QJsonValue& item : values) {
         const QJsonObject o = item.toObject();
