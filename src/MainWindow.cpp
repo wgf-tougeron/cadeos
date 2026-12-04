@@ -2255,7 +2255,12 @@ void MainWindow::createSidePanel() {
         auto* narrow = new Narrow;
         narrow->setParent(myTreeButtons);
         const std::vector<QPushButton*> buttons{newColl, newLabelButton, saveCameraButton};
-        for (QPushButton* b : buttons) b->setProperty("fullText", b->text());
+        for (QPushButton* b : buttons) {
+            b->setProperty("fullText", b->text());
+            // Their text never keeps the tree wide: only their icon's width is a minimum.
+            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            b->setMinimumWidth(30);
+        }
         narrow->fit = [this, buttons] {
             int needed = 0;
             for (QPushButton* b : buttons) {
