@@ -11047,6 +11047,7 @@ void MainWindow::exportShapes() {
             const int fromFilter = kExportFormats.indexOf(filter.section(' ', 0, 0));
             file += "." + kExportSuffixes[fromFilter >= 0 ? fromFilter : 3];
         }
+        QDir().mkpath(QFileInfo(file).absolutePath());  // a folder typed that does not exist yet: made
         const int format = exportFormatOf(file);
         if (!meshAsked) {  // once: compression, and the mesh for STL / VTK
             if (!exportOptionsDialog(false, item, choices, format <= 1)) break;
@@ -11095,8 +11096,9 @@ void MainWindow::batchExport() {
     ExportChoices choices;
     if (!exportOptionsDialog(true, items.front(), choices)) return;
     const QDir dir(choices.folder);
-    if (choices.folder.isEmpty() || !dir.exists()) {
-        QMessageBox::warning(this, "Batch export", "No such folder:\n" + choices.folder);
+    // A folder that does not exist yet is made, with its missing parents (like mkdir -p).
+    if (choices.folder.isEmpty() || (!dir.exists() && !QDir().mkpath(choices.folder))) {
+        QMessageBox::warning(this, "Batch export", "This folder cannot be made:\n" + choices.folder);
         return;
     }
     ExportReport report;
