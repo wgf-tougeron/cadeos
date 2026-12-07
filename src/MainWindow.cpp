@@ -1422,12 +1422,7 @@ void MainWindow::createActions() {
     duplicateAct->setShortcut(QKeySequence("Ctrl+D"));
     operationActs.push_back(duplicateAct);
     editMenu->insertAction(editMenu->actions().value(3), duplicateAct);  // after Undo / Redo
-    for (const auto& [o, icon, label] : std::initializer_list<std::tuple<Op, QIcon, const char*>>{
-             {Op::Projection, icons::projection(), "Projection"}, {Op::Normal, icons::normal(), "Normal"},
-             {Op::ClosestPoints, icons::closestPoints(), "Closest points"}, {Op::Restore, icons::restore(), "Restore"}}) {
-        const Op op = o;
-        operationActs.push_back(operationsMenu->addAction(icon, label, this, [this, op] { startOp(op); }));
-    }
+    // (Projection: Transform; Normal, Closest points: Measure; Restore: Modify.)
 
     // --- Generate: shapes swept from other shapes ---
     QMenu* generateMenu = menuBar()->addMenu("&Generate");
@@ -1462,6 +1457,7 @@ void MainWindow::createActions() {
     QAction* removeSubAct = modifyMenu->addAction(icons::removeSubShapes(), "Remove sub-shapes", this,
                                                   [this] { startOp(Op::RemoveSubShapes); });
     modifyActs.push_back(removeSubAct);
+    modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
 
     // --- Measure: dimensions (objects of the tree; drag a label to move it) ---
     QMenu* measureMenu = menuBar()->addMenu("Mea&sure");
@@ -1477,6 +1473,9 @@ void MainWindow::createActions() {
                                             [this, o] { startOp(o); });
         measureActs.push_back(a);
     }
+    measureActs.push_back(measureMenu->addAction(icons::normal(), "Normal", this, [this] { startOp(Op::Normal); }));
+    measureActs.push_back(
+        measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
 
     // --- Boolean: new objects from others ---
     QMenu* booleanMenu = menuBar()->addMenu("&Boolean");  // Alt+O: OK of the panels
@@ -1500,6 +1499,8 @@ void MainWindow::createActions() {
     QAction* moveToAct = transformMenu->addAction(icons::moveTo(), "&Move to", this,
                                                   [this] { startOp(Op::MoveTo); });
     QAction* mirrorAct = transformMenu->addAction(icons::mirror(), "M&irror", this, [this] { startOp(Op::Mirror); });
+    QAction* projectionAct =
+        transformMenu->addAction(icons::projection(), "Projection", this, [this] { startOp(Op::Projection); });
     // (No "with the mouse" entries: translation, rotation, extrusion, revolution and scale
     // start their mouse mode by themselves, tryStartMouseMode.)
     mySelectionActions = {exportAct};
@@ -1665,6 +1666,7 @@ void MainWindow::createActions() {
     transformBar->addAction(rotateAct);
     transformBar->addAction(moveToAct);
     transformBar->addAction(mirrorAct);
+    transformBar->addAction(projectionAct);
 
     QToolBar* modifyBar = addToolBar("Modify");
     modifyBar->setObjectName("ModifyToolbar");
