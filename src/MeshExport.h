@@ -10,6 +10,8 @@
 
 #include <TopoDS_Shape.hxx>
 #include <QString>
+#include <cstddef>
+#include <functional>
 
 namespace meshexport {
 
@@ -31,13 +33,18 @@ struct Report {
     int degenerate = 0;  // dropped (zero area)
     int openEdges = 0;   // triangle edges with one triangle only, in closed shells / solids
     int faces = 0;       // faces meshed
+    bool cancelled = false;
 };
+
+/// Faces done, faces, triangles so far; false cancels. Called from the calling
+/// thread several times a second while the faces are meshed (in other threads).
+using Progress = std::function<bool(int, int, std::size_t)>;
 
 enum class Format { Stl, Vtk };
 
 /// Writes the faces of a shape as a triangle mesh; coordinates multiplied by
 /// `scale` (units). False with a message if it cannot (no faces, file...).
 bool write(const QString& path, Format format, const TopoDS_Shape& shape, const Settings& settings, bool ascii,
-           double scale, Report& report, QString* error);
+           double scale, Report& report, QString* error, const Progress& progress = {});
 
 }  // namespace meshexport

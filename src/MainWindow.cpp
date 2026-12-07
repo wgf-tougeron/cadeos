@@ -10909,8 +10909,26 @@ void MainWindow::writeExportItem(const QString& path, int format, const ExportIt
         const double modelMeters = myUnitMeters ? 1.0 : 0.001;
         const double scale = c.units == 1 ? modelMeters / 0.001 : c.units == 2 ? modelMeters : 1.0;
         meshexport::Report r;
+        // The faces are meshed in other threads; this one shows the progress and
+        // keeps the window alive, and Cancel stops the export.
+        QProgressDialog progress(QString("Meshing %1...").arg(label), "Cancel", 0, 0, this);
+        progress.setWindowModality(Qt::WindowModal);
+        progress.setMinimumDuration(400);
+        progress.setAutoClose(false);
+        progress.setAutoReset(false);
+        QApplication::restoreOverrideCursor();
+        auto onProgress = [&](int done, int faces, std::size_t triangles) {
+            progress.setMaximum(std::max(1, faces));
+            progress.setValue(done);
+            progress.setLabelText(QString("Meshing %1: %2 / %3 faces, %4 triangles")
+                                      .arg(label).arg(done).arg(faces).arg(qulonglong(triangles)));
+            QApplication::processEvents();
+            return !progress.wasCanceled();
+        };
         ok = meshexport::write(path, format == 0 ? meshexport::Format::Stl : meshexport::Format::Vtk, item.shape, c.mesh,
-                               c.ascii, scale, r, &error);
+                               c.ascii, scale, r, &error, onProgress);
+        progress.close();
+        QApplication::setOverrideCursor(Qt::WaitCursor);
         if (ok && r.openEdges > 0) report.holes << QString("%1: %2 open triangle edges").arg(label).arg(r.openEdges);
         dlog::write("export", QString("%1: %2 triangles, %3 degenerate dropped, %4 open edges")
                                   .arg(path).arg(r.triangles).arg(r.degenerate).arg(r.openEdges));
