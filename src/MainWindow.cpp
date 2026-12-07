@@ -10760,7 +10760,9 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
         folderRow->addWidget(folder, 1);
         folderRow->addWidget(browse);
         connect(browse, &QPushButton::clicked, &dialog, [&] {
-            const QString dir = QFileDialog::getExistingDirectory(&dialog, "Output folder", folder->text());
+            // The files are shown too: what the export would overwrite.
+            const QString dir = QFileDialog::getExistingDirectory(&dialog, "Output folder", folder->text(),
+                                                                  QFileDialog::DontUseNativeDialog);
             if (!dir.isEmpty()) folder->setText(dir);
         });
         form->addRow("Folder", folderRow);
