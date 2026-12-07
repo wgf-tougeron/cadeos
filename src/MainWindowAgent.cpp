@@ -26,6 +26,7 @@
 #include <TopoDS_Compound.hxx>
 #include <QApplication>
 #include <QBuffer>
+#include <QEvent>
 #include <QMenuBar>
 #include <QMenu>
 #include <QToolBar>
@@ -1297,6 +1298,18 @@ bool MainWindow::startAgentServer(int port) {
     if (!myAgentLabel) {
         myAgentLabel = new QLabel;
         myAgentLabel->setObjectName("agentPort");
+        // A click on it: how to connect an agent to this study.
+        struct Click : QObject {
+            MainWindow* window;
+            explicit Click(MainWindow* w) : window(w) {}
+            bool eventFilter(QObject*, QEvent* e) override {
+                if (e->type() == QEvent::MouseButtonRelease && window->myAgentServer)
+                    window->showAgentHelp(window->myAgentServer->port(), window);
+                return false;
+            }
+        };
+        myAgentLabel->installEventFilter(new Click(this));
+        myAgentLabel->setCursor(Qt::PointingHandCursor);
         statusBar()->addPermanentWidget(myAgentLabel);
     }
     myAgentLabel->setText(QString("MCP %1").arg(port));
@@ -1645,26 +1658,23 @@ void MainWindow::showAgentHelp(int port, QWidget* parent) {
     QDialog dialog(parent ? parent : this);
     dialog.setWindowTitle("Connecting an AI agent");
     auto* layout = new QVBoxLayout(&dialog);
-    auto* text = new QLabel(
-        QString("With Claude Code: run these lines once in a terminal, then start a new Claude session while "
-                "Cadeos is open. Each Cadeos open at the same time takes the next port (%1, %2, %3...).")
-            .arg(port).arg(port + 1).arg(port + 2));
-    text->setWordWrap(true);
-    layout->addWidget(text);
-    QStringList lines;
-    for (int i = 0; i < 3; ++i)
-        lines << QString("claude mcp add --scope user --transport http %1 http://127.0.0.1:%2/mcp")
-                     .arg(i == 0 ? QString("cadeos") : QString("cadeos-%1").arg(i + 1))
-                     .arg(port + i);
+    // This study's port only: 8765 = cadeos, 8766 = cadeos-2...
+    const int base = 8765;
+    const QString name = port <= base ? QString("cadeos") : QString("cadeos-%1").arg(port - base + 1);
+    const QStringList lines{QString("claude mcp add --scope user --transport http %1 http://127.0.0.1:%2/mcp").arg(name).arg(port)};
+    layout->addWidget(new QLabel("With Claude Code, run this once:"));
     auto* command = new QPlainTextEdit(lines.join("\n"));
     command->setReadOnly(true);
     command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     command->setLineWrapMode(QPlainTextEdit::NoWrap);
-    command->setFixedHeight(command->fontMetrics().lineSpacing() * 4 + 12);
+    command->setFixedHeight(command->fontMetrics().lineSpacing() * 2 + 12);
     int widest = 0;
     for (const QString& line : lines) widest = std::max(widest, command->fontMetrics().horizontalAdvance(line));
     command->setMinimumWidth(widest + 40);
     layout->addWidget(command);
+    auto* after = new QLabel("then quit and resume your Claude session.\nType then /mcp to check the MCP server is active. "
+                             "Choose Reconnect if needed.");
+    layout->addWidget(after);
     auto* buttons = new QHBoxLayout;
     buttons->addStretch();
     auto* copy = new QPushButton("Copy");

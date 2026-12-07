@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 #include "CadeosVersion.h"
 #include "MainWindow.h"
+#include "AgentServer.h"
 #include "LineageGutter.h"
 #include "Log.h"
 #include <limits>
@@ -9903,7 +9904,7 @@ void MainWindow::showPreferences() {
     connect(agentsHelp, &QToolButton::clicked, this, [this, agentPort, &dialog] {
         bool ok = false;
         const double port = agentPort->value(&ok);
-        showAgentHelp(ok ? int(port) : 8765, &dialog);
+        showAgentHelp(myAgentServer && myAgentServer->running() ? int(myAgentServer->port()) : ok ? int(port) : 8765, &dialog);
     });
     agentsLayout->addWidget(agentsHelp);
     form->addRow("Agents (MCP)", agentsRow);
