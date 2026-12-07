@@ -13412,7 +13412,12 @@ bool MainWindow::handleSketchKey(QEvent* event) {
     if (k == Qt::Key_Escape) {
         sketchEscape();
     } else if (k == Qt::Key_Return || k == Qt::Key_Enter) {
-        QTimer::singleShot(0, this, [this] { finishSketch(true); });
+        // Ends what is being drawn (a spline is made, a chain of segments stops), never the sketch
+        // (Finish does).
+        if ((mySketchTool == SketchTool::Spline || mySketchTool == SketchTool::BSpline) && !mySketchClicks.empty())
+            finishSketchSpline();
+        else if (!mySketchClicks.empty() || !mySketchPicks.empty())
+            sketchEscape();
     } else if (k == Qt::Key_Delete) {
         deleteSketchSelection();
     } else if (undo && !mySketchUndo.empty()) {
