@@ -1399,12 +1399,7 @@ void MainWindow::createActions() {
     myEditSketchAct = buildMenu->addAction(icons::editSketch(), "Edit sketch", this, [this] { editSelectedSketch(); });
     myEditSketchAct->setEnabled(false);
     buildActs.push_back(myEditSketchAct);
-    buildMenu->addSeparator();
-    buildActs.push_back(nullptr);
-    QAction* newCollAct = buildMenu->addAction(icons::newFolder(),
-                                               "New folder", this,
-                                               &MainWindow::groupIntoCollection);
-    buildActs.push_back(newCollAct);
+    buildMenu->addSeparator();  // (New folder: the tree's button)
     buildMenu->addAction("To folder", this, &MainWindow::compoundToCollection);
     buildMenu->addAction("To compound", this, &MainWindow::collectionToCompound);
 
