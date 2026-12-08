@@ -10754,6 +10754,7 @@ std::vector<MainWindow::ExportItem> MainWindow::exportItems() const {
 /// format too; the mesh (STL, VTK): a level or a deflection and an angle, ASCII,
 /// units. `sample`: an item the level's values are shown for. False if cancelled.
 bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& c, bool meshFormat) {
+    QLineEdit* separatorEdit = nullptr;  // batch export only
     DLOG_SLOW("MainWindow::exportOptionsDialog");
     const auto settings = openSettings();
     c.folder = settings->value("export/folder", QDir::homePath()).toString();
@@ -10788,6 +10789,8 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
             if (!dir.isEmpty()) folder->setText(dir);
         });
         form->addRow("Folder", folderRow);
+        separatorEdit = new QLineEdit(c.separator);  // the file names: the selected folders' and the object's
+        form->addRow("Name separator", separatorEdit);
         form->addRow("Format", format);
     } else {
         format->hide();
@@ -10845,10 +10848,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     form->addRow("Archives", grouping);
     auto* archiveName = new QLineEdit(c.archiveName);
     form->addRow("Archive name", archiveName);
-    // Batch export: the file names are the selected folders' names and the object's, joined by this.
-    auto* separator = new QLineEdit(c.separator);
-    if (batch) form->addRow("Name separator", separator);
-    else separator->hide();
+
     // What the level gives, for one of the shapes (it depends on each one's size).
     auto update = [&] {
         bool ok = false;
@@ -10893,7 +10893,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     c.compression = compression->currentIndex();
     c.archiveEach = grouping->currentIndex() == 0;
     c.archiveName = archiveName->text().trimmed().isEmpty() ? QString("cadeos-export") : archiveName->text().trimmed();
-    if (batch) c.separator = separator->text();  // anything, several characters too (even nothing)
+    if (batch && separatorEdit) c.separator = separatorEdit->text();  // anything, several characters too (even nothing)
     // Remembered for the next time.
     if (batch) {
         settings->setValue("export/folder", c.folder);
