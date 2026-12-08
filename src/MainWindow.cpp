@@ -7401,7 +7401,7 @@ void MainWindow::startOp(Op op) {
         op == Op::AddSubShapes)
         // Add / Remove sub-shapes: never a copy by default (issue 104).
         p->addOption(-1, "copy", "Make a copy",
-                     op == Op::AddSubShapes || op == Op::RemoveSubShapes ? false : gOptions.copy);
+                     op == Op::AddSubShapes || op == Op::RemoveSubShapes || op == Op::Split ? false : gOptions.copy);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
@@ -7414,10 +7414,13 @@ void MainWindow::startOp(Op op) {
     if (!lookOnly) {
         // Preview: off by itself when the inputs are big (Preferences: Preview limit);
         // OK computes the result anyway.
-        // Duplicate, Detach and the aggregates (wire, shell, compsolid, compound): no preview by default (issue 102).
+        // Duplicate, Detach, Add / Remove sub-shapes and the aggregates (wire, shell, compsolid,
+        // compound): no preview by default (issue 102).
         const bool noPreview = op == Op::Duplicate || op == Op::Detach || op == Op::Wire || op == Op::Shell ||
-                               op == Op::CompSolid || op == Op::Compound;
-        p->addOption(-1, "preview", "Preview", noPreview ? false : gOptions.preview);
+                               op == Op::CompSolid || op == Op::Compound || op == Op::AddSubShapes ||
+                               op == Op::RemoveSubShapes;
+        myPreviewDefault = noPreview ? false : gOptions.preview;
+        p->addOption(-1, "preview", "Preview", myPreviewDefault);
         p->addOption(-1, "onTop", "Preview on top", gOptions.onTop == 1);
         // What the preview shows: points, edges, faces (the preview only; the
         // object made gets its usual display).
@@ -7559,7 +7562,7 @@ void MainWindow::updateOp() {
                 myPreviewCountKey = key;
                 myPreviewCount = vertices.Extent();
             }
-            p->setOption("preview", myGrabbing || (gOptions.preview && myPreviewCount <= gPreviewLimit));
+            p->setOption("preview", myGrabbing || (myPreviewDefault && myPreviewCount <= gPreviewLimit));
         }
         if (!p->option("preview") && !myComputeOnOk) {
             clearOpResult();

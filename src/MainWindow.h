@@ -418,6 +418,7 @@ private:
     bool myShowOriginal = true;  // panel's "Show original" (the white inputs)
     double myPreviewLevel = 3;  // panel's preview detail: precision level n (coefficient 10^-n; 3 = the default)
     QString myPreviewCountKey;  // the inputs whose vertices were counted (preview limit)
+    bool myPreviewDefault = true;  // the operation's preview by default (off for Duplicate, Detach...: issue 102)
     int myPreviewCount = 0;
     int myOpResultDisplay = kDefaultDisplay;  // the preview object's own display (back on OK)
     bool myProbeFound = false;  // New point, live: the point under the cursor
