@@ -100,14 +100,16 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
     return mesh;
 }
 
-Presentation::Presentation(std::shared_ptr<const Mesh> mesh, const Quantity_Color& color, bool triangleEdges)
-    : myMesh(std::move(mesh)), myColor(color), myTriangleEdges(triangleEdges) {
+Presentation::Presentation(std::shared_ptr<const Mesh> mesh, const Quantity_Color& color, bool triangleEdges,
+                           double edgeWidth)
+    : myMesh(std::move(mesh)), myColor(color), myTriangleEdges(triangleEdges), myEdgeWidth(edgeWidth) {
     SetInfiniteState(false);
 }
 
-void Presentation::setLook(const Quantity_Color& color, bool triangleEdges) {
+void Presentation::setLook(const Quantity_Color& color, bool triangleEdges, double edgeWidth) {
     myColor = color;
     myTriangleEdges = triangleEdges;
+    myEdgeWidth = edgeWidth;
     SetToUpdate();
 }
 
@@ -147,7 +149,7 @@ void Presentation::Compute(const Handle(PrsMgr_PresentationManager)&, const Hand
         if (myTriangleEdges) {
             aspect->SetDrawEdges(true);
             aspect->SetEdgeColor(Quantity_Color(0.1, 0.1, 0.1, Quantity_TOC_RGB));
-            aspect->SetEdgeWidth(1);
+            aspect->SetEdgeWidth(myEdgeWidth);
         }
         Handle(Graphic3d_Group) group = prs->NewGroup();
         group->SetGroupPrimitivesAspect(aspect);

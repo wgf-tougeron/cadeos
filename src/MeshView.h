@@ -52,11 +52,13 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
 class Presentation : public AIS_InteractiveObject {
     DEFINE_STANDARD_RTTI_INLINE(Presentation, AIS_InteractiveObject)
 public:
-    Presentation(std::shared_ptr<const Mesh> mesh, const Quantity_Color& color, bool triangleEdges);
+    /// `edgeWidth`: the triangles' edges (pixels, fractions too: thinner, fainter).
+    Presentation(std::shared_ptr<const Mesh> mesh, const Quantity_Color& color, bool triangleEdges, double edgeWidth);
     const std::shared_ptr<const Mesh>& mesh() const { return myMesh; }
     const Quantity_Color& color() const { return myColor; }
     bool triangleEdges() const { return myTriangleEdges; }
-    void setLook(const Quantity_Color& color, bool triangleEdges);
+    double edgeWidth() const { return myEdgeWidth; }
+    void setLook(const Quantity_Color& color, bool triangleEdges, double edgeWidth);
 
 private:
     void Compute(const Handle(PrsMgr_PresentationManager)& manager, const Handle(Prs3d_Presentation)& prs,
@@ -67,6 +69,7 @@ private:
     std::shared_ptr<const Mesh> myMesh;
     Quantity_Color myColor;
     bool myTriangleEdges = false;
+    double myEdgeWidth = 0.5;
 };
 
 }  // namespace meshview

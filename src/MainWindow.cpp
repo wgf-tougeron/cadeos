@@ -407,6 +407,7 @@ TopoDS_Shape edgesOf(const TopoDS_Shape& shape) {
 int gPointSize = 11;
 double gEdgeWidth = 1.5;
 double gIsoWidth = 1.0;
+double gMeshEdgeWidth = 0.5;  // preference "Mesh edge width": the triangles' edges (Mesh > Triangle edges)
 double gSnapPixels = 10;
 /// Display precision of the objects without their own (preference, level n: 10^-n).
 double gDefaultDeflection = 0.001;  // preference "Snap distance": New point "On click"
@@ -1504,7 +1505,7 @@ void MainWindow::createActions() {
         openSettings()->setValue("mesh/triangleEdges", on);
         for (auto& [id, m] : myMeshes)
             if (auto prs = Handle(meshview::Presentation)::DownCast(m.prs); !prs.IsNull()) {
-                prs->setLook(prs->color(), on);
+                prs->setLook(prs->color(), on, gMeshEdgeWidth);
                 if (myViewer->context()->IsDisplayed(prs)) myViewer->context()->Redisplay(prs, Standard_False);
             }
         for (Viewer* v : myViews) v->view()->Redraw();
@@ -9563,6 +9564,7 @@ void MainWindow::restoreLayout() {
     gOptions.previewLevel = s->value("operations/previewLevel", 3).toDouble();
     gDefaultDeflection = std::pow(10.0, -s->value("view/precisionLevel", 3.0).toDouble());
     gLabelStyle = QJsonDocument::fromJson(s->value("labels/style").toString().toUtf8()).object();
+    gMeshEdgeWidth = s->value("mesh/edgeWidth", 0.5).toDouble();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
 }
@@ -9951,6 +9953,21 @@ void MainWindow::showPreferences() {
         });
         form->addRow(label, edit);
     }
+    // The triangles' edges of the meshes (Mesh > Triangle edges): fractions of a pixel too.
+    auto* meshEdge = new NumberEdit(gMeshEdgeWidth);
+    meshEdge->setStep(0.1);
+    onCommit(meshEdge, [this, meshEdge, refuse] {
+        bool ok = false;
+        const double v = meshEdge->value(&ok);
+        if (!ok) return;
+        if (v <= 0) return refuse(meshEdge, "Greater than 0");
+        meshEdge->setStyleSheet(QString());
+        gMeshEdgeWidth = v;
+        openSettings()->setValue("mesh/edgeWidth", v);
+        for (const auto& up : myParts) updateDrawings(up.get());  // the shown meshes follow
+        for (Viewer* view : myViews) view->view()->Redraw();
+    });
+    form->addRow("Mesh edge width", meshEdge);
     form = mousePage;
     auto* snap = new NumberEdit(gSnapPixels);
     snap->setIntegerOnly(true);  // whole pixels
@@ -14457,10 +14474,11 @@ void MainWindow::displayMesh(Part* part, const std::set<int>& views) {
     }
     auto prs = Handle(meshview::Presentation)::DownCast(m->prs);
     if (prs.IsNull()) {
-        prs = new meshview::Presentation(m->mesh, part->color, myMeshEdges);
+        prs = new meshview::Presentation(m->mesh, part->color, myMeshEdges, gMeshEdgeWidth);
         m->prs = prs;
-    } else if (!prs->color().IsEqual(part->color) || prs->triangleEdges() != myMeshEdges) {
-        prs->setLook(part->color, myMeshEdges);
+    } else if (!prs->color().IsEqual(part->color) || prs->triangleEdges() != myMeshEdges ||
+               prs->edgeWidth() != gMeshEdgeWidth) {
+        prs->setLook(part->color, myMeshEdges, gMeshEdgeWidth);
         if (ctx->IsDisplayed(prs)) ctx->Redisplay(prs, Standard_False);
     }
     prs->SetLocalTransformation(part->placement);  // computed on the unplaced geometry
