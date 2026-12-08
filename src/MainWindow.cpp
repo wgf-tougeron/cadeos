@@ -1,4 +1,4 @@
-#include <QFontComboBox>
+#include <QComboBox>
 #include <QCollator>
 #include <QDrag>
 #include <QJsonDocument>
@@ -2567,8 +2567,18 @@ bool MainWindow::askLabelStyle(QJsonObject& style, bool own) {
     QDialog dialog(this);
     dialog.setWindowTitle(own ? "Label style" : "Default label style");
     auto* form = new QFormLayout(&dialog);
-    auto* family = new QFontComboBox;
-    family->setCurrentFont(font);
+    // The fonts built into Cadeos (issue 101: the same on every machine), the interface's first.
+    auto* family = new QComboBox;
+    family->addItem("Interface", QString());
+    for (const char* name : {"Liberation Sans", "Liberation Serif", "Liberation Mono", "DejaVu Sans"})
+        family->addItem(name, QString(name));
+    {
+        QJsonObject all = gLabelStyle;
+        const QJsonObject mine = own ? style : QJsonObject();
+        for (auto it = mine.begin(); it != mine.end(); ++it) all[it.key()] = it.value();
+        const int i = family->findData(all["family"].toString());
+        family->setCurrentIndex(std::max(0, i));
+    }
     form->addRow("Font", family);
     auto* size = new NumberEdit(font.pointSizeF());
     form->addRow("Size", size);
@@ -2614,11 +2624,11 @@ bool MainWindow::askLabelStyle(QJsonObject& style, bool own) {
     }
     bool ok = false;
     const double pt = size->value(&ok);
-    style = QJsonObject{{"family", family->currentFont().family()},
-                        {"bold", bold->isChecked()},
+    style = QJsonObject{{"bold", bold->isChecked()},
                         {"italic", italic->isChecked()},
                         {"color", color.name()}};
     if (ok && pt > 0) style["size"] = pt;
+    if (!family->currentData().toString().isEmpty()) style["family"] = family->currentData().toString();
     return true;
 }
 

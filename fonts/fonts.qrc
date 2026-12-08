@@ -1,0 +1,12 @@
+<RCC>
+  <qresource prefix="/fonts">
+    <file>LiberationSans-Regular.ttf</file>
+    <file>LiberationSans-Bold.ttf</file>
+    <file>LiberationSerif-Regular.ttf</file>
+    <file>LiberationSerif-Bold.ttf</file>
+    <file>LiberationMono-Regular.ttf</file>
+    <file>LiberationMono-Bold.ttf</file>
+    <file>DejaVuSans.ttf</file>
+    <file>DejaVuSans-Bold.ttf</file>
+  </qresource>
+</RCC>

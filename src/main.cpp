@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QFontDatabase>
 #include <QSplashScreen>
 #include <QTimer>
 #include <QCommandLineParser>
@@ -16,6 +17,9 @@ int main(int argc, char** argv) {
     // The OpenCascade view renders into a native X11 window.
     qputenv("QT_QPA_PLATFORM", "xcb");
     QApplication app(argc, argv);
+    // Built-in fonts (labels): the same on every machine.
+    for (const QString& file : QDir(":/fonts").entryList({"*.ttf"}))
+        QFontDatabase::addApplicationFont(":/fonts/" + file);
     QApplication::setApplicationName("Cadeos");
     QApplication::setApplicationVersion(CADEOS_VERSION);
     QApplication::setDesktopFileName("cadeos");  // the desktop entry (icon in the launcher, the task bar)

@@ -4,6 +4,7 @@ project(Cadeos VERSION 0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -27,6 +28,7 @@ foreach(lib ${OCCT_LIBS})
 endforeach()
 
 add_executable(cadeos
+  fonts/fonts.qrc
   src/main.cpp
   src/MainWindow.cpp src/MainWindow.h
   src/MainWindowUndo.cpp
