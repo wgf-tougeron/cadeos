@@ -87,6 +87,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
         entry.views = collectionViews(it);
         entry.selectable = isCollectionSelectable(it);
         entry.locked = it->data(kColName, kRoleCollLocked).toBool();
+        entry.expanded = it->isExpanded();
         for (int j = 0; j < it->childCount(); ++j) entry.children.push_back(entryOf(it->child(j)));
         return entry;
     };
@@ -109,6 +110,16 @@ void MainWindow::restoreScene(const SceneState& state) {
 
     std::map<int, Part*> current;
     for (const auto& up : myParts) current[up->id] = up.get();
+    // Folders keep their present fold (by path of names): undo never unfolds them;
+    // a folder that came back gets the fold it had then.
+    std::map<QStringList, bool> folds;
+    std::function<void(QTreeWidgetItem*, QStringList)> noteFolds = [&](QTreeWidgetItem* it, QStringList path) {
+        if (!isCollection(it) || isLabel(it)) return;
+        path << it->text(kColName);
+        folds.emplace(path, it->isExpanded());
+        for (int j = 0; j < it->childCount(); ++j) noteFolds(it->child(j), path);
+    };
+    for (int i = 0; i < myTree->topLevelItemCount(); ++i) noteFolds(myTree->topLevelItem(i), {});
     {
         QSignalBlocker block(myTree);
         myTree->clear();
@@ -135,6 +146,10 @@ void MainWindow::restoreScene(const SceneState& state) {
                 coll->setFont(kColName, f);
             }
             for (const auto& child : entry.children) restore(child, coll);
+            QStringList path;
+            for (QTreeWidgetItem* up = coll; up; up = up->parent()) path.prepend(up->text(kColName));
+            const auto fold = folds.find(path);
+            coll->setExpanded(fold != folds.end() ? fold->second : entry.expanded);
             return;
         }
         for (const Part& saved : entry.parts) {

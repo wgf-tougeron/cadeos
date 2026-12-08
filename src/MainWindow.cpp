@@ -3038,7 +3038,8 @@ QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
     item->setToolTip(kColSel, "Selectable");
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDragEnabled);
-    if (coll) coll->setExpanded(true);
+    // A new object shows its folder; loading and undo keep the folders as they were.
+    if (coll && !myLoading) coll->setExpanded(true);
     return item;
 }
 
@@ -6819,6 +6820,13 @@ void SceneTree::dragMoveEvent(QDragMoveEvent* e) {
     if (e->isAccepted() && !myRule(selectedItems(), dropParent(e))) e->ignore();
 }
 
+void SceneTree::scrollTo(const QModelIndex& index, ScrollHint hint) {
+    QModelIndex shown = index;  // the outermost folded folder above it, else itself
+    for (QModelIndex up = index.parent(); up.isValid(); up = up.parent())
+        if (!isExpanded(up)) shown = up;
+    QTreeWidget::scrollTo(shown, hint);
+}
+
 void SceneTree::startDrag(Qt::DropActions) {
     QModelIndexList indexes;
     for (const QModelIndex& i : selectedIndexes())
@@ -9181,6 +9189,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
         e.collectionViews = collectionViews(it);
         e.collectionSelectable = isCollectionSelectable(it);
         e.collectionLocked = it->data(kColName, kRoleCollLocked).toBool();
+        e.collectionExpanded = it->isExpanded();
         for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));
         return e;
     };
@@ -9240,6 +9249,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         item->setData(kColName, kRoleCollLocked, entry.collectionLocked);
         setCollectionViews(item, entry.collectionViews);
         for (auto& child : entry.children) add(child, item);
+        item->setExpanded(entry.collectionExpanded);  // as it was saved
     };
     for (auto& entry : entries) add(entry, nullptr);
     // Target collection: a path of indices (older files: a top-level index).

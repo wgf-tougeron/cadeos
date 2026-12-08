@@ -62,6 +62,9 @@ protected:
     /// The drag also carries the items' paths as text ("folder/sub/name", one per line): dropped in a
     /// terminal (an AI agent's), they name the objects (issue 107).
     void startDrag(Qt::DropActions supportedActions) override;
+    // Never unfolds a folder (Qt's own scrollTo expands every folded parent): an item
+    // inside a folded folder scrolls to that folder.
+    void scrollTo(const QModelIndex& index, ScrollHint hint = EnsureVisible) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -614,6 +617,7 @@ private:
             std::map<int, bool> views;  // ... in the other views
             bool selectable = true;
             bool locked = false;          // a folder locking its content
+            bool expanded = true;         // unfolded in the tree
             std::vector<Part> parts;      // an object: itself (one part)
             std::vector<Entry> children;  // a collection: its content, any depth
         };

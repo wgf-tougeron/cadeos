@@ -41,6 +41,7 @@ struct EntryToSave {
     std::map<int, bool> collectionViews;  // other views with their own visibility
     bool collectionSelectable = true;
     bool collectionLocked = false;
+    bool collectionExpanded = true;  // unfolded in the tree
     bool label = false;      // a text label (collection = its text)
     QString labelStyle;
     std::vector<EntryToSave> children;
@@ -55,6 +56,7 @@ struct LoadedEntry {
     std::map<int, bool> collectionViews;  // other views with their own visibility
     bool collectionSelectable = true;
     bool collectionLocked = false;
+    bool collectionExpanded = true;  // unfolded in the tree
     bool label = false;      // a text label (collection = its text)
     QString labelStyle;
     std::vector<LoadedEntry> children;
