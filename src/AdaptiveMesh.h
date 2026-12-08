@@ -26,7 +26,7 @@ namespace adaptivemesh {
 
 struct Options {
     double tolerance = 1e-3;             // the largest distance to the exact shape (model units)
-    std::size_t maxTriangles = 20000000; // beyond: an error, not a frozen application
+    std::size_t maxTriangles = 20000000; // beyond: refinement stops (a warning), never a frozen application
     /// Called from the calling thread several times a second: faces done, faces,
     /// triangles so far. Returns false to cancel.
     std::function<bool(int, int, std::size_t)> progress;
@@ -44,6 +44,8 @@ struct Result {
     std::vector<std::vector<int>> lines;   // edges outside faces, as polylines
     std::vector<int> points;               // vertices outside edges
     bool cancelled = false;
+    /// Faces meshed with trouble (tolerance missed, fallback mesher): one line each.
+    std::vector<std::string> warnings;
 };
 
 /// Meshes the shape. False with a message if it cannot (cancelled: false, the

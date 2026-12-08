@@ -1,6 +1,12 @@
 #include "AdaptiveMesh.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <IMeshTools_Parameters.hxx>
+#include <Poly_Triangulation.hxx>
+#include <TopLoc_Location.hxx>
+#include <cstdio>
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
 #include <ShapeAnalysis_Curve.hxx>
@@ -104,6 +110,44 @@ std::vector<std::pair<double, gp_Pnt>> discretizeEdge(const TopoDS_Edge& edge, d
 
 // ---------------------------------------------------------------- faces
 
+/// A face meshed by OpenCascade (when the adaptive mesher cannot): its own
+/// nodes (as -1 - index), triangles along the surface's natural normal.
+bool fallbackFace(const TopoDS_Face& face, double tol, std::vector<gp_Pnt>& nodes, std::vector<std::array<int, 3>>& tris) {
+    try {
+        const TopoDS_Face copy = TopoDS::Face(BRepBuilderAPI_Copy(face, Standard_False).Shape());
+        BRepTools::Clean(copy);
+        IMeshTools_Parameters params;
+        params.Deflection = tol;
+        params.Angle = 0.5;
+        params.Relative = Standard_False;
+        params.InParallel = Standard_False;
+        params.MinSize = tol * 0.1;
+        BRepMesh_IncrementalMesh mesher(copy, params);
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation) t = BRep_Tool::Triangulation(copy, location);
+        if (t.IsNull()) return false;
+        const gp_Trsf trsf = location.Transformation();
+        // Nodes at the same place (both sides of a seam) are one.
+        std::map<std::array<double, 3>, int> index;
+        std::vector<int> id(t->NbNodes() + 1);
+        for (int i = 1; i <= t->NbNodes(); ++i) {
+            const gp_Pnt p = t->Node(i).Transformed(trsf);
+            const auto [it, isNew] = index.emplace(std::array<double, 3>{p.X(), p.Y(), p.Z()}, int(nodes.size()));
+            if (isNew) nodes.push_back(p);
+            id[i] = -1 - it->second;
+        }
+        for (int i = 1; i <= t->NbTriangles(); ++i) {
+            int a, b, c;
+            t->Triangle(i).Get(a, b, c);
+            if (id[a] == id[b] || id[b] == id[c] || id[a] == id[c]) continue;
+            tris.push_back({id[a], id[b], id[c]});
+        }
+        return true;
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
 constexpr double kFolded = 1e12;  // added to the error of a folded triangle
 
 class FaceMesher {
@@ -116,15 +160,37 @@ public:
 
     /// Meshes the face; the triangles reference global nodes (>= 0) or the
     /// face's new nodes (-1 - index in newNodes()).
-    bool run(std::string& error) {
+    /// False if the face could not be triangulated at all (error); otherwise its
+    /// triangles are valid, and `warning` says where they miss the tolerance
+    /// (refinement stopped).
+    bool run(std::string& error, std::string& warning) {
         if (!boundary(error)) return false;
         if (!triangulate(error)) return false;
         refine();
-        if (myOverflow) {
-            error = "Too many triangles (more than " + std::to_string(myMaxTriangles) + "): choose a coarser precision.";
-            return false;
+        if (myCancel.load()) return true;
+        if (myOverflow)
+            warning = "triangle limit (" + std::to_string(myMaxTriangles) + ") reached, refinement stopped";
+        // What is left over the tolerance (refinement stopped, triangles too small to cut).
+        double worst = 0;
+        int folded = 0;
+        for (const Tri& t : myTris) {
+            if (!t.alive) continue;
+            if (t.err >= kFolded) {
+                ++folded;
+                worst = std::max(worst, t.err - kFolded);
+            } else {
+                worst = std::max(worst, t.err);
+            }
         }
-        return !myCancel.load();
+        myBad = myGaveUp || folded > 0 || worst > 2 * myTol / 0.97;
+        if (worst > myTol / 0.97 * 1.5 || folded > 0) {
+            if (!warning.empty()) warning += "; ";
+            char text[160];
+            std::snprintf(text, sizeof text, "deviation up to %.3g", worst);
+            warning += text;
+            if (folded > 0) warning += ", " + std::to_string(folded) + " folded triangles";
+        }
+        return true;
     }
 
     std::vector<std::array<int, 3>> triangles() const {
@@ -161,6 +227,14 @@ private:
     std::size_t myMaxTriangles;
     const std::atomic<bool>& myCancel;
     bool myOverflow = false;
+    long myFoldedWork = 0;
+    bool myBad = false;  // folded triangles or the tolerance clearly missed
+    bool myGaveUp = false;  // refinement stopped: folded triangles keep coming back
+
+public:
+    bool bad() const { return myBad; }
+
+private:
 
     std::vector<Vert> myVerts;
     std::vector<gp_Pnt> myNewNodes;
@@ -168,12 +242,48 @@ private:
     std::vector<Tri> myTris;
     double myUvEps = 0;  // orientation threshold in (u, v)
     double myMinDistance = 0;  // between nodes
+    std::map<int, int> myPoleDir;  // pole nodes: 1 = u free, 2 = v free
     double myUSpan = 0, myVSpan = 0;  // the widest triangle along a closed direction (0: any)
 
     using Entry = std::pair<double, std::pair<int, uint32_t>>;
     std::priority_queue<Entry> myQueue;
 
     // ------------------------------------------------ boundary
+
+    /// The (u, v) of a triangle's (or an edge's, c = -1) vertices for evaluating
+    /// the surface: at a pole (any u is the same point), the free parameter is
+    /// taken from the other vertices, otherwise the triangle would be evaluated
+    /// along another meridian.
+    void effectiveUV(int a, int b, int c, gp_XY& ua, gp_XY& ub, gp_XY& uc) const {
+        const int ids[3] = {a, b, c};
+        gp_XY uv[3];
+        int dir[3] = {0, 0, 0};
+        double sum[3] = {0, 0, 0};  // free coordinate sums of the others: [1] u, [2] v
+        int count[3] = {0, 0, 0};
+        for (int k = 0; k < 3; ++k) {
+            if (ids[k] < 0) continue;
+            uv[k] = myVerts[ids[k]].uv.XY();
+            if (!myPoleDir.empty()) {
+                const auto found = myPoleDir.find(myVerts[ids[k]].node);
+                if (found != myPoleDir.end()) dir[k] = found->second;
+            }
+        }
+        for (int k = 0; k < 3; ++k) {
+            if (ids[k] < 0 || dir[k] != 0) continue;
+            sum[1] += uv[k].X();
+            sum[2] += uv[k].Y();
+            ++count[1];
+            ++count[2];
+        }
+        for (int k = 0; k < 3; ++k) {
+            if (ids[k] < 0 || dir[k] == 0 || count[dir[k]] == 0) continue;
+            if (dir[k] == 1) uv[k].SetX(sum[1] / count[1]);
+            else uv[k].SetY(sum[2] / count[2]);
+        }
+        ua = uv[0];
+        ub = uv[1];
+        uc = uv[2];
+    }
 
     int addVertex(const gp_Pnt2d& uv, const gp_Pnt& p, int node) {
         myVerts.push_back({uv, p, node});
@@ -215,6 +325,11 @@ private:
                     return false;
                 }
                 const int n = int(en.params.size());
+                if (BRep_Tool::Degenerated(edge)) {
+                    // A pole: the parameter along it is free.
+                    const gp_XY d = pcurve->Value(l).XY() - pcurve->Value(f).XY();
+                    myPoleDir[en.nodes.front()] = std::abs(d.X()) >= std::abs(d.Y()) ? 1 : 2;
+                }
                 const bool reversed = edge.Orientation() == TopAbs_REVERSED;
                 for (int k = 0; k < n; ++k) {
                     const int i = reversed ? n - 1 - k : k;
@@ -254,7 +369,7 @@ private:
     bool wellShaped(int a, int b, int c) const {
         const gp_XY &pa = myVerts[a].uv.XY(), &pb = myVerts[b].uv.XY(), &pc = myVerts[c].uv.XY();
         const double l2 = std::max({(pb - pa).SquareModulus(), (pc - pb).SquareModulus(), (pa - pc).SquareModulus()});
-        return orientUV(pa, pb, pc) > std::max(myUvEps, 1e-6 * l2);
+        return orientUV(pa, pb, pc) > std::max(myUvEps, 1e-4 * l2);
     }
     double orientUV(const gp_XY& pa, const gp_XY& pb, const gp_XY& pc) const { return (pb - pa) ^ (pc - pa); }
 
@@ -512,15 +627,17 @@ private:
     /// against the surface's normal is infinitely bad.
     double error(int a, int b, int c, gp_Pnt2d& worst, int order = 4) const {
         const Vert &A = myVerts[a], &B = myVerts[b], &C = myVerts[c];
+        gp_XY ua, ub, uc;
+        effectiveUV(a, b, c, ua, ub, uc);
         gp_Vec n = gp_Vec(A.p, B.p).Crossed(gp_Vec(A.p, C.p));
         const double size2 = std::max({A.p.SquareDistance(B.p), B.p.SquareDistance(C.p), C.p.SquareDistance(A.p)});
         // On a closed surface (cylinder, sphere, torus...), a triangle across more
         // than an eighth of the period has no meaning in space: cut first.
         if (myUSpan > 0 || myVSpan > 0) {
-            const double du = std::max({A.uv.X(), B.uv.X(), C.uv.X()}) - std::min({A.uv.X(), B.uv.X(), C.uv.X()});
-            const double dv = std::max({A.uv.Y(), B.uv.Y(), C.uv.Y()}) - std::min({A.uv.Y(), B.uv.Y(), C.uv.Y()});
+            const double du = std::max({ua.X(), ub.X(), uc.X()}) - std::min({ua.X(), ub.X(), uc.X()});
+            const double dv = std::max({ua.Y(), ub.Y(), uc.Y()}) - std::min({ua.Y(), ub.Y(), uc.Y()});
             if ((myUSpan > 0 && du > myUSpan) || (myVSpan > 0 && dv > myVSpan)) {
-                worst = gp_Pnt2d((A.uv.XY() + B.uv.XY() + C.uv.XY()) / 3);
+                worst = gp_Pnt2d((ua + ub + uc) / 3);
                 return kFolded + std::sqrt(size2) + du + dv;
             }
         }
@@ -529,7 +646,7 @@ private:
         if (flat) n /= nm;
         double err = 0;
         bool folded = false;
-        worst = gp_Pnt2d((A.uv.XY() + B.uv.XY() + C.uv.XY()) / 3);
+        worst = gp_Pnt2d((ua + ub + uc) / 3);
         // Folded: turned against the surface. Not asked of slivers (three nearly
         // aligned points along a curved line), whose normal says nothing.
         if (flat && nm > 1e-4 * size2) {
@@ -546,7 +663,7 @@ private:
                 const int k = order - i - j;
                 if (i == order || j == order || k == order) continue;
                 const double l1 = double(i) / order, l2 = double(j) / order, l3 = double(k) / order;
-                const gp_XY uv = A.uv.XY() * l1 + B.uv.XY() * l2 + C.uv.XY() * l3;
+                const gp_XY uv = ua * l1 + ub * l2 + uc * l3;
                 gp_Pnt s;
                 gp_Vec du, dv;
                 mySurface.D1(uv.X(), uv.Y(), s, du, dv);
@@ -623,8 +740,8 @@ private:
             const gp_XY &pa = myVerts[T.v[k]].uv.XY(), &pb = myVerts[T.v[(k + 1) % 3]].uv.XY();
             const gp_XY &pc = myVerts[T.v[(k + 2) % 3]].uv.XY();
             const gp_XY m = (pa + pb) / 2;
-            return orientUV(pa, m, pc) > std::max(myUvEps, 1e-6 * (pc - pa).SquareModulus()) &&
-                   orientUV(m, pb, pc) > std::max(myUvEps, 1e-6 * (pc - pb).SquareModulus()) &&
+            return orientUV(pa, m, pc) > std::max(myUvEps, 1e-4 * (pc - pa).SquareModulus()) &&
+                   orientUV(m, pb, pc) > std::max(myUvEps, 1e-4 * (pc - pb).SquareModulus()) &&
                    (pb - pa).Modulus() > 1e-9 * (std::abs(pa.X()) + std::abs(pa.Y()) + 1);
         }
         const int a = T.v[k], b = T.v[(k + 1) % 3], c = T.v[(k + 2) % 3];
@@ -634,7 +751,7 @@ private:
         const gp_XY m = (myVerts[a].uv.XY() + myVerts[b].uv.XY()) / 2;
         auto ok = [&](const gp_XY& p, const gp_XY& q, const gp_XY& r) {
             const double l2 = std::max({(q - p).SquareModulus(), (r - q).SquareModulus(), (p - r).SquareModulus()});
-            return orientUV(p, q, r) > std::max(myUvEps, 1e-6 * l2);
+            return orientUV(p, q, r) > std::max(myUvEps, 1e-4 * l2);
         };
         const gp_XY &pa = myVerts[a].uv.XY(), &pb = myVerts[b].uv.XY(), &pc = myVerts[c].uv.XY(), &pd = myVerts[d].uv.XY();
         if (!(ok(pa, m, pc) && ok(m, pb, pc) && ok(pb, m, pd) && ok(m, pa, pd))) return false;
@@ -696,7 +813,7 @@ private:
         const gp_XY &pa = myVerts[a].uv.XY(), &pb = myVerts[b].uv.XY(), &pc = myVerts[c].uv.XY();
         auto ok = [&](const gp_XY& q, const gp_XY& r, const gp_XY& w) {
             const double l2 = std::max({(r - q).SquareModulus(), (w - r).SquareModulus(), (q - w).SquareModulus()});
-            return orientUV(q, r, w) > std::max(myUvEps, 1e-6 * l2);
+            return orientUV(q, r, w) > std::max(myUvEps, 1e-4 * l2);
         };
         if (!ok(pa, pb, p) || !ok(pb, pc, p) || !ok(pc, pa, p)) return false;
         if (!farEnough(surfacePoint(uv), {a, b, c})) return false;
@@ -761,7 +878,9 @@ private:
 
     /// How far the surface is from an edge's chord at its (u, v) middle.
     double edgeDeviation(int a, int b) const {
-        const gp_XY mid = (myVerts[a].uv.XY() + myVerts[b].uv.XY()) / 2;
+        gp_XY ua, ub, unused;
+        effectiveUV(a, b, -1, ua, ub, unused);
+        const gp_XY mid = (ua + ub) / 2;
         const gp_Pnt s = mySurface.Value(mid.X(), mid.Y());
         return s.Distance(gp_Pnt((myVerts[a].p.XYZ() + myVerts[b].p.XYZ()) / 2));
     }
@@ -845,6 +964,12 @@ private:
                 const auto [t, stamp] = ref;
                 const Tri& tri = myTris[t];
                 if (!tri.alive || tri.stamp != stamp || tri.stuck || tri.err <= myTol) continue;
+                // Folded triangles that keep coming back (a surface the method does
+                // not handle well): the work on them is bounded, they are kept.
+                if (tri.err >= kFolded && ++myFoldedWork > 50000 + long(myTris.size()) / 2) {
+                    myGaveUp = true;  // the fallback mesher will do this face
+                    return;
+                }
                 refineOne(t);
             }
             // Checked again with more points (a bump between the first ones).
@@ -991,29 +1116,44 @@ bool mesh(const TopoDS_Shape& shape, const Options& options, Result& result, std
         for (TopExp_Explorer e(shape, TopAbs_FACE); e.More(); e.Next()) faces.push_back(TopoDS::Face(e.Current()));
         result.faces.resize(faces.size());
         std::vector<std::vector<gp_Pnt>> newNodes(faces.size());
-        std::vector<std::string> errors(faces.size());
+        std::vector<std::string> warnings(faces.size());
         std::atomic<int> nextFace{0}, done{0};
         std::atomic<std::size_t> triangles{0};
-        std::atomic<bool> cancel{false}, failed{false};
+        std::atomic<bool> cancel{false};
         auto work = [&] {
             for (;;) {
                 const int f = nextFace++;
-                if (f >= int(faces.size()) || cancel.load() || failed.load()) return;
+                if (f >= int(faces.size()) || cancel.load()) return;
+                std::string error, warning;
+                bool ok = false;
                 try {
                     FaceMesher mesher(faces[f], tol, result.nodes, edges, edgeNodes, triangles, options.maxTriangles, cancel);
-                    if (mesher.run(errors[f])) {
+                    ok = mesher.run(error, warning);
+                    if (ok && mesher.bad() && !cancel.load()) {
+                        ok = false;  // the fallback mesher does better
+                        error = "Adaptive mesh not good enough (" + warning + ").";
+                        warning.clear();
+                    }
+                    if (ok) {
                         result.faces[f].triangles = mesher.triangles();
                         newNodes[f] = mesher.newNodes();
-                    } else if (!errors[f].empty()) {
-                        failed = true;
                     }
                 } catch (const Standard_Failure& e) {
-                    errors[f] = std::string("OpenCascade error while meshing a face: ") + e.GetMessageString();
-                    failed = true;
+                    error = std::string("OpenCascade error: ") + e.GetMessageString();
                 } catch (const std::exception& e) {
-                    errors[f] = std::string("Error while meshing a face: ") + e.what();
-                    failed = true;
+                    error = e.what();
                 }
+                if (!ok && !cancel.load()) {
+                    // The face is meshed anyway, by OpenCascade's mesher (its edge
+                    // nodes are its own: small gaps along its edges are possible).
+                    result.faces[f].triangles.clear();
+                    newNodes[f].clear();
+                    if (fallbackFace(faces[f], tol, newNodes[f], result.faces[f].triangles))
+                        warning = error + " Meshed by the fallback mesher (small gaps along its edges are possible).";
+                    else
+                        warning = error + " Not meshed (left out).";
+                }
+                if (!warning.empty()) warnings[f] = warning;
                 ++done;
             }
         };
@@ -1021,7 +1161,7 @@ bool mesh(const TopoDS_Shape& shape, const Options& options, Result& result, std
         std::vector<std::thread> pool;
         for (int k = 0; k < threads; ++k) pool.emplace_back(work);
         // The calling thread reports the progress until the faces are done.
-        while (done.load() < int(faces.size()) && !failed.load() && !cancel.load()) {
+        while (done.load() < int(faces.size()) && !cancel.load()) {
             if (options.progress && !options.progress(done.load(), int(faces.size()), triangles.load())) cancel = true;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (nextFace.load() >= int(faces.size()) && done.load() >= int(faces.size())) break;
@@ -1034,10 +1174,7 @@ bool mesh(const TopoDS_Shape& shape, const Options& options, Result& result, std
             return false;
         }
         for (size_t f = 0; f < faces.size(); ++f)
-            if (!errors[f].empty()) {
-                if (error) *error = errors[f];
-                return false;
-            }
+            if (!warnings[f].empty()) result.warnings.push_back("Face " + std::to_string(f + 1) + ": " + warnings[f]);
         // The faces' own nodes after the shared ones.
         for (size_t f = 0; f < faces.size(); ++f) {
             const int base = int(result.nodes.size());

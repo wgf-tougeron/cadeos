@@ -68,6 +68,7 @@ bool meshOf(const TopoDS_Shape& source, const Settings& settings, Mesh& mesh, Re
         if (error) *error = result.cancelled ? QString("Cancelled.") : QString::fromStdString(message);
         return false;
     }
+    for (const std::string& w : result.warnings) report.warnings << QString::fromStdString(w);
     mesh.nodes = std::move(result.nodes);
     int faceIndex = 0;
     for (TopExp_Explorer e(shape, TopAbs_FACE); e.More(); e.Next(), ++faceIndex) {

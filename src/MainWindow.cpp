@@ -10930,6 +10930,7 @@ void MainWindow::writeExportItem(const QString& path, int format, const ExportIt
         progress.close();
         QApplication::setOverrideCursor(Qt::WaitCursor);
         if (ok && r.openEdges > 0) report.holes << QString("%1: %2 open triangle edges").arg(label).arg(r.openEdges);
+        for (const QString& w : r.warnings) report.meshWarnings << QString("%1: %2").arg(label, w);
         dlog::write("export", QString("%1: %2 triangles, %3 degenerate dropped, %4 open edges")
                                   .arg(path).arg(r.triangles).arg(r.degenerate).arg(r.openEdges));
     } else if (format == 3 && item.folder) {
@@ -10975,7 +10976,7 @@ static bool compressInto(const QString& archivePath, int compression, const QStr
 /// the status line.
 void MainWindow::showExportReport(const QString& title, const QString& where, const ExportReport& r) {
     DLOG_SLOW("MainWindow::showExportReport");
-    if (r.skipped.isEmpty() && r.renamed.isEmpty() && r.holes.isEmpty() && r.failed.isEmpty()) {
+    if (r.skipped.isEmpty() && r.renamed.isEmpty() && r.holes.isEmpty() && r.failed.isEmpty() && r.meshWarnings.isEmpty()) {
         statusBar()->showMessage(QString("%1 file(s) written in %2").arg(r.written.size()).arg(where), 6000);
         return;
     }
@@ -10989,6 +10990,7 @@ void MainWindow::showExportReport(const QString& title, const QString& where, co
     section("Not exported (nothing to write in this format):", r.skipped);
     section("Renamed (same name as another):", r.renamed);
     section("Not watertight (closed shells or solids with holes in their mesh):", r.holes);
+    section("Meshed with trouble (the file is written):", r.meshWarnings);
     section("Failed:", r.failed);
     QMessageBox::information(this, title, text);
 }

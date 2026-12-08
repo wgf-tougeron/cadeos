@@ -10,6 +10,7 @@
 
 #include <TopoDS_Shape.hxx>
 #include <QString>
+#include <QStringList>
 #include <cstddef>
 #include <functional>
 
@@ -34,6 +35,7 @@ struct Report {
     int openEdges = 0;   // triangle edges with one triangle only, in closed shells / solids
     int faces = 0;       // faces meshed
     bool cancelled = false;
+    QStringList warnings;  // faces meshed with trouble
 };
 
 /// Faces done, faces, triangles so far; false cancels. Called from the calling

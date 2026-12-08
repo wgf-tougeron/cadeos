@@ -478,7 +478,7 @@ private:
         QString archiveName;      // the archive for all (without extension)
     };
     struct ExportReport {
-        QStringList written, skipped, renamed, holes, failed;
+        QStringList written, skipped, renamed, holes, failed, meshWarnings;
         QStringList paths;  // the files written
     };
     std::vector<ExportItem> exportItems() const;
