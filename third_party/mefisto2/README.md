@@ -10,6 +10,9 @@ original Fortran `trte.f` (no Fortran compiler or libf2c needed), `aptrte.cpp`, 
 
 License: GNU Lesser General Public License 2.1 or later (`LICENSE-LGPL-2.1.txt`), compatible with Cadeos's GPL 3.
 
-Change made by Cadeos: in `trp1st_` (trte.c), the line `nt0 = abs(nosoar(4, nar))` had been commented out with
-the Fortran I/O calls around it; `nt0` stayed 0 and every search of the triangles around a vertex scanned all the
-triangles (meshing took seconds for a few thousand triangles). Restored.
+Change made by Cadeos (trte.c, `trp1st_`, marked "Cadeos"): in FreeCAD's translation the line `nt0 = abs(nosoar(4,
+nar))` was commented out, so the turn around a vertex never ran and every search of the triangles around a vertex
+scanned all the triangles (seconds for a few thousand triangles). The original Fortran with that turn hangs or fails
+on simple squares, FreeCAD's version does not: the line is restored, and the triangles found by the turn are returned
+exactly as the full scan returns them (ascending numbers, negative count), so the meshes are bit-identical to
+FreeCAD's (checked on squares up to 8000 triangles), about 150 times faster.
