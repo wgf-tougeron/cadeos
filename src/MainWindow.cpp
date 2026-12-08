@@ -1356,6 +1356,22 @@ void MainWindow::createActions() {
     lessTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Down));
     viewMenu->addSeparator();
     viewMenu->addAction("New 3D view", this, [this] { setActiveView(addView()); });
+    // Ctrl+Tab / Ctrl+Shift+Tab: the next / previous 3D view becomes the active one (issue 118).
+    for (int step : {1, -1}) {
+        QAction* a = viewMenu->addAction(step > 0 ? "Next 3D view" : "Previous 3D view", this, [this, step] {
+            if (myViews.size() < 2) return;
+            const auto at = std::find(myViews.begin(), myViews.end(), myViewer);
+            const int i = at == myViews.end() ? 0 : int(at - myViews.begin());
+            const int n = int(myViews.size());
+            Viewer* next = myViews[size_t(((i + step) % n + n) % n)];
+            setActiveView(next);
+            for (QDockWidget* d : myViewDocks)
+                if (d->isAncestorOf(next)) d->raise();  // a tabbed view comes to the front
+            next->setFocus();
+        });
+        a->setShortcut(step > 0 ? QKeySequence(Qt::CTRL | Qt::Key_Tab) : QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Backtab));
+        a->setShortcutContext(Qt::ApplicationShortcut);
+    }
     viewMenu->addAction(myDock->toggleViewAction());
     viewMenu->addAction(myParamsDock->toggleViewAction());
     viewMenu->addAction(myInfoDock->toggleViewAction());
@@ -3021,6 +3037,7 @@ QTreeWidgetItem* MainWindow::newCollection(QTreeWidgetItem* parent) {
     DLOG_SLOW("MainWindow::newCollection");
     QTreeWidgetItem* c = addCollection(QString("Folder %1").arg(myCollectionCounter + 1), true, true, parent);
     if (parent) parent->setExpanded(true);
+    setActiveCollection(c);  // a new folder is the target (issue 111)
     myTree->setCurrentItem(c);
     myTree->scrollToItem(c);
     myTree->editItem(c, kColName);  // its name typed at once (like F2)
@@ -5172,9 +5189,8 @@ void MainWindow::finishOperation(bool accept) {
     myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
     if (!myPanel) return;
     if (accept && !refuseLocked()) return;
-    if (accept)  // the channels used by the operation are emptied (the active one: by the result)
-        for (int k : myOpChannels)
-            if (k != myActiveChannel) myChannels[k] = Channel();
+    // Only the active channel is emptied on completion (it takes the result): the other channels
+    // used by the operation keep their content (issue 117).
     myOpChannels.clear();
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
