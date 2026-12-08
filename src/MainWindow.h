@@ -44,7 +44,7 @@ class Viewer;
 
 /// The scene tree: internal drag and drop, checked by a rule (objects go into
 /// collections or to the root, never under an object).
-namespace meshview { struct Mesh; }
+namespace meshview { struct Mesh; struct Settings; }
 
 class SceneTree : public QTreeWidget {
 public:
@@ -483,7 +483,8 @@ private:
     struct ExportChoices {
         QString folder;
         int format = 0;  // STL, VTK, BREP, STEP, IGES
-        meshexport::Settings mesh;
+        meshexport::Settings mesh;  // its level: the objects without a mesh of their own
+        QJsonObject meshSettings;  // the export's meshing options (meshview::Settings, like Triangulate)
         bool ascii = false;
         int units = 0;  // model, millimeters, meters
         int compression = 0;  // none, .zip, .tar.gz
@@ -751,9 +752,10 @@ private:
     void toggleMesh(Part* part);  // the tree's mesh column
     int meshStateOf(Part* part);  // icons::meshState
     void applyTriangulate(std::set<int>& changed);
-    /// The meshes in memory of an exported item (an object, a folder's objects), placed;
-    /// false if one of its objects is not meshed (the export meshes it then).
-    bool meshedTriangles(QTreeWidgetItem* item, meshexport::Triangles& out);
+    /// The meshes of an exported item (an object, a folder's objects), placed: an object's own
+    /// mesh in memory as it is, the others meshed with `others` (export options, not kept).
+    bool meshedTriangles(QTreeWidgetItem* item, const meshview::Settings& others, meshexport::Triangles& out,
+                         QStringList& failed);
     int activeViewId() const;
     /// Where an object is shown (itself and its folders, view by view), and so
     /// which drawings it needs; `item`: its tree item (found if null).

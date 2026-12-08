@@ -42,6 +42,11 @@ Settings Settings::fromJson(const QJsonObject& json) {
 
 QStringList meshers() { return {"OpenCascade"}; }
 
+std::vector<Option> options() {
+    return {{"mesher", "Mesher", Option::Kind::Choice, meshers(), 0},
+            {"level", "Level of detail", Option::Kind::Stepped, {}, 0.5}};
+}
+
 std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings& settings, QString* error) {
     if (geometry.IsNull()) {
         if (error) *error = "Nothing to mesh.";

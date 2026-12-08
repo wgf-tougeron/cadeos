@@ -32,6 +32,19 @@ struct Settings {
 /// The meshers offered (one for now).
 QStringList meshers();
 
+/// The meshing options, described once: Triangulate's panel and the export options are built
+/// from this list (same names, labels and kinds), so that both always offer the same ones.
+/// Values travel as JSON (Settings::toJson / fromJson): a choice as its text, a number as is.
+struct Option {
+    enum class Kind { Choice, Stepped };
+    QString name;   // the JSON key
+    QString label;  // shown
+    Kind kind = Kind::Stepped;
+    QStringList items;  // a choice's
+    double step = 0.5;  // a stepped number's
+};
+std::vector<Option> options();
+
 struct Mesh {
     struct Face {
         Handle(Poly_Triangulation) triangulation;

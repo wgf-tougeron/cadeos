@@ -7411,8 +7411,14 @@ void MainWindow::startOp(Op op) {
                     start = meshview::Settings::fromJson(q->meshSettings);
                     break;
                 }
-            p->addChoice(-1, "mesher", "Mesher", meshview::meshers());
-            p->addStepped(-1, "level", "Level of detail", start.level, 0.5);
+            for (const meshview::Option& o : meshview::options()) {  // the same as the export options
+                if (o.kind == meshview::Option::Kind::Choice) p->addChoice(-1, o.name, o.label, o.items);
+                else p->addStepped(-1, o.name, o.label, start.toJson()[o.name].toDouble(), o.step);
+            }
+            {
+                QString ignored;
+                p->setValues(start.toJson(), &ignored);
+            }
             break;
         }
         case Op::ChangeColor: {
@@ -10957,10 +10963,8 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     const auto settings = openSettings();
     c.folder = settings->value("export/folder", QDir::homePath()).toString();
     c.format = std::max<int>(0, kExportFormats.indexOf(settings->value("export/format", "STL").toString()));
-    c.mesh.absolute = settings->value("export/absolute", false).toBool();
-    c.mesh.level = settings->value("export/level", 4).toDouble();
-    c.mesh.deflection = settings->value("export/deflection", 0.001).toDouble();
-    c.mesh.angleDeg = settings->value("export/angle", 10).toDouble();
+    c.meshSettings = QJsonDocument::fromJson(settings->value("export/meshSettings").toString().toUtf8()).object();
+    c.mesh.level = meshview::Settings::fromJson(c.meshSettings).level;
     c.ascii = settings->value("export/ascii", false).toBool();
     c.units = settings->value("export/units", 0).toInt();
     c.compression = settings->value("export/compression", 0).toInt();
@@ -10993,34 +10997,44 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     } else {
         format->hide();
     }
-    auto* byLevel = new QRadioButton("Level");
-    auto* byValues = new QRadioButton("Deflection and angle");
-    (c.mesh.absolute ? byValues : byLevel)->setChecked(true);
-    auto* level = new NumberEdit(c.mesh.level);
-    level->setStep(0.5);  // half levels
-    auto* levelRow = new QHBoxLayout;
-    levelRow->addWidget(byLevel);
-    levelRow->addWidget(level, 1);
-    for (int delta : {-1, 1}) {
-        auto* b = new QToolButton;
-        b->setText(delta < 0 ? QString::fromUtf8("−") : QString("+"));
-        b->setAutoRepeat(true);
-        connect(b, &QToolButton::clicked, level, [level, delta] {
-            bool ok = false;
-            const double v = level->value(&ok);
-            level->setValue(ok ? std::round(v * 2) / 2 + delta * 0.5 : 4);
-        });
-        levelRow->addWidget(b);
+    // The objects without a mesh of their own (Mesh menu) are meshed with these: Triangulate's
+    // options, from the same list (meshview::options).
+    const QJsonObject meshStart = meshview::Settings::fromJson(c.meshSettings).toJson();
+    std::vector<std::pair<meshview::Option, QWidget*>> meshEdits;
+    std::vector<std::pair<QString, QLayout*>> meshRows;
+    NumberEdit* level = nullptr;  // (for the note below)
+    for (const meshview::Option& o : meshview::options()) {
+        if (o.kind == meshview::Option::Kind::Choice) {
+            auto* combo = new QComboBox;
+            combo->addItems(o.items);
+            combo->setCurrentIndex(std::max(0, int(o.items.indexOf(meshStart[o.name].toString()))));
+            auto* row = new QHBoxLayout;
+            row->addWidget(combo, 1);
+            meshEdits.emplace_back(o, combo);
+            meshRows.emplace_back(o.label, row);
+            continue;
+        }
+        auto* edit = new NumberEdit(meshStart[o.name].toDouble());
+        edit->setStep(o.step);
+        auto* row = new QHBoxLayout;
+        row->addWidget(edit, 1);
+        const double step = o.step;
+        for (int delta : {-1, 1}) {
+            auto* b = new QToolButton;
+            b->setText(delta < 0 ? QString::fromUtf8("−") : QString("+"));
+            b->setAutoRepeat(true);
+            connect(b, &QToolButton::clicked, edit, [edit, delta, step] {
+                bool ok = false;
+                const double v = edit->value(&ok);
+                if (ok) edit->setValue(std::round(v / step) * step + delta * step);
+            });
+            row->addWidget(b);
+        }
+        meshEdits.emplace_back(o, edit);
+        meshRows.emplace_back(o.label, row);
+        if (o.name == "level") level = edit;
     }
     auto* levelNote = new QLabel;
-    auto* deflection = new NumberEdit(c.mesh.deflection);
-    auto* angle = new NumberEdit(c.mesh.angleDeg);
-    auto* valuesRow = new QHBoxLayout;
-    valuesRow->addWidget(byValues);
-    valuesRow->addWidget(deflection, 1);
-    valuesRow->addWidget(new QLabel("units,"));
-    valuesRow->addWidget(angle, 1);
-    valuesRow->addWidget(new QLabel(QString::fromUtf8("°")));
     auto* ascii = new QCheckBox("ASCII");
     ascii->setChecked(c.ascii);
     auto* units = new QComboBox;
@@ -11029,9 +11043,8 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     auto* meshBox = new QWidget;
     auto* meshForm = new QFormLayout(meshBox);
     meshForm->setContentsMargins(0, 0, 0, 0);
-    meshForm->addRow("Mesh", levelRow);
+    for (const auto& [label, row] : meshRows) meshForm->addRow(label, row);
     meshForm->addRow("", levelNote);
-    meshForm->addRow("", valuesRow);
     meshForm->addRow("", ascii);
     meshForm->addRow("Units", units);
     form->addRow(meshBox);
@@ -11050,7 +11063,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     // What the level gives, for one of the shapes (it depends on each one's size).
     auto update = [&] {
         bool ok = false;
-        const double n = level->value(&ok);
+        const double n = level ? level->value(&ok) : 0;
         double d = 0, a = 0;
         if (ok && !sample.shape.IsNull()) meshexport::levelValues(sample.shape, n, d, a);
         levelNote->setText(ok ? QString("10^-%1 of each object's size (%2: deflection %3, angle %4%5)")
@@ -11061,13 +11074,9 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
         if (compression->currentIndex() == 3) grouping->setCurrentIndex(0);  // .gz: one file each
         grouping->setEnabled(compression->currentIndex() > 0 && compression->currentIndex() != 3);
         archiveName->setEnabled(compression->currentIndex() > 0 && grouping->currentIndex() == 1);
-        level->setEnabled(byLevel->isChecked());
-        deflection->setEnabled(byValues->isChecked());
-        angle->setEnabled(byValues->isChecked());
     };
-    connect(level, &NumberEdit::edited, &dialog, update);
+    if (level) connect(level, &NumberEdit::edited, &dialog, update);
     connect(format, &QComboBox::currentIndexChanged, &dialog, update);
-    connect(byLevel, &QRadioButton::toggled, &dialog, update);
     connect(compression, &QComboBox::currentIndexChanged, &dialog, update);
     connect(grouping, &QComboBox::currentIndexChanged, &dialog, update);
     update();
@@ -11077,15 +11086,26 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     form->addRow(buttons);
     if (dialog.exec() != QDialog::Accepted) return false;
 
-    bool levelOk = false, deflectionOk = false, angleOk = false;
-    const double levelValue = level->value(&levelOk);
-    const double deflectionValue = deflection->value(&deflectionOk), angleValue = angle->value(&angleOk);
+    // The meshing options, read back by name (invalid numbers: refused below).
+    bool levelOk = true;
+    QJsonObject meshValues;
+    for (const auto& [o, w] : meshEdits) {
+        if (auto* combo = qobject_cast<QComboBox*>(w)) {
+            meshValues[o.name] = combo->currentText();
+        } else if (auto* edit = qobject_cast<NumberEdit*>(w)) {
+            bool ok = false;
+            const double v = edit->value(&ok);
+            if (ok) meshValues[o.name] = v;
+            else levelOk = false;
+        }
+    }
     c.folder = folder->text();
     c.format = format->currentIndex();
-    c.mesh.absolute = byValues->isChecked();
-    if (levelOk) c.mesh.level = levelValue;
-    if (deflectionOk) c.mesh.deflection = deflectionValue;
-    if (angleOk) c.mesh.angleDeg = angleValue;
+    c.mesh.absolute = false;
+    if (levelOk) {
+        c.meshSettings = meshValues;
+        c.mesh.level = meshview::Settings::fromJson(meshValues).level;
+    }
     c.ascii = ascii->isChecked();
     c.units = units->currentIndex();
     c.compression = compression->currentIndex();
@@ -11097,17 +11117,14 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
         settings->setValue("export/folder", c.folder);
         settings->setValue("export/format", kExportFormats[c.format]);
     }
-    settings->setValue("export/absolute", c.mesh.absolute);
-    settings->setValue("export/level", c.mesh.level);
-    settings->setValue("export/deflection", c.mesh.deflection);
-    settings->setValue("export/angle", c.mesh.angleDeg);
+    settings->setValue("export/meshSettings", QString::fromUtf8(QJsonDocument(c.meshSettings).toJson(QJsonDocument::Compact)));
     settings->setValue("export/ascii", c.ascii);
     settings->setValue("export/units", c.units);
     settings->setValue("export/compression", c.compression);
     settings->setValue("export/archiveEach", c.archiveEach);
     settings->setValue("export/archiveName", c.archiveName);
     settings->setValue("export/separator", c.separator);
-    if ((c.mesh.absolute ? !(deflectionOk && angleOk) : !levelOk) && (batch ? c.format <= 1 : meshFormat)) {
+    if (!levelOk && (batch ? c.format <= 1 : meshFormat)) {
         QMessageBox::warning(this, "Export", "The mesh values are not numbers.");
         return false;
     }
@@ -11151,18 +11168,22 @@ void MainWindow::writeExportItem(const QString& path, int format, const ExportIt
             QApplication::processEvents();
             return !progress.wasCanceled();
         };
-        // Objects meshed in Cadeos (Mesh menu): their mesh as it is, what is seen is what is written.
-        meshexport::Triangles shown;
+        // Each object meshed in Cadeos (Mesh menu): its mesh as it is (what is seen is what is
+        // written); the others meshed with the export's settings (like Triangulate).
+        meshexport::Triangles triangles;
         const auto fileFormat = format == 0 ? meshexport::Format::Stl : meshexport::Format::Vtk;
-        if (meshedTriangles(item.item, shown)) {
-            ok = meshexport::writeTriangles(path, fileFormat, shown, c.ascii, scale, r, &error);
+        meshview::Settings others = meshview::Settings::fromJson(c.meshSettings);
+        QStringList failed;
+        if (meshedTriangles(item.item, others, triangles, failed)) {
+            ok = meshexport::writeTriangles(path, fileFormat, triangles, c.ascii, scale, r, &error);
             bool closed = false;  // open triangle edges are holes only in closed shells
             for (TopExp_Explorer e(item.shape, TopAbs_SHELL); e.More() && !closed; e.Next())
                 closed = BRep_Tool::IsClosed(e.Current());
             if (!closed) r.openEdges = 0;
         } else {
-            ok = meshexport::write(path, fileFormat, item.shape, c.mesh, c.ascii, scale, r, &error, onProgress);
+            error = failed.isEmpty() ? QString("Nothing to mesh.") : failed.join("; ");
         }
+        for (const QString& f : failed) r.warnings << f;
         progress.close();
         QApplication::setOverrideCursor(Qt::WaitCursor);
         if (ok && r.openEdges > 0) report.holes << QString("%1: %2 open triangle edges").arg(label).arg(r.openEdges);
@@ -11388,7 +11409,8 @@ QJsonObject MainWindow::agentExport(const QJsonObject& args, QString& error) {
     ExportChoices c;
     c.folder = folderPath;
     c.format = format;
-    c.mesh.level = args["level"].toDouble(4);
+    c.mesh.level = args["level"].toDouble(3);
+    c.meshSettings = QJsonObject{{"level", c.mesh.level}};
     c.ascii = args["ascii"].toBool(false);
     ExportReport report;
     const QDir dir(folderPath);
@@ -14542,10 +14564,11 @@ void MainWindow::toggleMesh(Part* part) {
 void MainWindow::applyTriangulate(std::set<int>& changed) {
     DLOG_SLOW("MainWindow::applyTriangulate");
     if (!myOpPanel) return;
-    meshview::Settings settings;
-    const QStringList meshers = meshview::meshers();
-    settings.mesher = meshers.value(myOpPanel->choice("mesher"), meshers.front());
-    settings.level = myOpPanel->number("level");
+    QJsonObject values;
+    for (const meshview::Option& o : meshview::options())
+        values[o.name] = o.kind == meshview::Option::Kind::Choice ? QJsonValue(o.items.value(myOpPanel->choice(o.name)))
+                                                                   : QJsonValue(myOpPanel->number(o.name));
+    const meshview::Settings settings = meshview::Settings::fromJson(values);
     std::vector<Part*> parts;
     for (const TopoDS_Shape& s : myOpPanel->shapes("shapes"))
         if (Part* whole = wholePartOf(s); whole && std::find(parts.begin(), parts.end(), whole) == parts.end())
@@ -14568,17 +14591,29 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
     if (!failed.isEmpty()) statusBar()->showMessage(failed.join("  "), 8000);
 }
 
-bool MainWindow::meshedTriangles(QTreeWidgetItem* item, meshexport::Triangles& out) {
+bool MainWindow::meshedTriangles(QTreeWidgetItem* item, const meshview::Settings& others,
+                                 meshexport::Triangles& out, QStringList& failed) {
     std::vector<Part*> parts;
     if (Part* p = partOf(item)) parts.push_back(p);
     else if (isCollection(item)) walk(item, [&](QTreeWidgetItem* it) { if (Part* p = partOf(it)) parts.push_back(p); });
     bool any = false;
     for (Part* p : parts) {
         if (p->kind == PrimKind::Measure || isEmptyShape(p->shape)) continue;
-        MeshState* m = freshMesh(p);
-        if (!m) return false;
+        std::shared_ptr<const meshview::Mesh> mesh;
+        if (MeshState* m = freshMesh(p)) {
+            mesh = m->mesh;
+        } else {
+            QString error;
+            mesh = meshview::compute(p->geometry, others, &error);
+            if (!mesh) {
+                failed << p->name + ": " + error;
+                continue;
+            }
+        }
+        if (mesh->failedFaces > 0) failed << QString("%1: %2 / %3 faces not meshed").arg(p->name).arg(mesh->failedFaces).arg(mesh->faceCount);
         any = true;
-        for (const meshview::Mesh::Face& f : m->mesh->faces) {
+        const meshview::Mesh* m = mesh.get();
+        for (const meshview::Mesh::Face& f : m->faces) {
             const gp_Trsf trsf = p->placement * f.location.Transformation();
             const int offset = int(out.nodes.size());
             const Handle(Poly_Triangulation)& t = f.triangulation;
@@ -14589,7 +14624,7 @@ bool MainWindow::meshedTriangles(QTreeWidgetItem* item, meshexport::Triangles& o
                 out.triangles.push_back({offset + a - 1, offset + b - 1, offset + c - 1});
             }
         }
-        for (const auto& e : m->mesh->edges) {
+        for (const auto& e : m->edges) {
             std::vector<int> line;
             for (const gp_Pnt& q : e) {
                 line.push_back(int(out.nodes.size()));
