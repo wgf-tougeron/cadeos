@@ -52,7 +52,7 @@ bool samePart(const Part& a, const Part& b) {
            a.viewLooks == b.viewLooks &&
            a.transparency == b.transparency && a.deflection == b.deflection && a.hasTextPosition == b.hasTextPosition &&
            (!a.hasTextPosition || a.textPosition.IsEqual(b.textPosition, 1e-12)) && a.display == b.display && a.inputs == b.inputs &&
-           a.sourceFile == b.sourceFile;
+           a.sourceFile == b.sourceFile && a.meshSettings == b.meshSettings;
 }
 
 /// Copy of an object's data without its presentations (they are not needed in

@@ -44,6 +44,8 @@ class Viewer;
 
 /// The scene tree: internal drag and drop, checked by a rule (objects go into
 /// collections or to the root, never under an object).
+namespace meshview { struct Mesh; }
+
 class SceneTree : public QTreeWidget {
 public:
     using DropRule = std::function<bool(const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent)>;
@@ -265,9 +267,11 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate };
     /// Not offered to agents yet (being validated by the user).
-    static bool agentHidden(Op op) { return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix; }
+    static bool agentHidden(Op op) {
+        return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix || op == Op::Triangulate;
+    }
     static const std::map<Op, QString>& opTitles();
     // --- Agents (MainWindowAgent.cpp): the MCP server's tools ---
     void setupAgentServer();
@@ -731,6 +735,22 @@ private:
         std::set<int> views;  // where it is shown (empty: kept for later, not displayed)
     };
     std::map<int, std::vector<Drawing>> myDrawings;  // part id -> its drawings
+    // Meshes (Mesh menu): in memory only (the settings are saved in the objects); shown
+    // instead of the object's drawing in the views listed.
+    struct MeshState {
+        std::shared_ptr<const meshview::Mesh> mesh;
+        Handle(AIS_InteractiveObject) prs;  // a meshview::Presentation
+        std::set<int> views;                // where it is shown
+    };
+    std::map<int, MeshState> myMeshes;  // part id -> its mesh
+    bool myMeshEdges = false;           // the triangles' edges drawn (Mesh menu)
+    MeshState* freshMesh(Part* part);   // its mesh if made for its present geometry (else dropped)
+    void dropMesh(int partId);
+    bool computeMesh(Part* part, QString* error);
+    void displayMesh(Part* part, const std::set<int>& views);
+    void toggleMesh(Part* part);  // the tree's mesh column
+    int meshStateOf(Part* part);  // icons::meshState
+    void applyTriangulate(std::set<int>& changed);
     int activeViewId() const;
     /// Where an object is shown (itself and its folders, view by view), and so
     /// which drawings it needs; `item`: its tree item (found if null).

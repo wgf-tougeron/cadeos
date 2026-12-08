@@ -14,6 +14,7 @@
 #include "KeyboardLayout.h"
 #include "ShapeIO.h"
 #include "MeshExport.h"
+#include "MeshView.h"
 #include "Study.h"
 #include "Palette.h"
 #include "OpPanel.h"
@@ -248,6 +249,7 @@ constexpr int kColName = 0;  // tree column (indented)
 constexpr int kColEye = 1;   // visibility eye, displayed to the left of the names
 constexpr int kColSel = 2;   // "selectable" check mark, right of the eye
 constexpr int kColLock = 3;  // padlock: locked (neither changed nor deleted), right of the check mark
+constexpr int kColMesh = 4;  // mesh: shown or not in the active view, at the far right
 
 
 /// Default colors: pure blue for points and lines (vectors, edges, wires, like OZ),
@@ -1489,6 +1491,25 @@ void MainWindow::createActions() {
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
 
+    // --- Mesh: meshes of the objects, for viewing (in memory; their settings saved) ---
+    QMenu* meshMenu = menuBar()->addMenu("Mes&h");
+    QAction* triangulateAct =
+        meshMenu->addAction(icons::triangulate(), "Triangulate", this, [this] { startOp(Op::Triangulate); });
+    QAction* meshEdgesAct = meshMenu->addAction(icons::meshEdges(), "Triangle edges");
+    meshEdgesAct->setCheckable(true);
+    myMeshEdges = openSettings()->value("mesh/triangleEdges", false).toBool();
+    meshEdgesAct->setChecked(myMeshEdges);
+    connect(meshEdgesAct, &QAction::toggled, this, [this](bool on) {
+        myMeshEdges = on;
+        openSettings()->setValue("mesh/triangleEdges", on);
+        for (auto& [id, m] : myMeshes)
+            if (auto prs = Handle(meshview::Presentation)::DownCast(m.prs); !prs.IsNull()) {
+                prs->setLook(prs->color(), on);
+                if (myViewer->context()->IsDisplayed(prs)) myViewer->context()->Redisplay(prs, Standard_False);
+            }
+        for (Viewer* v : myViews) v->view()->Redraw();
+    });
+
     // --- Boolean: new objects from others ---
     QMenu* booleanMenu = menuBar()->addMenu("&Boolean");  // Alt+O: OK of the panels
     std::vector<QAction*> booleanActs;
@@ -1688,6 +1709,11 @@ void MainWindow::createActions() {
     measureBar->setObjectName("MeasureToolbar");
     measureBar->setIconSize(iconSize);
     for (QAction* a : measureActs) measureBar->addAction(a);
+    QToolBar* meshBar = addToolBar("Mesh");
+    meshBar->setObjectName("MeshToolbar");
+    meshBar->setIconSize(iconSize);
+    meshBar->addAction(triangulateAct);
+    meshBar->addAction(meshEdgesAct);
     QToolBar* booleanBar = addToolBar("Boolean");
     booleanBar->setObjectName("BooleanToolbar");
     booleanBar->setIconSize(iconSize);
@@ -1701,7 +1727,7 @@ void MainWindow::createActions() {
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
     for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, buildBar, advancedBar, operationsBar,
                           generateBar,
-                          modifyBar, booleanBar, measureBar, transformBar, primBar})
+                          modifyBar, booleanBar, measureBar, meshBar, transformBar, primBar})
         toolbarsMenu->addAction(bar->toggleViewAction());
 
 }
@@ -2033,7 +2059,7 @@ void MainWindow::createSidePanel() {
     });
     myTree->setExpandsOnDoubleClick(false);  // a double click sets the target folder, never folds / unfolds it
     myTree->setItemDelegate(new CutItemDelegate(myTree));
-    myTree->setColumnCount(4);
+    myTree->setColumnCount(5);
     myTree->setHeaderHidden(true);
     myTree->header()->setStretchLastSection(false);
     myTree->header()->setSectionResizeMode(kColName, QHeaderView::Stretch);
@@ -2044,7 +2070,7 @@ void MainWindow::createSidePanel() {
     // The header's minimum section size follows the font and the style (40 pixels and more
     // with some): it would widen the icon columns.
     myTree->header()->setMinimumSectionSize(iconColumn);
-    for (int column : {kColEye, kColSel, kColLock}) {
+    for (int column : {kColEye, kColSel, kColLock, kColMesh}) {
         myTree->header()->setSectionResizeMode(column, QHeaderView::Fixed);
         myTree->header()->resizeSection(column, iconColumn);
     }
@@ -5127,7 +5153,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
-        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Sketch, "New sketch"},
+        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Sketch, "New sketch"},
         {Op::Ellipse, "New ellipse"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
         {Op::Helix, "Helical extrusion"}};
     return titles;
@@ -5167,6 +5193,7 @@ void MainWindow::finishOperation(bool accept) {
         if (transformInProgress())  // (a movement of nothing changes nothing)
             for (const auto& [part, start] : myTransformed) changed.insert(part->id);
         for (const auto& [part, shape] : myInPlace) changed.insert(part->id);
+        if (myOp == Op::Triangulate) applyTriangulate(changed);
     }
     if (myOp == Op::ChangeColor && !accept) restoreColors();
     myColorOriginals.clear();
@@ -6178,7 +6205,7 @@ void MainWindow::updateVisibility() {
     };
     for (QTreeWidgetItem* c : collectionItems()) {  // a folder: no eye, check mark or padlock of its own
         setIconIfNew(c, kColName, icons::folder());
-        for (int column : {kColEye, kColSel, kColLock}) setIconIfNew(c, column, QIcon());
+        for (int column : {kColEye, kColSel, kColLock, kColMesh}) setIconIfNew(c, column, QIcon());
     }
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
@@ -6205,6 +6232,7 @@ void MainWindow::updateVisibility() {
         // The icon: blue = shown here and active, as it is = shown, inactive, grayed
         // = hidden or empty (an empty one has its name grayed too).
         setIconIfNew(it, kColName, treeIcon(*p, !(visibleHere && parentVisible) ? 2 : isSelectableInView(p) ? 1 : 0));
+        setIconIfNew(it, kColMesh, icons::meshState(meshStateOf(p)));
         setIconIfNew(it, kColLock, icons::lock(p->locked ? icons::EyeState::Visible
                                                : isLocked(p) ? icons::EyeState::HiddenByParent : icons::EyeState::Hidden));
         const bool empty = p->kind != PrimKind::Measure && isEmptyShape(p->shape);
@@ -7371,6 +7399,21 @@ void MainWindow::startOp(Op op) {
             myLookView = activeViewId();
             break;
         }
+        case Op::Triangulate: {
+            F shapes{"shapes", "Shapes", "click objects", K::Set, {}, TopAbs_SHAPE, true};
+            shapes.explode = false;
+            p->addField(-1, shapes);
+            // Starts from the settings of the first selected object meshed before.
+            meshview::Settings start;
+            for (Part* q : lookTargets())
+                if (!q->meshSettings.isEmpty()) {
+                    start = meshview::Settings::fromJson(q->meshSettings);
+                    break;
+                }
+            p->addChoice(-1, "mesher", "Mesher", meshview::meshers());
+            p->addStepped(-1, "level", "Level of detail", start.level, 0.5);
+            break;
+        }
         case Op::ChangeColor: {
             F shapes = shapesField("click objects or sub-shapes");
             shapes.explode = false;  // an object is colored as a whole
@@ -7399,7 +7442,8 @@ void MainWindow::startOp(Op op) {
     // given (translation / rotation: copies of sub-shapes; Detach: the detached
     // object). Only those changing objects in place have none.
     // (In-place operations too: with "Make a copy" they make a new object.)
-    const bool onlyChangesObjects = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection;
+    const bool onlyChangesObjects =
+        op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate;
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -7423,10 +7467,11 @@ void MainWindow::startOp(Op op) {
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
     // The preview drawn over everything (not hidden by other objects): by
     // default for points and lines, not for surfaces and volumes (setOpResult).
-    const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection;
+    const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate;
     // The inputs drawn in thick white (updateInputMarker): every operation but
     // Change color (its colors are the feedback); this box hides them.
-    if (op != Op::ChangeColor) p->addOption(-1, "showOriginal", "Show original", gOptions.showOriginal);
+    if (op != Op::ChangeColor && op != Op::Triangulate)
+        p->addOption(-1, "showOriginal", "Show original", gOptions.showOriginal);
     if (!lookOnly) {
         // Preview: off by itself when the inputs are big (Preferences: Preview limit);
         // OK computes the result anyway.
@@ -7603,6 +7648,13 @@ void MainWindow::updateOp() {
     }
     if (myOp == Op::Transparency || myOp == Op::Deflection) {
         updateLookOp();
+        return;
+    }
+    if (myOp == Op::Triangulate) {  // nothing to preview: OK meshes
+        QString invalid;
+        if (p->invalidNumber(&invalid)) p->setStatus(invalid + ": not a number.", true);
+        else if (p->shapes("shapes").empty()) p->setStatus("Missing: Shapes.", false);
+        else p->setStatus("OK meshes them.", false);
         return;
     }
     const int tab = p->currentTab();
@@ -10357,6 +10409,10 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 /// tree item: the selection does not change.
 void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
     if (isLabel(item) || isCollection(item)) return;  // labels, folders: no eye, check mark or padlock
+    if (column == kColMesh) {  // its mesh shown or not in the active view (none yet: Triangulate)
+        if (Part* p = partOf(item)) toggleMesh(p);
+        return;
+    }
     if (column == kColLock) {  // padlock: locked or not (display stays free)
         if (isCollection(item)) item->setData(kColName, kRoleCollLocked, !item->data(kColName, kRoleCollLocked).toBool());
         else if (Part* p = partOf(item)) p->locked = !p->locked;
@@ -10429,7 +10485,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
          event->type() == QEvent::MouseButtonDblClick)) {
         auto* m = static_cast<QMouseEvent*>(event);
         const QModelIndex index = myTree->indexAt(m->position().toPoint());
-        if (index.isValid() && (index.column() == kColEye || index.column() == kColSel || index.column() == kColLock)) {
+        if (index.isValid() && (index.column() == kColEye || index.column() == kColSel || index.column() == kColLock ||
+                                index.column() == kColMesh)) {
             if (event->type() == QEvent::MouseButtonPress && m->button() == Qt::LeftButton) {
                 if (QTreeWidgetItem* item = myTree->itemFromIndex(index)) toggleTreeColumn(item, index.column());
                 myTreeIconPress = true;
@@ -11708,9 +11765,15 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
     if (!item || p->kind == PrimKind::Measure) return;
     auto& drawings = myDrawings[p->id];
     for (Drawing& d : drawings) d.views.clear();
+    MeshState* mesh = freshMesh(p);
+    std::set<int> meshViews;  // its mesh drawn there instead
     for (Viewer* v : myViews) {
         const Part::ViewLook look = p->lookIn(v->id());
         if (p == mySketchEdited || !look.visible || !ancestorsVisibleIn(item, v->id())) continue;
+        if (mesh && mesh->views.count(v->id())) {
+            meshViews.insert(v->id());
+            continue;
+        }
         const bool tinted = myTinted.count(p) && v == myViewer;
         auto found = std::find_if(drawings.begin(), drawings.end(),
                                   [&](const Drawing& d) { return d.look == look && d.tinted == tinted; });
@@ -11728,6 +11791,7 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
         }
         found->views.insert(v->id());
     }
+    if (mesh) displayMesh(p, meshViews);
     const bool interactive = isSelectableInView(p);
     for (auto it = drawings.begin(); it != drawings.end();) {
         displayDrawing(it->shadow.get(), it->views, interactive);
@@ -11745,6 +11809,10 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
 /// view uses are dropped (built again if needed).
 void MainWindow::syncShadows(Part* part) {
     DLOG_SLOW("MainWindow::syncShadows");
+    // Its mesh: dropped if made for another geometry (the object drawn again), else its
+    // color / placement followed.
+    if (const auto m = myMeshes.find(part->id); m != myMeshes.end() && !m->second.views.empty())
+        updateDrawings(part);
     const auto found = myDrawings.find(part->id);
     if (found == myDrawings.end()) return;
     if (std::any_of(found->second.begin(), found->second.end(), [](const Drawing& d) { return !d.views.empty(); }))
@@ -11769,6 +11837,7 @@ void MainWindow::syncShadows(Part* part) {
 
 void MainWindow::removeShadows(int partId) {
     DLOG_SLOW("MainWindow::removeShadows");
+    dropMesh(partId);
     const auto found = myDrawings.find(partId);
     if (found == myDrawings.end()) return;
     const auto& ctx = myViewer->context();
@@ -14341,4 +14410,120 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
     sketch::solve(mySketch);
     dlog::write("sketch", "edge projected");
     sketchChanged();
+}
+
+// ---------------------------------------------------------------------------
+// Meshes (Mesh menu): computed on demand, kept in memory, drawn instead of the
+// object in the views where they are shown; only their settings are saved.
+// ---------------------------------------------------------------------------
+
+MainWindow::MeshState* MainWindow::freshMesh(Part* part) {
+    const auto found = myMeshes.find(part->id);
+    if (found == myMeshes.end()) return nullptr;
+    if (found->second.mesh && found->second.mesh->geomKey == part->geomKey) return &found->second;
+    dropMesh(part->id);  // made for another geometry
+    return nullptr;
+}
+
+void MainWindow::dropMesh(int partId) {
+    const auto found = myMeshes.find(partId);
+    if (found == myMeshes.end()) return;
+    if (!found->second.prs.IsNull()) myViewer->context()->Remove(found->second.prs, Standard_False);
+    myMeshes.erase(found);
+}
+
+bool MainWindow::computeMesh(Part* part, QString* error) {
+    DLOG_SLOW("MainWindow::computeMesh");
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    auto mesh = meshview::compute(part->geometry, meshview::Settings::fromJson(part->meshSettings), error);
+    QApplication::restoreOverrideCursor();
+    if (!mesh) return false;
+    std::const_pointer_cast<meshview::Mesh>(mesh)->geomKey = part->geomKey;
+    const std::set<int> views = myMeshes.count(part->id) ? myMeshes[part->id].views : std::set<int>{};
+    dropMesh(part->id);
+    MeshState& state = myMeshes[part->id];
+    state.mesh = mesh;
+    state.views = views;
+    return true;
+}
+
+void MainWindow::displayMesh(Part* part, const std::set<int>& views) {
+    MeshState* m = freshMesh(part);
+    if (!m) return;
+    const auto& ctx = myViewer->context();
+    if (views.empty()) {
+        if (!m->prs.IsNull() && ctx->IsDisplayed(m->prs)) ctx->Erase(m->prs, Standard_False);
+        return;
+    }
+    auto prs = Handle(meshview::Presentation)::DownCast(m->prs);
+    if (prs.IsNull()) {
+        prs = new meshview::Presentation(m->mesh, part->color, myMeshEdges);
+        m->prs = prs;
+    } else if (!prs->color().IsEqual(part->color) || prs->triangleEdges() != myMeshEdges) {
+        prs->setLook(part->color, myMeshEdges);
+        if (ctx->IsDisplayed(prs)) ctx->Redisplay(prs, Standard_False);
+    }
+    prs->SetLocalTransformation(part->placement);  // computed on the unplaced geometry
+    if (!ctx->IsDisplayed(prs)) ctx->Display(prs, 0, -1, Standard_False);  // never selectable
+    for (Viewer* v : myViews) ctx->SetViewAffinity(prs, v->view(), views.count(v->id()) > 0);
+}
+
+int MainWindow::meshStateOf(Part* part) {
+    if (MeshState* m = freshMesh(part)) return m->views.count(activeViewId()) ? 3 : 2;
+    return part->meshSettings.isEmpty() ? 0 : 1;
+}
+
+void MainWindow::toggleMesh(Part* part) {
+    DLOG_SLOW("MainWindow::toggleMesh");
+    const int view = activeViewId();
+    if (MeshState* m = freshMesh(part)) {
+        if (!m->views.erase(view)) m->views.insert(view);
+    } else if (part->meshSettings.isEmpty()) {  // never meshed: its settings first
+        if (QTreeWidgetItem* item = itemFor(part)) {
+            myTree->clearSelection();
+            item->setSelected(true);
+        }
+        startOp(Op::Triangulate);
+        return;
+    } else {  // meshed before (another session, another geometry): made again
+        QString error;
+        if (!computeMesh(part, &error)) {
+            statusBar()->showMessage(part->name + ": " + error, 5000);
+            return;
+        }
+        myMeshes[part->id].views.insert(view);
+    }
+    updateDrawings(part);
+    updateVisibility();
+    for (Viewer* v : myViews) v->view()->Redraw();
+}
+
+/// Triangulate's OK: the objects of Shapes take the settings, are meshed and shown in
+/// the active view.
+void MainWindow::applyTriangulate(std::set<int>& changed) {
+    DLOG_SLOW("MainWindow::applyTriangulate");
+    if (!myOpPanel) return;
+    meshview::Settings settings;
+    const QStringList meshers = meshview::meshers();
+    settings.mesher = meshers.value(myOpPanel->choice("mesher"), meshers.front());
+    settings.level = myOpPanel->number("level");
+    std::vector<Part*> parts;
+    for (const TopoDS_Shape& s : myOpPanel->shapes("shapes"))
+        if (Part* whole = wholePartOf(s); whole && std::find(parts.begin(), parts.end(), whole) == parts.end())
+            parts.push_back(whole);
+    QStringList failed;
+    for (Part* part : parts) {
+        part->meshSettings = settings.toJson();
+        changed.insert(part->id);
+        QString error;
+        if (!computeMesh(part, &error)) {
+            failed << part->name + ": " + error;
+            continue;
+        }
+        myMeshes[part->id].views.insert(activeViewId());
+        updateDrawings(part);
+    }
+    setModified(true);
+    updateVisibility();
+    if (!failed.isEmpty()) statusBar()->showMessage(failed.join("  "), 8000);
 }

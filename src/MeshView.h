@@ -1,0 +1,72 @@
+// Meshes of objects, for viewing (GUI-independent but for the OpenCascade presentation):
+// a triangulation per face and a polyline per free edge (an edge outside the faces),
+// computed on a copy of the object's geometry (its own display tessellation stays),
+// kept in memory only. Shown with flat facets (one normal per triangle, no smoothing),
+// the triangles' edges on demand.
+#pragma once
+
+#include <AIS_InteractiveObject.hxx>
+#include <Poly_Triangulation.hxx>
+#include <Quantity_Color.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopoDS_Shape.hxx>
+#include <gp_Pnt.hxx>
+
+#include <QJsonObject>
+#include <QString>
+#include <QStringList>
+
+#include <memory>
+#include <vector>
+
+namespace meshview {
+
+/// What an object is meshed with (saved in its recipe).
+struct Settings {
+    QString mesher = "OpenCascade";
+    double level = 3;  // linear deflection 10^-level of the shape's size, the angle follows
+    QJsonObject toJson() const;
+    static Settings fromJson(const QJsonObject& json);
+};
+
+/// The meshers offered (one for now).
+QStringList meshers();
+
+struct Mesh {
+    struct Face {
+        Handle(Poly_Triangulation) triangulation;
+        TopLoc_Location location;  // of the face in the geometry
+    };
+    std::vector<Face> faces;
+    std::vector<std::vector<gp_Pnt>> edges;  // free edges: their nodes, in order
+    QString geomKey;                          // the geometry it was computed for
+    int nodes = 0;
+    int triangles = 0;
+};
+
+/// The mesh of a geometry (not placed); null with a message when nothing could be made.
+std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings& settings, QString* error);
+
+/// A mesh drawn with flat facets, in one color; its triangles' edges on demand.
+/// Never selectable.
+class Presentation : public AIS_InteractiveObject {
+    DEFINE_STANDARD_RTTI_INLINE(Presentation, AIS_InteractiveObject)
+public:
+    Presentation(std::shared_ptr<const Mesh> mesh, const Quantity_Color& color, bool triangleEdges);
+    const std::shared_ptr<const Mesh>& mesh() const { return myMesh; }
+    const Quantity_Color& color() const { return myColor; }
+    bool triangleEdges() const { return myTriangleEdges; }
+    void setLook(const Quantity_Color& color, bool triangleEdges);
+
+private:
+    void Compute(const Handle(PrsMgr_PresentationManager)& manager, const Handle(Prs3d_Presentation)& prs,
+                 const Standard_Integer mode) override;
+    void ComputeSelection(const Handle(SelectMgr_Selection)&, const Standard_Integer) override {}
+    bool AcceptDisplayMode(const Standard_Integer mode) const override { return mode == 0; }
+
+    std::shared_ptr<const Mesh> myMesh;
+    Quantity_Color myColor;
+    bool myTriangleEdges = false;
+};
+
+}  // namespace meshview

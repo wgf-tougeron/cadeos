@@ -109,6 +109,11 @@ QIcon eye(EyeState state);
 QIcon check(EyeState state);
 /// Locked (Visible), locked by a folder (HiddenByParent), free (Hidden).
 QIcon lock(EyeState state);
+/// Tree column "mesh": 0 never meshed, 1 settings but no mesh now, 2 meshed (not shown
+/// here), 3 its mesh shown in the active view.
+QIcon meshState(int state);
+QIcon triangulate();  // Mesh menu: a triangle cut into triangles
+QIcon meshEdges();    // Mesh menu: the triangles' edges shown
 /// Shape import / export (cube with an incoming / outgoing arrow).
 QIcon importShape();
 /// Advanced shapes: a block between two quadrangles, a surface through curves.

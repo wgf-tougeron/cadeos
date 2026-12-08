@@ -13,8 +13,10 @@ const QColor kParentColor(0x2f, 0x6f, 0xd0);  // from a parent to the selected o
 const QColor kChildColor(0x2e, 0x9a, 0x4a);   // from the selected object to a child
 
 // x of the circles and of the two vertical lines, from the viewport's right edge.
-double bulletX(const QTreeWidget* tree) { return tree->viewport()->width() - 22.5; }
-double laneX(const QTreeWidget* tree, bool parent) { return tree->viewport()->width() - (parent ? 14.5 : 6.5); }
+// The right edge: the end of the names column (columns may follow it: the mesh icons).
+double rightX(const QTreeWidget* tree) { return tree->columnViewportPosition(0) + tree->columnWidth(0); }
+double bulletX(const QTreeWidget* tree) { return rightX(tree) - 22.5; }
+double laneX(const QTreeWidget* tree, bool parent) { return rightX(tree) - (parent ? 14.5 : 6.5); }
 
 /// y of the row showing the item (a collapsed folder's), at the edge if out of sight.
 int rowY(const QTreeWidget* tree, QTreeWidgetItem* item) {

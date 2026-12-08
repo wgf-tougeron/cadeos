@@ -154,6 +154,9 @@ struct Part {
     bool meshChanged = false;
     /// A sketch's plane and elements (sketch::toJson), kept to edit it again; saved.
     QJsonObject sketch;
+    /// What it is meshed with (meshview::Settings, Mesh menu > Triangulate); saved. The
+    /// mesh itself lives in memory only (MainWindow::myMeshes). Empty: never meshed.
+    QJsonObject meshSettings;
     /// Edges drawn "---- - ----" (a sketch's auxiliary elements): indices from 1
     /// in the shape's edge map; saved; cleared by setShape.
     std::vector<int> dashedEdges;

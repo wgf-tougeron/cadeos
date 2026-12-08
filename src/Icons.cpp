@@ -844,6 +844,60 @@ QIcon check(EyeState state) {
     return on;
 }
 
+// A triangle cut into four by its midpoints (a mesh); `faces`: the corner triangles'
+// color, `middle`: the middle one's, `ink`: the lines (none: transparent).
+static void paintMeshTriangle(QPainter& p, const QColor& ink, double width, const QColor& faces,
+                              const QColor& middle) {
+    const QPointF a(6, 54), b(58, 54), c(32, 9);
+    const QPointF ab = (a + b) / 2, bc = (b + c) / 2, ca = (c + a) / 2;
+    p.setPen(Qt::NoPen);
+    auto tri = [&](QPointF x, QPointF y, QPointF z, const QColor& color) {
+        if (!color.isValid()) return;
+        p.setBrush(color);
+        const QPointF t[] = {x, y, z};
+        p.drawPolygon(t, 3);
+    };
+    tri(a, ab, ca, faces);
+    tri(ab, b, bc, faces);
+    tri(ca, bc, c, faces);
+    tri(ab, bc, ca, middle);
+    p.setPen(QPen(ink, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    const QPointF outline[] = {a, b, c};
+    p.drawPolygon(outline, 3);
+    const QPointF inner[] = {ab, bc, ca};
+    p.drawPolygon(inner, 3);
+}
+
+QIcon meshState(int state) {
+    auto paint = [](const QColor& ink, const QColor& faces, const QColor& middle) {
+        return render([=](QPainter& p) { paintMeshTriangle(p, ink, 4, faces, middle); }, true);
+    };
+    static const QIcon never = paint(QColor(215, 215, 215), QColor(), QColor());
+    static const QIcon settings = paint(QColor(175, 175, 175), QColor(), QColor());
+    static const QIcon meshed = paint(QColor(115, 115, 115), QColor(), QColor());
+    static const QIcon shown = paint(QColor(40, 40, 40), QColor(0xBF, 0xD0, 0xF8), QColor(0x5B, 0x86, 0xF0));
+    switch (state) {
+        case 0: return never;
+        case 1: return settings;
+        case 2: return meshed;
+        default: return shown;
+    }
+}
+
+QIcon triangulate() {
+    return render([](QPainter& p) {
+        paintMeshTriangle(p, QColor(30, 36, 48), 3.5, QColor(0xBF, 0xD0, 0xF8), QColor(0x5B, 0x86, 0xF0));
+    }, true);
+}
+
+QIcon meshEdges() {
+    // Flat facets in gray tones, their edges drawn.
+    return render([](QPainter& p) {
+        paintMeshTriangle(p, QColor(30, 36, 48), 2.5, QColor(170, 176, 186), QColor(120, 128, 140));
+    }, true);
+}
+
 QIcon lock(EyeState state) {
     // A padlock: closed (locked: dark; by a folder: gray), open and light (free).
     auto paint = [](const QColor& c, bool closed) {
