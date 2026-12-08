@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Cadeos VERSION 0.1 LANGUAGES CXX)
+project(Cadeos VERSION 0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -64,6 +64,11 @@ target_include_directories(cadeos PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 target_include_directories(cadeos SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
 
+# MEFISTO2 (third_party/mefisto2, LGPL 2.1): the "Mefisto" mesher's planar triangulation.
+add_library(mefisto2 STATIC third_party/mefisto2/trte.c third_party/mefisto2/aptrte.cpp)
+target_include_directories(mefisto2 SYSTEM PUBLIC third_party/mefisto2 ${OpenCASCADE_INCLUDE_DIR})
+target_compile_options(mefisto2 PRIVATE -w)  # foreign code: its warnings are not ours
+
 # Precompiled headers: the OpenCascade and Qt headers amount to ~200,000 lines
 # per source file; parsing them once speeds up every rebuild.
 target_precompile_headers(cadeos PRIVATE
@@ -91,6 +96,7 @@ target_precompile_headers(cadeos PRIVATE
   <V3d_Viewer.hxx>
 )
 target_link_libraries(cadeos PRIVATE
+  mefisto2
   Qt6::Widgets
   Qt6::Sql
   Qt6::Network
