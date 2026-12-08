@@ -492,6 +492,9 @@ private:
     /// selected folders (top first) and itself, joined by `separator`.
     std::vector<ExportItem> batchExportItems(const QString& separator) const;
     bool exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& choices, bool meshFormat = true);
+    /// Agents (issue 109): objects / folders written into a folder, one file each (a folder: one file
+    /// of its content), format stl / vtk / brep / step / iges, mesh level for stl / vtk.
+    QJsonObject agentExport(const QJsonObject& args, QString& error);
     void writeExportItem(const QString& path, int format, const ExportItem& item, const ExportChoices& choices,
                          ExportReport& report);
     void showExportReport(const QString& title, const QString& where, const ExportReport& report);

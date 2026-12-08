@@ -1219,6 +1219,25 @@ Hints:
         }});
 
     myAgentServer->addTool(Tool{
+        "export_objects",
+        "Writes objects (one file each, named after them) and / or folders (one file of all their content) into a "
+        "folder (made if missing): format stl (default), vtk, brep, step or iges; stl / vtk: mesh level (default 4: "
+        "deviation 10^-4 of each object's size; half levels too), ascii. Answers the files written and any problem.",
+        schema({{"objects", QJsonObject{{"type", "array"}}}, {"folders", QJsonObject{{"type", "array"}}},
+                {"folder", QJsonObject{{"type", "string"}}}, {"format", QJsonObject{{"type", "string"}}},
+                {"level", QJsonObject{{"type", "number"}}}, {"ascii", QJsonObject{{"type", "boolean"}}}},
+               {"folder"}),
+        [this](const QJsonObject& args, QString& error) {
+            if (myPanel || mySketching) {
+                error = "The user is in an operation or a sketch.";
+                return QJsonArray();
+            }
+            const QJsonObject result = agentExport(args, error);
+            if (!error.isEmpty()) return QJsonArray();
+            return QJsonArray{AgentServer::json(result)};
+        }});
+
+    myAgentServer->addTool(Tool{
         "rename_object", "Renames an object.",
         schema({{"object", QJsonObject{{"description", "uid or name"}}}, {"name", QJsonObject{{"type", "string"}}}},
                {"object", "name"}),

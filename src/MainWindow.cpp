@@ -11235,6 +11235,67 @@ void MainWindow::archiveAll(const QDir& dir, const ExportChoices& choices, Expor
 /// one folder, named by the names of its folders and its own end to end
 /// ("hello-" / "there" / "-1234" -> hello-there-1234.stl); the same name again
 /// gets _1, _2...
+QJsonObject MainWindow::agentExport(const QJsonObject& args, QString& error) {
+    const QString formatName = args["format"].toString("stl").toLower();
+    const int format = kExportSuffixes.indexOf(formatName == "stp" ? "step" : formatName == "igs" ? "iges" : formatName);
+    if (format < 0) {
+        error = "format: stl, vtk, brep, step or iges.";
+        return {};
+    }
+    QString folderPath = args["folder"].toString().trimmed();
+    if (folderPath.startsWith("~/")) folderPath = QDir::homePath() + folderPath.mid(1);
+    if (folderPath.isEmpty() || (!QDir(folderPath).exists() && !QDir().mkpath(folderPath))) {
+        error = "folder: an output folder (made if missing).";
+        return {};
+    }
+    std::vector<ExportItem> items;
+    for (const QJsonValue& v : args["objects"].toArray()) {
+        Part* p = agentObject(v, error);
+        if (!p) return {};
+        ExportItem e;
+        e.item = itemFor(p);
+        e.name = e.pathName = p->name;
+        e.shape = p->shape;
+        items.push_back(e);
+    }
+    for (const QJsonValue& v : args["folders"].toArray()) {
+        QTreeWidgetItem* f = agentFolder(v.toString(), false, error);
+        if (!f) return {};
+        ExportItem e;
+        e.item = f;
+        e.folder = true;
+        e.name = e.pathName = f->text(kColName);
+        TopoDS_Compound all;
+        BRep_Builder builder;
+        builder.MakeCompound(all);
+        std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+            if (const Part* p = partOf(it); p && p->kind != PrimKind::Measure && !p->shape.IsNull()) builder.Add(all, p->shape);
+            for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+        };
+        walk(f);
+        e.shape = all;
+        items.push_back(e);
+    }
+    if (items.empty()) {
+        error = "Nothing to export (objects, folders).";
+        return {};
+    }
+    ExportChoices c;
+    c.folder = folderPath;
+    c.format = format;
+    c.mesh.level = args["level"].toDouble(4);
+    c.ascii = args["ascii"].toBool(false);
+    ExportReport report;
+    const QDir dir(folderPath);
+    for (const ExportItem& item : items)
+        writeExportItem(dir.filePath(fileNameOf(item.name) + "." + kExportSuffixes[format]), format, item, c, report);
+    QJsonObject result{{"folder", dir.absolutePath()}, {"written", QJsonArray::fromStringList(report.paths)}};
+    for (const auto& [key, list] : {std::pair{"skipped", &report.skipped}, {"notWatertight", &report.holes},
+                                    {"meshedWithTrouble", &report.meshWarnings}, {"failed", &report.failed}})
+        if (!list->isEmpty()) result[key] = QJsonArray::fromStringList(*list);
+    return result;
+}
+
 void MainWindow::batchExport() {
     DLOG_SLOW("MainWindow::batchExport");
     finishOperation();
