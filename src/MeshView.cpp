@@ -24,6 +24,7 @@
 #include <TopoDS.hxx>
 
 #include <BRepAdaptor_Surface.hxx>
+#include <set>
 #include <BRepBndLib.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <Bnd_Box.hxx>
@@ -63,47 +64,190 @@ std::vector<Option> options() {
 
 namespace {
 
-/// Mefisto: edges cut into equal segments of about `h` (shared by their faces: a conforming
-/// mesh), then each face triangulated by MEFISTO2 in its parametric plane, scaled so that
-/// lengths there are about the lengths on the surface; inner nodes put back on the surface.
+/// Mefisto: the edges cut into equal segments (shared by their faces: a conforming mesh), then
+/// each face triangulated by MEFISTO2 in its parametric plane, scaled so that lengths there are
+/// about the lengths on the surface; inner nodes put back on the surface.
+/// Chains of edges continuing each other smoothly (a vertex of two edges only, the same faces on
+/// both, no corner) are cut as one curve: their inner vertices are no nodes (imported shapes
+/// have many tiny edges, which MEFISTO cannot take as they are). A face's elements are at most
+/// its width (2 x area / perimeter), a chain's segments at most its faces' element size.
+// Tries per face (1: none again). A failed face meshed again finer also refines its neighbors'
+// common sides, and MEFISTO gets very slow with sides much finer than the inside: off for now.
+constexpr int kPasses = 1;
+
 void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
-    // Edge cuts: parameters along each edge (its own direction) and their points.
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    // Each face's element size: h, halved for a face MEFISTO could not mesh (tried again).
+    std::map<const TopoDS_TShape*, double> faceSize;
+    for (int i = 1; i <= faces.Extent(); ++i) faceSize[faces(i).TShape().get()] = h;
+    TopTools_IndexedDataMapOfShapeListOfShape vertexEdges, edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    auto facesOf = [&](const TopoDS_Shape& edge) {
+        std::set<const TopoDS_TShape*> set;
+        if (edgeFaces.Contains(edge))
+            for (const TopoDS_Shape& f : edgeFaces.FindFromKey(edge)) set.insert(f.TShape().get());
+        return set;
+    };
+    // Outgoing direction of an edge at one of its vertices.
+    auto outgoing = [](const TopoDS_Edge& edge, const TopoDS_Vertex& v) {
+        BRepAdaptor_Curve c(edge);
+        TopoDS_Vertex v0, v1;
+        TopExp::Vertices(TopoDS::Edge(edge.Oriented(TopAbs_FORWARD)), v0, v1);
+        gp_Pnt p;
+        gp_Vec d;
+        const bool atStart = v.IsSame(v0);
+        c.D1(atStart ? c.FirstParameter() : c.LastParameter(), p, d);
+        return atStart ? d : d.Reversed();
+    };
+    // The vertices that are nodes.
+    std::set<const TopoDS_TShape*> kept;
+    for (int i = 1; i <= vertexEdges.Extent(); ++i) {
+        const TopoDS_Vertex v = TopoDS::Vertex(vertexEdges.FindKey(i));
+        const TopTools_ListOfShape& list = vertexEdges(i);
+        bool keep = list.Extent() != 2;
+        if (!keep) {
+            const TopoDS_Edge e1 = TopoDS::Edge(list.First()), e2 = TopoDS::Edge(list.Last());
+            keep = BRep_Tool::Degenerated(e1) || BRep_Tool::Degenerated(e2) || e1.IsSame(e2) ||
+                   facesOf(e1) != facesOf(e2);
+            if (!keep) {
+                try {
+                    const gp_Vec d1 = outgoing(e1, v), d2 = outgoing(e2, v);
+                    keep = d1.Magnitude() < 1e-12 || d2.Magnitude() < 1e-12 ||
+                           d1.Angle(d2.Reversed()) > 20 * M_PI / 180;  // a corner
+                } catch (const Standard_Failure&) {
+                    keep = true;
+                }
+            }
+        }
+        if (keep) kept.insert(v.TShape().get());
+    }
+    // Edge cuts: nodes along each edge (its own direction), its end vertices included when kept.
     struct Cut {
         std::vector<double> params;
         std::vector<gp_Pnt> points;
+        bool startNode = true, endNode = true;
     };
     std::map<const TopoDS_TShape*, Cut> cuts;
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(shape, TopAbs_EDGE, edges);
-    for (int i = 1; i <= edges.Extent(); ++i) {
-        const TopoDS_Edge edge = TopoDS::Edge(edges(i).Oriented(TopAbs_FORWARD));
-        if (BRep_Tool::Degenerated(edge)) continue;
-        BRepAdaptor_Curve curve(edge);
-        const double first = curve.FirstParameter(), last = curve.LastParameter();
-        const double length = GCPnts_AbscissaPoint::Length(curve, first, last);
-        const int n = std::max(1, int(std::ceil(length / h)));
-        Cut cut;
-        GCPnts_UniformAbscissa uniform(curve, n + 1, first, last);
-        if (uniform.IsDone() && uniform.NbPoints() == n + 1)
-            for (int k = 1; k <= n + 1; ++k) cut.params.push_back(uniform.Parameter(k));
-        else
-            for (int k = 0; k <= n; ++k) cut.params.push_back(first + (last - first) * k / n);
-        cut.params.front() = first;
-        cut.params.back() = last;
-        for (double t : cut.params) cut.points.push_back(curve.Value(t));
-        // The ends exactly on the vertices (shared with the other edges).
+    auto otherVertex = [](const TopoDS_Edge& e, const TopoDS_Vertex& v) {
         TopoDS_Vertex v0, v1;
-        TopExp::Vertices(edge, v0, v1);
-        if (!v0.IsNull()) cut.points.front() = BRep_Tool::Pnt(v0);
-        if (!v1.IsNull()) cut.points.back() = BRep_Tool::Pnt(v1);
-        cuts[edge.TShape().get()] = std::move(cut);
+        TopExp::Vertices(TopoDS::Edge(e.Oriented(TopAbs_FORWARD)), v0, v1);
+        return v.IsSame(v0) ? v1 : v0;
+    };
+    auto nextEdge = [&](const TopoDS_Edge& e, const TopoDS_Vertex& v) -> TopoDS_Edge {
+        for (const TopoDS_Shape& o : vertexEdges.FindFromKey(v))
+            if (!o.IsSame(e)) return TopoDS::Edge(o);
+        return TopoDS_Edge();
+    };
+    auto cutEdges = [&] {
+    cuts.clear();
+    std::set<const TopoDS_TShape*> done;
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge start = TopoDS::Edge(edges(i).Oriented(TopAbs_FORWARD));
+        if (BRep_Tool::Degenerated(start) || done.count(start.TShape().get())) continue;
+        // Back to the chain's first edge (a closed chain: its first vertex made a node).
+        TopoDS_Vertex v0, v1;
+        TopExp::Vertices(start, v0, v1);
+        TopoDS_Edge first = start;
+        TopoDS_Vertex from = v0;
+        while (!kept.count(from.TShape().get())) {
+            const TopoDS_Edge prev = nextEdge(first, from);
+            if (prev.IsNull()) break;
+            if (prev.IsSame(start)) {  // closed without a corner
+                kept.insert(from.TShape().get());
+                break;
+            }
+            from = otherVertex(prev, from);
+            first = prev;
+        }
+        // Forward along the chain: the edges and their direction in it.
+        struct Step {
+            TopoDS_Edge edge;
+            bool forward;
+            double length;
+        };
+        std::vector<Step> chain;
+        TopoDS_Edge e = first;
+        TopoDS_Vertex v = from;
+        double total = 0;
+        double size = h;
+        while (true) {
+            TopoDS_Vertex a, b;
+            TopExp::Vertices(TopoDS::Edge(e.Oriented(TopAbs_FORWARD)), a, b);
+            const bool forward = v.IsSame(a);
+            BRepAdaptor_Curve c(e);
+            const double length = GCPnts_AbscissaPoint::Length(c, c.FirstParameter(), c.LastParameter());
+            chain.push_back({TopoDS::Edge(e.Oriented(TopAbs_FORWARD)), forward, length});
+            done.insert(e.TShape().get());
+            total += length;
+            for (const TopoDS_TShape* f : facesOf(e)) size = std::min(size, faceSize[f]);
+            v = forward ? b : a;
+            if (kept.count(v.TShape().get())) break;
+            const TopoDS_Edge next = nextEdge(e, v);
+            if (next.IsNull() || done.count(next.TShape().get())) break;
+            e = next;
+        }
+        // Equal segments along the whole chain.
+        const int n = std::max(1, int(std::ceil(total / size)));
+        double before = 0;  // chain length before the current edge
+        int k = 1;          // next target k * total / n
+        for (const Step& step : chain) {
+            BRepAdaptor_Curve c(step.edge);
+            const double f = c.FirstParameter(), l = c.LastParameter();
+            Cut cut;
+            TopoDS_Vertex a, b;
+            TopExp::Vertices(step.edge, a, b);
+            cut.startNode = a.IsNull() || kept.count(a.TShape().get()) > 0;
+            cut.endNode = b.IsNull() || kept.count(b.TShape().get()) > 0;
+            std::vector<double> inner;
+            while (k < n && k * total / n < before + step.length - 1e-12 * total) {
+                const double along = k * total / n - before;  // from the edge's start in the chain
+                const double fromFirst = step.forward ? along : step.length - along;
+                GCPnts_AbscissaPoint at(c, fromFirst, f);
+                inner.push_back(at.IsDone() ? at.Parameter() : f + (l - f) * fromFirst / step.length);
+                ++k;
+            }
+            std::sort(inner.begin(), inner.end());
+            if (cut.startNode) {
+                cut.params.push_back(f);
+                cut.points.push_back(a.IsNull() ? c.Value(f) : BRep_Tool::Pnt(a));
+            }
+            for (double t : inner) {
+                cut.params.push_back(t);
+                cut.points.push_back(c.Value(t));
+            }
+            if (cut.endNode) {
+                cut.params.push_back(l);
+                cut.points.push_back(b.IsNull() ? c.Value(l) : BRep_Tool::Pnt(b));
+            }
+            cuts[step.edge.TShape().get()] = std::move(cut);
+            before += step.length;
+        }
     }
-    TopTools_IndexedMapOfShape faces;
-    TopExp::MapShapes(shape, TopAbs_FACE, faces);
-    mesh.faceCount = faces.Extent();
-    for (int i = 1; i <= faces.Extent(); ++i) {
+    };
+    // Faces sharing an edge (their common chains change with their sizes).
+    std::vector<std::set<int>> neighbors(size_t(faces.Extent()) + 1);
+    for (int i = 1; i <= edgeFaces.Extent(); ++i)
+        for (const TopoDS_Shape& a : edgeFaces(i))
+            for (const TopoDS_Shape& b : edgeFaces(i))
+                if (!a.IsSame(b)) neighbors[size_t(faces.FindIndex(a))].insert(faces.FindIndex(b));
+    struct Result {
+        Handle(Poly_Triangulation) triangulation;
+        double deviation = 0;
+    };
+    std::map<int, Result> results;  // face index -> its mesh
+    std::set<int> todo;
+    for (int i = 1; i <= faces.Extent(); ++i) todo.insert(i);
+    for (int pass = 0; pass < kPasses && !todo.empty(); ++pass) {
+    cutEdges();
+    std::vector<int> failed;
+    for (int i : todo) {
         const TopoDS_Face face = TopoDS::Face(faces(i));
         const TopoDS_Face fwd = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
+        const double hf = faceSize[face.TShape().get()];
         try {
             BRepAdaptor_Surface surface(fwd);
             double u0, u1, v0, v1;
@@ -144,7 +288,7 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
                     if (BRep_Tool::Degenerated(edge)) {  // a pole: one point in 3D, a line in the plane
                         const gp_Pnt2d a = pcurve->Value(f), b = pcurve->Value(l);
                         const double planeLength = std::hypot((b.X() - a.X()) * su, (b.Y() - a.Y()) * sv);
-                        const int n = std::max(1, int(std::ceil(planeLength / h)));
+                        const int n = std::max(1, int(std::ceil(planeLength / hf)));
                         TopoDS_Vertex v = TopExp::FirstVertex(edge);
                         for (int k = 0; k <= n; ++k) {
                             params.push_back(f + (l - f) * k / n);
@@ -155,17 +299,25 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
                         if (found == cuts.end()) continue;
                         params = found->second.params;
                         points = found->second.points;
-                    }
-                    if (reversed) {
-                        std::reverse(params.begin(), params.end());
-                        std::reverse(points.begin(), points.end());
+                        // Its end (in the wire's direction) is the next edge's start: not twice.
+                        const bool endNode = reversed ? found->second.startNode : found->second.endNode;
+                        if (reversed) {
+                            std::reverse(params.begin(), params.end());
+                            std::reverse(points.begin(), points.end());
+                        }
+                        if (endNode && !params.empty()) {
+                            params.pop_back();
+                            points.pop_back();
+                        }
+                        params.push_back(0);  // (dropped below)
+                        points.push_back(gp_Pnt());
                     }
                     for (size_t k = 0; k + 1 < params.size(); ++k) {  // the last one starts the next edge
                         const gp_Pnt2d p = pcurve->Value(params[k]);
                         R_2 q;
                         q.x = p.X() * su;
                         q.y = p.Y() * sv;
-                        if (uv.size() > start && std::hypot(q.x - uv.back().x, q.y - uv.back().y) < 1e-9 * h) continue;
+                        if (uv.size() > start && std::hypot(q.x - uv.back().x, q.y - uv.back().y) < 1e-9 * hf) continue;
                         uv.push_back(q);
                         xyz.push_back(points[k]);
                     }
@@ -181,11 +333,11 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
             Z nbst = 0, nbt = 0, ierr = 0;
             R_2* uvst = nullptr;
             Z* nust = nullptr;
-            aptrte(0, h, Z(ends.size() - 1), ends.data(), uv.data(), 0, nullptr, nbst, uvst, nbt, nust, ierr);
+            aptrte(0, hf, Z(ends.size() - 1), ends.data(), uv.data(), 0, nullptr, nbst, uvst, nbt, nust, ierr);
             if (ierr != 0 || nbt <= 0 || !uvst || !nust) {
                 delete[] uvst;
                 delete[] nust;
-                ++mesh.failedFaces;
+                failed.push_back(i);
                 continue;
             }
             Handle(Poly_Triangulation) t = new Poly_Triangulation(int(nbst), int(nbt), false);
@@ -212,23 +364,48 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
             }
             delete[] uvst;
             delete[] nust;
-            mesh.maxDeviation = std::max(mesh.maxDeviation, deviation);
-            mesh.faces.push_back({t, TopLoc_Location()});
-            mesh.nodes += t->NbNodes();
-            mesh.triangles += t->NbTriangles();
+            results[i] = {t, deviation};
         } catch (const Standard_Failure&) {
-            ++mesh.failedFaces;
+            failed.push_back(i);
         }
     }
-    // Free edges: their cuts.
-    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
-    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
-    for (int i = 1; i <= edgeFaces.Extent(); ++i) {
-        if (!edgeFaces(i).IsEmpty()) continue;
-        const auto found = cuts.find(edgeFaces.FindKey(i).TShape().get());
+    // Failed faces: again with half their size, and their neighbors (their common sides change).
+    todo.clear();
+    if (pass + 1 == kPasses) break;  // no more tries: the failed faces stay unmeshed
+    for (int i : failed) {
+        faceSize[faces(i).TShape().get()] *= 0.5;
+        todo.insert(i);
+        for (int j : neighbors[size_t(i)]) {
+            todo.insert(j);
+            results.erase(j);
+        }
+    }
+    }
+    mesh.faceCount = faces.Extent();
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const auto found = results.find(i);
+        if (found == results.end()) {
+            ++mesh.failedFaces;
+            continue;
+        }
+        mesh.maxDeviation = std::max(mesh.maxDeviation, found->second.deviation);
+        mesh.faces.push_back({found->second.triangulation, TopLoc_Location()});
+        mesh.nodes += found->second.triangulation->NbNodes();
+        mesh.triangles += found->second.triangulation->NbTriangles();
+    }
+    // Free edges: their cuts, each one drawn whole (its vertices too, nodes or not).
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        if (!facesOf(edges(i)).empty()) continue;
+        const auto found = cuts.find(edges(i).TShape().get());
         if (found == cuts.end()) continue;
+        std::vector<gp_Pnt> line = found->second.points;
+        TopoDS_Vertex a, b;
+        TopExp::Vertices(TopoDS::Edge(edges(i).Oriented(TopAbs_FORWARD)), a, b);
+        if (!found->second.startNode && !a.IsNull()) line.insert(line.begin(), BRep_Tool::Pnt(a));
+        if (!found->second.endNode && !b.IsNull()) line.push_back(BRep_Tool::Pnt(b));
+        if (line.size() < 2) continue;
         mesh.nodes += int(found->second.points.size());
-        mesh.edges.push_back(found->second.points);
+        mesh.edges.push_back(std::move(line));
     }
 }
 
