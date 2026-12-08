@@ -1784,7 +1784,6 @@ void MainWindow::agentMoveItems(const std::vector<QTreeWidgetItem*>& items, QTre
             if (folder) folder->addChild(it);
             else myTree->addTopLevelItem(it);
         }
-        if (folder) folder->setExpanded(true);
     }
     myItemIndexValid = false;
     updateVisibility();

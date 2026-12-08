@@ -572,7 +572,7 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         entry.collectionVisible = qc.value(3).isNull() || qc.value(3).toInt() != 0;
         entry.collectionSelectable = qc.value(4).isNull() || qc.value(4).toInt() != 0;
         entry.collectionLocked = !qc.value(7).isNull() && qc.value(7).toInt() != 0;
-        entry.collectionExpanded = qc.value(9).isNull() || qc.value(9).toInt() != 0;  // older studies: unfolded
+        entry.collectionExpanded = !qc.value(9).isNull() && qc.value(9).toInt() != 0;  // older studies: folded
         entry.label = !qc.value(8).isNull();
         if (entry.label) entry.labelStyle = qc.value(8).toString() == "{}" ? QString() : qc.value(8).toString();
         const QJsonObject views = QJsonDocument::fromJson(qc.value(6).toString().toUtf8()).object();

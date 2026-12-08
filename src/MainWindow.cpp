@@ -2031,6 +2031,7 @@ void MainWindow::createSidePanel() {
     myTree = new SceneTree([this](const QList<QTreeWidgetItem*>& moved, QTreeWidgetItem* parent) {
         return canDrop(moved, parent);
     });
+    myTree->setExpandsOnDoubleClick(false);  // a double click sets the target folder, never folds / unfolds it
     myTree->setItemDelegate(new CutItemDelegate(myTree));
     myTree->setColumnCount(4);
     myTree->setHeaderHidden(true);
@@ -2535,6 +2536,10 @@ QTreeWidgetItem* MainWindow::addLabel(const QString& text, const QString& style,
 /// New label: below the item selected (in its folder), at the end of a selected
 /// folder, or at the end of the tree; its text typed at once.
 QTreeWidgetItem* MainWindow::newLabel(QTreeWidgetItem* at) {
+    // An item inside folded folders (selected in the view): the label goes after the outermost one.
+    if (at)
+        for (QTreeWidgetItem* up = at->parent(); up; up = up->parent())
+            if (!up->isExpanded()) at = up;
     QTreeWidgetItem* parent = nullptr;
     int index = -1;
     if (at && isCollection(at)) {
@@ -3048,8 +3053,7 @@ QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
     item->setToolTip(kColSel, "Selectable");
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDragEnabled);
-    // A new object shows its folder; loading and undo keep the folders as they were.
-    if (coll && !myLoading) coll->setExpanded(true);
+    // Never unfolds its folder: folders open only when the user opens them.
     return item;
 }
 
@@ -3361,7 +3365,6 @@ void MainWindow::pasteClipboard() {
             myCutFolders.clear();
             updateCutMarks();
         }
-        if (parent) parent->setExpanded(true);
         myTree->clearSelection();
         for (QTreeWidgetItem* it : pasted) it->setSelected(true);
         if (!pasted.empty()) myTree->setCurrentItem(pasted.back(), kColName, QItemSelectionModel::NoUpdate);
