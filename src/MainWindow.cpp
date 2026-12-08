@@ -1496,7 +1496,9 @@ void MainWindow::createActions() {
     QMenu* meshMenu = menuBar()->addMenu("Mes&h");
     QAction* triangulateAct =
         meshMenu->addAction(icons::triangulate(), "Triangulate", this, [this] { startOp(Op::Triangulate); });
+    triangulateAct->setProperty("shortLabel", "Triang.");
     QAction* meshEdgesAct = meshMenu->addAction(icons::meshEdges(), "Triangle edges");
+    meshEdgesAct->setProperty("shortLabel", "Tri. edges");
     meshEdgesAct->setCheckable(true);
     myMeshEdges = openSettings()->value("mesh/triangleEdges", false).toBool();
     meshEdgesAct->setChecked(myMeshEdges);
@@ -1805,7 +1807,9 @@ void MainWindow::applyToolbarLabels() {
         bar->setFont(font);
         for (QAction* a : bar->actions()) {
             if (a->isSeparator() || a->text().isEmpty()) continue;
-            const QString own = s->value("toolbarLabels/" + toolbarActionId(a)).toString();
+            // The user's label, else a short one of its own (a->property "shortLabel"), else its name.
+            QString own = s->value("toolbarLabels/" + toolbarActionId(a)).toString();
+            if (own.isEmpty()) own = a->property("shortLabel").toString();
             QString name = cleanText(a->text());
             if (name.endsWith("...")) name.chop(3);
             a->setIconText(own.isEmpty() ? name : own);
@@ -1837,7 +1841,7 @@ void MainWindow::editToolbarLabels(QWidget* parent) {
             auto* name = new QTableWidgetItem(a->icon(), cleanText(a->text()));
             name->setFlags(Qt::ItemIsEnabled);
             table->setItem(row, 0, name);
-            auto* label = new QTableWidgetItem(s->value("toolbarLabels/" + id).toString());
+            auto* label = new QTableWidgetItem(s->value("toolbarLabels/" + id, a->property("shortLabel")).toString());
             table->setItem(row, 1, label);
         }
     layout->addWidget(table);

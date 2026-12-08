@@ -892,9 +892,24 @@ QIcon triangulate() {
 }
 
 QIcon meshEdges() {
-    // Flat facets in gray tones, their edges drawn.
+    // A square cut into triangles (a 3 x 3 grid and its diagonals): the triangles' edges, on
+    // light gray, no blue (Triangulate's icon is a blue triangle).
     return render([](QPainter& p) {
-        paintMeshTriangle(p, QColor(30, 36, 48), 2.5, QColor(170, 176, 186), QColor(120, 128, 140));
+        const QColor ink(30, 36, 48);
+        const QRectF square(8, 8, 48, 48);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(214, 218, 224));
+        p.drawRect(square);
+        p.setPen(QPen(ink, 2, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.setBrush(Qt::NoBrush);
+        for (int k = 1; k < 3; ++k) {
+            p.drawLine(QPointF(8 + 16 * k, 8), QPointF(8 + 16 * k, 56));
+            p.drawLine(QPointF(8, 8 + 16 * k), QPointF(56, 8 + 16 * k));
+        }
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b) p.drawLine(QPointF(8 + 16 * a, 24 + 16 * b), QPointF(24 + 16 * a, 8 + 16 * b));
+        p.setPen(QPen(ink, 4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawRect(square);
     }, true);
 }
 
