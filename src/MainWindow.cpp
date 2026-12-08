@@ -10696,6 +10696,27 @@ QString fileNameOf(QString name) {
 
 /// The selected tree items, in tree order: an object, or a folder (one file
 /// with all its content: it does not stand for its objects one by one).
+std::vector<MainWindow::ExportItem> MainWindow::batchExportItems(const QString& separator) const {
+    std::vector<ExportItem> items;
+    std::function<void(QTreeWidgetItem*, QStringList)> walk = [&](QTreeWidgetItem* it, QStringList folders) {
+        if (Part* p = partOf(it)) {
+            if (!it->isSelected()) return;
+            ExportItem e;
+            e.item = it;
+            e.name = p->name;
+            e.pathName = (folders << p->name).join(separator);
+            e.shape = p->shape;
+            items.push_back(e);
+            return;
+        }
+        if (isLabel(it)) return;
+        if (it->isSelected()) folders << it->text(kColName);  // only the selected folders name the files
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i), folders);
+    };
+    for (int i = 0; i < myTree->topLevelItemCount(); ++i) walk(myTree->topLevelItem(i), {});
+    return items;
+}
+
 std::vector<MainWindow::ExportItem> MainWindow::exportItems() const {
     DLOG_SLOW("MainWindow::exportItems");
     std::vector<ExportItem> items;
@@ -10745,6 +10766,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     c.units = settings->value("export/units", 0).toInt();
     c.compression = settings->value("export/compression", 0).toInt();
     c.archiveName = settings->value("export/archiveName", "cadeos-export").toString();
+    c.separator = settings->value("export/separator", "_").toString();
     c.archiveEach = settings->value("export/archiveEach", true).toBool();
 
     QDialog dialog(this);
@@ -10823,6 +10845,10 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     form->addRow("Archives", grouping);
     auto* archiveName = new QLineEdit(c.archiveName);
     form->addRow("Archive name", archiveName);
+    // Batch export: the file names are the selected folders' names and the object's, joined by this.
+    auto* separator = new QLineEdit(c.separator);
+    if (batch) form->addRow("Name separator", separator);
+    else separator->hide();
     // What the level gives, for one of the shapes (it depends on each one's size).
     auto update = [&] {
         bool ok = false;
@@ -10867,6 +10893,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     c.compression = compression->currentIndex();
     c.archiveEach = grouping->currentIndex() == 0;
     c.archiveName = archiveName->text().trimmed().isEmpty() ? QString("cadeos-export") : archiveName->text().trimmed();
+    if (batch) c.separator = separator->text();  // anything, several characters too (even nothing)
     // Remembered for the next time.
     if (batch) {
         settings->setValue("export/folder", c.folder);
@@ -10881,6 +10908,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     settings->setValue("export/compression", c.compression);
     settings->setValue("export/archiveEach", c.archiveEach);
     settings->setValue("export/archiveName", c.archiveName);
+    settings->setValue("export/separator", c.separator);
     if ((c.mesh.absolute ? !(deflectionOk && angleOk) : !levelOk) && (batch ? c.format <= 1 : meshFormat)) {
         QMessageBox::warning(this, "Export", "The mesh values are not numbers.");
         return false;
@@ -11107,13 +11135,15 @@ void MainWindow::archiveAll(const QDir& dir, const ExportChoices& choices, Expor
 void MainWindow::batchExport() {
     DLOG_SLOW("MainWindow::batchExport");
     finishOperation();
-    const std::vector<ExportItem> items = exportItems();
+    // The selected objects (a folder alone exports nothing: Export makes one file of a folder).
+    std::vector<ExportItem> items = batchExportItems("_");
     if (items.empty()) {
-        statusBar()->showMessage("Batch export: select objects or folders first.", 5000);
+        statusBar()->showMessage("Batch export: select objects (their selected folders name the files).", 5000);
         return;
     }
     ExportChoices choices;
     if (!exportOptionsDialog(true, items.front(), choices)) return;
+    items = batchExportItems(choices.separator);
     const QDir dir(choices.folder);
     // A folder that does not exist yet is made, with its missing parents (like mkdir -p).
     if (choices.folder.isEmpty() || (!dir.exists() && !QDir().mkpath(choices.folder))) {

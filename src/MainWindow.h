@@ -476,12 +476,16 @@ private:
         int compression = 0;  // none, .zip, .tar.gz
         bool archiveEach = true;  // one archive per file (or one for all, named archiveName)
         QString archiveName;      // the archive for all (without extension)
+        QString separator = "_";  // batch export: between the selected folders' names and the object's
     };
     struct ExportReport {
         QStringList written, skipped, renamed, holes, failed, meshWarnings;
         QStringList paths;  // the files written
     };
     std::vector<ExportItem> exportItems() const;
+    /// Batch export: the selected objects only (a folder alone exports nothing), each named after its
+    /// selected folders (top first) and itself, joined by `separator`.
+    std::vector<ExportItem> batchExportItems(const QString& separator) const;
     bool exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& choices, bool meshFormat = true);
     void writeExportItem(const QString& path, int format, const ExportItem& item, const ExportChoices& choices,
                          ExportReport& report);
