@@ -247,7 +247,7 @@ private:
     std::vector<std::pair<TopoDS_Shape, QString>> channelInputs(const Channel& channel) const;
     /// Fills the operation's fields from the channels (see above); false if
     /// only the active channel (or none) holds something.
-    bool fillFieldsFromChannels(OperationPanel* panel);
+    std::set<int> myOpChannels;  // channels used by the open operation: emptied on OK
     void setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable);
     void setSubShapeTypes(const std::set<TopAbs_ShapeEnum>& types);  // presses the buttons
     void applySelectionModes(Part* part);

@@ -3790,13 +3790,9 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     }
     panel->selectTabFor(selectedType);  // takes the selected input if it changes the tab
     applyPanelSelectionMode();
-    // Several selection channels used: channel i fills field i.
-    if (fillFieldsFromChannels(panel)) {
-        panel->initialSelectionTaken();
-        clearSelectionQuietly();  // the active channel was used too (or is empty)
-        updateInputMarker();
-        return;
-    }
+    // The active channel fills the fields (issue 103); other channels clicked during the
+    // operation fill the active field. All of them are emptied on OK.
+    myOpChannels = {myActiveChannel};
     // An input may already be selected (several, in order, for a list of inputs).
     const OperationPanel::Pick initial = panel->takeSelection();
     if (initial != OperationPanel::Pick::None) {
@@ -4011,9 +4007,20 @@ void MainWindow::restoreSelection(const Channel& c) {
 void MainWindow::setActiveChannel(int channel) {
     DLOG_SLOW("MainWindow::setActiveChannel");
     if (channel == myActiveChannel || channel < 0 || channel >= kChannels) return;
-    if (myPanel) {  // during an operation, clicks belong to it
+    if (myPanel) {  // during an operation: the channel's content goes into the active field
         myChannelActs[myActiveChannel]->setChecked(true);
-        statusBar()->showMessage("Finish the operation first.", 3000);
+        const auto inputs = channelInputs(myChannels[channel]);
+        if (!myOpPanel || inputs.empty()) {
+            statusBar()->showMessage(QString("Channel %1 is empty.").arg(channel + 1), 3000);
+            return;
+        }
+        if (!myOpPanel->fillActive(inputs)) {
+            statusBar()->showMessage("This cannot go into the active field of the operation.", 4000);
+            return;
+        }
+        myOpChannels.insert(channel);  // emptied on OK
+        updateInputMarker();
+        tryStartMouseMode();
         return;
     }
     myChannels[myActiveChannel] = captureSelection();
@@ -4054,22 +4061,6 @@ std::vector<std::pair<TopoDS_Shape, QString>> MainWindow::channelInputs(const Ch
         if (subShapeMap(part, k.shape.ShapeType()).Contains(k.shape)) inputs.emplace_back(k.shape, k.name);
     }
     return inputs;
-}
-
-bool MainWindow::fillFieldsFromChannels(OperationPanel* panel) {
-    DLOG_SLOW("MainWindow::fillFieldsFromChannels");
-    auto* op = qobject_cast<OpPanel*>(panel);
-    if (!op) return false;
-    std::array<Channel, kChannels> all = myChannels;
-    all[myActiveChannel] = captureSelection();
-    std::vector<int> used;
-    for (int i = 0; i < kChannels; ++i)
-        if (!all[i].empty()) used.push_back(i);
-    if (used.empty() || (used.size() == 1 && used.front() == myActiveChannel)) return false;
-    for (int i : used) op->fillField(i, channelInputs(all[i]));  // channel i -> field i
-    for (int i : used)
-        if (i != myActiveChannel) myChannels[i] = Channel();  // used: emptied
-    return true;
 }
 
 void MainWindow::setSelectMode(SelectMode mode) {
@@ -5137,6 +5128,10 @@ void MainWindow::finishOperation(bool accept) {
     myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
     if (!myPanel) return;
     if (accept && !refuseLocked()) return;
+    if (accept)  // the channels used by the operation are emptied (the active one: by the result)
+        for (int k : myOpChannels)
+            if (k != myActiveChannel) myChannels[k] = Channel();
+    myOpChannels.clear();
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
         if (accept && mySketchPlaneChoice) {

@@ -757,6 +757,14 @@ bool OpPanel::fillField(int index, const std::vector<std::pair<TopoDS_Shape, QSt
     return pick != Pick::None;
 }
 
+bool OpPanel::fillActive(const std::vector<std::pair<TopoDS_Shape, QString>>& shapes) {
+    if (!myActive || myActive->spec.manual || shapes.empty()) return false;
+    myPicksOverride = shapes;
+    const Pick pick = takeSelection();
+    myPicksOverride.reset();
+    return pick != Pick::None;
+}
+
 std::vector<OpPanel::Field*> OpPanel::visibleFields() const {
     std::vector<Field*> fields;
     const int tab = currentTab();

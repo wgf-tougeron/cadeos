@@ -107,6 +107,8 @@ public:
     /// Fills the index-th visible field (common ones first) with these shapes,
     /// as if they were clicked; false if there is no such field.
     bool fillField(int index, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
+    /// The active field takes these shapes, as if they were clicked.
+    bool fillActive(const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
     /// The field of the current tab (or the first common one), for manual fields.
     QString activeField() const;
     void finish();
