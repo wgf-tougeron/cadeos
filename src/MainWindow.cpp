@@ -1131,6 +1131,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
             const QJsonObject dev = app["dev"].toObject();
             myStudyPath = dev["studyPath"].toString();
             myModified = dev["modified"].toBool();
+            if (mySaveAct) mySaveAct->setEnabled(myModified);
         } else {
             QMessageBox::warning(this, "Development mode",
                                  "Could not restore the session from\n" + myDevStudyPath +
@@ -1140,6 +1141,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     if (!restored) {
         createBaseObjects();
         myModified = false;
+        if (mySaveAct) mySaveAct->setEnabled(false);
         QTimer::singleShot(0, myViewer, &Viewer::fitAll);  // framed on the Origin
     }
     updateTitle();
@@ -1164,6 +1166,8 @@ void MainWindow::createActions() {
     QAction* saveAct = fileMenu->addAction(icons::saveStudy(),
                                            "&Save", this, &MainWindow::saveStudy);
     saveAct->setShortcut(QKeySequence::Save);
+    mySaveAct = saveAct;  // grayed while nothing changed since the last save (issue 108)
+    saveAct->setEnabled(myModified);
     QAction* saveAsAct = fileMenu->addAction("Save &as...", this, &MainWindow::saveStudyAs);
     saveAsAct->setShortcut(QKeySequence("Ctrl+Shift+S"));
     fileMenu->addSeparator();
@@ -2212,6 +2216,17 @@ void MainWindow::createSidePanel() {
             menu.addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Delete", this,
                            &MainWindow::deleteSelection)->setShortcut(QKeySequence::Delete);
         }
+        // Out of their folders in one click (issue 100).
+        bool inFolder = false;
+        for (QTreeWidgetItem* s : myTree->selectedItems()) inFolder = inFolder || s->parent();
+        if (inFolder)
+            menu.addAction("Send to root", this, [this] {
+                std::vector<QTreeWidgetItem*> items;
+                for (QTreeWidgetItem* s : myTree->selectedItems())
+                    if (s->parent() && !ancestorSelected(s)) items.push_back(s);
+                agentMoveItems(items, nullptr);
+                myKeepMenuSelection = true;
+            });
         if (myTree->selectedItems().size() >= 2) {
             menu.addSeparator();
             menu.addAction("Sort by name", this, [this] {
@@ -4749,6 +4764,35 @@ void MainWindow::randomColorsFor(std::vector<Part*> parts, const std::vector<Sub
     setModified(true);
 }
 
+/// Natural order: runs of digits compared by their value (2 before 10), the rest by the collator
+/// (case ignored). (QCollator's numeric mode depends on ICU, missing in some Qt builds.)
+static bool naturalLess(const QString& a, const QString& b, const QCollator& collator) {
+    int i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i].isDigit() && b[j].isDigit()) {
+            int i2 = i, j2 = j;
+            while (i2 < a.size() && a[i2].isDigit()) ++i2;
+            while (j2 < b.size() && b[j2].isDigit()) ++j2;
+            QString x = a.mid(i, i2 - i), y = b.mid(j, j2 - j);
+            while (x.size() > 1 && x[0] == '0') x.remove(0, 1);
+            while (y.size() > 1 && y[0] == '0') y.remove(0, 1);
+            if (x.size() != y.size()) return x.size() < y.size();
+            if (x != y) return x < y;
+            i = i2;
+            j = j2;
+            continue;
+        }
+        int i2 = i, j2 = j;
+        while (i2 < a.size() && !a[i2].isDigit()) ++i2;
+        while (j2 < b.size() && !b[j2].isDigit()) ++j2;
+        const int c = collator.compare(a.mid(i, i2 - i), b.mid(j, j2 - j));
+        if (c != 0) return c < 0;
+        i = i2;
+        j = j2;
+    }
+    return a.size() - i < b.size() - j;
+}
+
 /// The selected tree items sorted by name (numbers in names by value) within each
 /// folder, from the place of the first selected one there; the others stay in order.
 void MainWindow::sortSelectionByName() {
@@ -4778,7 +4822,7 @@ void MainWindow::sortSelectionByName() {
             int first = std::numeric_limits<int>::max();
             for (QTreeWidgetItem* it : items) first = std::min(first, indexOf(it));
             std::stable_sort(items.begin(), items.end(), [&](QTreeWidgetItem* a, QTreeWidgetItem* b) {
-                return collator.compare(a->text(kColName), b->text(kColName)) < 0;
+                return naturalLess(a->text(kColName), b->text(kColName), collator);
             });
             for (QTreeWidgetItem* it : items) {  // out, then back in name order
                 if (parent) parent->takeChild(parent->indexOfChild(it));
@@ -7305,7 +7349,9 @@ void MainWindow::startOp(Op op) {
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||
         op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
         op == Op::AddSubShapes)
-        p->addOption(-1, "copy", "Make a copy", gOptions.copy);
+        // Add / Remove sub-shapes: never a copy by default (issue 104).
+        p->addOption(-1, "copy", "Make a copy",
+                     op == Op::AddSubShapes || op == Op::RemoveSubShapes ? false : gOptions.copy);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
@@ -7318,7 +7364,10 @@ void MainWindow::startOp(Op op) {
     if (!lookOnly) {
         // Preview: off by itself when the inputs are big (Preferences: Preview limit);
         // OK computes the result anyway.
-        p->addOption(-1, "preview", "Preview", gOptions.preview);
+        // Duplicate, Detach and the aggregates (wire, shell, compsolid, compound): no preview by default (issue 102).
+        const bool noPreview = op == Op::Duplicate || op == Op::Detach || op == Op::Wire || op == Op::Shell ||
+                               op == Op::CompSolid || op == Op::Compound;
+        p->addOption(-1, "preview", "Preview", noPreview ? false : gOptions.preview);
         p->addOption(-1, "onTop", "Preview on top", gOptions.onTop == 1);
         // What the preview shows: points, edges, faces (the preview only; the
         // object made gets its usual display).
@@ -8959,6 +9008,7 @@ void MainWindow::setModified(bool modified) {
     DLOG_SLOW("MainWindow::setModified");
     if (myLoading) return;
     myModified = modified;
+    if (mySaveAct) mySaveAct->setEnabled(modified);
     setWindowModified(modified);
     if (modified) noteChange();  // a step for undo
 }
@@ -8994,6 +9044,7 @@ void MainWindow::newStudy() {
     createBaseObjects();
     myStudyPath.clear();
     myModified = false;
+        if (mySaveAct) mySaveAct->setEnabled(false);
     updateTitle();
     resetUndo();
     myViewer->setStandardView(V3d_XnegYnegZpos);
@@ -9016,6 +9067,7 @@ bool MainWindow::openStudyFile(const QString& path) {
     else if (readStudy(path, nullptr, &error)) {
         myStudyPath = QFileInfo(path).absoluteFilePath();
         myModified = false;
+        if (mySaveAct) mySaveAct->setEnabled(false);
         updateTitle();
         return true;
     }
@@ -9048,6 +9100,7 @@ bool MainWindow::saveStudyTo(const QString& path) {
     }
     myStudyPath = path;
     myModified = false;
+        if (mySaveAct) mySaveAct->setEnabled(false);
     updateTitle();
     statusBar()->showMessage("Saved " + path, 5000);
     return true;

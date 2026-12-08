@@ -400,6 +400,7 @@ private:
     void selectShortestPath(const Handle(SelectMgr_EntityOwner)& clicked);
     QAction* myRandomColorsAct = nullptr;
     QAction* myResetColorAct = nullptr;
+    QAction* mySaveAct = nullptr;
     /// The selected objects take their default color back (their sub-shapes' colors
     /// dropped); selected sub-shapes lose their own color.
     void resetColors();
