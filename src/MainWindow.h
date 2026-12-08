@@ -59,6 +59,9 @@ protected:
     void dropEvent(QDropEvent* e) override;
     void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     void paintEvent(QPaintEvent* event) override;
+    /// The drag also carries the items' paths as text ("folder/sub/name", one per line): dropped in a
+    /// terminal (an AI agent's), they name the objects (issue 107).
+    void startDrag(Qt::DropActions supportedActions) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -401,6 +404,7 @@ private:
     QAction* myRandomColorsAct = nullptr;
     QAction* myResetColorAct = nullptr;
     QAction* mySaveAct = nullptr;
+    class QLineEdit* myTreeFind = nullptr;  // Ctrl+F: find in the tree
     /// The selected objects take their default color back (their sub-shapes' colors
     /// dropped); selected sub-shapes lose their own color.
     void resetColors();

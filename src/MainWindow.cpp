@@ -1,5 +1,6 @@
 #include <QFontComboBox>
 #include <QCollator>
+#include <QDrag>
 #include <QJsonDocument>
 #include "CadeosVersion.h"
 #include "MainWindow.h"
@@ -1204,6 +1205,13 @@ void MainWindow::createActions() {
     // createSidePanel), so that it keeps working normally in text fields.
     editMenu->addAction("&Delete selection\tDel", this, &MainWindow::deleteSelection);
     // F2 everywhere (not only in the tree): renames the item selected in the tree.
+    // Find in the tree (issue 106): a field above it; what contains the text gets selected.
+    QAction* findAct = editMenu->addAction("Find in tree", this, [this] {
+        myTreeFind->show();
+        myTreeFind->setFocus();
+        myTreeFind->selectAll();
+    });
+    findAct->setShortcut(QKeySequence::Find);
     QAction* renameAct = myRenameAct = editMenu->addAction("&Rename", this, [this] {
         if (myCameraTree && myCameraTree->hasFocus()) {  // a saved camera
             QTreeWidgetItem* camera = myCameraTree->currentItem();
@@ -2336,6 +2344,29 @@ void MainWindow::createSidePanel() {
         menu.exec(myCameraTree->viewport()->mapToGlobal(pos));
     });
     treeLayout->addWidget(myCameraTree);
+    myTreeFind = new QLineEdit;
+    myTreeFind->setObjectName("treeFind");
+    myTreeFind->setPlaceholderText("Find");
+    myTreeFind->setClearButtonEnabled(true);
+    myTreeFind->hide();
+    connect(myTreeFind, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (text.isEmpty()) return;
+        std::vector<QTreeWidgetItem*> found;
+        std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+            if (!isLabel(it) && it->text(kColName).contains(text, Qt::CaseInsensitive)) found.push_back(it);
+            for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+        };
+        for (int i = 0; i < myTree->topLevelItemCount(); ++i) walk(myTree->topLevelItem(i));
+        myTree->clearSelection();
+        for (QTreeWidgetItem* it : found) {
+            for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) up->setExpanded(true);
+            it->setSelected(true);
+        }
+        if (!found.empty()) myTree->scrollToItem(found.front());
+        statusBar()->showMessage(QString("%1 found").arg(found.size()), 3000);
+    });
+    connect(myTreeFind, &QLineEdit::returnPressed, this, [this] { myTreeFind->hide(); });
+    treeLayout->addWidget(myTreeFind);
     fitCameraTree();
     // The lineage of the selected object: arrows inside the tree, on its right.
     static_cast<SceneTree*>(myTree)->setLineage([this] {
@@ -6786,6 +6817,25 @@ QTreeWidgetItem* SceneTree::dropParent(QDropEvent* e) const {
 void SceneTree::dragMoveEvent(QDragMoveEvent* e) {
     QTreeWidget::dragMoveEvent(e);  // updates the drop indicator
     if (e->isAccepted() && !myRule(selectedItems(), dropParent(e))) e->ignore();
+}
+
+void SceneTree::startDrag(Qt::DropActions) {
+    QModelIndexList indexes;
+    for (const QModelIndex& i : selectedIndexes())
+        if (i.column() == 0) indexes << i;
+    if (indexes.isEmpty()) return;
+    QMimeData* data = model()->mimeData(indexes);
+    if (!data) return;
+    QStringList paths;
+    for (QTreeWidgetItem* it : selectedItems()) {
+        QStringList names{it->text(0)};
+        for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) names.prepend(up->text(0));
+        paths << names.join('/');
+    }
+    data->setText(paths.join('\n'));
+    auto* drag = new QDrag(this);
+    drag->setMimeData(data);
+    drag->exec(Qt::MoveAction | Qt::CopyAction, Qt::MoveAction);  // inside the tree: moved (dropEvent)
 }
 
 void SceneTree::dropEvent(QDropEvent* e) {
