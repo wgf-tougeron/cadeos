@@ -9,6 +9,9 @@
 #pragma once
 
 #include <TopoDS_Shape.hxx>
+#include <gp_Pnt.hxx>
+#include <array>
+#include <vector>
 #include <QString>
 #include <QStringList>
 #include <cstddef>
@@ -48,5 +51,17 @@ enum class Format { Stl, Vtk };
 /// `scale` (units). False with a message if it cannot (no faces, file...).
 bool write(const QString& path, Format format, const TopoDS_Shape& shape, const Settings& settings, bool ascii,
            double scale, Report& report, QString* error, const Progress& progress = {});
+
+/// A mesh made beforehand (the one shown in Cadeos): triangles (node triples, oriented)
+/// and polylines, in model coordinates; nodes at identical coordinates are merged.
+struct Triangles {
+    std::vector<gp_Pnt> nodes;
+    std::vector<std::array<int, 3>> triangles;
+    std::vector<std::vector<int>> lines;
+};
+/// Writes it as it is (no meshing); degenerate triangles dropped, open triangle edges counted
+/// (edges used by one triangle only: holes when the shape is closed).
+bool writeTriangles(const QString& path, Format format, const Triangles& mesh, bool ascii, double scale,
+                    Report& report, QString* error);
 
 }  // namespace meshexport

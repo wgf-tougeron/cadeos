@@ -42,6 +42,9 @@ struct Mesh {
     QString geomKey;                          // the geometry it was computed for
     int nodes = 0;
     int triangles = 0;
+    int faceCount = 0;        // faces of the geometry
+    int failedFaces = 0;      // faces left without triangles
+    double maxDeviation = 0;  // largest distance between a face and its triangles (the mesher's)
 };
 
 /// The mesh of a geometry (not placed); null with a message when nothing could be made.

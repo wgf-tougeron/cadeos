@@ -11151,8 +11151,18 @@ void MainWindow::writeExportItem(const QString& path, int format, const ExportIt
             QApplication::processEvents();
             return !progress.wasCanceled();
         };
-        ok = meshexport::write(path, format == 0 ? meshexport::Format::Stl : meshexport::Format::Vtk, item.shape, c.mesh,
-                               c.ascii, scale, r, &error, onProgress);
+        // Objects meshed in Cadeos (Mesh menu): their mesh as it is, what is seen is what is written.
+        meshexport::Triangles shown;
+        const auto fileFormat = format == 0 ? meshexport::Format::Stl : meshexport::Format::Vtk;
+        if (meshedTriangles(item.item, shown)) {
+            ok = meshexport::writeTriangles(path, fileFormat, shown, c.ascii, scale, r, &error);
+            bool closed = false;  // open triangle edges are holes only in closed shells
+            for (TopExp_Explorer e(item.shape, TopAbs_SHELL); e.More() && !closed; e.Next())
+                closed = BRep_Tool::IsClosed(e.Current());
+            if (!closed) r.openEdges = 0;
+        } else {
+            ok = meshexport::write(path, fileFormat, item.shape, c.mesh, c.ascii, scale, r, &error, onProgress);
+        }
         progress.close();
         QApplication::setOverrideCursor(Qt::WaitCursor);
         if (ok && r.openEdges > 0) report.holes << QString("%1: %2 open triangle edges").arg(label).arg(r.openEdges);
@@ -12314,6 +12324,16 @@ void MainWindow::updateInfo() {
                          .arg(p->name.toHtmlEscaped(), xyz(d), xyz(BRep_Tool::Pnt(a).XYZ()), num(d.Modulus()));
         } else if (p->shape.ShapeType() == TopAbs_VERTEX) {
             lines << QString("<b>%1</b>: %2").arg(p->name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ()));
+        }
+        // Its mesh (Mesh menu): size, the largest deviation from the faces, faces without triangles.
+        if (MeshState* m = freshMesh(const_cast<Part*>(p))) {
+            QString line = QString("<b>%1</b> mesh: %2 nodes, %3 triangles")
+                               .arg(p->name.toHtmlEscaped()).arg(m->mesh->nodes).arg(m->mesh->triangles);
+            if (m->mesh->triangles > 0) line += QString(", deviation %1").arg(num(m->mesh->maxDeviation));
+            if (m->mesh->failedFaces > 0)
+                line += QString(", <span style='color:#c00000'>%1 / %2 faces not meshed</span>")
+                            .arg(m->mesh->failedFaces).arg(m->mesh->faceCount);
+            lines << line;
         }
     }
     for (const SubShape& s : selectedSubShapes())
@@ -14513,6 +14533,7 @@ void MainWindow::toggleMesh(Part* part) {
     }
     updateDrawings(part);
     updateVisibility();
+    updateInfo();
     for (Viewer* v : myViews) v->view()->Redraw();
 }
 
@@ -14543,5 +14564,39 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
     }
     setModified(true);
     updateVisibility();
+    updateInfo();
     if (!failed.isEmpty()) statusBar()->showMessage(failed.join("  "), 8000);
+}
+
+bool MainWindow::meshedTriangles(QTreeWidgetItem* item, meshexport::Triangles& out) {
+    std::vector<Part*> parts;
+    if (Part* p = partOf(item)) parts.push_back(p);
+    else if (isCollection(item)) walk(item, [&](QTreeWidgetItem* it) { if (Part* p = partOf(it)) parts.push_back(p); });
+    bool any = false;
+    for (Part* p : parts) {
+        if (p->kind == PrimKind::Measure || isEmptyShape(p->shape)) continue;
+        MeshState* m = freshMesh(p);
+        if (!m) return false;
+        any = true;
+        for (const meshview::Mesh::Face& f : m->mesh->faces) {
+            const gp_Trsf trsf = p->placement * f.location.Transformation();
+            const int offset = int(out.nodes.size());
+            const Handle(Poly_Triangulation)& t = f.triangulation;
+            for (int k = 1; k <= t->NbNodes(); ++k) out.nodes.push_back(t->Node(k).Transformed(trsf));
+            for (int k = 1; k <= t->NbTriangles(); ++k) {
+                int a, b, c;
+                t->Triangle(k).Get(a, b, c);
+                out.triangles.push_back({offset + a - 1, offset + b - 1, offset + c - 1});
+            }
+        }
+        for (const auto& e : m->mesh->edges) {
+            std::vector<int> line;
+            for (const gp_Pnt& q : e) {
+                line.push_back(int(out.nodes.size()));
+                out.nodes.push_back(q.Transformed(p->placement));
+            }
+            out.lines.push_back(std::move(line));
+        }
+    }
+    return any;
 }

@@ -751,6 +751,9 @@ private:
     void toggleMesh(Part* part);  // the tree's mesh column
     int meshStateOf(Part* part);  // icons::meshState
     void applyTriangulate(std::set<int>& changed);
+    /// The meshes in memory of an exported item (an object, a folder's objects), placed;
+    /// false if one of its objects is not meshed (the export meshes it then).
+    bool meshedTriangles(QTreeWidgetItem* item, meshexport::Triangles& out);
     int activeViewId() const;
     /// Where an object is shown (itself and its folders, view by view), and so
     /// which drawings it needs; `item`: its tree item (found if null).

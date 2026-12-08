@@ -242,6 +242,19 @@ void levelValues(const TopoDS_Shape& shape, double level, double& deflection, do
     angleDeg = std::clamp(20.0 * std::sqrt(coef / 0.001), 1.0, 60.0);
 }
 
+namespace {
+bool writeFile(const QString& path, Format format, const Mesh& mesh, bool ascii, double scale, QString* error) {
+    const QString name = QFileInfo(path).completeBaseName();
+    const QByteArray data = format == Format::Stl ? stl(mesh, name, ascii, scale) : vtk(mesh, name, ascii, scale);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) {
+        if (error) *error = "Cannot write " + path + ": " + file.errorString();
+        return false;
+    }
+    return true;
+}
+}  // namespace
+
 bool write(const QString& path, Format format, const TopoDS_Shape& shape, const Settings& settings, bool ascii,
            double scale, Report& report, QString* error, const Progress& progress) {
     report = Report();
@@ -255,14 +268,45 @@ bool write(const QString& path, Format format, const TopoDS_Shape& shape, const 
         if (error) *error = "STL holds triangles only (no faces here).";
         return false;
     }
-    const QString name = QFileInfo(path).completeBaseName();
-    const QByteArray data = format == Format::Stl ? stl(mesh, name, ascii, scale) : vtk(mesh, name, ascii, scale);
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) {
-        if (error) *error = "Cannot write " + path + ": " + file.errorString();
+    return writeFile(path, format, mesh, ascii, scale, error);
+}
+
+bool writeTriangles(const QString& path, Format format, const Triangles& source, bool ascii, double scale,
+                    Report& report, QString* error) {
+    report = Report();
+    Mesh mesh;
+    std::map<std::array<double, 3>, int> merged;  // identical coordinates: one node
+    std::vector<int> index(source.nodes.size());
+    for (size_t i = 0; i < source.nodes.size(); ++i) {
+        const gp_Pnt& p = source.nodes[i];
+        const auto [it, added] = merged.emplace(std::array<double, 3>{p.X(), p.Y(), p.Z()}, int(mesh.nodes.size()));
+        if (added) mesh.nodes.push_back(p);
+        index[i] = it->second;
+    }
+    std::map<std::pair<int, int>, int> uses;
+    for (std::array<int, 3> v : source.triangles) {
+        for (int& k : v) k = index[size_t(k)];
+        const gp_Vec n = gp_Vec(mesh.nodes[v[0]], mesh.nodes[v[1]]).Crossed(gp_Vec(mesh.nodes[v[0]], mesh.nodes[v[2]]));
+        if (v[0] == v[1] || v[1] == v[2] || v[0] == v[2] || n.Magnitude() <= 1e-24) {
+            ++report.degenerate;
+            continue;
+        }
+        mesh.tris.push_back(v);
+        for (int k = 0; k < 3; ++k) ++uses[{std::min(v[k], v[(k + 1) % 3]), std::max(v[k], v[(k + 1) % 3])}];
+    }
+    for (const auto& [edge, count] : uses)
+        if (count == 1) ++report.openEdges;
+    for (const auto& line : source.lines) {
+        std::vector<int> l;
+        for (int k : line) l.push_back(index[size_t(k)]);
+        mesh.lines.push_back(std::move(l));
+    }
+    report.triangles = int(mesh.tris.size());
+    if (format == Format::Stl && mesh.tris.empty()) {
+        if (error) *error = "STL holds triangles only (no faces here).";
         return false;
     }
-    return true;
+    return writeFile(path, format, mesh, ascii, scale, error);
 }
 
 }  // namespace meshexport

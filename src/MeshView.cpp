@@ -57,11 +57,16 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
         BRepMesh_IncrementalMesh(copy, deflection, false, angleDeg * M_PI / 180, true);
         TopTools_IndexedMapOfShape faces;
         TopExp::MapShapes(copy, TopAbs_FACE, faces);
+        mesh->faceCount = faces.Extent();
         for (int i = 1; i <= faces.Extent(); ++i) {
             const TopoDS_Face& face = TopoDS::Face(faces(i));
             TopLoc_Location location;
             Handle(Poly_Triangulation) t = BRep_Tool::Triangulation(face, location);
-            if (t.IsNull()) continue;
+            if (t.IsNull() || t->NbTriangles() == 0) {
+                ++mesh->failedFaces;
+                continue;
+            }
+            mesh->maxDeviation = std::max(mesh->maxDeviation, t->Deflection());
             if (face.Orientation() == TopAbs_REVERSED) {  // triangles turned to face outward
                 t = t->Copy();
                 for (int k = 1; k <= t->NbTriangles(); ++k) {
