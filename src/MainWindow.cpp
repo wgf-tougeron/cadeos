@@ -1282,6 +1282,8 @@ void MainWindow::createActions() {
             const CM m = mode;
             QAction* a = viewMenu->addAction(icons::rotationMode(icon), label, this, [this, m] {
                 myViewer->setCenterMode(m);
+                openSettings()->setValue("view/centerMode", int(m));  // the default from now on (issue 125)
+                setModified(true);                                    // saved in the study, view by view
                 updateCenterActions();
             });
             a->setCheckable(true);
@@ -9371,6 +9373,9 @@ void MainWindow::newStudy() {
     if (!maybeSave()) return;
     clearScene();
     closeExtraViews();  // a new study: one view, plain
+    if (!myViews.empty())  // with the rotation mode last chosen (issue 125)
+        myViews.front()->setCenterMode(
+            Viewer::CenterMode(std::clamp(openSettings()->value("view/centerMode", 0).toInt(), 0, 2)));
     restoreCameras({});
     myViewBackgrounds.clear();
     applyBackground(myViewer);
@@ -9604,6 +9609,9 @@ QJsonObject MainWindow::viewsState() const {
             if (d->isAncestorOf(v) && d->windowTitle() != QString("3D view %1").arg(v->id()))
                 names[QString::number(v->id())] = d->windowTitle();
     state["names"] = names;
+    QJsonObject modes;  // rotation mode per view (issue 125)
+    for (Viewer* v : myViews) modes[QString::number(v->id())] = int(v->centerMode());
+    state["centerModes"] = modes;
     QJsonArray sync;  // synchronized views
     for (const auto& [one, two] : mySyncPairs) sync.append(QJsonArray{one, two});
     state["sync"] = sync;
@@ -9705,6 +9713,10 @@ void MainWindow::restoreViews(const QJsonObject& state) {
         if (id > 1) addView(id);
     if (!layout.isEmpty()) myViewArea->restoreState(layout);
     for (Viewer* v : myViews) applyBackground(v);
+    const QJsonObject modes = state["centerModes"].toObject();
+    for (Viewer* v : myViews)
+        if (modes.contains(QString::number(v->id())))
+            v->setCenterMode(Viewer::CenterMode(std::clamp(modes[QString::number(v->id())].toInt(), 0, 2)));
     const QJsonObject names = state["names"].toObject();
     for (QDockWidget* d : myViewDocks)
         for (Viewer* v : myViews)
@@ -12023,6 +12035,8 @@ Viewer* MainWindow::addView(int wantedId) {
         }
     }
     myViews.push_back(view);
+    // The rotation mode last chosen (issue 125).
+    view->setCenterMode(Viewer::CenterMode(std::clamp(openSettings()->value("view/centerMode", 0).toInt(), 0, 2)));
     myViewDocks.push_back(dock);
     if (!myViewer) myViewer = view;
     connectViewer(view);
@@ -12418,6 +12432,8 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
             const CM m = mode;
             QAction* a = add(icons::rotationMode(icon), label, [this, view, m] {
                 view->setCenterMode(m);
+                openSettings()->setValue("view/centerMode", int(m));  // the default from now on (issue 125)
+                setModified(true);                                    // saved in the study, view by view
                 updateCenterActions();
             });
             a->setCheckable(true);
