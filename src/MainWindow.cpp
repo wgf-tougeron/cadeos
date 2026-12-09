@@ -11455,6 +11455,7 @@ static bool compressInto(const QString& archivePath, int compression, const QStr
 /// The end of an export: a message when something is worth telling, otherwise
 /// the status line.
 void MainWindow::showExportReport(const QString& title, const QString& where, const ExportReport& r) {
+    updateVisibility();  // meshes made by the export: the tree's mesh icons
     DLOG_SLOW("MainWindow::showExportReport");
     if (r.skipped.isEmpty() && r.renamed.isEmpty() && r.holes.isEmpty() && r.failed.isEmpty() && r.meshWarnings.isEmpty()) {
         statusBar()->showMessage(QString("%1 file(s) written in %2").arg(r.written.size()).arg(where), 6000);
@@ -14870,6 +14871,11 @@ bool MainWindow::meshedTriangles(QTreeWidgetItem* item, const meshview::Settings
                 failed << p->name + ": " + error;
                 continue;
             }
+            // The mesh made for the export becomes the object's (issue 136), with those settings.
+            std::const_pointer_cast<meshview::Mesh>(mesh)->geomKey = p->geomKey;
+            p->meshSettings = others.toJson();
+            myMeshes[p->id].mesh = mesh;
+            setModified(true);
         }
         if (mesh->failedFaces > 0) failed << QString("%1: %2 / %3 faces not meshed").arg(p->name).arg(mesh->failedFaces).arg(mesh->faceCount);
         any = true;
