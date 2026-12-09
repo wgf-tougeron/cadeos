@@ -1456,7 +1456,6 @@ void MainWindow::createActions() {
     addNew(icons::ellipseArc(), "New ellipse arc", [this] { startOp(Op::EllipseArc); });
     addNew(icons::ellipse(), "New ellipse", [this] { startOp(Op::Ellipse); });
     addNew(icons::plane(), "Plane", [this] { startOp(Op::Plane); });
-    addNew(icons::filling(), "New filling", [this] { startOp(Op::Filling); });
     addNew(icons::primitive(PrimKind::Face), "New face", [this] { startOp(Op::Face); });
     separator();
     for (PrimKind k : kPrimitives)
@@ -1493,6 +1492,7 @@ void MainWindow::createActions() {
     QAction* revolutionAct = generateMenu->addAction(icons::revolution(), "Revolution", this,
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
+    generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
 
     // --- Modify: the objects themselves change (in place) ---
@@ -1819,7 +1819,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/New/New circle", "Circle"},
     {"menu/New/New ellipse", "Ellipse"},
     {"menu/New/New ellipse arc", "Ell. Arc"},
-    {"menu/New/New filling", "Filling"},
+    {"menu/Generate/Filling", "Filling"},
     {"menu/New/Edit sketch", "Edit"},
     {"menu/New/New compound", "Comp."},
     {"menu/New/New compsolid", "Comps."},
@@ -7884,10 +7884,12 @@ void MainWindow::startOp(Op op) {
         for (int i = 0; i < 16; ++i) dimensions << QString("p%1").arg(i);
         p->setPrimary(dimensions);
     } else {
-        p->setPrimary({"dx", "dy", "dz", "distance", "normalDistance", "x", "y", "z", "position", "u", "v", "angle",
-                       "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width",
-                       "uMin", "uMax", "vMin", "vMax",
-                       "height", "majorRadius", "minorRadius", "startAngle", "endAngle", "pitch", "turns"});
+        QStringList primary{"dx", "dy", "dz", "distance", "normalDistance", "x", "y", "z", "position", "u", "v", "angle",
+                            "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width",
+                            "uMin", "uMax", "vMin", "vMax",
+                            "height", "majorRadius", "minorRadius", "startAngle", "endAngle", "pitch", "turns"};
+        if (op == Op::Extrusion) primary.removeAll("angle");  // its turning: secondary, like its scale
+        p->setPrimary(primary);
         if (op == Op::Sew) p->setPrimary({"tolerance"});
     }
     TopAbs_ShapeEnum tabType = selectedType;

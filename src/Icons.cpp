@@ -883,7 +883,7 @@ QIcon offset() {
             p.drawPolygon(q, 4);
         };
         face(0, 0, QColor(190, 190, 190));
-        face(16, -6, QColor(0x5B, 0x86, 0xF0));
+        face(16, 0, QColor(0x5B, 0x86, 0xF0));  // shifted sideways only: the same height
     }, true);
 }
 
