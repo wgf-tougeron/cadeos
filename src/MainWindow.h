@@ -758,6 +758,7 @@ private:
     QTimer* myArrowTimer = nullptr;
     /// The meshes of an exported item (an object, a folder's objects), placed: an object's own
     /// mesh in memory as it is, the others meshed with `others` (export options, not kept).
+    void importPointCloud();  // File menu: a CSV of points (X Y or X Y Z) -> one object
     bool meshedTriangles(QTreeWidgetItem* item, const meshview::Settings& others, meshexport::Triangles& out,
                          QStringList& failed);
     int activeViewId() const;

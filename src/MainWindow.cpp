@@ -1,3 +1,5 @@
+#include <QInputDialog>
+#include <QRegularExpression>
 #include <optional>
 #include <QComboBox>
 #include <QCollator>
@@ -1187,6 +1189,7 @@ void MainWindow::createActions() {
     QAction* importAct = fileMenu->addAction(icons::importShape(), "&Import...", this,
                                              &MainWindow::importShapes);
     importAct->setShortcut(QKeySequence("Ctrl+I"));
+    fileMenu->addAction("Import point cloud (CSV)...", this, &MainWindow::importPointCloud);
     QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export...", this,
                                              &MainWindow::exportShapes);
     exportAct->setShortcut(QKeySequence("Ctrl+E"));
@@ -14862,4 +14865,85 @@ void MainWindow::refreshMeasureArrows(bool force) {
     }
     if (any)
         for (Viewer* v : myViews) v->view()->Redraw();
+}
+
+/// A point cloud from a CSV file: the separator asked; lines whose fields are not all numbers
+/// (headers, text) are skipped; two columns = X Y (Z 0), three = X Y Z (in the model's unit).
+/// One object: a compound of the points.
+void MainWindow::importPointCloud() {
+    DLOG_SLOW("MainWindow::importPointCloud");
+    finishOperation();
+    const auto settings = openSettings();
+    const QString file = QFileDialog::getOpenFileName(this, "Import point cloud",
+                                                      settings->value("import/lastDir").toString(),
+                                                      "CSV and text (*.csv *.txt *.xyz);;All files (*)");
+    if (file.isEmpty()) return;
+    settings->setValue("import/lastDir", QFileInfo(file).absolutePath());
+    bool ok = false;
+    const QStringList choices{"Comma ,", "Semicolon ;", "Tab", "Spaces", "Other..."};
+    const QString choice = QInputDialog::getItem(this, "Import point cloud", "Separator", choices,
+                                                 settings->value("import/csvSeparator", 0).toInt(), false, &ok);
+    if (!ok) return;
+    const int which = int(choices.indexOf(choice));
+    settings->setValue("import/csvSeparator", which);
+    QString separator = which == 0 ? "," : which == 1 ? ";" : which == 2 ? "\t" : QString();
+    if (which == 4) {
+        separator = QInputDialog::getText(this, "Import point cloud", "Separator", QLineEdit::Normal, "|", &ok);
+        if (!ok || separator.isEmpty()) return;
+    }
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, "Import point cloud", "Cannot read " + file + ": " + f.errorString());
+        return;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    std::vector<std::array<double, 3>> points;
+    int skipped = 0, twoColumns = 0, threeColumns = 0;
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.isEmpty()) continue;
+        QStringList fields = separator.isEmpty() ? line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts)
+                                                 : line.split(separator);
+        std::vector<double> values;
+        for (QString field : fields) {
+            field = field.trimmed();
+            if (field.isEmpty()) continue;
+            if (separator != ",") field.replace(',', '.');  // a decimal comma
+            bool number = false;
+            const double v = QLocale::c().toDouble(field, &number);
+            if (!number) {
+                values.clear();
+                break;
+            }
+            values.push_back(v);
+        }
+        if (values.size() == 2) ++twoColumns;
+        else if (values.size() == 3) ++threeColumns;
+        else {
+            ++skipped;
+            continue;
+        }
+        points.push_back({values[0], values[1], values.size() == 3 ? values[2] : 0.0});
+    }
+    QApplication::restoreOverrideCursor();
+    if (points.empty()) {
+        QMessageBox::warning(this, "Import point cloud", "No line of 2 or 3 numbers in " + QFileInfo(file).fileName() + ".");
+        return;
+    }
+    TopoDS_Compound cloud;
+    BRep_Builder builder;
+    builder.MakeCompound(cloud);
+    for (const auto& p : points) builder.Add(cloud, BRepBuilderAPI_MakeVertex(gp_Pnt(p[0], p[1], p[2])).Vertex());
+    const std::set<int> before = partIds();
+    auto part = std::make_unique<Part>();
+    part->kind = PrimKind::Imported;
+    part->name = QFileInfo(file).completeBaseName();
+    part->setShape(cloud);
+    part->sourceFile = file;
+    addPart(std::move(part));
+    journalAction({{"kind", "import"}, {"title", "Import point cloud"}, {"file", QFileInfo(file).fileName()}}, before);
+    statusBar()->showMessage(QString("%1 points (%2)%3").arg(points.size())
+                                 .arg(threeColumns >= twoColumns ? "X Y Z" : "X Y")
+                                 .arg(skipped ? QString(", %1 lines skipped").arg(skipped) : QString()),
+                             6000);
 }
