@@ -1136,6 +1136,8 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     // AI agents (preference): the MCP server on this computer.
     if (openSettings()->value("agent/enabled", false).toBool())
         QTimer::singleShot(0, this, [this] { startAgentServer(openSettings()->value("agent/port", 8765).toInt()); });
+    else
+        QTimer::singleShot(0, this, [this] { updateAgentLabel(); });  // "MCP (empty)"
 
     // Development mode: restore the session saved on the last close.
     bool restored = false;
@@ -1658,7 +1660,7 @@ void MainWindow::createActions() {
 
     editMenu->addSeparator();
     editMenu->addAction("&Keyboard shortcuts...", this, &MainWindow::showShortcuts);
-    editMenu->addAction("&Preferences...", this, &MainWindow::showPreferences);
+    editMenu->addAction("&Preferences...", this, [this] { showPreferences(); });
 
     // --- Help ---
     QMenu* helpMenu = menuBar()->addMenu("&Help");
@@ -10000,7 +10002,7 @@ void MainWindow::setIconSize(int pixels) {
 }
 
 /// Edit > Preferences: applied immediately, saved with the window layout.
-void MainWindow::showPreferences() {
+void MainWindow::showPreferences(const QString& openTab) {
     DLOG_SLOW("MainWindow::showPreferences");
     QDialog dialog(this);
     dialog.setWindowTitle("Preferences");
@@ -10023,6 +10025,7 @@ void MainWindow::showPreferences() {
     QFormLayout* displayPage = page("Display");
     QFormLayout* colorsPage = page("Colors");
     QFormLayout* operationsPage = page("Operations");
+    QFormLayout* agentsPage = page("AI agents");
     QFormLayout* form = interfacePage;
     // Return never closes the preferences: it only ends a value.
     dialog.installEventFilter(new ReturnEater(&dialog));
@@ -10340,20 +10343,12 @@ void MainWindow::showPreferences() {
     };
     connect(agents, &QCheckBox::toggled, this, applyAgents);
     onCommit(agentPort, applyAgents);
-    auto* agentsRow = new QWidget;
-    auto* agentsLayout = new QHBoxLayout(agentsRow);
-    agentsLayout->setContentsMargins(0, 0, 0, 0);
-    agentsLayout->addWidget(agents, 1);
-    auto* agentsHelp = new QToolButton;
-    agentsHelp->setText("?");
-    connect(agentsHelp, &QToolButton::clicked, this, [this, agentPort, &dialog] {
-        bool ok = false;
-        const double port = agentPort->value(&ok);
-        showAgentHelp(myAgentServer && myAgentServer->running() ? int(myAgentServer->port()) : ok ? int(port) : 8765, &dialog);
-    });
-    agentsLayout->addWidget(agentsHelp);
-    form->addRow("Agents (MCP)", agentsRow);
-    form->addRow("Agent port", agentPort);
+    // Their own tab (issue 124): the permission, the port, and below how to connect.
+    agentsPage->addRow(agents);
+    agentsPage->addRow("Port", agentPort);
+    agentsPage->addRow(agentHelpWidget(myAgentServer && myAgentServer->running()
+                                           ? int(myAgentServer->port())
+                                           : openSettings()->value("agent/port", 8765).toInt()));
     // Colors: a button per theme color.
     form = colorsPage;
     const std::pair<QColor*, const char*> colors[] = {
@@ -10420,10 +10415,12 @@ void MainWindow::showPreferences() {
         applyToolbarLabels();
         applyTheme();
         dialog.accept();
-        QTimer::singleShot(0, this, &MainWindow::showPreferences);  // shown again with the new values
+        QTimer::singleShot(0, this, [this] { showPreferences(); });  // shown again with the new values
     });
     dialogLayout->addWidget(buttons);
     dialog.resize(dialog.sizeHint().width() + 40, std::min(dialog.sizeHint().height(), 560));
+    for (int t = 0; t < tabs->count(); ++t)
+        if (!openTab.isEmpty() && tabs->tabText(t) == openTab) tabs->setCurrentIndex(t);
     dialog.exec();
 }
 

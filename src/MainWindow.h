@@ -98,6 +98,9 @@ public:
     bool startAgentServer(int port);
     /// How to connect an agent (Claude Code): the command to run once, with a Copy button.
     void showAgentHelp(int port, QWidget* parent);
+    static QString agentServerName(int port);  // 8765: cadeos-1, 8766: cadeos-2...
+    QWidget* agentHelpWidget(int port);         // the command to run, what to do then, Copy
+    void updateAgentLabel();                    // status bar: "MCP cadeos-1", or "MCP (empty)" when off
     void batchExport();  // the selected objects and folders, one file each, in one folder
     /// Draws the objects of the session restored at startup (once the window is shown).
     void drawDeferred();
@@ -182,7 +185,7 @@ private:
 
     // Window layout (toolbars, panels, size), saved as soon as it changes
     void restoreLayout();
-    void showPreferences();
+    void showPreferences(const QString& tab = QString());
     void setIconSize(int pixels);
     void setIsoLines(int count);
     /// The display precision of the objects without their own (coefficient), applied.

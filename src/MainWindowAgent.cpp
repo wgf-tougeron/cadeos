@@ -1299,7 +1299,7 @@ bool MainWindow::startAgentServer(int port) {
     setupAgentServer();
     if (port <= 0) {
         myAgentServer->stop();
-        if (myAgentLabel) myAgentLabel->hide();
+        updateAgentLabel();
         return true;
     }
     // The first free port from there: several Cadeos open at once each get their own
@@ -1310,20 +1310,37 @@ bool MainWindow::startAgentServer(int port) {
         if (myAgentServer->start(quint16(port), &error)) break;
     if (!myAgentServer->running()) {
         statusBar()->showMessage(QString("Agents: no free port from %1 (%2)").arg(first).arg(error), 8000);
-        if (myAgentLabel) myAgentLabel->hide();
+        updateAgentLabel();
         return false;
     }
     dlog::write("agent", QString("MCP server on 127.0.0.1:%1").arg(port));
+    updateAgentLabel();
+    return true;
+}
+
+QString MainWindow::agentServerName(int port) {
+    return QString("cadeos-%1").arg(std::max(1, port - 8765 + 1));
+}
+
+/// Status bar, after a separator: the server's name (as /mcp shows it in Claude Code), or
+/// "MCP (empty)" when agents may not connect. A click: how to connect, or the preferences.
+void MainWindow::updateAgentLabel() {
     if (!myAgentLabel) {
+        auto* separator = new QFrame;
+        separator->setFrameShape(QFrame::VLine);
+        separator->setFrameShadow(QFrame::Sunken);
+        statusBar()->addPermanentWidget(separator);
         myAgentLabel = new QLabel;
         myAgentLabel->setObjectName("agentPort");
-        // A click on it: how to connect an agent to this study.
         struct Click : QObject {
             MainWindow* window;
             explicit Click(MainWindow* w) : window(w) {}
             bool eventFilter(QObject*, QEvent* e) override {
-                if (e->type() == QEvent::MouseButtonRelease && window->myAgentServer)
+                if (e->type() != QEvent::MouseButtonRelease) return false;
+                if (window->myAgentServer && window->myAgentServer->running())
                     window->showAgentHelp(window->myAgentServer->port(), window);
+                else
+                    QTimer::singleShot(0, window, [w = window] { w->showPreferences("AI agents"); });
                 return false;
             }
         };
@@ -1331,9 +1348,9 @@ bool MainWindow::startAgentServer(int port) {
         myAgentLabel->setCursor(Qt::PointingHandCursor);
         statusBar()->addPermanentWidget(myAgentLabel);
     }
-    myAgentLabel->setText(QString("MCP %1").arg(port));
+    const bool on = myAgentServer && myAgentServer->running();
+    myAgentLabel->setText(on ? "MCP " + agentServerName(myAgentServer->port()) : QString("MCP (empty)"));
     myAgentLabel->show();
-    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1677,39 +1694,45 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     return result;
 }
 
-void MainWindow::showAgentHelp(int port, QWidget* parent) {
-    QDialog dialog(parent ? parent : this);
-    dialog.setWindowTitle("Connecting an AI agent");
-    auto* layout = new QVBoxLayout(&dialog);
-    // This study's port only: 8765 = cadeos, 8766 = cadeos-2...
-    const int base = 8765;
-    const QString name = port <= base ? QString("cadeos") : QString("cadeos-%1").arg(port - base + 1);
-    const QStringList lines{QString("claude mcp add --scope user --transport http %1 http://127.0.0.1:%2/mcp").arg(name).arg(port)};
+QWidget* MainWindow::agentHelpWidget(int port) {
+    auto* box = new QWidget;
+    auto* layout = new QVBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    const QString line = QString("claude mcp add --scope user --transport http %1 http://127.0.0.1:%2/mcp")
+                             .arg(agentServerName(port)).arg(port);
     layout->addWidget(new QLabel("With Claude Code, run this once:"));
-    auto* command = new QPlainTextEdit(lines.join("\n"));
+    auto* command = new QPlainTextEdit(line);
     command->setReadOnly(true);
     command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     command->setLineWrapMode(QPlainTextEdit::NoWrap);
     command->setFixedHeight(command->fontMetrics().lineSpacing() * 2 + 12);
-    int widest = 0;
-    for (const QString& line : lines) widest = std::max(widest, command->fontMetrics().horizontalAdvance(line));
-    command->setMinimumWidth(widest + 40);
+    command->setMinimumWidth(command->fontMetrics().horizontalAdvance(line) + 40);
     layout->addWidget(command);
-    auto* after = new QLabel("then quit and resume your Claude session.\nType then /mcp to check the MCP server is active. "
-                             "Choose Reconnect if needed.");
-    layout->addWidget(after);
+    layout->addWidget(new QLabel("then quit and resume your Claude session.\nType then /mcp to check the MCP server is active. "
+                                 "Choose Reconnect if needed."));
     auto* buttons = new QHBoxLayout;
     buttons->addStretch();
     auto* copy = new QPushButton("Copy");
-    connect(copy, &QPushButton::clicked, &dialog, [lines, copy] {
-        QGuiApplication::clipboard()->setText(lines.join("\n") + "\n");
+    connect(copy, &QPushButton::clicked, box, [line, copy] {
+        QGuiApplication::clipboard()->setText(line + "\n");
         copy->setText("Copied");
     });
     buttons->addWidget(copy);
+    layout->addLayout(buttons);
+    return box;
+}
+
+void MainWindow::showAgentHelp(int port, QWidget* parent) {
+    QDialog dialog(parent ? parent : this);
+    dialog.setWindowTitle("Connecting an AI agent");
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(agentHelpWidget(port));
     auto* close = new QPushButton("Close");
     connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
-    buttons->addWidget(close);
-    layout->addLayout(buttons);
+    auto* row = new QHBoxLayout;
+    row->addStretch();
+    row->addWidget(close);
+    layout->addLayout(row);
     dialog.exec();
 }
 
