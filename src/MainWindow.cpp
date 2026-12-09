@@ -7250,11 +7250,9 @@ void MainWindow::startOp(Op op) {
         case Op::Extrusion:
             p->addField(-1, shapesField("click the shapes to extrude"));
             p->addOption(-1, "bothSides", "Both sides");
-            // The section scaled along the way: the factor reached after one length
-            // unit, s (1: straight, below 1: narrowing, above 1: widening); at a
-            // distance d the factor is 1 + (s - 1) d, so a longer extrusion keeps
-            // the same slope.
-            p->addNumber(-1, "scaleRate", "Scale per length unit", 1, -1e6, 1e6, 4, 0.05);
+            // The section scaled along the way: the factor reached at the end of the extrusion
+            // (1: straight, below 1: narrowing, above 1: widening), linear in between.
+            p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
             vectorTabs(p);
             {  // each face along its own normal (no vector to pick)
                 const int normal = p->addTab("Normal");
@@ -7994,16 +7992,16 @@ void MainWindow::updateOp() {
         case Op::Extrusion: {
             baseName = "Extrusion";
             gp_Vec vector(0, 0, 0);
-            const bool perAxis = false;  // (one scale only: the X, Y, Z ones were removed)
-            // Scale per length unit s -> rate s - 1 (build::scaledExtrusion: 1 + rate d).
-            const gp_XYZ scales = gp_XYZ(1, 1, 1) * p->number("scaleRate");
-            const gp_XYZ rates = scales - gp_XYZ(1, 1, 1);
-            const bool scaled = rates.Modulus() > 0;
-            if (scaled) extra << (perAxis ? QString("(scales %1, %2, %3 per unit)").arg(scales.X()).arg(scales.Y()).arg(scales.Z())
-                                          : QString("(scale %1 per unit)").arg(scales.X()));
+            // Scale S reached at the end: rate (S - 1) / length (build::scaledExtrusion: 1 + rate d);
+            // both sides: 2 - S at the other end.
+            const double endScale = p->number("scale");
+            const bool scaled = std::abs(endScale - 1) > 0;
+            if (scaled) extra << QString("(scale %1 at the end)").arg(endScale);
             auto extrude = [&](const TopoDS_Shape& src, const gp_Vec& v) {
-                return scaled ? build::scaledExtrusion(src, v, rates, &error, p->option("bothSides"))
-                              : build::extrusion(src, v, &error, p->option("bothSides"));
+                const double length = v.Magnitude();
+                if (!scaled || length < 1e-12) return build::extrusion(src, v, &error, p->option("bothSides"));
+                const gp_XYZ rates = gp_XYZ(1, 1, 1) * ((endScale - 1) / length);
+                return build::scaledExtrusion(src, v, rates, &error, p->option("bothSides"));
             };
             if (tab == 0) {
                 vector.SetCoord(p->number("dx"), p->number("dy"), p->number("dz"));
