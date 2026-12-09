@@ -9402,6 +9402,7 @@ void MainWindow::newStudy() {
     if (!myViews.empty())  // with the rotation mode last chosen (issue 125)
         myViews.front()->setCenterMode(
             Viewer::CenterMode(std::clamp(openSettings()->value("view/centerMode", 0).toInt(), 0, 2)));
+    if (!myViews.empty()) setViewAntialiasing(myViews.front(), openSettings()->value("view/antialiasing", false).toBool());
     restoreCameras({});
     myViewBackgrounds.clear();
     applyBackground(myViewer);
@@ -9638,6 +9639,9 @@ QJsonObject MainWindow::viewsState() const {
     QJsonObject modes;  // rotation mode per view (issue 125)
     for (Viewer* v : myViews) modes[QString::number(v->id())] = int(v->centerMode());
     state["centerModes"] = modes;
+    QJsonObject antialiasing;  // antialiasing per view (issue 125)
+    for (Viewer* v : myViews) antialiasing[QString::number(v->id())] = v->antialiasing();
+    state["antialiasing"] = antialiasing;
     QJsonArray sync;  // synchronized views
     for (const auto& [one, two] : mySyncPairs) sync.append(QJsonArray{one, two});
     state["sync"] = sync;
@@ -9739,6 +9743,9 @@ void MainWindow::restoreViews(const QJsonObject& state) {
         if (id > 1) addView(id);
     if (!layout.isEmpty()) myViewArea->restoreState(layout);
     for (Viewer* v : myViews) applyBackground(v);
+    const QJsonObject antialiasing = state["antialiasing"].toObject();
+    for (Viewer* v : myViews)
+        if (antialiasing.contains(QString::number(v->id()))) setViewAntialiasing(v, antialiasing[QString::number(v->id())].toBool());
     const QJsonObject modes = state["centerModes"].toObject();
     for (Viewer* v : myViews)
         if (modes.contains(QString::number(v->id())))
@@ -12448,7 +12455,10 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         connect(aa, &QAction::toggled, this, [this, view](bool checked) {
             setActiveView(view);
             view->setAntialiasing(checked);
+            openSettings()->setValue("view/antialiasing", checked);  // the default from now on (issue 125)
+            setModified(true);                                       // saved in the study, view by view
         });
+        aa->setObjectName("antialiasing");
     }
     bar->addSeparator();
     ViewBar vb;
@@ -15181,4 +15191,14 @@ void MainWindow::setFullScreenView(bool on) {
         restoreState(myFullScreenState);
         myViewArea->restoreState(myFullScreenViewArea);
     }
+}
+
+void MainWindow::setViewAntialiasing(Viewer* view, bool on) {
+    view->setAntialiasing(on);
+    for (QDockWidget* d : myViewDocks)
+        if (d->isAncestorOf(view))
+            if (auto* a = d->findChild<QAction*>("antialiasing")) {
+                QSignalBlocker block(a);
+                a->setChecked(on);
+            }
 }
