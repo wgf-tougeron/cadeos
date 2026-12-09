@@ -3979,6 +3979,24 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     // The active channel fills the fields (issue 103); other channels clicked during the
     // operation fill the active field. All of them are emptied on OK.
     myOpChannels = {myActiveChannel};
+    // New edge (issue 130): faces or shells selected -> "From face", each face given; points only
+    // (vertices, compounds of points) -> Points; anything else is not taken (no spline through all
+    // the vertices of a shell selected by chance).
+    if (myOp == Op::Edge && myOpPanel) {
+        bool faces = false, onlyPoints = true, any = false;
+        for (const SubShape& sub : selectionInOrder()) {
+            any = true;
+            if (TopExp_Explorer(sub.shape, TopAbs_FACE).More()) faces = true;
+            if (TopExp_Explorer(sub.shape, TopAbs_EDGE).More()) onlyPoints = false;
+        }
+        if (any && faces) {
+            myOpPanel->setCurrentTab(1);
+            applyPanelSelectionMode();
+        } else if (any && !onlyPoints) {
+            updateInputMarker();
+            return;  // nothing taken
+        }
+    }
     // An input may already be selected (several, in order, for a list of inputs).
     const OperationPanel::Pick initial = panel->takeSelection();
     if (initial != OperationPanel::Pick::None) {
