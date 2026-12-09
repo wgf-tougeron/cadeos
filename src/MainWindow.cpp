@@ -1383,7 +1383,7 @@ void MainWindow::createActions() {
                 if (d->isAncestorOf(next)) d->raise();  // a tabbed view comes to the front
             next->setFocus();
         });
-        a->setShortcut(step > 0 ? QKeySequence(Qt::CTRL | Qt::Key_Tab) : QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Backtab));
+        a->setShortcut(step > 0 ? QKeySequence(Qt::CTRL | Qt::Key_Tab) : QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab));
         a->setShortcutContext(Qt::ApplicationShortcut);
     }
     viewMenu->addAction(myDock->toggleViewAction());
