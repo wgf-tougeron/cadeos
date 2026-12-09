@@ -7359,6 +7359,9 @@ void MainWindow::startOp(Op op) {
                 p->addNumber(typed, "dirAngle", "Angle (°)", 0, -360, 360, 3, 1);
             }
             p->addOption(-1, "bothSides", "Both sides");
+            // Pitch: the distance along the axis per turn (0: a plain revolution); the angle gives the
+            // turns (720: two), its sign the hand (the former Helical extrusion).
+            p->addNumber(-1, "pitch", "Pitch (per turn)", 0, -1e9, 1e9, 4, prim::baseSize() / 20);
             break;
         case Op::Extrusion:
             p->addField(-1, shapesField("click the shapes to extrude"));
@@ -8146,7 +8149,31 @@ void MainWindow::updateOp() {
             else if (!error.isEmpty()) break;
             else if (axis.IsNull()) need = tab == 0 ? "Click the axis (a straight edge)." : "Click the point of the axis.";
             else if (std::abs(angle) < 1e-9) error = "A revolution of 0° makes no shape.";
-            else
+            else if (std::abs(p->number("pitch")) > 0) {  // helical: along the axis by the pitch per turn
+                const double pitch = p->number("pitch");
+                extra << QString("(pitch %1)").arg(pitch);
+                TopoDS_Vertex first, last;
+                TopExp::Vertices(TopoDS::Edge(axis), first, last, Standard_True);  // oriented, like the revolution
+                const gp_Pnt a = BRep_Tool::Pnt(first), b = BRep_Tool::Pnt(last);
+                if (a.Distance(b) < 1e-12) error = "The axis has no length.";
+                else {
+                    const gp_Ax1 ax(a, gp_Dir(gp_Vec(a, b)));
+                    double turns = std::abs(angle) / 360;
+                    const bool left = angle < 0;
+                    shape = eachSource([&](const TopoDS_Shape& src) {
+                        TopoDS_Shape base = src;
+                        double n = turns;
+                        if (p->option("bothSides")) {  // from the shape screwed back, twice the turns
+                            gp_Trsf turn, move;
+                            turn.SetRotation(ax, -angle * M_PI / 180);
+                            move.SetTranslation(gp_Vec(ax.Direction()) * (-pitch * turns));
+                            base = BRepBuilderAPI_Transform(src, move * turn, Standard_True).Shape();
+                            n = 2 * turns;
+                        }
+                        return build::helicalSweep(base, ax, pitch, n, left, &error);
+                    });
+                }
+            } else
                 shape = eachSource([&](const TopoDS_Shape& src) {
                     return build::revolution(src, axis, angle, &error, p->option("bothSides"));
                 });
