@@ -1818,7 +1818,27 @@ TopoDS_Shape helicalSweep(const TopoDS_Shape& profile, const gp_Ax1& axis, doubl
                 results.push_back(s);
             }
         }
-        if (results.empty()) return fail(error, "Nothing to sweep: edges, wires or faces.");
+        if (results.empty())  // points: each one gives a helix (as a revolution gives a circle)
+            for (TopExp_Explorer ex(profile, TopAbs_VERTEX); ex.More(); ex.Next()) {
+                const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(ex.Current()));
+                const gp_Pnt o = axis.Location();
+                const gp_Vec d(axis.Direction());
+                const gp_Pnt foot = o.Translated(d * gp_Vec(o, p).Dot(d));
+                const double radius = foot.Distance(p);
+                const double height = pitch * turns;
+                if (radius < 1e-9) {  // on the axis: a straight segment along it
+                    results.push_back(BRepBuilderAPI_MakeEdge(p, p.Translated(d * height)).Edge());
+                    continue;
+                }
+                const gp_Ax3 frame(foot, axis.Direction(), gp_Dir(gp_Vec(foot, p)));
+                Handle(Geom_CylindricalSurface) cylinder = new Geom_CylindricalSurface(frame, radius);
+                const double angle = 2 * M_PI * turns * (leftHanded ? -1 : 1);
+                Handle(Geom2d_Line) line2d = new Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(angle, height));
+                TopoDS_Edge helix = BRepBuilderAPI_MakeEdge(line2d, cylinder, 0, std::hypot(angle, height)).Edge();
+                BRepLib::BuildCurves3d(helix);
+                results.push_back(helix);
+            }
+        if (results.empty()) return fail(error, "Nothing to sweep: points, edges, wires or faces.");
         if (results.size() == 1) return results.front();
         TopoDS_Compound all;
         BRep_Builder builder;

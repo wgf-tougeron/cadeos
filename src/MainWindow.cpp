@@ -1457,11 +1457,10 @@ void MainWindow::createActions() {
     addNew(icons::ellipse(), "New ellipse", [this] { startOp(Op::Ellipse); });
     addNew(icons::plane(), "Plane", [this] { startOp(Op::Plane); });
     addNew(icons::primitive(PrimKind::Face), "New face", [this] { startOp(Op::Face); });
+    addNew(icons::newSolid(), "New solid", [this] { startOp(Op::Solid); });  // before the primitives
     separator();
     for (PrimKind k : kPrimitives)
         if (k != PrimKind::Point && k != PrimKind::Vector) addNew(icons::primitive(k), prim::kindName(k), primitive(k));
-    addNew(icons::block(), "New block", [this] { startOp(Op::Block); });
-    addNew(icons::newSolid(), "New solid", [this] { startOp(Op::Solid); });
     separator();
     addNew(icons::primitive(PrimKind::Wire), "New wire", [this] { startOp(Op::Wire); });
     addNew(icons::primitive(PrimKind::Shell), "New shell", [this] { startOp(Op::Shell); });
@@ -1493,6 +1492,7 @@ void MainWindow::createActions() {
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
+    generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
 
     // --- Modify: the objects themselves change (in place) ---
@@ -1815,7 +1815,7 @@ void MainWindow::buildShortcutRegistry() {
 static const std::map<QString, QString>& defaultToolbarLabels() {
     static const std::map<QString, QString> labels{
     {"menu/New/New arc", "Arc"},
-    {"menu/New/New block", "Block"},
+    {"menu/Generate/Block", "Block"},
     {"menu/New/New circle", "Circle"},
     {"menu/New/New ellipse", "Ellipse"},
     {"menu/New/New ellipse arc", "Ell. Arc"},

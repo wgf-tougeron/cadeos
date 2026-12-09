@@ -1302,9 +1302,9 @@ QImage icon(Icon which) {
             break;
         }
         case Icon::Plane:
-            // A square lying flat, its center marked.
+            // A square lying flat, a small arrow (its normal) from its center: a 1-pixel stem, a small head.
             IsoBox{11, 7, 5, 5, 0}.draw(im, kGray);
-            put(im, roundDot(11, 12, 3), kBlue.darker(130));
+            put(im, unite({vline(11, 6, 12), headUp(11, 3, 3)}), kBlue.darker(130));
             break;
         case Icon::Rectangle:  // an outline only (thick, black, not filled): "Filled" makes a face
             frame(im, 1, 5, 22, 18, kInk);

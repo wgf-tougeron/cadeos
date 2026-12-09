@@ -218,6 +218,9 @@ private:
     };
 
     QFormLayout* form(int tab);
+    /// Where a value goes: its tab; common to all tabs: the general options (show original, preview,
+    /// make a copy...) above the tabs, the others (both sides, scale, repetitions...) below them.
+    QFormLayout* valueForm(int tab, const QString& name);
     std::vector<Field*> visibleFields() const;
     Field* field(const QString& name) const;
     bool accepts(const Field* f, TopAbs_ShapeEnum type) const;
@@ -234,6 +237,7 @@ private:
     bool myReplacing = false;  // a click without Shift: the active Set / List gets only what it brings
     QVBoxLayout* myLayout = nullptr;
     QWidget* myCommon = nullptr;
+    QWidget* mySecondary = nullptr;  // common values below the tabs
     QTabWidget* myTabs = nullptr;
     std::vector<QWidget*> myPages;
     QLabel* myStatus = nullptr;

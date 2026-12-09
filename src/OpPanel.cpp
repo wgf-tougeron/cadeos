@@ -47,6 +47,12 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
     myTabs->hide();
     myLayout->addWidget(myTabs);
 
+    mySecondary = new QWidget;
+    auto* secondaryForm = new QFormLayout(mySecondary);
+    secondaryForm->setContentsMargins(0, 0, 0, 0);
+    mySecondary->hide();
+    myLayout->addWidget(mySecondary);
+
     myStatus = new QLabel;
     myStatus->setObjectName("status");
     myStatus->setWordWrap(true);
@@ -109,6 +115,13 @@ int OpPanel::addTab(const QString& label) {
     myPages.push_back(page);
     myTabs->show();
     return myTabs->addTab(page, label);
+}
+
+QFormLayout* OpPanel::valueForm(int tab, const QString& name) {
+    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "Preview"};
+    if (tab >= 0 || general.contains(name)) return form(tab);
+    mySecondary->show();
+    return static_cast<QFormLayout*>(mySecondary->layout());
 }
 
 QFormLayout* OpPanel::form(int tab) {
@@ -175,7 +188,7 @@ void OpPanel::addNumber(int tab, const QString& name, const QString& label, doub
     edit->setObjectName(name);
     edit->setStep(step);  // wheel: one step; Ctrl + wheel: ten steps
     connect(edit, &NumberEdit::edited, this, &OpPanel::changed);
-    form(tab)->addRow(label, edit);
+    valueForm(tab, name)->addRow(label, edit);
     myValues.push_back({name, tab, edit, value, label});
 }
 
@@ -204,19 +217,19 @@ void OpPanel::addStepped(int tab, const QString& name, const QString& label, dou
         });
         h->addWidget(b);
     }
-    form(tab)->addRow(label, row);
+    valueForm(tab, name)->addRow(label, row);
     myValues.push_back({name, tab, edit, value, label});
 }
 
 void OpPanel::addWidget(int tab, QWidget* widget) {
-    form(tab)->addRow(widget);
+    valueForm(tab, widget->objectName())->addRow(widget);
 }
 
 void OpPanel::addNote(int tab, const QString& name) {
     auto* note = new QLabel;
     note->setObjectName(name);
     note->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    form(tab)->addRow(note);
+    valueForm(tab, name)->addRow(note);
     myNotes[name] = note;
 }
 
@@ -252,7 +265,7 @@ void OpPanel::addChoice(int tab, const QString& name, const QString& label,
     combo->setObjectName(name);
     combo->addItems(items);
     connect(combo, &QComboBox::currentIndexChanged, this, &OpPanel::changed);
-    form(tab)->addRow(label, combo);
+    valueForm(tab, name)->addRow(label, combo);
     myValues.push_back({name, tab, combo, 0, label});
 }
 
@@ -267,13 +280,13 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
         if (name == "onTop" || name == "showOriginal") emit lookChanged(name);  // display only (issue 134)
         else emit changed();
     });
-    form(tab)->addRow(box);
+    valueForm(tab, name)->addRow(box);
     myValues.push_back({name, tab, box, checked ? 1.0 : 0.0, text});
 }
 
 void OpPanel::addRow(int tab, const QString& label, QWidget* widget) {
-    if (label.isEmpty()) form(tab)->addRow(widget);
-    else form(tab)->addRow(label, widget);
+    if (label.isEmpty()) valueForm(tab, label)->addRow(widget);
+    else valueForm(tab, label)->addRow(label, widget);
 }
 
 void OpPanel::setOption(const QString& name, bool checked) {
@@ -329,7 +342,7 @@ void OpPanel::addColor(int tab, const QString& name, const QString& label, const
         paint();
         emit changed();
     });
-    form(tab)->addRow(label, button);
+    valueForm(tab, name)->addRow(label, button);
     myValues.push_back({name, tab, button, 0, label});
 }
 
@@ -354,7 +367,7 @@ void OpPanel::addButton(int tab, const QString& name, const QString& text,
     auto* button = new QPushButton(text);
     button->setObjectName(name);
     connect(button, &QPushButton::clicked, this, std::move(onClick));
-    form(tab)->addRow(button);
+    valueForm(tab, name)->addRow(button);
 }
 
 void OpPanel::addToField(const QString& name,
