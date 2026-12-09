@@ -49,6 +49,8 @@
 #include <Geom_Circle.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include "Viewer.h"
@@ -12543,6 +12545,26 @@ void MainWindow::updateInfo() {
     };
     auto xyz = [&](const gp_XYZ& c) { return QString("%1, %2, %3").arg(num(c.X()), num(c.Y()), num(c.Z())); };
     QStringList lines;
+    // Volume of the solids, area of the faces, length of the edges (each counted once; issue 127).
+    if (any) {
+        QStringList sums;
+        auto total = [&](TopAbs_ShapeEnum type, const QString& label, auto measure) {
+            TopTools_IndexedMapOfShape map;
+            TopExp::MapShapes(all, type, map);
+            if (map.IsEmpty()) return;
+            double sum = 0;
+            for (int i = 1; i <= map.Extent(); ++i) {
+                GProp_GProps props;
+                measure(map(i), props);
+                sum += std::abs(props.Mass());
+            }
+            sums << QString("%1 %2").arg(label, num(sum));
+        };
+        total(TopAbs_SOLID, "volume", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::VolumeProperties(s, g); });
+        total(TopAbs_FACE, "area", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::SurfaceProperties(s, g); });
+        total(TopAbs_EDGE, "length", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::LinearProperties(s, g); });
+        if (!sums.isEmpty()) lines << sums.join(", ");
+    }
     for (const Part* p : parts) {
         if (p->shape.IsNull()) continue;
         if (p->kind == PrimKind::Vector) {
