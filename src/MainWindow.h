@@ -56,8 +56,16 @@ public:
     /// arrow gives its object (the parent or the child) to `clicked`.
     void setLineage(std::function<lineage::Links()> links,
                     std::function<void(const std::vector<QTreeWidgetItem*>&)> clicked);
+    /// The names column scrolled sideways (Shift + wheel, issue 139): its branches, icons and names
+    /// drawn that many pixels to the left; the icon columns stay. 0: as usual.
+    int nameScroll() const { return myNameScroll; }
+    void setNameScroll(int pixels);
+    int maxNameScroll() const;  // how far the longest shown name needs (its rows unfolded)
 
 protected:
+    void wheelEvent(QWheelEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    bool edit(const QModelIndex& index, EditTrigger trigger, QEvent* event) override;
     void dragMoveEvent(QDragMoveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
     void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
@@ -81,6 +89,8 @@ private:
     std::function<void(const std::vector<QTreeWidgetItem*>&)> myLineageClicked;
     int myHoveredArrow = -1;
     bool myArrowPressed = false;  // the press was on an arrow: its release is ours too
+    int myNameScroll = 0;
+    QPointF shifted(const QPointF& pos) const;  // a point of the names column as drawn -> as laid out
     void hoverArrow(int index);
 };
 

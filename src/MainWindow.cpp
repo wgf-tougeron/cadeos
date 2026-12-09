@@ -166,6 +166,28 @@ class CutItemDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
+    /// The names column scrolled sideways (SceneTree::nameScroll): drawn as wide as it needs.
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        const auto* tree = dynamic_cast<const SceneTree*>(option.widget);
+        if (tree && index.column() == 0 && tree->nameScroll() > 0) {
+            QStyleOptionViewItem wide(option);
+            wide.rect.setWidth(wide.rect.width() + tree->nameScroll());
+            QStyledItemDelegate::paint(painter, wide, index);
+            return;
+        }
+        QStyledItemDelegate::paint(painter, option, index);
+    }
+    void updateEditorGeometry(QWidget* editor, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QStyledItemDelegate::updateEditorGeometry(editor, option, index);
+        const auto* tree = dynamic_cast<const SceneTree*>(option.widget);
+        if (!tree || index.column() != 0 || tree->nameScroll() <= 0) return;
+        QRect r = editor->geometry().translated(-tree->nameScroll(), 0);
+        const int x0 = tree->columnViewportPosition(0);
+        r.setLeft(std::max(r.left(), x0));
+        r.setRight(x0 + tree->columnWidth(0) - 1);
+        editor->setGeometry(r);
+    }
+
     /// Renaming: the whole name selected, so that typing replaces it.
     void setEditorData(QWidget* editor, const QModelIndex& index) const override {
         QStyledItemDelegate::setEditorData(editor, index);
@@ -6999,6 +7021,12 @@ void SceneTree::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void SceneTree::mousePressEvent(QMouseEvent* event) {
+    if (myNameScroll > 0 && shifted(event->position()) != event->position()) {  // the names column as laid out
+        QMouseEvent moved(event->type(), shifted(event->position()), event->scenePosition(), event->globalPosition(),
+                          event->button(), event->buttons(), event->modifiers());
+        QTreeWidget::mousePressEvent(&moved);
+        return;
+    }
     if (myLineage && event->button() == Qt::LeftButton) {
         const auto arrows = lineage::arrows(this, myLineage());
         const int i = lineage::arrowAt(this, arrows, event->position().toPoint());
@@ -7023,6 +7051,12 @@ void SceneTree::mouseReleaseEvent(QMouseEvent* event) {
         event->accept();
         return;
     }
+    if (myNameScroll > 0 && shifted(event->position()) != event->position()) {
+        QMouseEvent moved(event->type(), shifted(event->position()), event->scenePosition(), event->globalPosition(),
+                          event->button(), event->buttons(), event->modifiers());
+        QTreeWidget::mouseReleaseEvent(&moved);
+        return;
+    }
     QTreeWidget::mouseReleaseEvent(event);
 }
 
@@ -7038,7 +7072,22 @@ void SceneTree::setMenuItem(QTreeWidgetItem* item) {
 }
 
 void SceneTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
-    QTreeWidget::drawRow(painter, option, index);
+    if (myNameScroll <= 0) {
+        QTreeWidget::drawRow(painter, option, index);
+    } else {
+        // The names column (branches, icon, name) drawn shifted left inside its own place; the
+        // other columns where they are.
+        const QRect names(columnViewportPosition(0), option.rect.y(), columnWidth(0), option.rect.height());
+        painter->save();
+        painter->setClipRegion(QRegion(option.rect) - names);
+        QTreeWidget::drawRow(painter, option, index);
+        painter->restore();
+        painter->save();
+        painter->setClipRect(names);
+        painter->translate(-myNameScroll, 0);
+        QTreeWidget::drawRow(painter, option, index);
+        painter->restore();
+    }
     if (!myMenuItem || itemFromIndex(index) != myMenuItem) return;
     painter->save();
     painter->setPen(QPen(palette().color(QPalette::Text), 1, Qt::DotLine));
@@ -15246,4 +15295,68 @@ void MainWindow::setViewAntialiasing(Viewer* view, bool on) {
                 QSignalBlocker block(a);
                 a->setChecked(on);
             }
+}
+
+void SceneTree::setNameScroll(int pixels) {
+    const int value = std::clamp(pixels, 0, maxNameScroll());
+    if (value == myNameScroll) return;
+    myNameScroll = value;
+    viewport()->update();
+}
+
+int SceneTree::maxNameScroll() const {
+    // Every row shown when scrolled vertically (all its folders unfolded), its whole width.
+    int widest = 0;
+    const int indent = indentation();
+    const int icon = iconSize().isValid() ? iconSize().width() : 16;
+    for (QTreeWidgetItemIterator it(const_cast<SceneTree*>(this)); *it; ++it) {
+        QTreeWidgetItem* item = *it;
+        int depth = 0;
+        bool shown = !item->isHidden();
+        for (QTreeWidgetItem* up = item->parent(); up && shown; up = up->parent()) {
+            shown = up->isExpanded() && !up->isHidden();
+            ++depth;
+        }
+        if (!shown) continue;
+        QFont f = item->font(0);
+        f.setBold(true);  // (targets and labels are bold: the widest case)
+        const int text = QFontMetrics(f).horizontalAdvance(item->text(0));
+        widest = std::max(widest, indent * (depth + (rootIsDecorated() ? 1 : 0)) + icon + text + 16);
+    }
+    return std::max(0, widest - columnWidth(0));
+}
+
+void SceneTree::wheelEvent(QWheelEvent* event) {
+    // Shift + wheel (or a sideways wheel): the names column sideways.
+    const QPoint delta = event->angleDelta();
+    const int sideways = (event->modifiers() & Qt::ShiftModifier) ? (delta.y() != 0 ? delta.y() : delta.x()) : delta.x();
+    if (sideways != 0 && ((event->modifiers() & Qt::ShiftModifier) || delta.y() == 0)) {
+        setNameScroll(myNameScroll - sideways / 3);
+        event->accept();
+        return;
+    }
+    QTreeWidget::wheelEvent(event);
+}
+
+QPointF SceneTree::shifted(const QPointF& pos) const {
+    const int x0 = columnViewportPosition(0), w0 = columnWidth(0);
+    if (myNameScroll <= 0 || pos.x() < x0 || pos.x() >= x0 + w0) return pos;
+    return QPointF(std::min(pos.x() + myNameScroll, double(x0 + w0 - 1)), pos.y());
+}
+
+void SceneTree::mouseDoubleClickEvent(QMouseEvent* event) {
+    QMouseEvent moved(event->type(), shifted(event->position()), event->scenePosition(), event->globalPosition(),
+                      event->button(), event->buttons(), event->modifiers());
+    QTreeWidget::mouseDoubleClickEvent(&moved);
+}
+
+bool SceneTree::edit(const QModelIndex& index, EditTrigger trigger, QEvent* event) {
+    // Renaming: the names column scrolled to the item's start (its folders' indentation hidden).
+    if (index.isValid() && index.column() == 0 && (trigger == AllEditTriggers || trigger == EditKeyPressed)) {
+        int depth = 0;
+        for (QModelIndex up = index.parent(); up.isValid(); up = up.parent()) ++depth;
+        const int start = indentation() * depth;
+        if (myNameScroll > start || myNameScroll + columnWidth(0) < start + 60) setNameScroll(start);
+    }
+    return QTreeWidget::edit(index, trigger, event);
 }
