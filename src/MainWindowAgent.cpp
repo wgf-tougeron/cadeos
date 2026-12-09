@@ -1639,7 +1639,11 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
         p->setFolderName(folder->text(kColName));
     }
     myMouseModeDone = true;
+    // The preview off (Duplicate, the aggregates...): the result computed now, like OK does
+    // (otherwise the panel only says "Preview off", taken for something missing: issue 135).
+    myComputeOnOk = p->hasOption("preview") && !p->option("preview");
     updateOp();
+    myComputeOnOk = false;
     if (p->statusIsError()) return fail(p->statusText());
     // Something missing (the panel says what to click), except a result's information.
     const QString warning = myOpWarning;
