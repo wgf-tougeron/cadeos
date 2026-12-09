@@ -760,6 +760,8 @@ private:
     void setMeshesShown(const std::vector<Part*>& parts, bool shown);
     void renameView(Viewer* view);
     void setFullScreenView(bool on);
+    bool myMiddleClickOk = false;  // preference: a middle click (no drag) does OK in operations
+    QPoint myMiddlePress;
     void setViewAntialiasing(Viewer* view, bool on);  // the view and its bar's button
     bool myFullScreen = false;
     QByteArray myFullScreenState, myFullScreenViewArea;  // the window and the views as they were

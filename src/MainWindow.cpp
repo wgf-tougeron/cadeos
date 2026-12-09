@@ -9845,6 +9845,7 @@ void MainWindow::restoreLayout() {
     gMeshEdgeWidth = s->value("mesh/edgeWidth", 0.5).toDouble();
     gArrowPixels = s->value("view/arrowPixels", 10.0).toDouble();
     Viewer::setInvertZoom(s->value("view/invertZoom", false).toBool());
+    myMiddleClickOk = s->value("view/middleClickOk", false).toBool();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
 }
@@ -10276,6 +10277,14 @@ void MainWindow::showPreferences(const QString& openTab) {
         Viewer::setInvertZoom(on);
     });
     form->addRow("Zoom", invertZoom);
+    // A middle click (no drag: a drag still pans) does OK during an operation (issue 140).
+    auto* middleOk = new QCheckBox("Confirm operations with middle-click as well");
+    middleOk->setChecked(openSettings()->value("view/middleClickOk", false).toBool());
+    connect(middleOk, &QCheckBox::toggled, this, [this](bool on) {
+        openSettings()->setValue("view/middleClickOk", on);
+        myMiddleClickOk = on;
+    });
+    form->addRow("Operations", middleOk);
     auto* snap = new NumberEdit(gSnapPixels);
     snap->setIntegerOnly(true);  // whole pixels
     snap->setStep(1);
@@ -10799,6 +10808,24 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
                                 menu.exec(static_cast<QContextMenuEvent*>(event)->globalPos());
                                 return true;
                             }
+        }
+    }
+    // Middle click without drag in a 3D view during an operation: OK (preference, issue 140).
+    if (myMiddleClickOk && myPanel && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)) {
+        auto* m = static_cast<QMouseEvent*>(event);
+        auto* w = qobject_cast<QWidget*>(watched);
+        bool inView = false;
+        for (Viewer* v : myViews) inView = inView || (w && (w == v || v->isAncestorOf(w)));
+        if (inView && m->button() == Qt::MiddleButton) {
+            if (event->type() == QEvent::MouseButtonPress) {
+                myMiddlePress = m->globalPosition().toPoint();
+            } else if ((m->globalPosition().toPoint() - myMiddlePress).manhattanLength() <= 4) {
+                QTimer::singleShot(0, this, [this] {
+                    if (!myPanel) return;
+                    if (myGrabbing) endGrab();
+                    finishOperation(true);
+                });
+            }
         }
     }
     // A right press in the tree does not select (the context menu acts on its item).
