@@ -1,3 +1,4 @@
+#include <optional>
 #include <QComboBox>
 #include <QCollator>
 #include <QDrag>
@@ -1297,6 +1298,11 @@ void MainWindow::createActions() {
     QAction* hideAct = myHideAct = viewMenu->addAction("Show / &hide selection", this,
                                            &MainWindow::toggleSelectionVisibility);
     hideAct->setShortcut(Qt::Key_H);
+    // Pure Show and Hide (issue 115), next to the H toggle; keys can be given in the shortcuts.
+    viewMenu->addAction("Show selection", this, [this] { setSelectionFlags(true, true, false, false); });
+    viewMenu->addAction("Hide selection", this, [this] {
+        if (!hideSelectedFaces()) setSelectionFlags(true, false, false, false);
+    });
     viewMenu->addAction("Show all sub-shapes", this, &MainWindow::showAllFaces);
     QAction* showOnlyAct = myShowOnlyAct = viewMenu->addAction("Show &only selection", this,
                                                &MainWindow::showOnlySelection);
@@ -7029,6 +7035,20 @@ void MainWindow::startOp(Op op) {
             p->addNumber(onFace, "v", "V (0..1)", 0.5, 0, 1, 4, 0.05);
             myProbeFound = false;
             myProbePoint = gp::Origin();
+            // A point selected before: its coordinates in X, Y, Z, not live (issue 120).
+            {
+                std::optional<gp_Pnt> start;
+                for (const SubShape& sub : selectedSubShapes())
+                    if (!start && sub.shape.ShapeType() == TopAbs_VERTEX) start = BRep_Tool::Pnt(TopoDS::Vertex(sub.shape));
+                for (Part* q : selectedObjects())
+                    if (!start && !q->shape.IsNull() && q->shape.ShapeType() == TopAbs_VERTEX)
+                        start = BRep_Tool::Pnt(TopoDS::Vertex(q->shape));
+                if (start) {
+                    QString ignored;
+                    p->setValues(QJsonObject{{"x", start->X()}, {"y", start->Y()}, {"z", start->Z()}}, &ignored);
+                    myPointLive = false;
+                }
+            }
             break;
         }
         case Op::Edge: {
@@ -11157,9 +11177,17 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
 /// Writes one item: STL / VTK: its faces meshed; STEP and a folder: an assembly
 /// (its folders are sub-assemblies, names and colors); otherwise its shape (a
 /// folder: a compound of its content). Results go into the report's lists.
-void MainWindow::writeExportItem(const QString& path, int format, const ExportItem& item, const ExportChoices& c,
+void MainWindow::writeExportItem(const QString& givenPath, int format, const ExportItem& item, const ExportChoices& c,
                                  ExportReport& report) {
     DLOG_SLOW("MainWindow::writeExportItem");
+    QString path = givenPath;
+    // STL holds triangles only: a shape without faces (edges, points) goes to VTK instead (issue 112).
+    if (format == 0 && !item.shape.IsNull() && !TopExp_Explorer(item.shape, TopAbs_FACE).More() &&
+        TopExp_Explorer(item.shape, TopAbs_VERTEX).More()) {
+        format = 1;
+        const QFileInfo info(path);
+        path = info.dir().filePath(info.completeBaseName() + ".vtk");
+    }
     const QString label = QFileInfo(path).fileName();
     const bool mesh = format <= 1;
     // STL: faces only; VTK: faces, edges (polylines) or points.
