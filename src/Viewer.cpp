@@ -63,6 +63,8 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 
+static bool gInvertZoom = false;  // preference "Invert zoom direction" (wheel and mouse drag)
+
 namespace {
 // Salome-style rotation: a drag started far from the view center rotates
 // around the viewing axis (in the screen plane). The zone is a circle (radius:
@@ -1026,7 +1028,7 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
             break;
         case Mode::Zoom: {
             // Down: in, up: out; sideways moves do nothing.
-            const int dy = p.y() - myLastPos.y();
+            const int dy = (p.y() - myLastPos.y()) * (gInvertZoom ? -1 : 1);
             if (dy != 0) {
                 const double coef = 1.0 + std::abs(dy) / 100.0;
                 myView->SetZoom(dy > 0 ? coef : 1.0 / coef);
@@ -1151,6 +1153,8 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
     }
 }
 
+void Viewer::setInvertZoom(bool on) { gInvertZoom = on; }
+
 void Viewer::wheelEvent(QWheelEvent* e) {
     DLOG_SLOW("Viewer::wheelEvent");
     const QPoint p = toPixels(e->position());
@@ -1162,7 +1166,7 @@ void Viewer::wheelEvent(QWheelEvent* e) {
     }
     if (myCameraLocked) return;
     // One wheel notch = 120 -> about 20% zoom, centered on the cursor.
-    const int d = int(e->angleDelta().y() / 12);
+    const int d = int(e->angleDelta().y() / 12) * (gInvertZoom ? -1 : 1);
     if (d == 0) return;
     myView->StartZoomAtPoint(p.x(), p.y());
     myView->ZoomAtPoint(0, 0, d, d);

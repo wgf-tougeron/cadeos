@@ -154,6 +154,8 @@ public:
     /// Mouse: left drag = box / polygon selection and right drag = rotation
     /// (true), or the other way round (false, Salome-like).
     void setLeftDragSelects(bool on) { myLeftDragSelects = on; }
+    /// Zoom the other way (wheel and mouse drag), for every view (preference, issue 138).
+    static void setInvertZoom(bool on);
     bool leftDragSelects() const { return myLeftDragSelects; }
     /// Width of selected sub-shape edges (the drawn width + 1).
     void setSelectedEdgeWidth(double width);

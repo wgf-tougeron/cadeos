@@ -9834,6 +9834,7 @@ void MainWindow::restoreLayout() {
     gLabelStyle = QJsonDocument::fromJson(s->value("labels/style").toString().toUtf8()).object();
     gMeshEdgeWidth = s->value("mesh/edgeWidth", 0.5).toDouble();
     gArrowPixels = s->value("view/arrowPixels", 10.0).toDouble();
+    Viewer::setInvertZoom(s->value("view/invertZoom", false).toBool());
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
 }
@@ -10258,6 +10259,13 @@ void MainWindow::showPreferences(const QString& openTab) {
     connect(antialiasing, &QCheckBox::toggled, this, [](bool on) { openSettings()->setValue("view/antialiasing", on); });
     form->addRow("Antialiasing", antialiasing);
     form = mousePage;
+    auto* invertZoom = new QCheckBox("Invert zoom direction");  // the wheel and the mouse drag (issue 138)
+    invertZoom->setChecked(openSettings()->value("view/invertZoom", false).toBool());
+    connect(invertZoom, &QCheckBox::toggled, this, [](bool on) {
+        openSettings()->setValue("view/invertZoom", on);
+        Viewer::setInvertZoom(on);
+    });
+    form->addRow("Zoom", invertZoom);
     auto* snap = new NumberEdit(gSnapPixels);
     snap->setIntegerOnly(true);  // whole pixels
     snap->setStep(1);
