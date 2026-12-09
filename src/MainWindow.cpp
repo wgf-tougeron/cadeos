@@ -7841,7 +7841,11 @@ void MainWindow::updateOp() {
                 myPreviewCountKey = key;
                 myPreviewCount = vertices.Extent();
             }
-            p->setOption("preview", myGrabbing || (myPreviewDefault && myPreviewCount <= gPreviewLimit));
+            // An aggregating operation making new geometry (New wire from points: its edges) previews
+            // like the others (issue 123); putting existing shapes together does not.
+            const bool makesGeometry = myOp == Op::Wire && p->currentTab() == 1;
+            const bool wanted = makesGeometry ? gOptions.preview : myPreviewDefault;
+            p->setOption("preview", myGrabbing || (wanted && myPreviewCount <= gPreviewLimit));
         }
         if (!p->option("preview") && !myComputeOnOk) {
             clearOpResult();
