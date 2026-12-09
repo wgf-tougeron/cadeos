@@ -85,9 +85,15 @@ void paint(QPainter& painter, const QTreeWidget* tree, const std::vector<Arrow>&
         const double r = thick ? 3.6 : 2.6;
         painter.drawEllipse(QPointF(bx, far), r, r);  // at the other object's row
     };
-    for (int i = 0; i < int(arrows.size()); ++i)
-        if (i != hovered) draw(arrows[i], false);
-    if (hovered >= 0 && hovered < int(arrows.size())) draw(arrows[hovered], true);
+    // The arrow under the cursor stands for its whole group (all the parents, or all the children):
+    // the group drawn thick, on top.
+    const bool any = hovered >= 0 && hovered < int(arrows.size());
+    const bool group = any && arrows[size_t(hovered)].parent;
+    for (const Arrow& a : arrows)
+        if (!any || a.parent != group) draw(a, false);
+    if (any)
+        for (const Arrow& a : arrows)
+            if (a.parent == group) draw(a, true);
 }
 
 }  // namespace lineage

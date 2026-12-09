@@ -54,7 +54,8 @@ public:
     void setMenuItem(QTreeWidgetItem* item);
     /// The lineage arrows of the selected object (asked at each paint); a click on an
     /// arrow gives its object (the parent or the child) to `clicked`.
-    void setLineage(std::function<lineage::Links()> links, std::function<void(QTreeWidgetItem*)> clicked);
+    void setLineage(std::function<lineage::Links()> links,
+                    std::function<void(const std::vector<QTreeWidgetItem*>&)> clicked);
 
 protected:
     void dragMoveEvent(QDragMoveEvent* e) override;
@@ -77,7 +78,7 @@ private:
     DropRule myRule;
     QTreeWidgetItem* myMenuItem = nullptr;
     std::function<lineage::Links()> myLineage;
-    std::function<void(QTreeWidgetItem*)> myLineageClicked;
+    std::function<void(const std::vector<QTreeWidgetItem*>&)> myLineageClicked;
     int myHoveredArrow = -1;
     bool myArrowPressed = false;  // the press was on an arrow: its release is ours too
     void hoverArrow(int index);

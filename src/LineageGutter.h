@@ -4,8 +4,8 @@
 // arrows over the longer ones. Each arrow ends at the other object's row with a filled
 // circle; all the circles are on one vertical (the children's branches are longer).
 // An item inside a collapsed folder is reached at the folder's row; an item out of
-// sight, at the top or bottom edge. The arrow under the cursor is drawn twice as thick;
-// a click on it gives its object.
+// sight, at the top or bottom edge. The arrow under the cursor stands for its group (all
+// the parents or all the children): drawn twice as thick, a click gives all their objects.
 #pragma once
 
 #include <QPoint>

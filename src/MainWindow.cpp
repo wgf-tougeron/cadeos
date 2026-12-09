@@ -2522,12 +2522,20 @@ void MainWindow::createSidePanel() {
             if (std::find(up->parents.begin(), up->parents.end(), part->uid) != up->parents.end())
                 if (QTreeWidgetItem* it = itemFor(up.get())) links.children.push_back(it);
         return links;
-    }, [this](QTreeWidgetItem* item) {  // a click on an arrow: its object
-        for (QTreeWidgetItem* up = item->parent(); up; up = up->parent()) up->setExpanded(true);
-        myTree->clearSelection();
-        item->setSelected(true);
-        myTree->setCurrentItem(item);
-        myTree->scrollToItem(item);
+    }, [this](const std::vector<QTreeWidgetItem*>& items) {  // a click on the arrows: all their objects
+        if (items.empty()) return;
+        {
+            QSignalBlocker block(myTree);  // one selection change, below
+            myTree->clearSelection();
+            for (QTreeWidgetItem* item : items) {
+                for (QTreeWidgetItem* up = item->parent(); up; up = up->parent()) up->setExpanded(true);
+                item->setSelected(true);
+            }
+            myTree->setCurrentItem(items.front(), kColName, QItemSelectionModel::NoUpdate);
+        }
+        myTree->scrollToItem(items.front());
+        onTreeSelectionChanged();
+        myTree->viewport()->update();
     });
     treeLayout->addWidget(myTree);
     // While sketching, the sketch's own tree takes the place of the study's.
@@ -6900,7 +6908,8 @@ void MainWindow::commitOpResult() {
 SceneTree::SceneTree(DropRule rule, QWidget* parent) : QTreeWidget(parent), myRule(std::move(rule)) {}
 
 /// The item the dragged ones would go under (null: the root), from the drop indicator.
-void SceneTree::setLineage(std::function<lineage::Links()> links, std::function<void(QTreeWidgetItem*)> clicked) {
+void SceneTree::setLineage(std::function<lineage::Links()> links,
+                           std::function<void(const std::vector<QTreeWidgetItem*>&)> clicked) {
     myLineage = std::move(links);
     myLineageClicked = std::move(clicked);
     viewport()->setMouseTracking(true);  // the arrow under the cursor
@@ -6942,7 +6951,11 @@ void SceneTree::mousePressEvent(QMouseEvent* event) {
         if (i >= 0) {  // an arrow: its object, not the row under it
             myArrowPressed = true;
             hoverArrow(-1);
-            if (myLineageClicked) myLineageClicked(arrows[i].target);
+            // The whole group: all the parents, or all the children.
+            std::vector<QTreeWidgetItem*> group;
+            for (const lineage::Arrow& a : arrows)
+                if (a.parent == arrows[size_t(i)].parent) group.push_back(a.target);
+            if (myLineageClicked) myLineageClicked(group);
             event->accept();
             return;
         }
