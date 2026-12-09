@@ -1022,7 +1022,14 @@ QImage icon(Icon which) {
             break;
         }
         case Icon::NewSolid:
-            IsoBox{11, 0, 5, 5, 12}.draw(im, kGray);
+            // A truncated pyramid (its top face smaller): any solid, not the box primitive.
+            rayCast(im,
+                    {{[](double x, double y, double z) {
+                          const double w = 0.72 - 0.38 * (z + 0.5);  // half width: 0.72 at the bottom, 0.34 at the top
+                          return std::max({std::abs(x) - w, std::abs(y) - w, std::abs(z) - 0.5});
+                      },
+                      QColor("#BEBEBE")}},
+                    12, 12, 11);
             break;
         case Icon::NewCompSolid:
             IsoBox{11, 0, 5, 2, 12}.draw(im, kGray);
@@ -1294,9 +1301,9 @@ QImage icon(Icon which) {
             IsoBox{11, 7, 5, 5, 0}.draw(im, kGray);
             put(im, roundDot(11, 12, 3), kBlue.darker(130));
             break;
-        case Icon::Rectangle:
-            rect(im, 1, 5, 22, 18, kGrayLeft);
+        case Icon::Rectangle:  // an outline only (thick, black, not filled): "Filled" makes a face
             frame(im, 1, 5, 22, 18, kInk);
+            frame(im, 2, 6, 21, 17, kInk);
             break;
         case Icon::Disk: {
             const Pix d = bigDisk(gBigCircle);

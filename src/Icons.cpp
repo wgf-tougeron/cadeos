@@ -907,6 +907,10 @@ QIcon antialiasing() {
     }, true);
 }
 
+QIcon newSolid() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::NewSolid));
+}
+
 QIcon triangulate() {
     return render([](QPainter& p) {
         paintMeshTriangle(p, QColor(30, 36, 48), 3.5, QColor(0xBF, 0xD0, 0xF8), QColor(0x5B, 0x86, 0xF0));
