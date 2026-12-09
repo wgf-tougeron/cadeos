@@ -57,6 +57,8 @@ struct Mesh {
     int triangles = 0;
     int faceCount = 0;        // faces of the geometry
     int failedFaces = 0;      // faces left without triangles
+    std::vector<int> failedFaceIndices;              // their indices (from 1) in the geometry's face map
+    std::vector<std::vector<gp_Pnt>> failedOutlines;  // their edges, drawn in thick red wireframe
     double maxDeviation = 0;  // largest distance between a face and its triangles (the mesher's)
 };
 

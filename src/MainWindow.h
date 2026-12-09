@@ -787,6 +787,8 @@ private:
     bool myFullScreenWasMaximized = false;
     int meshStateOf(Part* part);  // icons::meshState
     void applyTriangulate(std::set<int>& changed);
+    void showMeshingProblems(const std::vector<qint64>& uids);
+    void publishUnmeshedFaces(const std::vector<qint64>& uids);
     void refreshMeasureArrows(bool force = false);
     QTimer* myArrowTimer = nullptr;
     /// The meshes of an exported item (an object, a folder's objects), placed: an object's own

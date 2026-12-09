@@ -386,6 +386,7 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
         const auto found = results.find(i);
         if (found == results.end()) {
             ++mesh.failedFaces;
+            mesh.failedFaceIndices.push_back(i);
             continue;
         }
         mesh.maxDeviation = std::max(mesh.maxDeviation, found->second.deviation);
@@ -406,6 +407,31 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
         if (line.size() < 2) continue;
         mesh.nodes += int(found->second.points.size());
         mesh.edges.push_back(std::move(line));
+    }
+}
+
+/// The edges of the faces left unmeshed, as polylines (drawn in red over the mesh).
+void outlineFailed(const TopoDS_Shape& geometry, Mesh& mesh) {
+    if (mesh.failedFaceIndices.empty()) return;
+    Bnd_Box box;
+    BRepBndLib::Add(geometry, box);
+    const double size = box.IsVoid() ? 1 : std::sqrt(box.SquareExtent());
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(geometry, TopAbs_FACE, faces);
+    for (int i : mesh.failedFaceIndices) {
+        if (i < 1 || i > faces.Extent()) continue;
+        for (TopExp_Explorer e(faces(i), TopAbs_EDGE); e.More(); e.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(e.Current());
+            if (BRep_Tool::Degenerated(edge)) continue;
+            try {
+                BRepAdaptor_Curve curve(edge);
+                GCPnts_TangentialDeflection points(curve, 10 * M_PI / 180, size * 1e-3);
+                std::vector<gp_Pnt> line;
+                for (int k = 1; k <= points.NbPoints(); ++k) line.push_back(points.Value(k));
+                if (line.size() >= 2) mesh.failedOutlines.push_back(std::move(line));
+            } catch (const Standard_Failure&) {
+            }
+        }
     }
 }
 
@@ -432,6 +458,7 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
             if (error) *error = "Nothing could be meshed.";
             return nullptr;
         }
+        outlineFailed(geometry, *mesh);
         return mesh;
     }
     auto mesh = std::make_shared<Mesh>();
@@ -451,6 +478,7 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
             Handle(Poly_Triangulation) t = BRep_Tool::Triangulation(face, location);
             if (t.IsNull() || t->NbTriangles() == 0) {
                 ++mesh->failedFaces;
+                mesh->failedFaceIndices.push_back(i);
                 continue;
             }
             mesh->maxDeviation = std::max(mesh->maxDeviation, t->Deflection());
@@ -489,6 +517,7 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
         if (error) *error = "Nothing to mesh (no face, no edge).";
         return nullptr;
     }
+    outlineFailed(geometry, *mesh);
     return mesh;
 }
 
@@ -546,6 +575,21 @@ void Presentation::Compute(const Handle(PrsMgr_PresentationManager)&, const Hand
         Handle(Graphic3d_Group) group = prs->NewGroup();
         group->SetGroupPrimitivesAspect(aspect);
         group->AddPrimitiveArray(array);
+    }
+    // Faces left unmeshed: their edges in thick red.
+    if (!myMesh->failedOutlines.empty()) {
+        int points = 0;
+        for (const auto& l : myMesh->failedOutlines) points += int(l.size());
+        Handle(Graphic3d_ArrayOfPolylines) lines =
+            new Graphic3d_ArrayOfPolylines(points, int(myMesh->failedOutlines.size()));
+        for (const auto& l : myMesh->failedOutlines) {
+            lines->AddBound(int(l.size()));
+            for (const gp_Pnt& p : l) lines->AddVertex(p);
+        }
+        Handle(Graphic3d_Group) group = prs->NewGroup();
+        group->SetGroupPrimitivesAspect(
+            new Graphic3d_AspectLine3d(Quantity_Color(0.85, 0.05, 0.05, Quantity_TOC_RGB), Aspect_TOL_SOLID, 3));
+        group->AddPrimitiveArray(lines);
     }
     // Free edges (1D): lines and their nodes.
     if (!myMesh->edges.empty()) {

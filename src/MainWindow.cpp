@@ -49,6 +49,7 @@
 #include <Geom_Circle.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -15078,12 +15079,16 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
             parts.push_back(whole);
     QStringList failed;
     for (Part* part : parts) {
-        part->meshSettings = settings.toJson();
-        changed.insert(part->id);
-        QString error;
-        if (!computeMesh(part, &error)) {
-            failed << part->name + ": " + error;
-            continue;
+        // Meshed already with exactly these settings, for this geometry: nothing computed again.
+        const bool same = freshMesh(part) && part->meshSettings == settings.toJson();
+        if (!same) {
+            part->meshSettings = settings.toJson();
+            changed.insert(part->id);
+            QString error;
+            if (!computeMesh(part, &error)) {
+                failed << part->name + ": " + error;
+                continue;
+            }
         }
         myMeshes[part->id].views.insert(activeViewId());
         updateDrawings(part);
@@ -15092,6 +15097,82 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
     updateVisibility();
     updateInfo();
     if (!failed.isEmpty()) statusBar()->showMessage(failed.join("  "), 8000);
+    // Faces left unmeshed (new mesh or not): said in a window, which can publish them.
+    std::vector<qint64> troubled;
+    for (Part* part : parts)
+        if (MeshState* m = freshMesh(part); m && m->mesh->failedFaces > 0) troubled.push_back(part->uid);
+    if (!troubled.empty()) QTimer::singleShot(0, this, [this, troubled] { showMeshingProblems(troubled); });
+}
+
+/// After Triangulate: the objects with faces left unmeshed, their counts in red, and a button
+/// publishing those faces (one compound of copies per object) at the target. Not modal: the
+/// target can still be chosen in the tree before the button.
+void MainWindow::showMeshingProblems(const std::vector<qint64>& uids) {
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle("Meshing problems");
+    dialog->setModal(false);
+    auto* layout = new QVBoxLayout(dialog);
+    layout->addWidget(new QLabel("Meshing problems encountered:"));
+    for (qint64 uid : uids) {
+        Part* part = partByUid(uid);
+        MeshState* m = part ? freshMesh(part) : nullptr;
+        if (!m) continue;
+        auto* line = new QLabel(QString("%1: <span style='color:#d00000; font-weight:bold'>%2 / %3 faces not meshed</span>")
+                                    .arg(part->name.toHtmlEscaped())
+                                    .arg(m->mesh->failedFaces)
+                                    .arg(m->mesh->faceCount));
+        layout->addWidget(line);
+    }
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch();
+    auto* publish = new QPushButton("Publish the faces in the tree");
+    connect(publish, &QPushButton::clicked, dialog, [this, uids, dialog] {
+        publishUnmeshedFaces(uids);
+        dialog->close();
+    });
+    buttons->addWidget(publish);
+    auto* close = new QPushButton("Close");
+    connect(close, &QPushButton::clicked, dialog, &QDialog::close);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    dialog->show();
+}
+
+void MainWindow::publishUnmeshedFaces(const std::vector<qint64>& uids) {
+    DLOG_SLOW("MainWindow::publishUnmeshedFaces");
+    if (myPanel) {  // (never OK an operation behind the user's back)
+        statusBar()->showMessage("Finish the operation first, then publish the faces.", 5000);
+        return;
+    }
+    const std::set<int> before = partIds();
+    std::vector<qint64> parents;
+    for (qint64 uid : uids) {
+        Part* part = partByUid(uid);
+        MeshState* m = part ? freshMesh(part) : nullptr;
+        if (!m || m->mesh->failedFaceIndices.empty()) continue;
+        const TopTools_IndexedMapOfShape& faces = subShapeMap(part, TopAbs_FACE);
+        TopoDS_Compound compound;
+        BRep_Builder builder;
+        builder.MakeCompound(compound);
+        for (int i : m->mesh->failedFaceIndices)
+            if (i >= 1 && i <= faces.Extent()) builder.Add(compound, BRepBuilderAPI_Copy(faces(i)).Shape());
+        auto made = std::make_unique<Part>();
+        made->kind = PrimKind::Compound;
+        made->name = part->name + "_unmeshed";
+        made->color = defaultColor(PrimKind::Compound);
+        made->setShape(compound);
+        made->parents = {part->uid};
+        parents.push_back(part->uid);
+        placeAtTarget(insertPart(std::move(made), targetCollection()));
+    }
+    if (parents.empty()) {
+        statusBar()->showMessage("Nothing to publish (the objects or their meshes changed).", 5000);
+        return;
+    }
+    journalAction({{"kind", "edit"}, {"title", "Unmeshed faces"}}, before, parents);
+    updateVisibility();
+    setModified(true);
 }
 
 bool MainWindow::meshedTriangles(QTreeWidgetItem* item, const meshview::Settings& others,
