@@ -7736,6 +7736,21 @@ void MainWindow::startOp(Op op) {
     myOpPanel = p;
     myTransformDelta = gp_Trsf();
     myTransformed.clear();
+    connect(p, &OpPanel::lookChanged, this, [this](const QString& name) {
+        if (name == "showOriginal") {
+            updateInputMarker();
+            return;
+        }
+        // On top or not: the preview's layer only, nothing computed again.
+        if (!myOpResult || !myOpPanel) return;
+        const auto& ctx = myViewer->context();
+        const Graphic3d_ZLayerId layer =
+            myOpPanel->option("onTop") ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Default;
+        for (const Handle(AIS_Shape)& o :
+             {myOpResult->ais, myOpResult->edges, myOpResult->vertices, myOpResult->junctions, myOpResult->wireEnds})
+            if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->SetZLayer(o, layer);
+        ctx->UpdateCurrentViewer();
+    });
     connect(p, &OpPanel::changed, this, [this] {
         // The value typed shown first: a heavy preview then freezes with it in its field.
         if (QWidget* typed = QApplication::focusWidget()) typed->repaint();

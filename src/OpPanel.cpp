@@ -262,9 +262,10 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
     box->setChecked(checked);
     // Touched by the user before the change is handled (setOption blocks the signals):
     // otherwise the update gives the box its default back and a second click is needed.
-    connect(box, &QCheckBox::toggled, this, [this, box] {
+    connect(box, &QCheckBox::toggled, this, [this, box, name] {
         box->setProperty("touched", true);
-        emit changed();
+        if (name == "onTop" || name == "showOriginal") emit lookChanged(name);  // display only (issue 134)
+        else emit changed();
     });
     form(tab)->addRow(box);
     myValues.push_back({name, tab, box, checked ? 1.0 : 0.0, text});

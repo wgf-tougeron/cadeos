@@ -192,6 +192,8 @@ public:
 signals:
     /// An input or a value changed: the result must be recomputed.
     void changed();
+    /// A display option of the preview changed (on top, show original): nothing to recompute.
+    void lookChanged(const QString& name);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
