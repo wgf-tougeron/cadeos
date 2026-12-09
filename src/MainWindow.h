@@ -153,7 +153,14 @@ private:
     // null: at the root; `after`: right after that item, in its folder (issue 132)
     QTreeWidgetItem* newCollection(QTreeWidgetItem* parent = nullptr, QTreeWidgetItem* after = nullptr);
     /// Where new objects go: the operation's own folder (its Folder field), else the target folder.
-    QTreeWidgetItem* targetCollection() const;
+    QTreeWidgetItem* targetCollection() const;  // where new objects go: the target folder, or the target's folder
+    /// The target: a folder (new objects at its end) or an object / label (new objects right after it,
+    /// at its level); the operation's own target first.
+    QTreeWidgetItem* targetItem() const;
+    bool inTree(const QTreeWidgetItem* item) const;  // (a pointer still in the tree)
+    void placeAtTarget(QTreeWidgetItem* item);       // after the target when it is not a folder
+    QTreeWidgetItem* myTargetLast = nullptr;         // the last item placed after it
+    const QTreeWidgetItem* myTargetLastFor = nullptr;
     QTreeWidgetItem* myOpFolder = nullptr;  // the Folder field of the open operation
     void setActiveCollection(QTreeWidgetItem* collection);
     std::vector<QTreeWidgetItem*> partItems() const;

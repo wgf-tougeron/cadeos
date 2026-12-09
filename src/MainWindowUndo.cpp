@@ -69,6 +69,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
     DLOG_SLOW("MainWindow::captureScene");
     std::function<SceneState::Entry(QTreeWidgetItem*)> entryOf = [&](QTreeWidgetItem* it) {
         SceneState::Entry entry;
+        entry.active = it == myActiveCollection;  // the target (any item)
         if (isLabel(it)) {
             entry.isLabel = true;
             entry.name = it->text(kColName);
@@ -127,12 +128,19 @@ void MainWindow::restoreScene(const SceneState& state) {
     myActiveCollection = nullptr;
     const int collectionCounter = myCollectionCounter;
 
+    auto markTarget = [this](QTreeWidgetItem* item) {  // the target (bold), any item
+        myActiveCollection = item;
+        QFont f = item->font(kColName);
+        f.setBold(true);
+        item->setFont(kColName, f);
+    };
     std::set<int> kept;
     std::function<void(const SceneState::Entry&, QTreeWidgetItem*)> restore =
         [&](const SceneState::Entry& entry, QTreeWidgetItem* parent) {
         QTreeWidgetItem* coll = parent;
         if (entry.isLabel) {
-            addLabel(entry.name, entry.labelStyle, parent);
+            QTreeWidgetItem* label = addLabel(entry.name, entry.labelStyle, parent);
+            if (entry.active) markTarget(label);
             return;
         }
         if (entry.isCollection) {
@@ -159,6 +167,7 @@ void MainWindow::restoreScene(const SceneState& state) {
                 auto part = std::make_unique<Part>(saved);
                 part->updatePlacedShape();
                 QTreeWidgetItem* item = insertPart(std::move(part), coll);
+                if (entry.active) markTarget(item);
                 for (const auto& child : entry.children) restore(child, item);  // groups
                 continue;
             }
@@ -196,6 +205,7 @@ void MainWindow::restoreScene(const SceneState& state) {
                 if (colorChanged) recolor(p);
             }
             QTreeWidgetItem* item = createPartItem(p, coll);
+            if (entry.active) markTarget(item);
             for (const auto& child : entry.children) restore(child, item);  // groups
         }
     };

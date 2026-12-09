@@ -2318,7 +2318,7 @@ void MainWindow::createSidePanel() {
         if (isCollection(it) && it->childCount() > 0)
             menu.addAction(icons::primitive(PrimKind::Compound), "To compound", this,
                            &MainWindow::collectionToCompound);
-        if (isCollection(it)) {
+        {  // any item can be the target: a folder (new objects inside), an object or a label (after it)
             menu.addSeparator();
             if (it == myActiveCollection)
                 menu.addAction(style()->standardIcon(QStyle::SP_DialogCancelButton), "Unset target", this, [this] { setActiveCollection(nullptr); });
@@ -2904,7 +2904,10 @@ void MainWindow::removeCollectionItem(QTreeWidgetItem* collection) {
         QTreeWidgetItem* child = collection->child(0);
         if (isCollection(child)) removeCollectionItem(child);
         else if (partOf(child)) removePartItem(child);
-        else delete child;  // a label
+        else {  // a label
+            if (child == myActiveCollection) myActiveCollection = nullptr;
+            delete child;
+        }
     }
     if (collection == myActiveCollection) myActiveCollection = nullptr;
     QSignalBlocker block(myTree);
@@ -3139,12 +3142,46 @@ void MainWindow::restoreCameras(const QJsonArray& cameras) {
     fitCameraTree();
 }
 
+bool MainWindow::inTree(const QTreeWidgetItem* item) const {
+    if (!item) return false;
+    for (QTreeWidgetItemIterator it(myTree); *it; ++it)
+        if (*it == item) return true;
+    return false;
+}
+
+QTreeWidgetItem* MainWindow::targetItem() const {
+    if (myOpFolder && myOpPanel && myOpPanel->folderChosen() && inTree(myOpFolder)) return myOpFolder;
+    return inTree(myActiveCollection) ? myActiveCollection : nullptr;
+}
+
 QTreeWidgetItem* MainWindow::targetCollection() const {
-    if (myOpFolder && myOpPanel && myOpPanel->folderChosen()) {
-        const auto folders = collectionItems();
-        if (std::find(folders.begin(), folders.end(), myOpFolder) != folders.end()) return myOpFolder;
-    }
-    return myActiveCollection;
+    QTreeWidgetItem* target = targetItem();
+    if (!target) return nullptr;
+    if (isCollection(target) && !isLabel(target)) return target;
+    return target->parent();  // an object or a label: its folder (placed after it: placeAtTarget)
+}
+
+void MainWindow::placeAtTarget(QTreeWidgetItem* item) {
+    QTreeWidgetItem* target = targetItem();
+    if (!item || !target || (isCollection(target) && !isLabel(target)) || item->parent() != target->parent()) return;
+    QTreeWidgetItem* parent = target->parent();
+    auto indexOf = [&](const QTreeWidgetItem* it) {
+        return parent ? parent->indexOfChild(const_cast<QTreeWidgetItem*>(it))
+                      : myTree->indexOfTopLevelItem(const_cast<QTreeWidgetItem*>(it));
+    };
+    // After the target, and after what was already placed after it (in the order made).
+    QTreeWidgetItem* anchor = target;
+    if (myTargetLastFor == target && myTargetLast != item && indexOf(myTargetLast) > indexOf(target)) anchor = myTargetLast;
+    QSignalBlocker block(myTree);
+    const bool expanded = item->isExpanded();
+    if (parent) parent->takeChild(indexOf(item));
+    else myTree->takeTopLevelItem(indexOf(item));
+    if (parent) parent->insertChild(indexOf(anchor) + 1, item);
+    else myTree->insertTopLevelItem(indexOf(anchor) + 1, item);
+    item->setExpanded(expanded);
+    myTargetLast = item;
+    myTargetLastFor = target;
+    myItemIndexValid = false;
 }
 
 QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bool selectable,
@@ -3202,9 +3239,12 @@ void MainWindow::setActiveCollection(QTreeWidgetItem* collection) {
         c->setFont(kColName, f);
     }
     myActiveCollection = collection;
-    statusBar()->showMessage(collection ? "Target folder: new objects go to " +
-                                              collection->text(kColName)
-                                        : QString("New objects go to the root of the tree"),
+    myTargetLast = nullptr;
+    myTargetLastFor = nullptr;
+    const bool folder = collection && isCollection(collection) && !isLabel(collection);
+    statusBar()->showMessage(!collection ? QString("New objects go to the end of the tree")
+                             : folder    ? "Target: new objects go to " + collection->text(kColName)
+                                         : "Target: new objects go after " + collection->text(kColName),
                              4000);
 }
 
@@ -3259,6 +3299,7 @@ void MainWindow::addPart(std::unique_ptr<Part> part) {
     part->color = defaultColor(part->kind);
     if (part->shape.IsNull()) part->setShape(part->buildShape());
     QTreeWidgetItem* item = insertPart(std::move(part), targetCollection());
+    placeAtTarget(item);
 
     updateVisibility();
     setModified(true);
@@ -3376,7 +3417,10 @@ void MainWindow::deleteSelection() {
     QSignalBlocker block(myTree);
     for (QTreeWidgetItem* it : objects) removePart(it);
     for (QTreeWidgetItem* it : collections) removeCollectionItem(it);  // with their content
-    for (QTreeWidgetItem* it : labels) delete it;
+    for (QTreeWidgetItem* it : labels) {
+        if (it == myActiveCollection) myActiveCollection = nullptr;  // the target (a label) goes
+        delete it;
+    }
     block.unblock();
     ctx->UpdateCurrentViewer();
     refreshProperties();
@@ -3595,6 +3639,7 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     ctx->Remove(p->subShaded, Standard_False);
     if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
     removeShadows(p->id);
+    if (it == myActiveCollection) myActiveCollection = nullptr;  // the target (an object) goes
     {
         QSignalBlocker block(myTree);
         delete it;
@@ -6913,6 +6958,7 @@ void MainWindow::commitOpResult() {
         const QString given = myOpPanel ? myOpPanel->resultName() : QString();
         QTreeWidgetItem* coll = addCollection(given.isEmpty() ? nextName(base + "s") : given, true, true,
                                               targetCollection());
+        placeAtTarget(coll);
         for (TopoDS_Iterator it(pieces); it.More(); it.Next()) {
             auto part = std::make_unique<Part>();
             part->kind = kindFor(it.Value());
@@ -6954,7 +7000,7 @@ void MainWindow::commitOpResult() {
             point->name = !given.isEmpty() ? QString("%1_%2").arg(given).arg(index + 1)
                           : on.isEmpty()    ? QString("Point_%1").arg(++myCounters[PrimKind::Point])
                                             : "Closest on " + on;
-            insertPart(std::move(point), targetCollection());
+            placeAtTarget(insertPart(std::move(point), targetCollection()));
         }
         updateVisibility();
         setModified(true);
@@ -6972,7 +7018,7 @@ void MainWindow::commitOpResult() {
     part->name = !given.isEmpty()           ? given
                  : myOpBaseName.isEmpty() ? QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind])
                                           : nextName(myOpBaseName);
-    insertPart(std::move(part), targetCollection());
+    placeAtTarget(insertPart(std::move(part), targetCollection()));
     updateVisibility();
     setModified(true);
 }
@@ -7730,7 +7776,7 @@ void MainWindow::startOp(Op op) {
         p->addNameField();
         p->addFolderField([this]() -> QString {
             const auto selected = myTree->selectedItems();
-            if (selected.size() != 1 || !isCollection(selected.front()) || isLabel(selected.front())) return {};
+            if (selected.size() != 1) return {};  // a folder, an object or a label of the tree
             myOpFolder = selected.front();
             return myOpFolder->text(kColName);
         });
@@ -9625,7 +9671,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         const int index = activePath[k].toInt();
         target = k == 0 ? myTree->topLevelItem(index) : (target ? target->child(index) : nullptr);
     }
-    if (target && isCollection(target)) setActiveCollection(target);
+    if (target) setActiveCollection(target);  // a folder, an object or a label
     const QJsonObject counters = content.app["counters"].toObject();
     for (auto it = counters.begin(); it != counters.end(); ++it) {
         PrimKind kind;

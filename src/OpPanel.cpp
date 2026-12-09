@@ -80,9 +80,9 @@ void OpPanel::addFolderField(std::function<QString()> pick) {
     myFolder = new QLineEdit;
     myFolder->setObjectName("resultFolder");
     myFolder->setReadOnly(true);
-    myFolder->setPlaceholderText("target folder");
+    myFolder->setPlaceholderText("target");
     myFolder->installEventFilter(this);
-    f->addRow("Folder", myFolder);
+    f->addRow("Target", myFolder);
     myLayout->insertWidget(myName ? 2 : 1, row);  // under the name
 }
 
