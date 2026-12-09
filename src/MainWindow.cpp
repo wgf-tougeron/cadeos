@@ -3957,6 +3957,14 @@ void MainWindow::okAndContinue() {
     DLOG_SLOW("MainWindow::okAndContinue");
     OpPanel* p = myOpPanel;
     if (!p) return;
+    // The selection mode the user works in (faces, edges... for Detach, Duplicate) is kept for the
+    // next one (issue 110).
+    const auto userTypes = mySubShapeTypes;
+    auto keepUserMode = [this, userTypes] {
+        if (!myPanel || myPanel->expectedInput() != OperationPanel::kUserSelectionMode) return;
+        mySubShapeTypesBefore = userTypes;
+        setSubShapeTypes(userTypes);
+    };
     if (!myInPlace.empty() || !myInPlaceDeleted.empty()) {
         // The objects themselves change (Detach, Scale, Fillet...): OK, then the same
         // operation again, its tab and values kept, its fields empty.
@@ -3972,6 +3980,7 @@ void MainWindow::okAndContinue() {
         if (!myOpPanel) return;
         if (tab >= 0) myOpPanel->setCurrentTab(tab);
         myOpPanel->applyValues(values);
+        keepUserMode();
         updateOp();
         tryStartMouseMode();
         return;
@@ -4002,6 +4011,7 @@ void MainWindow::okAndContinue() {
     if (myOp == Op::Point) myPointLive = true;  // New point: the point under the cursor again
     myColorOriginals.clear();  // the new colors stay
     myLookOriginals.clear();
+    keepUserMode();
     updateOp();
     updateInputMarker();
 }
@@ -5950,10 +5960,8 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
                 myGrabPanAnchor = grabAnchor();
                 return false;
             }
-            if (m->button() == Qt::LeftButton && (m->modifiers() & Qt::ShiftModifier)) {
-                myGrabPassClick = true;  // Shift + click: a shape added to / removed from the inputs
-                return false;
-            }
+            // A click validates, with Shift too (Shift snaps to edges while moving: no selection
+            // then, issue 121).
             if (m->button() == Qt::LeftButton) endGrab();
             return true;  // (a right click does nothing: Esc cancels)
         }
