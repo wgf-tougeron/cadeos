@@ -169,6 +169,7 @@ public:
     /// The names column scrolled sideways (SceneTree::nameScroll): drawn as wide as it needs.
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         const auto* tree = dynamic_cast<const SceneTree*>(option.widget);
+        if (tree && index.column() != 0 && tree->drawingNamesOnly()) return;
         if (tree && index.column() == 0 && tree->nameScroll() > 0) {
             QStyleOptionViewItem wide(option);
             wide.rect.setWidth(wide.rect.width() + tree->nameScroll());
@@ -7131,7 +7132,9 @@ void SceneTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option, c
         painter->save();
         painter->setClipRect(names);
         painter->translate(-myNameScroll, 0);
+        myNamesOnly = true;  // the other columns' icons, shifted too, would land among the names
         QTreeWidget::drawRow(painter, option, index);
+        myNamesOnly = false;
         painter->restore();
     }
     if (!myMenuItem || itemFromIndex(index) != myMenuItem) return;
