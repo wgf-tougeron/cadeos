@@ -4354,6 +4354,7 @@ void MainWindow::showContextMenu(const QPoint& globalPos) {
         Viewer* view = myViewer;
         menu.addAction("Background color...", this, [this, view] { chooseViewBackground(view); });
         menu.addAction("View size...", this, [this, view] { chooseViewSize(view); });
+        menu.addAction("Rename view...", this, [this, view] { renameView(view); });
     }
     menu.exec(globalPos);
 }
@@ -9597,6 +9598,12 @@ QJsonObject MainWindow::viewsState() const {
     QJsonObject sizes;
     for (const auto& [id, size] : myViewSizes) sizes[QString::number(id)] = QJsonArray{size.width(), size.height()};
     state["sizes"] = sizes;
+    QJsonObject names;  // titles given by the user (issue 129)
+    for (QDockWidget* d : myViewDocks)
+        for (Viewer* v : myViews)
+            if (d->isAncestorOf(v) && d->windowTitle() != QString("3D view %1").arg(v->id()))
+                names[QString::number(v->id())] = d->windowTitle();
+    state["names"] = names;
     QJsonArray sync;  // synchronized views
     for (const auto& [one, two] : mySyncPairs) sync.append(QJsonArray{one, two});
     state["sync"] = sync;
@@ -9698,6 +9705,11 @@ void MainWindow::restoreViews(const QJsonObject& state) {
         if (id > 1) addView(id);
     if (!layout.isEmpty()) myViewArea->restoreState(layout);
     for (Viewer* v : myViews) applyBackground(v);
+    const QJsonObject names = state["names"].toObject();
+    for (QDockWidget* d : myViewDocks)
+        for (Viewer* v : myViews)
+            if (d->isAncestorOf(v) && names.contains(QString::number(v->id())))
+                d->setWindowTitle(names[QString::number(v->id())].toString());
     const QJsonObject sizes = state["sizes"].toObject();
     for (Viewer* v : myViews) {
         const QJsonArray size = sizes[QString::number(v->id())].toArray();
@@ -10712,6 +10724,22 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
                 QCoreApplication::sendEvent(area->verticalScrollBar(), event);
                 return true;
             }
+        }
+    }
+    // A right click on a 3D view's tab: Rename view (issue 129).
+    if (event->type() == QEvent::ContextMenu && myViewArea) {
+        if (auto* bar = qobject_cast<QTabBar*>(watched); bar && myViewArea->isAncestorOf(bar)) {
+            const int tab = bar->tabAt(static_cast<QContextMenuEvent*>(event)->pos());
+            if (tab >= 0)
+                for (QDockWidget* d : myViewDocks)
+                    if (d->windowTitle() == bar->tabText(tab))
+                        for (Viewer* v : myViews)
+                            if (d->isAncestorOf(v)) {
+                                QMenu menu;
+                                menu.addAction("Rename view...", this, [this, v] { renameView(v); });
+                                menu.exec(static_cast<QContextMenuEvent*>(event)->globalPos());
+                                return true;
+                            }
         }
     }
     // A right press in the tree does not select (the context menu acts on its item).
@@ -15050,4 +15078,17 @@ void MainWindow::setMeshesShown(const std::vector<Part*>& parts, bool shown) {
     if (!never.isEmpty()) message << "Never meshed (Triangulate first): " + never.join(", ");
     if (!failed.isEmpty()) message << failed.join("  ");
     if (!message.isEmpty()) statusBar()->showMessage(message.join("  "), 8000);
+}
+
+/// A 3D view's title (its window or tab), saved in the study.
+void MainWindow::renameView(Viewer* view) {
+    for (QDockWidget* d : myViewDocks) {
+        if (!d->isAncestorOf(view)) continue;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, "Rename view", "Name", QLineEdit::Normal, d->windowTitle(), &ok).trimmed();
+        if (!ok) return;
+        d->setWindowTitle(name.isEmpty() ? QString("3D view %1").arg(view->id()) : name);
+        setModified(true);
+        return;
+    }
 }
