@@ -618,41 +618,7 @@ QIcon ellipseArc() {
     }, true);
 }
 
-QIcon sweep() {
-    // A profile (magenta) and the tube it leaves along a curved path.
-    return render([](QPainter& p) {
-        const QColor ink(30, 36, 48);
-        QPainterPath tube;
-        tube.moveTo(12, 50);
-        tube.cubicTo(20, 20, 40, 52, 54, 16);
-        p.setPen(QPen(QColor(150, 155, 165), 14, Qt::SolidLine, Qt::RoundCap));
-        p.drawPath(tube);
-        p.setPen(QPen(ink, 2, Qt::DashLine));
-        p.drawPath(tube);
-        p.setPen(QPen(ink, 3));
-        p.setBrush(QColor(210, 63, 210));
-        p.drawEllipse(QPointF(12, 50), 8, 8);
-    }, true);
-}
 
-QIcon helix() {
-    // A coil around a vertical axis.
-    return render([](QPainter& p) {
-        const QColor ink(30, 36, 48);
-        p.setPen(QPen(QColor(150, 155, 165), 2, Qt::DashLine));
-        p.drawLine(QPointF(32, 4), QPointF(32, 60));
-        QPainterPath coil;
-        for (int i = 0; i <= 160; ++i) {
-            const double t = i / 160.0 * 3 * 2 * M_PI;
-            const QPointF q(32 + 20 * std::sin(t), 54 - i / 160.0 * 44 + 5 * std::cos(t));
-            if (i == 0) coil.moveTo(q);
-            else coil.lineTo(q);
-        }
-        p.setPen(QPen(ink, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(coil);
-    }, true);
-}
 
 QIcon resetColor() {
     // Two arcs turning clockwise in a circle, each ending with an arrow head.
@@ -908,23 +874,16 @@ QIcon antialiasing() {
 }
 
 QIcon offset() {
-    // Two parallel slanted faces (the source in gray, its offset in blue), an arrow from one to the other.
+    // Two slanted faces overlapping a lot: the source (gray) below, its offset (blue) above, no arrow.
     return render([](QPainter& p) {
-        const QColor ink(30, 36, 48);
-        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(QColor(30, 36, 48), 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         auto face = [&](double dx, double dy, const QColor& fill) {
-            const QPointF q[] = {{6 + dx, 30 + dy}, {30 + dx, 18 + dy}, {30 + dx, 44 + dy}, {6 + dx, 56 + dy}};
+            const QPointF q[] = {{6 + dx, 26 + dy}, {40 + dx, 10 + dy}, {40 + dx, 40 + dy}, {6 + dx, 56 + dy}};
             p.setBrush(fill);
             p.drawPolygon(q, 4);
         };
         face(0, 0, QColor(190, 190, 190));
-        face(26, -14, QColor(0x5B, 0x86, 0xF0));
-        p.setPen(QPen(ink, 3));
-        p.drawLine(QPointF(20, 36), QPointF(38, 26));
-        p.setPen(Qt::NoPen);
-        p.setBrush(ink);
-        const QPointF head[] = {{44, 22.5}, {34, 23}, {39, 31.5}};
-        p.drawPolygon(head, 3);
+        face(16, -6, QColor(0x5B, 0x86, 0xF0));
     }, true);
 }
 

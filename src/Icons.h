@@ -76,8 +76,6 @@ QIcon disk();
 QIcon arc();
 QIcon ellipse();
 QIcon ellipseArc();
-QIcon sweep();
-QIcon helix();
 QIcon rectangle();
 QIcon restingShapes();  // mouse pointer: a field receiving the next click  // the type inside a broken frame
 /// Isometric cube with the face seen from the given standard view highlighted.
