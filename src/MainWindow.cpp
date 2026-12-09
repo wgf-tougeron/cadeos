@@ -7889,6 +7889,7 @@ void MainWindow::startOp(Op op) {
                             "uMin", "uMax", "vMin", "vMax",
                             "height", "majorRadius", "minorRadius", "startAngle", "endAngle", "pitch", "turns"};
         if (op == Op::Extrusion) primary.removeAll("angle");  // its turning: secondary, like its scale
+        if (op == Op::Revolution) primary.removeAll("pitch");  // helical: secondary
         p->setPrimary(primary);
         if (op == Op::Sew) p->setPrimary({"tolerance"});
     }
