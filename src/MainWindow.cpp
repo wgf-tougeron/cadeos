@@ -408,7 +408,9 @@ TopoDS_Shape edgesOf(const TopoDS_Shape& shape) {
 int gPointSize = 11;
 double gEdgeWidth = 1.5;
 double gIsoWidth = 1.0;
-double gMeshEdgeWidth = 0.5;  // preference "Mesh edge width": the triangles' edges (Mesh > Triangle edges)
+double gMeshEdgeWidth = 0.5;
+double gArrowPixels = 10;          // preference "Measure arrow size": arrows of measures and sketch dimensions (pixels)
+double gMeasureArrowLength = 0;    // the measures' arrows in model units for the active view (0: not known yet)  // preference "Mesh edge width": the triangles' edges (Mesh > Triangle edges)
 double gSnapPixels = 10;
 /// Display precision of the objects without their own (preference, level n: 10^-n).
 double gDefaultDeflection = 0.001;  // preference "Snap distance": New point "On click"
@@ -838,7 +840,8 @@ void updateDimension(Part& part, const Quantity_Color& color) {
     aspect->SetValueStringFormat("%.6g");
     aspect->TextAspect()->SetHeight(16);
     aspect->SetCommonColor(color);
-    aspect->ArrowAspect()->SetLength(prim::baseSize() * 0.05);
+    // Constant on screen: gArrowPixels at the active view's zoom (followed by refreshMeasureArrows).
+    aspect->ArrowAspect()->SetLength(gMeasureArrowLength > 0 ? gMeasureArrowLength : prim::baseSize() * 0.05);
     aspect->SetTextHorizontalPosition(Prs3d_DTHP_Center);  // the value between the arrows
     aspect->SetArrowOrientation(Prs3d_DAO_Internal);
     dim->SetDimensionAspect(aspect);
@@ -1068,6 +1071,11 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     if (!devStudyPath.isEmpty())
         dlog::open(QFileInfo(devStudyPath).absoluteDir().filePath("cadeos.log"));
     dlog::write("start", QString("Cadeos, screen scale %1").arg(qApp->devicePixelRatio()));
+    // Measures' arrows constant on screen: their length follows the active view's zoom.
+    myArrowTimer = new QTimer(this);
+    myArrowTimer->setInterval(150);
+    connect(myArrowTimer, &QTimer::timeout, this, [this] { refreshMeasureArrows(); });
+    myArrowTimer->start();
     // The length unit first: it sizes the origin of a new study; the colors too.
     setUnitMeters(openSettings()->value("model/unitMeters", true).toBool());
     loadTheme();
@@ -9705,6 +9713,7 @@ void MainWindow::restoreLayout() {
     gDefaultDeflection = std::pow(10.0, -s->value("view/precisionLevel", 3.0).toDouble());
     gLabelStyle = QJsonDocument::fromJson(s->value("labels/style").toString().toUtf8()).object();
     gMeshEdgeWidth = s->value("mesh/edgeWidth", 0.5).toDouble();
+    gArrowPixels = s->value("view/arrowPixels", 10.0).toDouble();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
                  s->value("view/isoWidth", 1.0).toDouble());
 }
@@ -10108,6 +10117,21 @@ void MainWindow::showPreferences() {
         for (Viewer* view : myViews) view->view()->Redraw();
     });
     form->addRow("Mesh edge width", meshEdge);
+    // Arrows of the measures and of the sketch dimensions, in pixels (constant on screen).
+    auto* arrow = new NumberEdit(gArrowPixels);
+    arrow->setStep(1);
+    onCommit(arrow, [this, arrow, refuse] {
+        bool ok = false;
+        const double v = arrow->value(&ok);
+        if (!ok) return;
+        if (v <= 0) return refuse(arrow, "Greater than 0");
+        arrow->setStyleSheet(QString());
+        gArrowPixels = v;
+        openSettings()->setValue("view/arrowPixels", v);
+        refreshMeasureArrows(true);
+        if (mySketching) updateSketchDisplay();
+    });
+    form->addRow("Measure arrow size", arrow);
     auto* antialiasing = new QCheckBox("New 3D views antialiased");  // each view: its own button
     antialiasing->setChecked(openSettings()->value("view/antialiasing", false).toBool());
     connect(antialiasing, &QCheckBox::toggled, this, [](bool on) { openSettings()->setValue("view/antialiasing", on); });
@@ -14479,7 +14503,7 @@ Handle(PrsDim_Dimension) MainWindow::sketchDimension(const sketch::Constraint& c
         aspect->SetValueStringFormat("%.6g");
         aspect->TextAspect()->SetHeight(16);
         aspect->SetCommonColor(color);
-        aspect->ArrowAspect()->SetLength(10 * pixel);
+        aspect->ArrowAspect()->SetLength(gArrowPixels * pixel);
         aspect->SetExtensionSize(12 * pixel);  // the defaults are model units (6), far too long here
         aspect->SetArrowTailSize(12 * pixel);
         aspect->SetTextHorizontalPosition(Prs3d_DTHP_Center);
@@ -14798,4 +14822,25 @@ bool MainWindow::meshedTriangles(QTreeWidgetItem* item, const meshview::Settings
         }
     }
     return any;
+}
+
+/// The measures' arrows keep gArrowPixels on screen: their length follows the active view's
+/// zoom (checked by a timer; `force`: the size changed).
+void MainWindow::refreshMeasureArrows(bool force) {
+    if (!myViewer || myViewer->view().IsNull()) return;
+    const double pixel = myViewer->view()->Convert(int(myViewer->devicePixelRatioF()));  // model units per pixel
+    const double length = gArrowPixels * pixel;
+    if (!force && gMeasureArrowLength > 0 && std::abs(length - gMeasureArrowLength) <= 0.02 * gMeasureArrowLength) return;
+    gMeasureArrowLength = length;
+    bool any = false;
+    for (const auto& up : myParts) {
+        auto dim = Handle(PrsDim_Dimension)::DownCast(up->dimension);
+        if (dim.IsNull()) continue;
+        dim->DimensionAspect()->ArrowAspect()->SetLength(length);
+        dim->SetToUpdate();
+        if (myViewer->context()->IsDisplayed(dim)) myViewer->context()->Redisplay(dim, Standard_False);
+        any = true;
+    }
+    if (any)
+        for (Viewer* v : myViews) v->view()->Redraw();
 }

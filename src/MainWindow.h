@@ -752,6 +752,8 @@ private:
     void toggleMesh(Part* part);  // the tree's mesh column
     int meshStateOf(Part* part);  // icons::meshState
     void applyTriangulate(std::set<int>& changed);
+    void refreshMeasureArrows(bool force = false);
+    QTimer* myArrowTimer = nullptr;
     /// The meshes of an exported item (an object, a folder's objects), placed: an object's own
     /// mesh in memory as it is, the others meshed with `others` (export options, not kept).
     bool meshedTriangles(QTreeWidgetItem* item, const meshview::Settings& others, meshexport::Triangles& out,
