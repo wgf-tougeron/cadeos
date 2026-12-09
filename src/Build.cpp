@@ -1,3 +1,4 @@
+#include <Law_Linear.hxx>
 #include <BRepOffset_MakeOffset.hxx>
 #include "Build.h"
 #include <algorithm>
@@ -716,6 +717,98 @@ TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, co
             sections(wire, a, b);
             const TopoDS_Shape surface = loft(TopoDS::Wire(a), TopoDS::Wire(b), false);
             if (surface.IsNull()) return fail(error, "The scaled extrusion failed.");
+            pieces.push_back(surface);
+        }
+        return piecesOf(pieces);
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+namespace {
+/// One wire swept along a straight spine (from `from`, along `vector`), turning by `angle` (radians)
+/// about the spine at a constant rate (auxiliary helix), scaled linearly from 1 to `scale`.
+TopoDS_Shape twistedWire(const TopoDS_Wire& wire, const gp_Pnt& from, const gp_Vec& vector, double angle, double scale,
+                         bool solid, QString* error) {
+    const double height = vector.Magnitude();
+    const TopoDS_Edge line = BRepBuilderAPI_MakeEdge(from, from.Translated(vector)).Edge();
+    BRepOffsetAPI_MakePipeShell pipe(BRepBuilderAPI_MakeWire(line).Wire());
+    if (std::abs(angle) > 1e-12) {
+        // The auxiliary helix on a cylinder of radius 1 about the spine: the angle reached at the end.
+        const gp_Ax3 frame(from, gp_Dir(vector));
+        Handle(Geom_CylindricalSurface) cylinder = new Geom_CylindricalSurface(frame, 1.0);
+        Handle(Geom2d_Line) line2d = new Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(angle, height));
+        TopoDS_Edge helix = BRepBuilderAPI_MakeEdge(line2d, cylinder, 0, std::hypot(angle, height)).Edge();
+        BRepLib::BuildCurves3d(helix);
+        pipe.SetMode(BRepBuilderAPI_MakeWire(helix).Wire(), Standard_False, BRepFill_NoContact);
+    } else {
+        pipe.SetMode(gp_Dir(vector).IsParallel(gp::DZ(), 1e-9) ? gp_Dir(1, 0, 0) : gp_Dir(0, 0, 1));  // a fixed binormal
+    }
+    if (std::abs(scale - 1) > 1e-12) {
+        Handle(Law_Linear) law = new Law_Linear();
+        law->Set(0, 1.0, height, scale);  // along the spine's parameter (its length)
+        pipe.SetLaw(wire, law, Standard_False, Standard_False);
+    } else {
+        pipe.Add(wire, Standard_False, Standard_False);
+    }
+    pipe.Build();
+    if (!pipe.IsDone()) {
+        fail(error, "The turning extrusion failed.");
+        return TopoDS_Shape();
+    }
+    if (solid && !pipe.MakeSolid()) {
+        fail(error, "The turning extrusion could not be closed into a solid.");
+        return TopoDS_Shape();
+    }
+    return pipe.Shape();
+}
+}  // namespace
+
+TopoDS_Shape twistedExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, double angleDeg, double endScale,
+                              QString* error, bool bothSides) {
+    const double length = vector.Magnitude();
+    if (length < kTolerance) return fail(error, "An extrusion of length 0 makes no shape.");
+    const double startScale = bothSides ? 2 - endScale : 1.0;
+    if (endScale <= 0 || startScale <= 0) return fail(error, "The scale makes a section vanish (factor 0 or less).");
+    try {
+        const gp_Pnt center = centerOf({shape});
+        double angle = angleDeg * M_PI / 180;
+        TopoDS_Shape base = shape;
+        gp_Vec along = vector;
+        double scale = endScale;
+        if (bothSides) {  // from the other side: moved back, turned back, scaled to the start factor
+            gp_Trsf back, turn, shrink;
+            back.SetTranslation(vector.Reversed());
+            turn.SetRotation(gp_Ax1(center, gp_Dir(vector)), -angle);
+            shrink.SetScale(center, startScale);
+            base = BRepBuilderAPI_Transform(shape, back * turn * shrink, Standard_True).Shape();
+            along = vector * 2;
+            angle *= 2;
+            scale = endScale / startScale;
+        }
+        const gp_Pnt from = bothSides ? center.Translated(vector.Reversed()) : center;
+        std::vector<TopoDS_Shape> pieces;
+        if (TopExp_Explorer(base, TopAbs_FACE).More()) {
+            if (TopExp_Explorer(base, TopAbs_SOLID).More() || TopExp_Explorer(base, TopAbs_SHELL).More())
+                return fail(error, "Turning extrusion: edges, wires and faces only.");
+            for (TopExp_Explorer fx(base, TopAbs_FACE); fx.More(); fx.Next()) {
+                const TopoDS_Face face = TopoDS::Face(fx.Current());
+                const TopoDS_Wire outer = BRepTools::OuterWire(face);
+                TopoDS_Shape solid = twistedWire(outer, from, along, angle, scale, true, error);
+                if (solid.IsNull()) return TopoDS_Shape();
+                for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next()) {  // holes cut out
+                    if (wx.Current().IsSame(outer)) continue;
+                    const TopoDS_Shape hole = twistedWire(TopoDS::Wire(wx.Current()), from, along, angle, scale, true, error);
+                    if (hole.IsNull()) return TopoDS_Shape();
+                    solid = BRepAlgoAPI_Cut(solid, hole).Shape();
+                }
+                pieces.push_back(solid);
+            }
+        } else {
+            const TopoDS_Wire wire = wireOf(base);
+            if (wire.IsNull()) return fail(error, "Turning extrusion: edges, wires and faces only.");
+            const TopoDS_Shape surface = twistedWire(wire, from, along, angle, scale, false, error);
+            if (surface.IsNull()) return TopoDS_Shape();
             pieces.push_back(surface);
         }
         return piecesOf(pieces);

@@ -7367,6 +7367,8 @@ void MainWindow::startOp(Op op) {
             // The section scaled along the way: the factor reached at the end of the extrusion
             // (1: straight, below 1: narrowing, above 1: widening), linear in between.
             p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
+            // Turning about the extrusion axis at a constant rate, by this angle in all (720: two turns).
+            p->addNumber(-1, "angle", "Angle (°)", 0, -1e9, 1e9, 3, 5);
             vectorTabs(p);
             {  // each face along its own normal (no vector to pick)
                 const int normal = p->addTab("Normal");
@@ -8155,8 +8157,12 @@ void MainWindow::updateOp() {
             const double endScale = p->number("scale");
             const bool scaled = std::abs(endScale - 1) > 0;
             if (scaled) extra << QString("(scale %1 at the end)").arg(endScale);
+            const double turn = p->number("angle");
+            if (std::abs(turn) > 0) extra << QString("(turning %1°)").arg(turn);
             auto extrude = [&](const TopoDS_Shape& src, const gp_Vec& v) {
                 const double length = v.Magnitude();
+                if (std::abs(turn) > 0 && length >= 1e-12)  // turning (and scaled): an exact sweep
+                    return build::twistedExtrusion(src, v, turn, endScale, &error, p->option("bothSides"));
                 if (!scaled || length < 1e-12) return build::extrusion(src, v, &error, p->option("bothSides"));
                 const gp_XYZ rates = gp_XYZ(1, 1, 1) * ((endScale - 1) / length);
                 return build::scaledExtrusion(src, v, rates, &error, p->option("bothSides"));

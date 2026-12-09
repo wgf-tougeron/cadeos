@@ -67,6 +67,11 @@ TopoDS_Shape extrusion(const TopoDS_Shape& shape, const gp_Vec& vector, QString*
 /// and faces (holes included).
 TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, const gp_XYZ& rates,
                              QString* error, bool bothSides = false);
+/// Extrusion turning about the axis through the shape's geometric center along the vector, at a constant
+/// rate, by angleDeg in all (exact: a sweep along the straight spine guided by a helix), scaled linearly to
+/// endScale at the end (1: not scaled). Both sides: from -angle / 2 - endScale on the other side.
+TopoDS_Shape twistedExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, double angleDeg, double endScale,
+                              QString* error, bool bothSides = false);
 
 /// Revolution of a shape around a straight edge (oriented first -> last vertex),
 /// angle in degrees.
