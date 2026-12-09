@@ -2251,7 +2251,8 @@ void MainWindow::createSidePanel() {
             menu.addSeparator();
         }
         // On a folder: the new folder goes inside it.
-        menu.addAction(folder, "New folder", this, [this, it] { newCollection(isCollection(it) ? it : nullptr); });
+        menu.addAction(folder, "New folder", this,
+                       [this, it] { isCollection(it) && !isLabel(it) ? newCollection(it) : newCollection(nullptr, it); });
         menu.addAction(icons::newLabel(), "New label", this, [this, it] { newLabel(it); });
         if (isLabel(it)) {  // a label: its text, its style, deleted
             menu.addAction("Label style...", this, [this, it] { editLabelStyle(it); });
@@ -3135,9 +3136,21 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bo
     return item;
 }
 
-QTreeWidgetItem* MainWindow::newCollection(QTreeWidgetItem* parent) {
+QTreeWidgetItem* MainWindow::newCollection(QTreeWidgetItem* parent, QTreeWidgetItem* after) {
     DLOG_SLOW("MainWindow::newCollection");
+    if (after) parent = after->parent();
     QTreeWidgetItem* c = addCollection(QString("Folder %1").arg(myCollectionCounter + 1), true, true, parent);
+    if (after) {  // next to that item, at its level
+        QSignalBlocker block(myTree);
+        if (parent) {
+            parent->takeChild(parent->indexOfChild(c));
+            parent->insertChild(parent->indexOfChild(after) + 1, c);
+        } else {
+            myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(c));
+            myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(after) + 1, c);
+        }
+        myItemIndexValid = false;
+    }
     if (parent) parent->setExpanded(true);
     setActiveCollection(c);  // a new folder is the target (issue 111)
     myTree->setCurrentItem(c);
@@ -7032,7 +7045,7 @@ void SceneTree::startDrag(Qt::DropActions) {
     for (QTreeWidgetItem* it : selectedItems()) {
         QStringList names{it->text(0)};
         for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) names.prepend(up->text(0));
-        paths << names.join('/');
+        paths << "Tree:" + names.join('/');  // where it comes from, even at the root (issue 131)
     }
     data->setText(paths.join('\n'));
     auto* drag = new QDrag(this);

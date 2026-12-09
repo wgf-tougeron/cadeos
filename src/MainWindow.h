@@ -137,7 +137,8 @@ private:
     /// A folder's own visibility in the views other than view 1 (view -> visible).
     static std::map<int, bool> collectionViews(QTreeWidgetItem* collection);
     static void setCollectionViews(QTreeWidgetItem* collection, const std::map<int, bool>& views);
-    QTreeWidgetItem* newCollection(QTreeWidgetItem* parent = nullptr);  // null: at the root
+    // null: at the root; `after`: right after that item, in its folder (issue 132)
+    QTreeWidgetItem* newCollection(QTreeWidgetItem* parent = nullptr, QTreeWidgetItem* after = nullptr);
     /// Where new objects go: the operation's own folder (its Folder field), else the target folder.
     QTreeWidgetItem* targetCollection() const;
     QTreeWidgetItem* myOpFolder = nullptr;  // the Folder field of the open operation
