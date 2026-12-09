@@ -753,6 +753,8 @@ private:
     bool computeMesh(Part* part, QString* error);
     void displayMesh(Part* part, const std::set<int>& views);
     void toggleMesh(Part* part);  // the tree's mesh column
+    /// Show / Hide mesh (menus): in the active view; never meshed objects are left as they are.
+    void setMeshesShown(const std::vector<Part*>& parts, bool shown);
     int meshStateOf(Part* part);  // icons::meshState
     void applyTriangulate(std::set<int>& changed);
     void refreshMeasureArrows(bool force = false);

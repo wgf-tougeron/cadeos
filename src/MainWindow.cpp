@@ -1313,6 +1313,8 @@ void MainWindow::createActions() {
     hideAct->setShortcut(Qt::Key_H);
     // Pure Show and Hide (issue 115), next to the H toggle; keys can be given in the shortcuts.
     viewMenu->addAction("Show selection", this, [this] { setSelectionFlags(true, true, false, false); });
+    viewMenu->addAction("Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
+    viewMenu->addAction("Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
     viewMenu->addAction("Hide selection", this, [this] {
         if (!hideSelectedFaces()) setSelectionFlags(true, false, false, false);
     });
@@ -1532,6 +1534,8 @@ void MainWindow::createActions() {
     QAction* triangulateAct =
         meshMenu->addAction(icons::triangulate(), "Triangulate", this, [this] { startOp(Op::Triangulate); });
     triangulateAct->setProperty("shortLabel", "Mesh");
+    meshMenu->addAction("Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
+    meshMenu->addAction("Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
     QAction* meshEdgesAct = meshMenu->addAction(icons::meshEdges(), "Triangle edges");
     meshEdgesAct->setProperty("shortLabel", "Edges");
     meshEdgesAct->setCheckable(true);
@@ -2338,6 +2342,8 @@ void MainWindow::createSidePanel() {
                 menu.addAction(icons::eye(icons::EyeState::Visible), "Show all sub-shapes", this,
                                apply([this] { showAllFaces(); }));
             menu.addAction(icons::eye(ES::Hidden), "Hide", this, apply([this] { setSelectionFlags(true, false, false, false); }));
+            menu.addAction(icons::meshState(3), "Show mesh", this, apply([this] { setMeshesShown(selectedObjects(), true); }));
+            menu.addAction(icons::meshState(2), "Hide mesh", this, apply([this] { setMeshesShown(selectedObjects(), false); }));
             menu.addAction(icons::check(ES::Visible), "Activate", this, apply([this] { setSelectionFlags(false, false, true, true); }));
             menu.addAction(icons::check(ES::Hidden), "Deactivate", this, apply([this] { setSelectionFlags(false, false, true, false); }));
             menu.addAction(icons::eye(ES::Visible), "Show only", this, [this, it] {
@@ -4378,6 +4384,10 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     if (!parts.empty())
         menu.addAction(icons::eye(ES::Visible), "Show only", this, &MainWindow::showOnlySelection)
             ->setShortcut(myShowOnlyAct->shortcut());
+    if (!parts.empty()) {  // their meshes in the active view (issue 126)
+        menu.addAction(icons::meshState(3), "Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
+        menu.addAction(icons::meshState(2), "Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
+    }
     // Deactivate: the objects (those of the selected sub-shapes too) can no longer be clicked.
     menu.addAction(icons::check(ES::Hidden), "Deactivate", this, [this] {
         std::set<Part*> owners;
@@ -6398,7 +6408,10 @@ void MainWindow::updateVisibility() {
         // The icon: blue = shown here and active, as it is = shown, inactive, grayed
         // = hidden or empty (an empty one has its name grayed too).
         setIconIfNew(it, kColName, treeIcon(*p, !(visibleHere && parentVisible) ? 2 : isSelectableInView(p) ? 1 : 0));
-        setIconIfNew(it, kColMesh, icons::meshState(meshStateOf(p)));
+        {
+            const MeshState* m = freshMesh(p);
+            setIconIfNew(it, kColMesh, icons::meshState(meshStateOf(p), m && m->mesh->failedFaces > 0));
+        }
         setIconIfNew(it, kColLock, icons::lock(p->locked ? icons::EyeState::Visible
                                                : isLocked(p) ? icons::EyeState::HiddenByParent : icons::EyeState::Hidden));
         const bool empty = p->kind != PrimKind::Measure && isEmptyShape(p->shape);
@@ -14984,4 +14997,36 @@ void MainWindow::importPointCloud() {
                                  .arg(threeColumns >= twoColumns ? "X Y Z" : "X Y")
                                  .arg(skipped ? QString(", %1 lines skipped").arg(skipped) : QString()),
                              6000);
+}
+
+void MainWindow::setMeshesShown(const std::vector<Part*>& parts, bool shown) {
+    DLOG_SLOW("MainWindow::setMeshesShown");
+    const int view = activeViewId();
+    QStringList never, failed;
+    for (Part* part : parts) {
+        MeshState* m = freshMesh(part);
+        if (!shown) {
+            if (m) m->views.erase(view);
+        } else if (m) {
+            m->views.insert(view);
+        } else if (part->meshSettings.isEmpty()) {
+            never << part->name;
+            continue;
+        } else {
+            QString error;
+            if (!computeMesh(part, &error)) {
+                failed << part->name + ": " + error;
+                continue;
+            }
+            myMeshes[part->id].views.insert(view);
+        }
+        updateDrawings(part);
+    }
+    updateVisibility();
+    updateInfo();
+    for (Viewer* v : myViews) v->view()->Redraw();
+    QStringList message;
+    if (!never.isEmpty()) message << "Never meshed (Triangulate first): " + never.join(", ");
+    if (!failed.isEmpty()) message << failed.join("  ");
+    if (!message.isEmpty()) statusBar()->showMessage(message.join("  "), 8000);
 }

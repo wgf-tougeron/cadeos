@@ -869,19 +869,29 @@ static void paintMeshTriangle(QPainter& p, const QColor& ink, double width, cons
     p.drawPolygon(inner, 3);
 }
 
-QIcon meshState(int state) {
-    auto paint = [](const QColor& ink, const QColor& faces, const QColor& middle) {
-        return render([=](QPainter& p) { paintMeshTriangle(p, ink, 4, faces, middle); }, true);
+QIcon meshState(int state, bool trouble) {
+    auto paint = [](const QColor& ink, const QColor& faces, const QColor& middle, bool bang) {
+        return render([=](QPainter& p) {
+            paintMeshTriangle(p, ink, 4, faces, middle);
+            if (bang) {  // a red "!" on the right: some faces could not be meshed
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(0xD0, 0x10, 0x10));
+                p.drawRoundedRect(QRectF(48, 4, 10, 36), 4, 4);
+                p.drawEllipse(QRectF(48, 46, 10, 10));
+            }
+        }, true);
     };
-    static const QIcon never = paint(QColor(215, 215, 215), QColor(), QColor());
-    static const QIcon settings = paint(QColor(175, 175, 175), QColor(), QColor());
-    static const QIcon meshed = paint(QColor(115, 115, 115), QColor(), QColor());
-    static const QIcon shown = paint(QColor(40, 40, 40), QColor(0xBF, 0xD0, 0xF8), QColor(0x5B, 0x86, 0xF0));
+    static const QIcon never = paint(QColor(215, 215, 215), QColor(), QColor(), false);
+    static const QIcon settings = paint(QColor(175, 175, 175), QColor(), QColor(), false);
+    static const QIcon meshed = paint(QColor(115, 115, 115), QColor(), QColor(), false);
+    static const QIcon shown = paint(QColor(40, 40, 40), QColor(0xBF, 0xD0, 0xF8), QColor(0x5B, 0x86, 0xF0), false);
+    static const QIcon meshedBad = paint(QColor(115, 115, 115), QColor(), QColor(), true);
+    static const QIcon shownBad = paint(QColor(40, 40, 40), QColor(0xBF, 0xD0, 0xF8), QColor(0x5B, 0x86, 0xF0), true);
     switch (state) {
         case 0: return never;
         case 1: return settings;
-        case 2: return meshed;
-        default: return shown;
+        case 2: return trouble ? meshedBad : meshed;
+        default: return trouble ? shownBad : shown;
     }
 }
 
