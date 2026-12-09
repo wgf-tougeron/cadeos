@@ -1500,9 +1500,6 @@ void MainWindow::createActions() {
     QAction* splitAct = modifyMenu->addAction(icons::split(), "Split", this,
                                               [this] { startOp(Op::Split); });
     modifyActs.push_back(splitAct);
-    QAction* scaleAct = modifyMenu->addAction(icons::scale(), "Scale", this,
-                                              [this] { startOp(Op::Scale); });
-    modifyActs.push_back(scaleAct);
     modifyActs.push_back(modifyMenu->addAction(icons::fillet(), "Fillet", this, [this] { startOp(Op::Fillet); }));
     modifyActs.push_back(modifyMenu->addAction(icons::chamfer(), "Chamfer", this, [this] { startOp(Op::Chamfer); }));
     modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
@@ -1577,8 +1574,8 @@ void MainWindow::createActions() {
                                                      [this] { startOp(Op::Translation); });
     QAction* rotateAct = transformMenu->addAction(icons::rotation(), "&Rotation", this,
                                                   [this] { startOp(Op::Rotation); });
-    QAction* moveToAct = transformMenu->addAction(icons::moveTo(), "&Move to", this,
-                                                  [this] { startOp(Op::MoveTo); });
+    // Scale third (it moved here from Modify); Move to is the Translation's "Position" tab.
+    QAction* scaleAct = transformMenu->addAction(icons::scale(), "Scale", this, [this] { startOp(Op::Scale); });
     QAction* mirrorAct = transformMenu->addAction(icons::mirror(), "M&irror", this, [this] { startOp(Op::Mirror); });
     QAction* projectionAct =
         transformMenu->addAction(icons::projection(), "Projection", this, [this] { startOp(Op::Projection); });
@@ -1745,7 +1742,7 @@ void MainWindow::createActions() {
     transformBar->setIconSize(iconSize);
     transformBar->addAction(translateAct);
     transformBar->addAction(rotateAct);
-    transformBar->addAction(moveToAct);
+    transformBar->addAction(scaleAct);
     transformBar->addAction(mirrorAct);
     transformBar->addAction(projectionAct);
 
@@ -5610,6 +5607,7 @@ void MainWindow::tryStartMouseMode() {
     if ((op == Op::Revolution || op == Op::Rotation) && tab == 0 && myOpPanel->shape("axis").IsNull()) return;
     if ((op == Op::Translation || op == Op::Extrusion) && tab == 1 && myOpPanel->shape("vector").IsNull()) return;
     if ((op == Op::Translation || op == Op::Extrusion) && tab == 2) return;
+    if (op == Op::Translation && tab == 3) return;  // Position: typed or picked, not moved by the mouse
     Bnd_Box box;
     for (const TopoDS_Shape& s : shapes) BRepBndLib::Add(s, box);
     if (box.IsVoid()) return;
@@ -7562,11 +7560,22 @@ void MainWindow::startOp(Op op) {
             p->addField(point, single("point", "Point", "click a point", TopAbs_VERTEX));
             break;
         }
-        case Op::Translation:
+        case Op::Translation: {
             p->addField(-1, shapesField("click the shapes to move"));
             vectorTabs(p);
+            // Position (formerly Move to): the reference point (default: the geometric center) goes to
+            // X, Y, Z (filled with the reference's position; a target point fills them).
+            const double b = prim::baseSize();
+            const int position = p->addTab("Position");
+            p->addField(position, single("reference", "Reference", "geometric center", TopAbs_VERTEX));
+            p->addField(position, single("target", "Target", "optional", TopAbs_VERTEX));
+            p->addNumber(position, "x", "X", 0, -1e9, 1e9, 4, b / 10);
+            p->addNumber(position, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
+            p->addNumber(position, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
+            myMoveToKey.clear();
             p->addInteger(-1, "repetitions", "Repetitions", 1);
             break;
+        }
         case Op::MoveTo: {
             // The reference point (default: the geometric center) goes to X, Y, Z
             // (filled with the reference's position; a target point fills them).
@@ -8966,7 +8975,8 @@ void MainWindow::updateTransformOp() {
     const int tab = p->currentTab();
     QString need, error;
     gp_Trsf trsf;
-    if (myOp == Op::MoveTo) {
+    const bool position = myOp == Op::MoveTo || (myOp == Op::Translation && tab == 3);  // to a position
+    if (position) {
         // The reference: the clicked point, or the geometric center of Shapes
         // (their shapes as at the start: the preview only moves the display).
         const auto shapes = p->shapes("shapes");
@@ -9041,7 +9051,7 @@ void MainWindow::updateTransformOp() {
     // Repetitions n: the movement done 1, 2... n times; the objects go to the
     // first position, copies of them to the others (sub-shapes: copies at all).
     int repetitions = 1;
-    if (myOp != Op::MoveTo) {
+    if (!position) {
         const double r = p->number("repetitions");
         if (r < 1 || r != std::round(r)) error = "Repetitions: a whole number, 1 or more.";
         else repetitions = int(r);
