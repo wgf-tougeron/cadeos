@@ -390,6 +390,7 @@ private:
     class QTextBrowser* myJournalView = nullptr;
     bool myJournalQueued = false;
     std::vector<QString> myJournalCopies;
+    std::vector<QJsonArray> myJournalGroups;  // a field's references: its name selects them all
     std::set<int> myJournalFolded;  // the journal's entries folded (their title only)  // the values the journal's copy buttons give (link "copy:<i>")
     QString myMoveToKey;  // Move to: the inputs X, Y, Z were filled for
     /// Transparency / display precision operations: the values before (Cancel).

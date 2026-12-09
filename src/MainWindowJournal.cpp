@@ -369,6 +369,7 @@ void MainWindow::refreshJournal(bool keepScroll) {
         }
     }
     myJournalCopies.clear();
+    myJournalGroups.clear();
     auto ref = [this](const QJsonObject& r) {
         const QString name = r["name"].toString().toHtmlEscaped();
         const qint64 uid = r["uid"].toInteger();
@@ -388,11 +389,17 @@ void MainWindow::refreshJournal(bool keepScroll) {
     };
     // A row: the name, a button copying the value (as text), the value.
     bool byAgent = false;  // the entry being written: an agent's (its names in orange)
-    auto row = [this, &byAgent](const QString& key, const QString& value) {
+    auto row = [this, &byAgent](const QString& key, const QString& value, const QJsonArray& group = {}) {
         myJournalCopies.push_back(QTextDocumentFragment::fromHtml(value).toPlainText());
+        // A field of several shapes: its name selects them all.
+        QString name = key.toHtmlEscaped();
+        if (group.size() > 1) {
+            myJournalGroups.push_back(group);
+            name = QString("<a href='all:%1'>%2</a>").arg(myJournalGroups.size() - 1).arg(name);
+        }
         return QString("<tr><td class='%4'>%1</td><td class='c'><a href='copy:%2'><img src='journal-copy'></a></td>"
                        "<td class='v'>%3</td></tr>")
-            .arg(key.toHtmlEscaped())
+            .arg(name)
             .arg(myJournalCopies.size() - 1)
             .arg(value, byAgent ? "a" : "k");
     };
@@ -416,7 +423,7 @@ void MainWindow::refreshJournal(bool keepScroll) {
         }
         for (const QJsonValue& f : e["inputs"].toArray()) {
             const QJsonObject field = f.toObject();
-            rows += row(field["label"].toString(), refs(field["items"].toArray()));
+            rows += row(field["label"].toString(), refs(field["items"].toArray()), field["items"].toArray());
         }
         for (const QJsonValue& v : e["values"].toArray()) {
             const QJsonObject o = v.toObject();
@@ -451,6 +458,29 @@ void MainWindow::journalLinkClicked(const QUrl& url) {
             QGuiApplication::clipboard()->setText(myJournalCopies[i]);
             statusBar()->showMessage("Copied: " + myJournalCopies[i], 2000);
         }
+        return;
+    }
+    if (parts[0] == "all") {  // every shape of a field (those still existing)
+        const size_t g = parts[1].toUInt();
+        if (g >= myJournalGroups.size()) return;
+        Channel c;
+        for (const QJsonValue& v : myJournalGroups[g]) {
+            const QJsonObject r = v.toObject();
+            Part* p = partByUid(r["uid"].toInteger());
+            if (!p) continue;
+            if (QTreeWidgetItem* it = itemFor(p))
+                for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) up->setExpanded(true);
+            if (r.contains("index")) {
+                if (r["geom"].toString() != p->geomKey) continue;  // its object changed since
+                const TopTools_IndexedMapOfShape& map = subShapeMap(p, TopAbs_ShapeEnum(r["type"].toInt()));
+                const int index = r["index"].toInt();
+                if (index >= 1 && index <= map.Extent()) c.subShapes.push_back({p->id, map(index), r["name"].toString()});
+            } else if (std::find(c.parts.begin(), c.parts.end(), p->id) == c.parts.end()) {
+                c.parts.push_back(p->id);
+            }
+        }
+        clearSelectionNow();
+        restoreSelection(c);
         return;
     }
     Part* part = partByUid(parts[1].toLongLong());
