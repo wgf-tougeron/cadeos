@@ -185,7 +185,8 @@ TopoDS_Shape ellipse(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& x
 TopoDS_Shape ellipseArc(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,
                         double minorRadius, double startDeg, double endDeg, QString* error);
 /// A profile (edge, wire, face, shell...) swept along a path (an edge or a wire).
-TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, QString* error);
+/// keepOrientation: the section moves along the path without turning (a fixed trihedron).
+TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, bool keepOrientation, QString* error);
 /// A profile swept along a helix: turning about `axis` while moving along it by `pitch` per turn,
 /// `turns` turns (fractions allowed); left-handed: turning the other way. Faces give solids.
 TopoDS_Shape helicalSweep(const TopoDS_Shape& profile, const gp_Ax1& axis, double pitch, double turns,

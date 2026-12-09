@@ -1493,9 +1493,7 @@ void MainWindow::createActions() {
     QAction* revolutionAct = generateMenu->addAction(icons::revolution(), "Revolution", this,
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
-    generateActs.push_back(generateMenu->addAction(icons::sweep(), "Sweep", this, [this] { startOp(Op::Sweep); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
-    generateActs.push_back(generateMenu->addAction(icons::helix(), "Helical extrusion", this, [this] { startOp(Op::Helix); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");
@@ -5641,6 +5639,7 @@ void MainWindow::tryStartMouseMode() {
     if ((op == Op::Translation || op == Op::Extrusion) && tab == 1 && myOpPanel->shape("vector").IsNull()) return;
     if ((op == Op::Translation || op == Op::Extrusion) && tab == 2) return;
     if (op == Op::Translation && tab == 3) return;  // Position: typed or picked, not moved by the mouse
+    if (op == Op::Extrusion && tab == 4) return;    // Along path: no mouse mode
     Bnd_Box box;
     for (const TopoDS_Shape& s : shapes) BRepBndLib::Add(s, box);
     if (box.IsVoid()) return;
@@ -5974,7 +5973,7 @@ bool MainWindow::axisKey(int key) {
                 myGrabAxis = myGrabAxis == 3 ? -1 : 3;
                 break;
             }
-            if (index < 0 || tab == 2 || tab == 3) return false;  // (Two points, Normal: no axis)
+            if (index < 0 || tab >= 2) return false;  // (Two points, Normal, Position, Along path: no axis)
             if (tab == 1) origin("vector", index);
             else myGrabAxis = myGrabAxis == index ? -1 : index;
             break;
@@ -7374,6 +7373,12 @@ void MainWindow::startOp(Op op) {
                 const int normal = p->addTab("Normal");
                 p->addNumber(normal, "normalDistance", "Distance", 0, -1e6, 1e6, 3, 1);
             }
+            {  // along a path of edges (the former Sweep); the section turns with it unless kept
+                const int path = p->addTab("Along path");
+                p->addField(path, {"path", "Path", "click the path (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
+                                   TopAbs_EDGE});
+                p->addOption(path, "keepOrientation", "Keep orientation");
+            }
             break;
         case Op::Fillet: {  // in place; a radius for all, or along each contour
             p->addField(-1, {"edges", "Edges", "click the edges to round", K::Set, {TopAbs_EDGE}, TopAbs_EDGE, true});
@@ -8177,10 +8182,26 @@ void MainWindow::updateOp() {
                     error = "The vector must be a straight edge.";
                 else if (p->number("distance") != 0)
                     vector = vector.Normalized() * p->number("distance");
-            } else {
+            } else if (tab == 2) {
                 if (p->shape("from").IsNull()) need = "Click the start point.";
                 else if (p->shape("to").IsNull()) need = "Click the end point.";
                 else vector = gp_Vec(pointOf(p->shape("from")), pointOf(p->shape("to")));
+            }
+            if (tab == 4) {  // along a path (the former Sweep)
+                const auto edges = p->shapes("path");
+                if (p->shapes("shapes").empty()) need = "Click the profiles.";
+                else if (edges.empty()) need = "Click the path.";
+                if (!need.isEmpty()) break;
+                TopoDS_Compound all;
+                BRep_Builder builder;
+                builder.MakeCompound(all);
+                for (const TopoDS_Shape& e : edges) builder.Add(all, e);
+                const TopoDS_Shape path = edges.size() == 1 ? edges.front() : TopoDS_Shape(all);
+                const bool keep = p->option("keepOrientation");
+                if (keep) extra << "(orientation kept)";
+                shape = eachSource([&](const TopoDS_Shape& src) { return build::sweep(src, path, keep, &error); });
+                if (!shape.IsNull()) kind = kindFor(shape);
+                break;
             }
             if (tab == 3) {  // along each face's normal
                 const double distance = p->number("normalDistance");
@@ -8536,7 +8557,7 @@ void MainWindow::updateOp() {
             std::vector<TopoDS_Shape> results;
             for (const TopoDS_Shape& src : sources) {
                 const TopoDS_Shape r = myOp == Op::Sweep
-                                           ? build::sweep(src, path, &error)
+                                           ? build::sweep(src, path, false, &error)
                                            : build::helicalSweep(src, axis, p->number("pitch"), p->number("turns"),
                                                                  p->option("leftHanded"), &error);
                 if (r.IsNull()) break;

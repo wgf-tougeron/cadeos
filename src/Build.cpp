@@ -1701,10 +1701,44 @@ TopoDS_Wire asWire(const TopoDS_Shape& shape) {
 }
 }  // namespace
 
-TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, QString* error) {
+TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, bool keepOrientation, QString* error) {
     try {
         const TopoDS_Wire spine = asWire(path);
         if (spine.IsNull()) return fail(error, "The path must be an edge or connected edges (a wire).");
+        if (keepOrientation) {  // a fixed trihedron: every section parallel to the profile
+            auto one = [&](const TopoDS_Wire& wire, bool solid) -> TopoDS_Shape {
+                BRepOffsetAPI_MakePipeShell pipe(spine);
+                pipe.SetMode(gp_Ax2(gp::Origin(), gp::DZ(), gp::DX()));
+                pipe.Add(wire, Standard_False, Standard_False);
+                pipe.Build();
+                if (!pipe.IsDone()) return TopoDS_Shape();
+                if (solid && !pipe.MakeSolid()) return TopoDS_Shape();
+                return pipe.Shape();
+            };
+            std::vector<TopoDS_Shape> pieces;
+            if (TopExp_Explorer(profile, TopAbs_FACE).More()) {
+                for (TopExp_Explorer fx(profile, TopAbs_FACE); fx.More(); fx.Next()) {
+                    const TopoDS_Face face = TopoDS::Face(fx.Current());
+                    const TopoDS_Wire outer = BRepTools::OuterWire(face);
+                    TopoDS_Shape solid = one(outer, true);
+                    if (solid.IsNull()) return fail(error, "The sweep failed.");
+                    for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next()) {  // holes cut out
+                        if (wx.Current().IsSame(outer)) continue;
+                        const TopoDS_Shape hole = one(TopoDS::Wire(wx.Current()), true);
+                        if (hole.IsNull()) return fail(error, "The sweep of a hole failed.");
+                        solid = BRepAlgoAPI_Cut(solid, hole).Shape();
+                    }
+                    pieces.push_back(solid);
+                }
+            } else {
+                const TopoDS_Wire wire = asWire(profile);
+                if (wire.IsNull()) return fail(error, "The profile must be edges, a wire or faces.");
+                const TopoDS_Shape surface = one(wire, false);
+                if (surface.IsNull()) return fail(error, "The sweep failed.");
+                pieces.push_back(surface);
+            }
+            return piecesOf(pieces);
+        }
         BRepOffsetAPI_MakePipe pipe(spine, profile);
         pipe.Build();
         if (!pipe.IsDone() || pipe.Shape().IsNull()) return fail(error, "The sweep failed.");
