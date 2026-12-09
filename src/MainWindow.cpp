@@ -4048,6 +4048,12 @@ void MainWindow::okAndContinue() {
         mySubShapeTypesBefore = userTypes;
         setSubShapeTypes(userTypes);
     };
+    // The preview off (Detach, Duplicate...): the result computed now, like OK does.
+    if (p->hasOption("preview") && !p->option("preview")) {
+        myComputeOnOk = true;
+        updateOp();
+        myComputeOnOk = false;
+    }
     if (!myInPlace.empty() || !myInPlaceDeleted.empty()) {
         // The objects themselves change (Detach, Scale, Fillet...): OK, then the same
         // operation again, its tab and values kept, its fields empty.
