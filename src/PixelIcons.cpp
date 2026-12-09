@@ -1021,16 +1021,21 @@ QImage icon(Icon which) {
             if (which == Icon::AddSubShapes) sign(im, plusSign(18, 18, 4), kGreen);
             break;
         }
-        case Icon::NewSolid:
-            // A truncated pyramid (its top face smaller): any solid, not the box primitive.
-            rayCast(im,
-                    {{[](double x, double y, double z) {
-                          const double w = 0.72 - 0.38 * (z + 0.5);  // half width: 0.72 at the bottom, 0.34 at the top
-                          return std::max({std::abs(x) - w, std::abs(y) - w, std::abs(z) - 0.5});
-                      },
-                      QColor("#BEBEBE")}},
-                    12, 12, 11);
+        case Icon::NewSolid: {
+            // The box of the other solids, its two left vertical edges leaning right (3 up, 1 right):
+            // the top face narrower, any solid rather than the box primitive.
+            // (3 up, 1 right: the top face stays an iso one, its edges 2:1, the right edge vertical.)
+            const QPoint back(11, 2), left(5, 5), right(21, 7), front(15, 10);  // top face
+            const QPoint leftBottom(1, 17), frontBottom(11, 22), rightBottom(21, 17);
+            const Pix walls = unite({seg(left, back), seg(back, right), seg(right, front), seg(front, left),
+                                     seg(leftBottom, left), seg(frontBottom, front), vline(21, 7, 17),
+                                     seg(leftBottom, frontBottom), seg(frontBottom, rightBottom)});
+            put(im, flood(walls, 13, 6), kGray.top);  // the faces between the edges
+            put(im, flood(walls, 8, 14), kGray.left);
+            put(im, flood(walls, 18, 14), kGray.right);
+            put(im, walls, kInk);
             break;
+        }
         case Icon::NewCompSolid:
             IsoBox{11, 0, 5, 2, 12}.draw(im, kGray);
             IsoBox{15, 2, 5, 3, 12}.draw(im, kGray);  // the same gray as the other solid
