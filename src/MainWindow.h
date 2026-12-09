@@ -759,6 +759,10 @@ private:
     /// Show / Hide mesh (menus): in the active view; never meshed objects are left as they are.
     void setMeshesShown(const std::vector<Part*>& parts, bool shown);
     void renameView(Viewer* view);
+    void setFullScreenView(bool on);
+    bool myFullScreen = false;
+    QByteArray myFullScreenState, myFullScreenViewArea;  // the window and the views as they were
+    bool myFullScreenWasMaximized = false;
     int meshStateOf(Part* part);  // icons::meshState
     void applyTriangulate(std::set<int>& changed);
     void refreshMeasureArrows(bool force = false);

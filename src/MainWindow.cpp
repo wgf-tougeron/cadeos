@@ -1381,6 +1381,8 @@ void MainWindow::createActions() {
     lessTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Down));
     viewMenu->addSeparator();
     viewMenu->addAction("New 3D view", this, [this] { setActiveView(addView()); });
+    // Full screen (issue 128): the active 3D view alone; Esc leaves.
+    viewMenu->addAction("Full screen", this, [this] { setFullScreenView(true); })->setShortcut(Qt::Key_F11);
     // Ctrl+Tab / Ctrl+Shift+Tab: the next / previous 3D view becomes the active one (issue 118).
     for (int step : {1, -1}) {
         QAction* a = viewMenu->addAction(step > 0 ? "Next 3D view" : "Previous 3D view", this, [this, step] {
@@ -10448,6 +10450,7 @@ void MainWindow::showPreferences(const QString& openTab) {
 
 void MainWindow::saveLayout() {
     DLOG_SLOW("MainWindow::saveLayout");
+    if (myFullScreen) return;  // the layout as it was before the full screen is the one kept
     const auto s = openSettings();
     s->setValue("window/geometry", saveGeometry());
     s->setValue("window/state", saveState(kLayoutVersion));  // toolbars and panels
@@ -10949,6 +10952,12 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             return true;
         }
     }
+    // Esc leaves the full screen first.
+    if (myFullScreen && event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
+        !QApplication::activePopupWidget()) {
+        setFullScreenView(false);
+        return true;
+    }
     // Esc outside operations: empties the selection (not while typing, not in a
     // dialog or a menu).
     if (!myPanel && event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
@@ -11020,6 +11029,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     DLOG_SLOW("MainWindow::closeEvent");
     finishSketch(true);  // the sketch being drawn is kept
     finishOperation();
+    setFullScreenView(false);  // the window and its layout as they were
     saveLayout();
     if (!myDevStudyPath.isEmpty()) {
         // Development mode: save the whole session, including the current
@@ -15125,5 +15135,50 @@ void MainWindow::renameView(Viewer* view) {
         d->setWindowTitle(name.isEmpty() ? QString("3D view %1").arg(view->id()) : name);
         setModified(true);
         return;
+    }
+}
+
+/// The active 3D view alone on the whole screen: no menu bar, toolbars, docks, status bar, other
+/// views or view bar; Esc (or F11 again) brings everything back as it was.
+void MainWindow::setFullScreenView(bool on) {
+    if (on == myFullScreen) {
+        if (on) setFullScreenView(false);  // F11 again: back
+        return;
+    }
+    QDockWidget* activeDock = nullptr;
+    for (QDockWidget* d : myViewDocks)
+        if (myViewer && d->isAncestorOf(myViewer)) activeDock = d;
+    if (on) {
+        myFullScreenState = saveState();
+        myFullScreenViewArea = myViewArea->saveState();
+        myFullScreenWasMaximized = isMaximized();
+        myFullScreen = true;
+        menuBar()->hide();
+        statusBar()->hide();
+        for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly)) bar->hide();
+        for (QDockWidget* d : findChildren<QDockWidget*>(QString(), Qt::FindDirectChildrenOnly)) d->hide();
+        for (QDockWidget* d : myViewDocks)
+            if (d != activeDock) d->hide();
+        if (activeDock) {
+            activeDock->setTitleBarWidget(new QWidget(activeDock));  // no title
+            if (auto* bar = activeDock->findChild<QToolBar*>("viewBar")) bar->hide();
+        }
+        showFullScreen();
+    } else {
+        myFullScreen = false;
+        menuBar()->show();
+        statusBar()->show();
+        for (QDockWidget* d : myViewDocks) {
+            if (QWidget* title = d->titleBarWidget()) {
+                d->setTitleBarWidget(nullptr);
+                title->deleteLater();
+            }
+            if (auto* bar = d->findChild<QToolBar*>("viewBar")) bar->show();
+            d->show();
+        }
+        if (myFullScreenWasMaximized) showMaximized();
+        else showNormal();
+        restoreState(myFullScreenState);
+        myViewArea->restoreState(myFullScreenViewArea);
     }
 }
