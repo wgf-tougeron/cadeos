@@ -10871,7 +10871,12 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         const bool typing = (line && !line->isReadOnly()) || qobject_cast<QTextEdit*>(focus) ||
                             qobject_cast<QPlainTextEdit*>(focus) || qobject_cast<QAbstractSpinBox*>(focus);
         if (!typing) {
-            emptySelection();
+            // Nothing selected: Esc goes back to whole objects (issue 133); otherwise it empties the
+            // selection.
+            const bool nothing = selectedObjects().empty() && selectedSubShapes().empty() &&
+                                 myTree->selectedItems().isEmpty();
+            if (nothing && !mySubShapeTypes.empty()) setSubShapeTypes({});
+            else emptySelection();
             return true;
         }
     }
