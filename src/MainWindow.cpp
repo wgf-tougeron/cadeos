@@ -5189,8 +5189,11 @@ void MainWindow::finishOperation(bool accept) {
     myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
     if (!myPanel) return;
     if (accept && !refuseLocked()) return;
-    // Only the active channel is emptied on completion (it takes the result): the other channels
-    // used by the operation keep their content (issue 117).
+    // On completion, the channel active at the start and every channel clicked during the operation
+    // are emptied (the active one then takes the result).
+    if (accept)
+        for (int k : myOpChannels)
+            if (k != myActiveChannel) myChannels[k] = Channel();
     myOpChannels.clear();
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
