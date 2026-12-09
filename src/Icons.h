@@ -112,6 +112,7 @@ QIcon lock(EyeState state);
 /// Tree column "mesh": 0 never meshed, 1 settings but no mesh now, 2 meshed (not shown
 /// here), 3 its mesh shown in the active view.
 QIcon meshState(int state);
+QIcon antialiasing();  // 3D view bar: a slanted line, stair-stepped on one half, smooth on the other
 QIcon triangulate();  // Mesh menu: a triangle cut into triangles
 QIcon meshEdges();    // Mesh menu: the triangles' edges shown
 /// Shape import / export (cube with an incoming / outgoing arrow).

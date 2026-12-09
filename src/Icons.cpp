@@ -885,6 +885,18 @@ QIcon meshState(int state) {
     }
 }
 
+QIcon antialiasing() {
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        for (int k = 0; k < 4; ++k) p.drawRect(QRectF(6 + 6 * k, 50 - 6 * k, 8, 6));  // stairs
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(QColor(0x5B, 0x86, 0xF0), 6, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(34, 30), QPointF(58, 8));  // smooth
+    }, true);
+}
+
 QIcon triangulate() {
     return render([](QPainter& p) {
         paintMeshTriangle(p, QColor(30, 36, 48), 3.5, QColor(0xBF, 0xD0, 0xF8), QColor(0x5B, 0x86, 0xF0));

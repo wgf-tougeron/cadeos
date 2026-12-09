@@ -159,6 +159,9 @@ public:
     void setSelectedEdgeWidth(double width);
     /// Enables/disables highlighting of the object under the cursor.
     void setHoverEnabled(bool enabled);
+    /// Antialiasing (multisampling, 4 samples) of this view.
+    void setAntialiasing(bool on);
+    bool antialiasing() const;
     /// What clicks, boxes and polygons do to the selection: Replace (Shift:
     /// toggle), Add or Remove.
     void setSelectionScheme(AIS_SelectionScheme scheme) { myScheme = scheme; }

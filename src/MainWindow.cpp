@@ -1518,9 +1518,9 @@ void MainWindow::createActions() {
     QMenu* meshMenu = menuBar()->addMenu("Mes&h");
     QAction* triangulateAct =
         meshMenu->addAction(icons::triangulate(), "Triangulate", this, [this] { startOp(Op::Triangulate); });
-    triangulateAct->setProperty("shortLabel", "Triang.");
+    triangulateAct->setProperty("shortLabel", "Mesh");
     QAction* meshEdgesAct = meshMenu->addAction(icons::meshEdges(), "Triangle edges");
-    meshEdgesAct->setProperty("shortLabel", "Tri. edges");
+    meshEdgesAct->setProperty("shortLabel", "Edges");
     meshEdgesAct->setCheckable(true);
     myMeshEdges = openSettings()->value("mesh/triangleEdges", false).toBool();
     meshEdgesAct->setChecked(myMeshEdges);
@@ -1804,6 +1804,74 @@ void MainWindow::buildShortcutRegistry() {
 }
 
 /// A toolbar button's key in the preferences: its menu entry's, else its toolbar's.
+// Default toolbar labels (the user's own, as short as possible); Preferences > Toolbar labels
+// replaces them. Keys: the shortcut registry's ids (menu/<menu>/<entry>).
+static const std::map<QString, QString>& defaultToolbarLabels() {
+    static const std::map<QString, QString> labels{
+    {"menu/Build/New arc", "Arc"},
+    {"menu/Build/New block", "Block"},
+    {"menu/Build/New circle", "Circle"},
+    {"menu/Build/New ellipse", "Ellipse"},
+    {"menu/Build/New ellipse arc", "Ell. Arc"},
+    {"menu/Build/New filling", "Filling"},
+    {"menu/Create/Edit sketch", "Edit"},
+    {"menu/Create/New compound", "Comp."},
+    {"menu/Create/New compsolid", "Comps."},
+    {"menu/Create/New edge", "Edge"},
+    {"menu/Create/New face", "Face"},
+    {"menu/Create/New folder", "Folder"},
+    {"menu/Create/New point", "Point"},
+    {"menu/Create/New shell", "Shell"},
+    {"menu/Create/New sketch", "Sketch"},
+    {"menu/Create/New solid", "Solid"},
+    {"menu/Create/New vector", "Vector"},
+    {"menu/Create/New wire", "Wire"},
+    {"menu/Edit/Add to selection", "Add"},
+    {"menu/Edit/Circle selection", "Circle"},
+    {"menu/Edit/Duplicate", "Dupl."},
+    {"menu/Edit/Empty selection", "Empty"},
+    {"menu/Edit/Remove from selection", "Remove"},
+    {"menu/Edit/Select all in contact", "Contact"},
+    {"menu/Edit/Select sub-shapes/Whole objects", "None"},
+    {"menu/Edit/Selection channel 1", "1"},
+    {"menu/Edit/Selection channel 2", "2"},
+    {"menu/Edit/Selection channel 3", "3"},
+    {"menu/Edit/Selection channel 4", "4"},
+    {"menu/File/Batch export...", "Batch"},
+    {"menu/File/New study", "New"},
+    {"menu/File/Open study...", "Open"},
+    {"menu/Generate/Extrusion", "Extr."},
+    {"menu/Generate/Helical extrusion", "Helical"},
+    {"menu/Generate/Revolution", "Rev."},
+    {"menu/Measure/Distance", "Dist."},
+    {"menu/Modify/Add sub-shapes", "Add"},
+    {"menu/Modify/Chamfer", "Chamf."},
+    {"menu/Modify/Remove sub-shapes", "Remove"},
+    {"menu/Modify/Sewing", "Sew."},
+    {"menu/Operations/Closest points", "Closest"},
+    {"menu/Operations/Normal", "Norm."},
+    {"menu/Operations/Projection", "Proj."},
+    {"menu/Primitives/Cylinder", "Cyl."},
+    {"menu/Primitives/Rectangle", "Rect."},
+    {"menu/Transform/Move to", "Move"},
+    {"menu/Transform/Rotation", "Rot."},
+    {"menu/Transform/Translation", "Transl."},
+    {"menu/View/Bring to front", "To Front"},
+    {"menu/View/Change color", "Color"},
+    {"menu/View/Connections", "Connect."},
+    {"menu/View/Display mode/Shading with edges", "Edges"},
+    {"menu/View/Display mode/Wireframe", "Wirefr."},
+    {"menu/View/Display precision", "Prec."},
+    {"menu/View/Highlight under cursor", "Hover"},
+    {"menu/View/Set random colors", "Random"},
+    {"menu/View/Transparency", "Transp."},
+    {"menu/Measure/Closest points", "Closest"},
+    {"menu/Measure/Normal", "Norm."},
+    {"menu/Transform/Projection", "Proj."},
+    };
+    return labels;
+}
+
 QString MainWindow::toolbarActionId(QAction* action) const {
     for (const ShortcutEntry& e : myShortcuts)
         if (e.action == action) return e.id;
@@ -1830,7 +1898,11 @@ void MainWindow::applyToolbarLabels() {
         for (QAction* a : bar->actions()) {
             if (a->isSeparator() || a->text().isEmpty()) continue;
             // The user's label, else a short one of its own (a->property "shortLabel"), else its name.
-            QString own = s->value("toolbarLabels/" + toolbarActionId(a)).toString();
+            const QString id = toolbarActionId(a);
+            QString own = s->value("toolbarLabels/" + id).toString();
+            if (own.isEmpty())
+                if (const auto found = defaultToolbarLabels().find(id); found != defaultToolbarLabels().end())
+                    own = found->second;
             if (own.isEmpty()) own = a->property("shortLabel").toString();
             QString name = cleanText(a->text());
             if (name.endsWith("...")) name.chop(3);
@@ -1863,7 +1935,10 @@ void MainWindow::editToolbarLabels(QWidget* parent) {
             auto* name = new QTableWidgetItem(a->icon(), cleanText(a->text()));
             name->setFlags(Qt::ItemIsEnabled);
             table->setItem(row, 0, name);
-            auto* label = new QTableWidgetItem(s->value("toolbarLabels/" + id, a->property("shortLabel")).toString());
+            QString fallback = a->property("shortLabel").toString();
+            if (const auto found = defaultToolbarLabels().find(id); found != defaultToolbarLabels().end())
+                fallback = found->second;
+            auto* label = new QTableWidgetItem(s->value("toolbarLabels/" + id, fallback).toString());
             table->setItem(row, 1, label);
         }
     layout->addWidget(table);
@@ -7150,10 +7225,6 @@ void MainWindow::startOp(Op op) {
             // distance d the factor is 1 + (s - 1) d, so a longer extrusion keeps
             // the same slope.
             p->addNumber(-1, "scaleRate", "Scale per length unit", 1, -1e6, 1e6, 4, 0.05);
-            p->addOption(-1, "scalePerAxis", "Different scales along X, Y, Z");
-            p->addNumber(-1, "scaleRateX", "Scale X", 1, -1e6, 1e6, 4, 0.05);
-            p->addNumber(-1, "scaleRateY", "Scale Y", 1, -1e6, 1e6, 4, 0.05);
-            p->addNumber(-1, "scaleRateZ", "Scale Z", 1, -1e6, 1e6, 4, 0.05);
             vectorTabs(p);
             {  // each face along its own normal (no vector to pick)
                 const int normal = p->addTab("Normal");
@@ -7893,10 +7964,9 @@ void MainWindow::updateOp() {
         case Op::Extrusion: {
             baseName = "Extrusion";
             gp_Vec vector(0, 0, 0);
-            const bool perAxis = p->option("scalePerAxis");
+            const bool perAxis = false;  // (one scale only: the X, Y, Z ones were removed)
             // Scale per length unit s -> rate s - 1 (build::scaledExtrusion: 1 + rate d).
-            const gp_XYZ scales = perAxis ? gp_XYZ(p->number("scaleRateX"), p->number("scaleRateY"), p->number("scaleRateZ"))
-                                          : gp_XYZ(1, 1, 1) * p->number("scaleRate");
+            const gp_XYZ scales = gp_XYZ(1, 1, 1) * p->number("scaleRate");
             const gp_XYZ rates = scales - gp_XYZ(1, 1, 1);
             const bool scaled = rates.Modulus() > 0;
             if (scaled) extra << (perAxis ? QString("(scales %1, %2, %3 per unit)").arg(scales.X()).arg(scales.Y()).arg(scales.Z())
@@ -10038,6 +10108,10 @@ void MainWindow::showPreferences() {
         for (Viewer* view : myViews) view->view()->Redraw();
     });
     form->addRow("Mesh edge width", meshEdge);
+    auto* antialiasing = new QCheckBox("New 3D views antialiased");  // each view: its own button
+    antialiasing->setChecked(openSettings()->value("view/antialiasing", false).toBool());
+    connect(antialiasing, &QCheckBox::toggled, this, [](bool on) { openSettings()->setValue("view/antialiasing", on); });
+    form->addRow("Antialiasing", antialiasing);
     form = mousePage;
     auto* snap = new NumberEdit(gSnapPixels);
     snap->setIntegerOnly(true);  // whole pixels
@@ -11746,7 +11820,14 @@ Viewer* MainWindow::addView(int wantedId) {
     dock->setWidget(frame);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
                       (first ? QDockWidget::DockWidgetClosable : QDockWidget::NoDockWidgetFeatures));
-    if (!myViewDocks.empty() && !myViewArea->tabifiedDockWidgets(myViewDocks.back()).isEmpty()) {
+    QDockWidget* activeDock = nullptr;  // the active view's
+    for (QDockWidget* d : myViewDocks)
+        if (myViewer && d->isAncestorOf(myViewer)) activeDock = d;
+    if (wantedId == 0 && activeDock && !activeDock->isFloating()) {
+        // New 3D view: a new tab over the active view, brought to the front.
+        myViewArea->tabifyDockWidget(activeDock, dock);
+        QTimer::singleShot(0, dock, [dock] { dock->raise(); });
+    } else if (!myViewDocks.empty() && !myViewArea->tabifiedDockWidgets(myViewDocks.back()).isEmpty()) {
         // The last view in tabs: one more tab, brought to the front.
         myViewArea->tabifyDockWidget(myViewDocks.back(), dock);
         QTimer::singleShot(0, dock, [dock] { dock->raise(); });
@@ -12194,6 +12275,17 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     add(icons::turnView(true), "Turn 90° clockwise", [view] { view->turnView(true); });
     bar->addSeparator();
     add(icons::saveView(), "Save image of the view", [this, view] { saveViewImage(view); });
+    {  // antialiasing of this view (its default: Preferences)
+        QAction* aa = bar->addAction(icons::antialiasing(), "Antialiasing");
+        aa->setCheckable(true);
+        const bool on = openSettings()->value("view/antialiasing", false).toBool();
+        aa->setChecked(on);
+        view->setAntialiasing(on);
+        connect(aa, &QAction::toggled, this, [this, view](bool checked) {
+            setActiveView(view);
+            view->setAntialiasing(checked);
+        });
+    }
     bar->addSeparator();
     ViewBar vb;
     {

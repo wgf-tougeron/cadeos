@@ -704,6 +704,16 @@ void Viewer::turnView(bool clockwise) {
     myView->Redraw();
 }
 
+void Viewer::setAntialiasing(bool on) {
+    if (myView.IsNull()) return;
+    myView->ChangeRenderingParams().NbMsaaSamples = on ? 4 : 0;
+    myView->Redraw();
+}
+
+bool Viewer::antialiasing() const {
+    return !myView.IsNull() && myView->RenderingParams().NbMsaaSamples > 0;
+}
+
 void Viewer::setHoverEnabled(bool enabled) {
     DLOG_SLOW("Viewer::setHoverEnabled");
     myHoverEnabled = enabled;
