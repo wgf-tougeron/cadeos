@@ -5378,7 +5378,20 @@ void MainWindow::updateInputMarker() {
     // Change color: the colors themselves are the feedback (no white over them);
     // the panel's "Show original" unchecked: none either.
     const bool show = myOpPanel && myOp != Op::ChangeColor && myOpPanel->option("showOriginal");
-    const TopoDS_Shape inputs = myPanel && show ? myPanel->inputsShape() : TopoDS_Shape();
+    TopoDS_Shape inputs = myPanel && show ? myPanel->inputsShape() : TopoDS_Shape();
+    // The tools (Split, Cut, Remove sub-shapes...) are not originals: not drawn in white (issue 122).
+    if (!inputs.IsNull() && myOpPanel) {
+        const auto tools = myOpPanel->shapes("tools");
+        if (!tools.empty()) {
+            TopoDS_Compound kept;
+            BRep_Builder builder;
+            builder.MakeCompound(kept);
+            for (TopoDS_Iterator it(inputs); it.More(); it.Next())
+                if (std::none_of(tools.begin(), tools.end(), [&](const TopoDS_Shape& t) { return t.IsSame(it.Value()); }))
+                    builder.Add(kept, it.Value());
+            inputs = kept;
+        }
+    }
     if (!inputs.IsNull()) myInputMarker = marker(inputs, Quantity_Color(Quantity_NOC_WHITE));
     // Inputs selected in the panel's lists, on top of the white ones.
     const TopoDS_Shape picked = myPanel ? myPanel->highlightedShape() : TopoDS_Shape();
