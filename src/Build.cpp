@@ -1,3 +1,4 @@
+#include <BRepOffset_MakeOffset.hxx>
 #include "Build.h"
 #include <algorithm>
 #include <Geom2dHatch_Hatcher.hxx>
@@ -1891,6 +1892,22 @@ TopoDS_Shape restoreFace(const TopoDS_Shape& shape, double uMin, double uMax, do
         return result;
     } catch (const Standard_Failure& e) {
         return fail(error, QString("The face could not be made: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape offset(const TopoDS_Shape& shape, double distance, bool fill, QString* error) {
+    if (shape.IsNull()) return fail(error, "Nothing to offset.");
+    if (std::abs(distance) < kTolerance) return fail(error, "An offset of 0 makes no shape.");
+    try {
+        BRepOffset_MakeOffset maker;
+        maker.Initialize(shape, distance, 1e-6 * std::max(1.0, std::abs(distance)), BRepOffset_Skin, false, false,
+                         GeomAbs_Arc, fill);  // fill: thickening, the solid between both
+        maker.MakeOffsetShape();
+        if (!maker.IsDone() || maker.Shape().IsNull())
+            return fail(error, QString("OpenCascade could not make the offset (error %1).").arg(int(maker.Error())));
+        return maker.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("Offset failed: %1").arg(e.GetMessageString()));
     }
 }
 

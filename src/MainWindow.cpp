@@ -1494,6 +1494,7 @@ void MainWindow::createActions() {
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
     generateActs.push_back(generateMenu->addAction(icons::sweep(), "Sweep", this, [this] { startOp(Op::Sweep); }));
+    generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
     generateActs.push_back(generateMenu->addAction(icons::helix(), "Helical extrusion", this, [this] { startOp(Op::Helix); }));
 
     // --- Modify: the objects themselves change (in place) ---
@@ -5370,7 +5371,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
-        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Sketch, "New sketch"},
+        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
         {Op::Ellipse, "New ellipse"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
         {Op::Helix, "Helical extrusion"}};
     return titles;
@@ -7519,6 +7520,15 @@ void MainWindow::startOp(Op op) {
             }
             break;
         }
+        case Op::Offset: {
+            // Faces or shells (bigger shapes: their faces); later edges / wires too. Fill: the solid
+            // between the shape and its offset (later: the face or shell between edges / wires).
+            F shapes{"shapes", "Shapes", "click faces or shells", K::Set, {TopAbs_FACE, TopAbs_SHELL}, userMode, true};
+            p->addField(-1, shapes);
+            p->addNumber(-1, "distance", "Distance", prim::baseSize() / 10, -1e9, 1e9, 4, prim::baseSize() / 20);
+            p->addOption(-1, "fill", "Fill");
+            break;
+        }
         case Op::Sweep:
             p->addField(-1, shapesField("click the profiles to sweep"));
             p->addField(-1, {"path", "Path", "click the path (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
@@ -7912,6 +7922,7 @@ void MainWindow::updateOp() {
     if (!p) return;
     // Several shapes processed one by one: one result each (into a collection).
     myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate || myOp == Op::Sweep ||
+                   myOp == Op::Offset ||
                    myOp == Op::Helix ||
                    myOp == Op::Projection || myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation ||
                    myOp == Op::MoveTo) &&
@@ -8468,6 +8479,18 @@ void MainWindow::updateOp() {
                 shape = build::faceOf(shape, &error);  // filled: a face
                 kind = PrimKind::Face;
             }
+            break;
+        }
+        case Op::Offset: {
+            baseName = "Offset";
+            if (p->shapes("shapes").empty()) {
+                need = "Click faces or shells.";
+                break;
+            }
+            shape = eachSource([&](const TopoDS_Shape& src) {
+                return build::offset(src, p->number("distance"), p->option("fill"), &error);
+            });
+            if (!shape.IsNull()) kind = kindFor(shape);
             break;
         }
         case Op::Sweep:

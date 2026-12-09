@@ -113,7 +113,8 @@ QIcon lock(EyeState state);
 /// here), 3 its mesh shown in the active view.
 QIcon meshState(int state, bool trouble = false);  // trouble: a red "!" (faces not meshed)
 QIcon antialiasing();  // 3D view bar: a slanted line, stair-stepped on one half, smooth on the other
-QIcon newSolid();  // New solid: a truncated pyramid (not the box)
+QIcon newSolid();
+QIcon offset();  // Generate: a face and its offset copy, an arrow between  // New solid: a truncated pyramid (not the box)
 QIcon triangulate();  // Mesh menu: a triangle cut into triangles
 QIcon meshEdges();    // Mesh menu: the triangles' edges shown
 /// Shape import / export (cube with an incoming / outgoing arrow).

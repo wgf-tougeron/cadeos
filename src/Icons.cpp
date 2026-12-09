@@ -907,6 +907,27 @@ QIcon antialiasing() {
     }, true);
 }
 
+QIcon offset() {
+    // Two parallel slanted faces (the source in gray, its offset in blue), an arrow from one to the other.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        auto face = [&](double dx, double dy, const QColor& fill) {
+            const QPointF q[] = {{6 + dx, 30 + dy}, {30 + dx, 18 + dy}, {30 + dx, 44 + dy}, {6 + dx, 56 + dy}};
+            p.setBrush(fill);
+            p.drawPolygon(q, 4);
+        };
+        face(0, 0, QColor(190, 190, 190));
+        face(26, -14, QColor(0x5B, 0x86, 0xF0));
+        p.setPen(QPen(ink, 3));
+        p.drawLine(QPointF(20, 36), QPointF(38, 26));
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        const QPointF head[] = {{44, 22.5}, {34, 23}, {39, 31.5}};
+        p.drawPolygon(head, 3);
+    }, true);
+}
+
 QIcon newSolid() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::NewSolid));
 }

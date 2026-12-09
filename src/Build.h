@@ -201,6 +201,10 @@ TopoDS_Shape restoreEdge(const TopoDS_Shape& edge, double tMin, double tMax, QSt
 /// without its trimming and holes; beyond: the surface extended if it ends there).
 TopoDS_Shape restoreFace(const TopoDS_Shape& face, double uMin, double uMax, double vMin, double vMax,
                          QString* error);
+/// Offset of a face or a shell by a distance (along its normals; negative: the other way); `fill`:
+/// the solid between the shape and its offset. Null with a message when OpenCascade cannot.
+TopoDS_Shape offset(const TopoDS_Shape& shape, double distance, bool fill, QString* error);
+
 /// Sewing: faces (and edges) of the shapes closer than the tolerance merged, shared
 /// edges and vertices made one; freeEdges: how many edges are still free after.
 TopoDS_Shape sew(const std::vector<TopoDS_Shape>& shapes, double tolerance, bool nonManifold, int* freeEdges,
