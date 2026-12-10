@@ -1,3 +1,7 @@
+#include <Law_Function.hxx>
+#include <ElCLib.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <GeomAPI_PointsToBSpline.hxx>
 #include <Law_Linear.hxx>
 #include <BRepOffset_MakeOffset.hxx>
 #include "Build.h"
@@ -809,6 +813,136 @@ TopoDS_Shape twistedExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, d
             if (wire.IsNull()) return fail(error, "Turning extrusion: edges, wires and faces only.");
             const TopoDS_Shape surface = twistedWire(wire, from, along, angle, scale, false, error);
             if (surface.IsNull()) return TopoDS_Shape();
+            pieces.push_back(surface);
+        }
+        return piecesOf(pieces);
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+namespace {
+/// A wire swept along a spine (a wire), scaled by `law` (null: not), its trihedron guided by `auxiliary`
+/// (null: corrected Frenet).
+TopoDS_Shape pipeWire(const TopoDS_Wire& wire, const TopoDS_Wire& spine, const TopoDS_Wire& auxiliary,
+                      const Handle(Law_Function)& law, bool solid) {
+    BRepOffsetAPI_MakePipeShell pipe(spine);
+    if (!auxiliary.IsNull()) pipe.SetMode(auxiliary, Standard_False, BRepFill_NoContact);
+    if (!law.IsNull()) pipe.SetLaw(wire, law, Standard_False, Standard_False);
+    else pipe.Add(wire, Standard_False, Standard_False);
+    pipe.Build();
+    if (!pipe.IsDone()) return TopoDS_Shape();
+    if (solid && !pipe.MakeSolid()) return TopoDS_Shape();
+    return pipe.Shape();
+}
+}  // namespace
+
+TopoDS_Shape scaledRevolution(const TopoDS_Shape& shape, const TopoDS_Shape& axis, double angleDeg, double endScale,
+                              double turnDeg, QString* error, bool bothSides) {
+    if (axis.IsNull() || axis.ShapeType() != TopAbs_EDGE) return fail(error, "The axis must be an edge.");
+    if (std::abs(angleDeg) < 1e-9) return fail(error, "A revolution of 0° makes no shape.");
+    const double startScale = bothSides ? 2 - endScale : 1.0;
+    if (endScale <= 0 || startScale <= 0) return fail(error, "The scale makes a section vanish (factor 0 or less).");
+    try {
+        BRepAdaptor_Curve curve(TopoDS::Edge(axis));
+        if (curve.GetType() != GeomAbs_Line) return fail(error, "The axis must be a straight edge.");
+        TopoDS_Vertex first, last;
+        TopExp::Vertices(TopoDS::Edge(axis), first, last, Standard_True);
+        const gp_Pnt a = BRep_Tool::Pnt(first), b = BRep_Tool::Pnt(last);
+        if (a.Distance(b) < kTolerance) return fail(error, "The axis has no length.");
+        gp_Vec direction(a, b);
+        if (angleDeg < 0) direction.Reverse();
+        const gp_Ax1 ax(a, gp_Dir(direction));
+        double angle = std::abs(angleDeg) * M_PI / 180;
+        double turn = turnDeg * M_PI / 180;
+        double scale = endScale;
+        TopoDS_Shape base = shape;
+        gp_Pnt center = centerOf({shape});
+        if (bothSides) {  // from the shape turned back, twice the angle (and the turning), scaled from the start factor
+            gp_Trsf back, shrink;
+            back.SetRotation(ax, -angle);
+            shrink.SetScale(center, startScale);
+            base = BRepBuilderAPI_Transform(shape, back * shrink, Standard_True).Shape();
+            center = center.Transformed(back);
+            angle *= 2;
+            scale = endScale / startScale;
+        }
+        // The spine: the arc the section's center describes about the axis.
+        const gp_Vec d(ax.Direction());
+        const gp_Pnt foot = ax.Location().Translated(d * gp_Vec(ax.Location(), center).Dot(d));
+        const double radius = foot.Distance(center);
+        if (radius < kTolerance) return fail(error, "The shapes' center is on the axis: no scale nor turning there.");
+        const gp_Circ circle(gp_Ax2(foot, ax.Direction(), gp_Dir(gp_Vec(foot, center))), radius);
+        if (angle > 2 * M_PI - 1e-9 && std::abs(turn) > 1e-12) {
+            // A whole turn with a turning (OpenCascade refuses a closed spine then): two halves, the
+            // second one starting from the first one's last section, fused.
+            const double half = angle / 2, mid = 1 + (scale - 1) / 2;  // the scale halfway (linear)
+            const double degrees = half * 180 / M_PI * (angleDeg < 0 ? -1 : 1);
+            const TopoDS_Shape first = scaledRevolution(base, axis, degrees, mid, turnDeg / 2, error);
+            if (first.IsNull()) return TopoDS_Shape();
+            // The first half's last section: the base scaled to mid about its center, turned about the
+            // spine's tangent there by half the turning, then carried half a turn about the axis.
+            const gp_Vec radial(foot, center);
+            const gp_Dir tangent(radial.Crossed(d));  // (the turning goes from the radial direction to the axis')
+            gp_Trsf grow, spin, carry;
+            grow.SetScale(center, mid);
+            spin.SetRotation(gp_Ax1(center, tangent), turn / 2);
+            carry.SetRotation(ax, half);
+            const TopoDS_Shape next = BRepBuilderAPI_Transform(base, carry * spin * grow, Standard_True).Shape();
+            const TopoDS_Shape second = scaledRevolution(next, axis, degrees, scale / mid, turnDeg / 2, error);
+            if (second.IsNull()) return TopoDS_Shape();
+            BRepAlgoAPI_Fuse fuse(first, second);
+            if (!fuse.IsDone()) return fail(error, "The two halves of the turn could not be joined.");
+            return fuse.Shape();
+        }
+        const TopoDS_Wire spine = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle, 0, angle).Edge()).Wire();
+        if (angle > 2 * M_PI + 1e-9) return fail(error, "With a scale or a turning: at most one turn (360°).");
+        // The turning: a curve wound about the arc (the section's own X direction follows it).
+        TopoDS_Wire auxiliary;
+        if (std::abs(turn) > 1e-12) {
+            const int n = std::max(64, int(std::ceil(std::abs(turn) / (M_PI / 32)) + angle / (M_PI / 64)));
+            TColgp_Array1OfPnt points(1, n + 1);
+            const double eps = 0.25 * radius;
+            for (int k = 0; k <= n; ++k) {
+                const double t = angle * k / n, phi = turn * k / n;
+                const gp_Pnt p = ElCLib::Value(t, circle);
+                const gp_Vec out(foot, p);                                     // radial, in the plane
+                const gp_Vec radial = out.Normalized();
+                const gp_Vec axial = d;
+                points.SetValue(k + 1, p.Translated(radial * (eps * std::cos(phi)) + axial * (eps * std::sin(phi))));
+            }
+            GeomAPI_PointsToBSpline approx(points, 3, 8, GeomAbs_C2, 1e-7 * radius);
+            if (!approx.IsDone()) return fail(error, "The turning could not be made.");
+            auxiliary = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(approx.Curve()).Edge()).Wire();
+        }
+        Handle(Law_Function) law;
+        if (std::abs(scale - 1) > 1e-12) {
+            Handle(Law_Linear) linear = new Law_Linear();
+            linear->Set(0, 1.0, angle, scale);  // along the arc's parameter (its angle)
+            law = linear;
+        }
+        std::vector<TopoDS_Shape> pieces;
+        if (TopExp_Explorer(base, TopAbs_FACE).More()) {
+            if (TopExp_Explorer(base, TopAbs_SOLID).More() || TopExp_Explorer(base, TopAbs_SHELL).More())
+                return fail(error, "With a scale or a turning: edges, wires and faces only.");
+            for (TopExp_Explorer fx(base, TopAbs_FACE); fx.More(); fx.Next()) {
+                const TopoDS_Face face = TopoDS::Face(fx.Current());
+                const TopoDS_Wire outer = BRepTools::OuterWire(face);
+                TopoDS_Shape solid = pipeWire(outer, spine, auxiliary, law, true);
+                if (solid.IsNull()) return fail(error, "The scaled / turning revolution failed.");
+                for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next()) {  // holes cut out
+                    if (wx.Current().IsSame(outer)) continue;
+                    const TopoDS_Shape hole = pipeWire(TopoDS::Wire(wx.Current()), spine, auxiliary, law, true);
+                    if (hole.IsNull()) return fail(error, "The scaled / turning revolution of a hole failed.");
+                    solid = BRepAlgoAPI_Cut(solid, hole).Shape();
+                }
+                pieces.push_back(solid);
+            }
+        } else {
+            const TopoDS_Wire wire = wireOf(base);
+            if (wire.IsNull()) return fail(error, "With a scale or a turning: edges, wires and faces only.");
+            const TopoDS_Shape surface = pipeWire(wire, spine, auxiliary, law, false);
+            if (surface.IsNull()) return fail(error, "The scaled / turning revolution failed.");
             pieces.push_back(surface);
         }
         return piecesOf(pieces);

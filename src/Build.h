@@ -72,6 +72,12 @@ TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, co
 /// endScale at the end (1: not scaled). Both sides: from -angle / 2 - endScale on the other side.
 TopoDS_Shape twistedExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, double angleDeg, double endScale,
                               QString* error, bool bothSides = false);
+/// Revolution (axis: a straight edge, oriented first -> last vertex) whose section is scaled linearly to
+/// endScale at the end and turns about its own center by turnDeg in all, at a constant rate: a sweep along
+/// the arc its geometric center describes (the scale exact; the turning guided by a curve wound about that
+/// arc, approximated closely). The center must not lie on the axis.
+TopoDS_Shape scaledRevolution(const TopoDS_Shape& shape, const TopoDS_Shape& axis, double angleDeg, double endScale,
+                              double turnDeg, QString* error, bool bothSides = false);
 
 /// Revolution of a shape around a straight edge (oriented first -> last vertex),
 /// angle in degrees.

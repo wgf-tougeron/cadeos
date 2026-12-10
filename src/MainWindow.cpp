@@ -7362,6 +7362,10 @@ void MainWindow::startOp(Op op) {
             // Pitch: the distance along the axis per turn (0: a plain revolution); the angle gives the
             // turns (720: two), its sign the hand (the former Helical extrusion).
             p->addNumber(-1, "pitch", "Pitch (per turn)", 0, -1e9, 1e9, 4, prim::baseSize() / 20);
+            // Like the extrusion: the section scaled to this factor at the end, and turning about its own
+            // center by this angle in all (both linear along the revolution).
+            p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
+            p->addNumber(-1, "turn", "Turning (°)", 0, -1e9, 1e9, 3, 5);
             break;
         case Op::Extrusion:
             p->addField(-1, shapesField("click the shapes to extrude"));
@@ -8152,7 +8156,17 @@ void MainWindow::updateOp() {
             else if (!error.isEmpty()) break;
             else if (axis.IsNull()) need = tab == 0 ? "Click the axis (a straight edge)." : "Click the point of the axis.";
             else if (std::abs(angle) < 1e-9) error = "A revolution of 0° makes no shape.";
-            else if (std::abs(p->number("pitch")) > 0) {  // helical: along the axis by the pitch per turn
+            else if ((std::abs(p->number("scale") - 1) > 0 || std::abs(p->number("turn")) > 0) &&
+                     std::abs(p->number("pitch")) > 0)
+                error = "A pitch with a scale or a turning: not possible yet.";
+            else if (std::abs(p->number("scale") - 1) > 0 || std::abs(p->number("turn")) > 0) {
+                if (std::abs(p->number("scale") - 1) > 0) extra << QString("(scale %1 at the end)").arg(p->number("scale"));
+                if (std::abs(p->number("turn")) > 0) extra << QString("(turning %1°)").arg(p->number("turn"));
+                shape = eachSource([&](const TopoDS_Shape& src) {
+                    return build::scaledRevolution(src, axis, angle, p->number("scale"), p->number("turn"), &error,
+                                                   p->option("bothSides"));
+                });
+            } else if (std::abs(p->number("pitch")) > 0) {  // helical: along the axis by the pitch per turn
                 const double pitch = p->number("pitch");
                 extra << QString("(pitch %1)").arg(pitch);
                 TopoDS_Vertex first, last;
