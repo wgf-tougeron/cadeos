@@ -38,6 +38,7 @@ class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QFormLayout;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -241,6 +242,8 @@ private:
     QVBoxLayout* myLayout = nullptr;
     QWidget* myCommon = nullptr;
     QWidget* mySecondary = nullptr;  // common values below the tabs
+    QGridLayout* myGeneral = nullptr;  // the general options (copy, preview...): two columns
+    int myGeneralCount = 0;
     QTabWidget* myTabs = nullptr;
     std::vector<QWidget*> myPages;
     QLabel* myStatus = nullptr;

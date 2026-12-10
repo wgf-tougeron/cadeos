@@ -14,6 +14,7 @@
 #include <QComboBox>
 #include <QJsonObject>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -118,7 +119,7 @@ int OpPanel::addTab(const QString& label) {
 }
 
 QFormLayout* OpPanel::valueForm(int tab, const QString& name) {
-    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "Preview"};
+    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "Preview"};
     if (tab >= 0 || general.contains(name)) return form(tab);
     mySecondary->show();
     return static_cast<QFormLayout*>(mySecondary->layout());
@@ -280,7 +281,20 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
         if (name == "onTop" || name == "showOriginal") emit lookChanged(name);  // display only (issue 134)
         else emit changed();
     });
-    valueForm(tab, name)->addRow(box);
+    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools"};
+    if (tab < 0 && general.contains(name)) {  // the general options side by side, two per row
+        if (!myGeneral) {
+            auto* grid = new QWidget;
+            myGeneral = new QGridLayout(grid);
+            myGeneral->setContentsMargins(0, 0, 0, 0);
+            myGeneral->setHorizontalSpacing(12);
+            form(-1)->addRow(grid);
+        }
+        myGeneral->addWidget(box, myGeneralCount / 2, myGeneralCount % 2);
+        ++myGeneralCount;
+    } else {
+        valueForm(tab, name)->addRow(box);
+    }
     myValues.push_back({name, tab, box, checked ? 1.0 : 0.0, text});
 }
 
