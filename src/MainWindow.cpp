@@ -7374,7 +7374,7 @@ void MainWindow::startOp(Op op) {
             // (1: straight, below 1: narrowing, above 1: widening), linear in between.
             p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
             // Turning about the extrusion axis at a constant rate, by this angle in all (720: two turns).
-            p->addNumber(-1, "angle", "Angle (°)", 0, -1e9, 1e9, 3, 5);
+            p->addNumber(-1, "turn", "Turning (°)", 0, -1e9, 1e9, 3, 5);
             vectorTabs(p);
             {  // each face along its own normal (no vector to pick)
                 const int normal = p->addTab("Normal");
@@ -7892,7 +7892,6 @@ void MainWindow::startOp(Op op) {
                             "radius", "factor", "fx", "fy", "fz", "axisFactor", "axisAngle", "dirAngle", "value", "width",
                             "uMin", "uMax", "vMin", "vMax",
                             "height", "majorRadius", "minorRadius", "startAngle", "endAngle", "pitch", "turns"};
-        if (op == Op::Extrusion) primary.removeAll("angle");  // its turning: secondary, like its scale
         if (op == Op::Revolution) primary.removeAll("pitch");  // helical: secondary
         p->setPrimary(primary);
         if (op == Op::Sew) p->setPrimary({"tolerance"});
@@ -8206,7 +8205,7 @@ void MainWindow::updateOp() {
             const double endScale = p->number("scale");
             const bool scaled = std::abs(endScale - 1) > 0;
             if (scaled) extra << QString("(scale %1 at the end)").arg(endScale);
-            const double turn = p->number("angle");
+            const double turn = p->number("turn");
             if (std::abs(turn) > 0) extra << QString("(turning %1°)").arg(turn);
             auto extrude = [&](const TopoDS_Shape& src, const gp_Vec& v) {
                 const double length = v.Magnitude();
