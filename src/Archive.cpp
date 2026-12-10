@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 #include <array>
 #include <cstdint>
@@ -33,6 +34,9 @@ QByteArray deflate(const QByteArray& data) {
     return z.mid(6, z.size() - 6 - 4);
 }
 
+QString entryName(const QString& path, const QString& base) {
+    return base.isEmpty() ? QFileInfo(path).fileName() : QDir(base).relativeFilePath(path);
+}
 void put16(QByteArray& out, uint16_t v) {
     out.append(char(v & 0xff));
     out.append(char(v >> 8));
@@ -41,7 +45,7 @@ void put32(QByteArray& out, uint32_t v) {
     for (int k = 0; k < 4; ++k) out.append(char((v >> (8 * k)) & 0xff));
 }
 
-bool zip(QFile& file, const QStringList& files, QString* error) {
+bool zip(QFile& file, const QStringList& files, QString* error, const QString& base) {
     QByteArray central;
     uint32_t offset = 0;
     const QDateTime now = QDateTime::currentDateTime();
@@ -54,7 +58,7 @@ bool zip(QFile& file, const QStringList& files, QString* error) {
             return false;
         }
         const QByteArray data = in.readAll();
-        const QByteArray name = QFileInfo(path).fileName().toUtf8();
+        const QByteArray name = entryName(path, base).toUtf8();
         const QByteArray packed = deflate(data);
         const uint32_t crc = crc32(data);
         QByteArray local;
@@ -119,7 +123,7 @@ void octal(QByteArray& header, int at, int size, qint64 value) {
 
 bool writeGzip(QFile& file, const QByteArray& data, QString* error);
 
-bool tarGz(QFile& file, const QStringList& files, QString* error) {
+bool tarGz(QFile& file, const QStringList& files, QString* error, const QString& base) {
     QByteArray tar;
     for (const QString& path : files) {
         QFile in(path);
@@ -129,7 +133,7 @@ bool tarGz(QFile& file, const QStringList& files, QString* error) {
         }
         const QByteArray data = in.readAll();
         QByteArray header(512, '\0');
-        const QByteArray name = QFileInfo(path).fileName().toUtf8().left(99);
+        const QByteArray name = entryName(path, base).toUtf8().left(99);
         header.replace(0, name.size(), name);
         octal(header, 100, 8, 0644);   // mode
         octal(header, 108, 8, 0);      // uid
@@ -178,7 +182,7 @@ QString suffix(Kind kind) {
     return kind == Kind::Zip ? ".zip" : kind == Kind::TarGz ? ".tar.gz" : kind == Kind::Gz ? ".gz" : QString();
 }
 
-bool write(const QString& archivePath, Kind kind, const QStringList& files, QString* error) {
+bool write(const QString& archivePath, Kind kind, const QStringList& files, QString* error, const QString& base) {
     QFile file(archivePath);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error) *error = "Cannot write " + archivePath + ": " + file.errorString();
@@ -193,7 +197,7 @@ bool write(const QString& archivePath, Kind kind, const QStringList& files, QStr
             ok = writeGzip(file, in.readAll(), error);
         }
     } else {
-        ok = kind == Kind::Zip ? zip(file, files, error) : tarGz(file, files, error);
+        ok = kind == Kind::Zip ? zip(file, files, error, base) : tarGz(file, files, error, base);
     }
     file.close();
     if (!ok) file.remove();

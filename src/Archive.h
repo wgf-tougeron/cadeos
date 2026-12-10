@@ -14,6 +14,7 @@ QString suffix(Kind kind);
 
 /// Writes the files (paths) into an archive, each under its file name; false
 /// with a message if it cannot.
-bool write(const QString& archivePath, Kind kind, const QStringList& files, QString* error);
+/// `base`: entries named by their path relative to it (sub-folders kept); empty: by their file name.
+bool write(const QString& archivePath, Kind kind, const QStringList& files, QString* error, const QString& base = {});
 
 }  // namespace archive

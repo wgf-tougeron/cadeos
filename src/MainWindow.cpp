@@ -11432,7 +11432,10 @@ std::vector<MainWindow::ExportItem> MainWindow::batchExportItems(const QString& 
             ExportItem e;
             e.item = it;
             e.name = p->name;
-            e.pathName = (folders << p->name).join(separator);
+            // A "/" in the separator makes sub-folders (issue 144); a "/" in a name does not.
+            folders << p->name;
+            for (QString& f : folders) f.replace('/', '_');
+            e.pathName = folders.join(separator);
             e.shape = p->shape;
             items.push_back(e);
             return;
@@ -11677,6 +11680,11 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
         report.skipped << item.name;
         return;
     }
+    // Its folder is made when missing (a "/" in the batch export separator: sub-folders).
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        report.failed << QString("%1: its folder cannot be made").arg(label);
+        return;
+    }
     QString error;
     bool ok = false;
     QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -11750,10 +11758,11 @@ static QString perFileArchive(const QFileInfo& info, int compression) {
                                archive::suffix(kind));
 }
 
-static bool compressInto(const QString& archivePath, int compression, const QStringList& files, QStringList& failed) {
+static bool compressInto(const QString& archivePath, int compression, const QStringList& files, QStringList& failed,
+                         const QString& base = {}) {
     QString error;
     const archive::Kind kind = archiveKind(compression);
-    if (!archive::write(archivePath, kind, files, &error)) {
+    if (!archive::write(archivePath, kind, files, &error, base)) {
         failed << QString("%1: %2").arg(QFileInfo(archivePath).fileName(), error);
         return false;
     }
@@ -11886,8 +11895,13 @@ void MainWindow::archiveAll(const QDir& dir, const ExportChoices& choices, Expor
     DLOG_SLOW("MainWindow::archiveAll");
     const QString archivePath = dir.filePath(fileNameOf(choices.archiveName) + archive::suffix(
                                     archiveKind(choices.compression)));
-    if (compressInto(archivePath, choices.compression, report.paths, report.failed))
+    if (compressInto(archivePath, choices.compression, report.paths, report.failed, dir.absolutePath())) {
         report.written = QStringList{QString("%1 (%2 files)").arg(QFileInfo(archivePath).fileName()).arg(report.paths.size())};
+        // The sub-folders the files were written in, now empty, go too (rmdir leaves a folder holding anything).
+        for (const QString& f : report.paths)
+            for (QDir d = QFileInfo(f).dir(); d.absolutePath().startsWith(dir.absolutePath() + "/") && d.rmdir(d.absolutePath());)
+                if (!d.cdUp()) break;
+    }
 }
 
 /// File > Batch export: each selected object or folder in a file of its own, in
@@ -11982,7 +11996,8 @@ void MainWindow::batchExport() {
     for (size_t i = 0; i < items.size(); ++i) {
         progress.setValue(int(i));
         if (progress.wasCanceled()) break;
-        const QString name = fileNameOf(items[i].pathName);
+        QString name = items[i].pathName;  // names already free of "/", the separator's make folders
+        if (name.isEmpty()) name = "object";
         QString fileName = name;
         for (int k = 1; used.contains(fileName.toLower()); ++k) fileName = QString("%1_%2").arg(name).arg(k);
         if (fileName != name) report.renamed << QString("%1 -> %2").arg(name, fileName);
