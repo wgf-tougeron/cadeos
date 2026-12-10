@@ -391,11 +391,13 @@ void MainWindow::refreshJournal(bool keepScroll) {
     bool byAgent = false;  // the entry being written: an agent's (its names in orange)
     auto row = [this, &byAgent](const QString& key, const QString& value, const QJsonArray& group = {}) {
         myJournalCopies.push_back(QTextDocumentFragment::fromHtml(value).toPlainText());
-        // A field of several shapes: its name selects them all.
+        // A field of several shapes: its name selects them all (in the names' color, not the links' one).
         QString name = key.toHtmlEscaped();
         if (group.size() > 1) {
             myJournalGroups.push_back(group);
-            name = QString("<a href='all:%1'>%2</a>").arg(myJournalGroups.size() - 1).arg(name);
+            name = QString("<a href='all:%1' style='color:%3; font-weight:bold'>%2</a>")
+                       .arg(myJournalGroups.size() - 1)
+                       .arg(name, byAgent ? "#d0802a" : "#6f8fc4");
         }
         return QString("<tr><td class='%4'>%1</td><td class='c'><a href='copy:%2'><img src='journal-copy'></a></td>"
                        "<td class='v'>%3</td></tr>")
