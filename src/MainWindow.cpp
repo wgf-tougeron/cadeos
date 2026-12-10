@@ -5485,6 +5485,28 @@ void MainWindow::finishOperation(bool accept) {
         clearOpResult();
     myInPlace.clear();
     myInPlaceCopies.Nullify();
+    // Delete tools (Split, Cut): whole objects deleted, sub-shapes removed from their objects (one left empty:
+    // deleted); not an object the operation just changed in place, not a locked one.
+    if (accept && myOpPanel && myOpPanel->hasOption("deleteTools") && myOpPanel->option("deleteTools")) {
+        std::vector<TopoDS_Shape> tools;
+        for (const TopoDS_Shape& t : myOpPanel->shapes("tools")) {
+            Part* whole = wholePartOf(t);
+            if (whole && (changed.count(whole->id) || isLocked(whole))) continue;
+            tools.push_back(t);
+        }
+        myInPlaceDeleted.clear();
+        removeSources(tools, nullptr);
+        myInPlace.erase(std::remove_if(myInPlace.begin(), myInPlace.end(),
+                                       [this](const auto& e) { return isLocked(e.first); }),
+                        myInPlace.end());
+        myInPlaceDeleted.erase(std::remove_if(myInPlaceDeleted.begin(), myInPlaceDeleted.end(),
+                                              [this](Part* d) { return isLocked(d); }),
+                               myInPlaceDeleted.end());
+        for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
+        for (const auto& [part, shape] : myInPlace) changed.insert(part->id);
+        if (!myInPlace.empty() || !myInPlaceDeleted.empty()) applyInPlace();
+        myInPlace.clear();
+    }
     if (myGrabbing) {
         myGrabbing = false;
         statusBar()->clearMessage();
@@ -7810,6 +7832,8 @@ void MainWindow::startOp(Op op) {
         // Add / Remove sub-shapes: never a copy by default (issue 104).
         p->addOption(-1, "copy", "Make a copy",
                      op == Op::AddSubShapes || op == Op::RemoveSubShapes || op == Op::Split ? false : gOptions.copy);
+    // Split / Cut: the tools can go too (they were only there to cut).
+    if (op == Op::Split || op == Op::Cut) p->addOption(-1, "deleteTools", "Delete tools", false);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
