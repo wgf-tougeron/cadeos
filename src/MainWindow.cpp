@@ -7377,8 +7377,9 @@ void MainWindow::startOp(Op op) {
             // The section scaled along the way: the factor reached at the end of the extrusion
             // (1: straight, below 1: narrowing, above 1: widening), linear in between.
             p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
-            // Turning about the extrusion axis at a constant rate, by this angle in all (720: two turns).
-            p->addNumber(-1, "turn", "Turning (°)", 0, -1e9, 1e9, 3, 5);
+            // Turning about the extrusion axis by this angle in all: by default the end section turned and
+            // joined to the start by straight lines (issue 145); "Continuous" = at a constant rate (720: two turns).
+            p->addNumberAndOption(-1, "turn", "Turning (°)", 0, 5, "continuousTurn", "Continuous");
             vectorTabs(p);
             {  // each face along its own normal (no vector to pick)
                 const int normal = p->addTab("Normal");
@@ -8213,11 +8214,13 @@ void MainWindow::updateOp() {
             if (std::abs(turn) > 0) extra << QString("(turning %1°)").arg(turn);
             auto extrude = [&](const TopoDS_Shape& src, const gp_Vec& v) {
                 const double length = v.Magnitude();
-                if (std::abs(turn) > 0 && length >= 1e-12)  // turning (and scaled): an exact sweep
+                if (std::abs(turn) > 0 && length >= 1e-12 && p->option("continuousTurn"))  // an exact sweep
                     return build::twistedExtrusion(src, v, turn, endScale, &error, p->option("bothSides"));
-                if (!scaled || length < 1e-12) return build::extrusion(src, v, &error, p->option("bothSides"));
+                if ((!scaled && std::abs(turn) == 0) || length < 1e-12)
+                    return build::extrusion(src, v, &error, p->option("bothSides"));
+                // Linear: ruled between the start and the end section, scaled and turned (issue 145).
                 const gp_XYZ rates = gp_XYZ(1, 1, 1) * ((endScale - 1) / length);
-                return build::scaledExtrusion(src, v, rates, &error, p->option("bothSides"));
+                return build::scaledExtrusion(src, v, rates, &error, p->option("bothSides"), turn);
             };
             if (tab == 0) {
                 vector.SetCoord(p->number("dx"), p->number("dy"), p->number("dz"));

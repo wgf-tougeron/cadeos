@@ -65,8 +65,10 @@ TopoDS_Shape extrusion(const TopoDS_Shape& shape, const gp_Vec& vector, QString*
 /// base's geometric center, per global axis (rates.X() / Y() / Z(); equal:
 /// uniform). Ruled between the two end sections: straight sides. Edges, wires
 /// and faces (holes included).
+/// turnDeg: the end section also turned by this angle about the axis through the base's center along the
+/// vector (both sides: the start by minus it), the sides still straight lines between the two sections.
 TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, const gp_XYZ& rates,
-                             QString* error, bool bothSides = false);
+                             QString* error, bool bothSides = false, double turnDeg = 0);
 /// Extrusion turning about the axis through the shape's geometric center along the vector, at a constant
 /// rate, by angleDeg in all (exact: a sweep along the straight spine guided by a helix), scaled linearly to
 /// endScale at the end (1: not scaled). Both sides: from -angle / 2 - endScale on the other side.

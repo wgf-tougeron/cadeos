@@ -284,6 +284,29 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
     myValues.push_back({name, tab, box, checked ? 1.0 : 0.0, text});
 }
 
+void OpPanel::addNumberAndOption(int tab, const QString& name, const QString& label, double value, double step,
+                                 const QString& option, const QString& text, bool checked) {
+    auto* row = new QWidget;
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 0, 0, 0);
+    auto* edit = new NumberEdit(value);
+    edit->setObjectName(name);
+    edit->setStep(step);
+    connect(edit, &NumberEdit::edited, this, &OpPanel::changed);
+    h->addWidget(edit, 1);
+    auto* box = new QCheckBox(text);
+    box->setObjectName(option);
+    box->setChecked(checked);
+    connect(box, &QCheckBox::toggled, this, [this, box] {
+        box->setProperty("touched", true);
+        emit changed();
+    });
+    h->addWidget(box);
+    valueForm(tab, name)->addRow(label, row);
+    myValues.push_back({name, tab, edit, value, label});
+    myValues.push_back({option, tab, box, checked ? 1.0 : 0.0, text});
+}
+
 void OpPanel::addRow(int tab, const QString& label, QWidget* widget) {
     if (label.isEmpty()) valueForm(tab, label)->addRow(widget);
     else valueForm(tab, label)->addRow(label, widget);

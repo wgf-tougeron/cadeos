@@ -681,7 +681,7 @@ TopoDS_Wire wireOf(const TopoDS_Shape& s) {
 }  // namespace
 
 TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, const gp_XYZ& rates,
-                             QString* error, bool bothSides) {
+                             QString* error, bool bothSides, double turnDeg) {
     const double length = vector.Magnitude();
     if (length < kTolerance) return fail(error, "The extrusion vector is null.");
     // Factors at the start and at the end of the extrusion.
@@ -692,9 +692,16 @@ TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, co
     try {
         const gp_Pnt center = centerOf({shape});
         const gp_Vec back = bothSides ? vector.Reversed() : gp_Vec(0, 0, 0);
+        const double turn = turnDeg * M_PI / 180;
+        auto turned = [&](const TopoDS_Shape& profile, double angle) {
+            if (std::abs(angle) < 1e-15) return profile;
+            gp_Trsf r;
+            r.SetRotation(gp_Ax1(center, gp_Dir(vector)), angle);
+            return BRepBuilderAPI_Transform(profile, r, Standard_True).Shape();
+        };
         auto sections = [&](const TopoDS_Shape& profile, TopoDS_Shape& a, TopoDS_Shape& b) {
-            a = movedScaled(profile, back, center, start);
-            b = movedScaled(profile, vector, center, end);
+            a = movedScaled(turned(profile, bothSides ? -turn : 0), back, center, start);
+            b = movedScaled(turned(profile, turn), vector, center, end);
         };
         std::vector<TopoDS_Shape> pieces;
         if (shape.ShapeType() == TopAbs_FACE || TopExp_Explorer(shape, TopAbs_FACE).More()) {
