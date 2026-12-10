@@ -12892,6 +12892,11 @@ void MainWindow::updateInfo() {
         return QString::number(v, 'g', 10);
     };
     auto xyz = [&](const gp_XYZ& c) { return QString("%1, %2, %3").arg(num(c.X()), num(c.Y()), num(c.Z())); };
+    // A vector's components one per line ("X 1", "Y 0"...; `prefix`: "D" for DX, DY, DZ).
+    auto lines3 = [&](const gp_XYZ& c, const QString& prefix) {
+        return QString("<span class='g'>%1X</span> %2<br><span class='g'>%1Y</span> %3<br><span class='g'>%1Z</span> %4")
+            .arg(prefix, num(c.X()), num(c.Y()), num(c.Z()));
+    };
     // The details in sections (issue 142): a title, then rows "name | value" (at most 20 per section).
     struct Section {
         QString title;
@@ -12924,10 +12929,11 @@ void MainWindow::updateInfo() {
             if (a.IsNull() || b.IsNull()) continue;
             const gp_XYZ d = BRep_Tool::Pnt(b).XYZ() - BRep_Tool::Pnt(a).XYZ();
             vectors.rows.emplace_back(p->name.toHtmlEscaped(),
-                                      QString("%1<br><span class='g'>from</span> %2<br><span class='g'>length</span> %3")
-                                          .arg(xyz(d), xyz(BRep_Tool::Pnt(a).XYZ()), num(d.Modulus())));
+                                      lines3(d, "D") + "<br><span class='g'>from</span><br>" +
+                                          lines3(BRep_Tool::Pnt(a).XYZ(), "") +
+                                          QString("<br><span class='g'>length</span> %1").arg(num(d.Modulus())));
         } else if (p->shape.ShapeType() == TopAbs_VERTEX) {
-            points.rows.emplace_back(p->name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ()));
+            points.rows.emplace_back(p->name.toHtmlEscaped(), lines3(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ(), ""));
         }
         // Its mesh (Mesh menu): size, the largest deviation from the faces, faces without triangles.
         if (MeshState* m = freshMesh(const_cast<Part*>(p))) {
@@ -12941,7 +12947,7 @@ void MainWindow::updateInfo() {
     }
     for (const SubShape& s : selectedSubShapes())
         if (s.shape.ShapeType() == TopAbs_VERTEX)
-            points.rows.emplace_back(s.name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(s.shape)).XYZ()));
+            points.rows.emplace_back(s.name.toHtmlEscaped(), lines3(BRep_Tool::Pnt(TopoDS::Vertex(s.shape)).XYZ(), ""));
     QString html = "<style>td.k{color:#2f5f9e; font-weight:bold; padding-right:8px; vertical-align:top} "
                    "td.t{font-weight:bold; padding-top:6px} span.g{color:#808080}</style><table cellspacing='0' cellpadding='1'>";
     bool anyRow = false;

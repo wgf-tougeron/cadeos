@@ -1915,11 +1915,19 @@ TopoDS_Shape helicalWire(const TopoDS_Wire& wire, const gp_Ax1& axis, double pit
 }
 }  // namespace
 
-TopoDS_Shape helicalSweep(const TopoDS_Shape& profile, const gp_Ax1& axis, double pitch, double turns,
+TopoDS_Shape helicalSweep(const TopoDS_Shape& profile, const gp_Ax1& givenAxis, double pitch, double turns,
                           bool leftHanded, QString* error) {
     if (std::abs(pitch) < 1e-12) return fail(error, "The pitch must not be 0.");
     if (turns <= 0) return fail(error, "The number of turns must be positive.");
     try {
+        // The spine starts where the profile is along the axis (a profile far from the axis edge's start
+        // turned the wrong way with one sign of the pitch).
+        gp_Ax1 axis = givenAxis;
+        {
+            const gp_Pnt c = centerOf({profile});
+            const gp_Vec d(givenAxis.Direction());
+            axis.SetLocation(givenAxis.Location().Translated(d * gp_Vec(givenAxis.Location(), c).Dot(d)));
+        }
         // Faces: their outer wire swept into a solid, their holes' solids cut out.
         std::vector<TopoDS_Shape> results;
         bool faces = false;
