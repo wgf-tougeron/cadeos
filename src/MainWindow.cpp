@@ -2630,6 +2630,7 @@ void MainWindow::createSidePanel() {
     line->setFrameShadow(QFrame::Sunken);
     infoForm->addRow(line);
     myInfoDetails = new QLabel;
+    myInfoDetails->setTextFormat(Qt::RichText);
     myInfoDetails->setTextInteractionFlags(Qt::TextSelectableByMouse);
     myInfoDetails->setWordWrap(true);
     infoForm->addRow(myInfoDetails);
@@ -12891,10 +12892,14 @@ void MainWindow::updateInfo() {
         return QString::number(v, 'g', 10);
     };
     auto xyz = [&](const gp_XYZ& c) { return QString("%1, %2, %3").arg(num(c.X()), num(c.Y()), num(c.Z())); };
-    QStringList lines;
+    // The details in sections (issue 142): a title, then rows "name | value" (at most 20 per section).
+    struct Section {
+        QString title;
+        std::vector<std::pair<QString, QString>> rows;
+    };
+    Section measures{"Measures", {}}, points{"Points", {}}, vectors{"Vectors", {}}, meshes{"Meshes", {}};
     // Volume of the solids, area of the faces, length of the edges (each counted once; issue 127).
     if (any) {
-        QStringList sums;
         auto total = [&](TopAbs_ShapeEnum type, const QString& label, auto measure) {
             TopTools_IndexedMapOfShape map;
             TopExp::MapShapes(all, type, map);
@@ -12905,12 +12910,11 @@ void MainWindow::updateInfo() {
                 measure(map(i), props);
                 sum += std::abs(props.Mass());
             }
-            sums << QString("%1 %2").arg(label, num(sum));
+            measures.rows.emplace_back(label, num(sum));
         };
-        total(TopAbs_SOLID, "volume", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::VolumeProperties(s, g); });
-        total(TopAbs_FACE, "area", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::SurfaceProperties(s, g); });
-        total(TopAbs_EDGE, "length", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::LinearProperties(s, g); });
-        if (!sums.isEmpty()) lines << sums.join(", ");
+        total(TopAbs_SOLID, "Volume", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::VolumeProperties(s, g); });
+        total(TopAbs_FACE, "Area", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::SurfaceProperties(s, g); });
+        total(TopAbs_EDGE, "Length", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::LinearProperties(s, g); });
     }
     for (const Part* p : parts) {
         if (p->shape.IsNull()) continue;
@@ -12919,31 +12923,40 @@ void MainWindow::updateInfo() {
             TopExp::Vertices(TopoDS::Edge(TopExp_Explorer(p->shape, TopAbs_EDGE).Current()), a, b, Standard_True);
             if (a.IsNull() || b.IsNull()) continue;
             const gp_XYZ d = BRep_Tool::Pnt(b).XYZ() - BRep_Tool::Pnt(a).XYZ();
-            lines << QString("<b>%1</b>: %2 (from %3), length %4")
-                         .arg(p->name.toHtmlEscaped(), xyz(d), xyz(BRep_Tool::Pnt(a).XYZ()), num(d.Modulus()));
+            vectors.rows.emplace_back(p->name.toHtmlEscaped(),
+                                      QString("%1<br><span class='g'>from</span> %2<br><span class='g'>length</span> %3")
+                                          .arg(xyz(d), xyz(BRep_Tool::Pnt(a).XYZ()), num(d.Modulus())));
         } else if (p->shape.ShapeType() == TopAbs_VERTEX) {
-            lines << QString("<b>%1</b>: %2").arg(p->name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ()));
+            points.rows.emplace_back(p->name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ()));
         }
         // Its mesh (Mesh menu): size, the largest deviation from the faces, faces without triangles.
         if (MeshState* m = freshMesh(const_cast<Part*>(p))) {
-            QString line = QString("<b>%1</b> mesh: %2 nodes, %3 triangles")
-                               .arg(p->name.toHtmlEscaped()).arg(m->mesh->nodes).arg(m->mesh->triangles);
-            if (m->mesh->triangles > 0) line += QString(", deviation %1").arg(num(m->mesh->maxDeviation));
+            QString value = QString("%1 nodes, %2 triangles").arg(m->mesh->nodes).arg(m->mesh->triangles);
+            if (m->mesh->triangles > 0) value += QString("<br><span class='g'>deviation</span> %1").arg(num(m->mesh->maxDeviation));
             if (m->mesh->failedFaces > 0)
-                line += QString(", <span style='color:#c00000'>%1 / %2 faces not meshed</span>")
-                            .arg(m->mesh->failedFaces).arg(m->mesh->faceCount);
-            lines << line;
+                value += QString("<br><span style='color:#c00000'>%1 / %2 faces not meshed</span>")
+                             .arg(m->mesh->failedFaces).arg(m->mesh->faceCount);
+            meshes.rows.emplace_back(p->name.toHtmlEscaped(), value);
         }
     }
     for (const SubShape& s : selectedSubShapes())
         if (s.shape.ShapeType() == TopAbs_VERTEX)
-            lines << QString("<b>%1</b>: %2").arg(s.name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(s.shape)).XYZ()));
-    if (lines.size() > 20) {
-        const int more = lines.size() - 20;
-        lines = lines.mid(0, 20);
-        lines << QString("(%1 more)").arg(more);
+            points.rows.emplace_back(s.name.toHtmlEscaped(), xyz(BRep_Tool::Pnt(TopoDS::Vertex(s.shape)).XYZ()));
+    QString html = "<style>td.k{color:#2f5f9e; font-weight:bold; padding-right:8px; vertical-align:top} "
+                   "td.t{font-weight:bold; padding-top:6px} span.g{color:#808080}</style><table cellspacing='0' cellpadding='1'>";
+    bool anyRow = false;
+    for (const Section* section : {&measures, &points, &vectors, &meshes}) {
+        if (section->rows.empty()) continue;
+        anyRow = true;
+        html += QString("<tr><td class='t' colspan='2'>%1</td></tr>").arg(section->title);
+        const size_t shown = std::min<size_t>(section->rows.size(), 20);
+        for (size_t i = 0; i < shown; ++i)
+            html += QString("<tr><td class='k'>%1</td><td>%2</td></tr>").arg(section->rows[i].first, section->rows[i].second);
+        if (section->rows.size() > shown)
+            html += QString("<tr><td colspan='2'><span class='g'>(%1 more)</span></td></tr>").arg(section->rows.size() - shown);
     }
-    myInfoDetails->setText(lines.join("<br>"));
+    html += "</table>";
+    myInfoDetails->setText(anyRow ? html : QString());
 }
 
 void MainWindow::scheduleKeyHints() {
