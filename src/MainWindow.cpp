@@ -2194,11 +2194,9 @@ void MainWindow::createSidePanel() {
     myTree->setExpandsOnDoubleClick(false);
     myTree->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(myTree, &QTreeWidget::itemDoubleClicked, this,
-            [this](QTreeWidgetItem* item, int column) {
-                if (isCollection(item))
-                    setActiveCollection(item == myActiveCollection ? nullptr : item);
-                else if (column == kColName)
-                    myTree->editItem(item, kColName);
+            [this](QTreeWidgetItem* item, int) {
+                // Any item: the target (again: no target); renaming is F2 (issue 143).
+                setActiveCollection(item == myActiveCollection ? nullptr : item);
             });
 
     connect(myTree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onTreeSelectionChanged);
@@ -2389,7 +2387,12 @@ void MainWindow::createSidePanel() {
 
     auto* newColl = new QPushButton(icons::newFolder(),
                                     "New folder");
-    connect(newColl, &QPushButton::clicked, this, [this] { newCollection(); });
+    connect(newColl, &QPushButton::clicked, this, [this] {  // at the target (issue 141): in a folder, after an item
+        QTreeWidgetItem* target = targetItem();
+        if (!target) newCollection();
+        else if (isCollection(target) && !isLabel(target)) newCollection(target);
+        else newCollection(nullptr, target);
+    });
 
     auto* newLabelButton = new QPushButton(icons::newLabel(), "New label");
     connect(newLabelButton, &QPushButton::clicked, this, [this] { newLabel(myTree->currentItem() && myTree->currentItem()->isSelected() ? myTree->currentItem() : nullptr); });
