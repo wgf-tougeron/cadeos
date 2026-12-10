@@ -63,6 +63,8 @@
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 #include <BRepLib.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <Geom_CylindricalSurface.hxx>
@@ -1888,12 +1890,43 @@ namespace {
 TopoDS_Shape helicalWire(const TopoDS_Wire& wire, const gp_Ax1& axis, double pitch, double turns, bool leftHanded,
                          bool solid, QString* error) {
     const double height = pitch * turns;
+    const double angle = 2 * M_PI * turns * (leftHanded ? -1 : 1);
+    // Off the axis: the spine is the helix drawn by the profile's center, its frame turned by a helix inside
+    // it: the screw motion exactly. The axis spine below turned the wrong way with
+    // small pitches.
+    {
+        const gp_Pnt c = centerOf({wire});
+        const gp_Vec d(axis.Direction());
+        const gp_Pnt foot = axis.Location().Translated(d * gp_Vec(axis.Location(), c).Dot(d));
+        const double radius = foot.Distance(c);
+        Bnd_Box box;
+        BRepBndLib::Add(wire, box);
+        const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+        if (radius > 1e-6 * size) {
+            const gp_Ax3 frame(foot, axis.Direction(), gp_Dir(gp_Vec(foot, c)));
+            Handle(Geom_CylindricalSurface) cylinder = new Geom_CylindricalSurface(frame, radius);
+            Handle(Geom2d_Line) line2d = new Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(angle, height));  // u is an angle
+            TopoDS_Edge spine = BRepBuilderAPI_MakeEdge(line2d, cylinder, 0, std::hypot(angle, height)).Edge();
+            BRepLib::BuildCurves3d(spine);
+            // The trihedron's normal points from the spine to a helix of half the radius (the same angle and
+            // height: towards the axis, whatever the pitch).
+            Handle(Geom_CylindricalSurface) inner = new Geom_CylindricalSurface(frame, radius / 2);
+            Handle(Geom2d_Line) inner2d = new Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(angle, height));
+            TopoDS_Edge guide =
+                BRepBuilderAPI_MakeEdge(inner2d, inner, 0, std::hypot(angle, height)).Edge();
+            BRepLib::BuildCurves3d(guide);
+            BRepOffsetAPI_MakePipeShell pipe(BRepBuilderAPI_MakeWire(spine).Wire());
+            pipe.SetMode(BRepBuilderAPI_MakeWire(guide).Wire(), Standard_True, BRepFill_NoContact);
+            pipe.Add(wire, Standard_False, Standard_False);
+            pipe.Build();
+            if (pipe.IsDone() && (!solid || pipe.MakeSolid())) return pipe.Shape();
+        }
+    }
     const gp_Pnt o = axis.Location();
     const TopoDS_Edge line = BRepBuilderAPI_MakeEdge(o, o.Translated(gp_Vec(axis.Direction()) * height)).Edge();
     // The auxiliary helix: on a cylinder of radius 1 (any radius gives the same turning).
     const gp_Ax3 frame(o, axis.Direction());
     Handle(Geom_CylindricalSurface) cylinder = new Geom_CylindricalSurface(frame, 1.0);
-    const double angle = 2 * M_PI * turns * (leftHanded ? -1 : 1);
     const gp_Dir2d along(angle, height);
     Handle(Geom2d_Line) line2d = new Geom2d_Line(gp_Pnt2d(0, 0), along);
     const double length = std::hypot(angle, height);
