@@ -110,7 +110,7 @@ public:
     explicit MainWindow(const QString& devStudyPath = QString());
     /// Opens a study file (as File > Open; given on the command line); false and a
     /// message if it cannot.
-    bool openStudyFile(const QString& path);
+    bool openStudyFile(const QString& path, QString* errorOut = nullptr);  // errorOut: no message box
     /// The MCP server for AI agents on 127.0.0.1:port (0: stopped); false (and a
     /// message) if it cannot listen.
     bool startAgentServer(int port);
@@ -1005,7 +1005,8 @@ private:
     QStringList lockedTouched() const;
     bool refuseLocked();
     double filletScale() const;
-    void importFiles(const QStringList& files);
+    /// failed: the files not imported and why (none: a message box says it).
+    void importFiles(const QStringList& files, QStringList* failedOut = nullptr);
     bool myComputeOnOk = false;  // the preview off: the result computed for OK
     void removeSources(const std::vector<TopoDS_Shape>& sources, Part* keep);
     // Fillet: the contours' tables (variable radius) and their marks in the view.

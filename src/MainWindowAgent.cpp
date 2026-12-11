@@ -372,7 +372,7 @@ void MainWindow::setupAgentServer() {
         "when the user speaks of what is selected; get_object gives the geometry; get_view_image shows what the "
         "user sees. To change the study: begin_work (the user then waits, with a Stop button), run_operation "
         "(list_operations tells what each one asks), delete_objects, rename_object, select, create_folder, "
-        "move_to_folder, create_sketch / get_sketch / edit_sketch, set_display, set_colors, set_camera, rename_folder, delete_folders, set_visibility, set_selectable (list_views: the 3D views), then end_work: all of it is one step the user can undo. Read get_guide once before acting.");
+        "move_to_folder, create_sketch / get_sketch / edit_sketch, set_display, set_colors, set_camera, rename_folder, delete_folders, set_visibility, set_selectable (list_views: the 3D views), import_files, then end_work: all of it is one step the user can undo (open_study: another study, not undoable). Read get_guide once before acting.");
     using Tool = AgentServer::Tool;
     auto schema = [](const QJsonObject& properties = {}, const QJsonArray& required = {}) {
         QJsonObject s{{"type", "object"}, {"properties", properties}};
@@ -1235,6 +1235,61 @@ Hints:
             const QJsonObject result = agentExport(args, error);
             if (!error.isEmpty()) return QJsonArray();
             return QJsonArray{AgentServer::json(result)};
+        }});
+
+    // Import files (issue 154): like File > Import, into the target folder.
+    myAgentServer->addTool(Tool{
+        "import_files",
+        "Imports files (STEP, IGES, BREP; the format from the extension), like File > Import: one object per file (a "
+        "STEP assembly: a folder of its parts). Answers the objects made and the files that could not be read.",
+        schema({{"files", QJsonObject{{"type", "array"}, {"description", "paths (~/ allowed)"}}}}, {"files"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            QStringList files;
+            for (const QJsonValue& v : args["files"].toArray()) {
+                QString f = v.toString().trimmed();
+                if (f.startsWith("~/")) f = QDir::homePath() + f.mid(1);
+                if (!f.isEmpty()) files << f;
+            }
+            if (files.isEmpty()) {
+                error = "files: the paths of the files to import.";
+                return QJsonArray();
+            }
+            const std::set<int> before = partIds();
+            QStringList failed;
+            importFiles(files, &failed);
+            QJsonArray made;
+            for (QTreeWidgetItem* it : partItems())
+                if (const Part* p = partOf(it); p && !before.count(p->id))
+                    made.append(QJsonObject{{"uid", p->uid}, {"name", p->name}});
+            QJsonObject result{{"made", made}};
+            if (!failed.isEmpty()) result["failed"] = QJsonArray::fromStringList(failed);
+            return QJsonArray{AgentServer::json(result)};
+        }});
+
+    // Open a study (issue 155): refused while the open one has unsaved changes (the user saves or discards first).
+    myAgentServer->addTool(Tool{
+        "open_study",
+        "Opens a .cdos study in place of the open one (refused while it has unsaved changes: ask the user to save it). "
+        "Not undoable.",
+        schema({{"path", QJsonObject{{"type", "string"}}}}, {"path"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            QString path = args["path"].toString().trimmed();
+            if (path.startsWith("~/")) path = QDir::homePath() + path.mid(1);
+            if (path.isEmpty()) {
+                error = "path: the study file.";
+                return QJsonArray();
+            }
+            if (myModified) {
+                error = "The open study has unsaved changes: ask the user to save or discard them first.";
+                return QJsonArray();
+            }
+            if (!openStudyFile(path, &error)) {
+                error = "Could not open " + path + ": " + error;
+                return QJsonArray();
+            }
+            return QJsonArray{AgentServer::text("Opened " + path + ".")};
         }});
 
     myAgentServer->addTool(Tool{

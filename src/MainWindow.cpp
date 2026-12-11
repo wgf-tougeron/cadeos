@@ -9974,7 +9974,7 @@ void MainWindow::openStudy() {
 }
 
 /// Opens a study (File > Open, or given on the command line); a message if it cannot.
-bool MainWindow::openStudyFile(const QString& path) {
+bool MainWindow::openStudyFile(const QString& path, QString* errorOut) {
     DLOG_SLOW("MainWindow::openStudyFile");
     QString error;
     if (!QFileInfo::exists(path)) error = "No such file.";
@@ -9985,7 +9985,8 @@ bool MainWindow::openStudyFile(const QString& path) {
         updateTitle();
         return true;
     }
-    QMessageBox::warning(this, "Open study", "Could not open\n" + path + "\n\n" + error);
+    if (errorOut) *errorOut = error;
+    else QMessageBox::warning(this, "Open study", "Could not open\n" + path + "\n\n" + error);
     return false;
 }
 
@@ -11704,7 +11705,7 @@ void MainWindow::dropEvent(QDropEvent* event) {
     });
 }
 
-void MainWindow::importFiles(const QStringList& files) {
+void MainWindow::importFiles(const QStringList& files, QStringList* failedOut) {
     finishOperation();
 
     QStringList failed;
@@ -11766,7 +11767,8 @@ void MainWindow::importFiles(const QStringList& files) {
     setModified(true);
     QApplication::restoreOverrideCursor();
     myViewer->fitAll();
-    if (!failed.isEmpty())
+    if (failedOut) *failedOut = failed;
+    else if (!failed.isEmpty())
         QMessageBox::warning(this, "Import", "Could not import:\n" + failed.join("\n"));
 }
 
