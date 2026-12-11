@@ -320,7 +320,8 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
             auto* grid = new QWidget;
             myGeneral = new QGridLayout(grid);
             myGeneral->setContentsMargins(0, 0, 0, 0);
-            myGeneral->setHorizontalSpacing(12);
+            myGeneral->setHorizontalSpacing(16);
+            myGeneral->setColumnStretch(2, 1);  // the two columns side by side, the rest of the width after (issue 161)
             form(-1)->addRow(grid);
         }
         myGeneral->addWidget(box, myGeneralCount / 2, myGeneralCount % 2);

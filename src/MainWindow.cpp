@@ -2637,7 +2637,7 @@ void MainWindow::createSidePanel() {
     auto* infoForm = new QFormLayout(info);
     // Objects, then aggregates, then basic elements.
     const char* infoRows[] = {"Objects", nullptr, "Compounds", "Compsolids", "Shells", "Wires", nullptr,
-                              "Solids", "Faces", "Edges", "Vertices"};
+                              "Solids", "Faces", "Edges", "Points"};  // (vertices: "points" in Cadeos)
     for (const char* row : infoRows) {
         if (!row) {
             auto* line = new QFrame;
@@ -3388,16 +3388,7 @@ void MainWindow::deleteSelection() {
     if (!locked.isEmpty()) statusBar()->showMessage("Locked, not deleted: " + locked.join(", "), 6000);
     const auto selectedItems = myTree->selectedItems();
     if (selectedItems.isEmpty()) return;
-    {
-        QStringList names;
-        for (QTreeWidgetItem* it : selectedItems) names << it->text(kColName);
-        const QString what = names.size() <= 5 ? names.join(", ")
-                                               : QString("%1 objects / folders").arg(names.size());
-        QMessageBox box(QMessageBox::Question, "Delete", "Delete " + what + "?",
-                        QMessageBox::Yes | QMessageBox::No, this);
-        box.setDefaultButton(QMessageBox::Yes);  // Return confirms
-        if (box.exec() != QMessageBox::Yes) return;
-    }
+    // No confirmation (issue 168): Ctrl+Z gives them back.
     const auto& ctx = myViewer->context();
     // Sort the selection before deleting anything: deleted items must not be
     // looked at again.
@@ -6381,6 +6372,7 @@ void MainWindow::createBaseObjects() {
         part->params = params;
         Quantity_Color::ColorFromHex(hexColor, part->color);
         part->selectable = false;
+        part->locked = true;  // a reference: not changed by accident (issue 158)
         part->setShape(part->buildShape());
         insertPart(std::move(part), coll);
     };
@@ -6400,6 +6392,7 @@ void MainWindow::createBaseObjects() {
         part->display = kShowEdges;
         part->visible = false;
         part->selectable = false;
+        part->locked = true;
         part->inputs = QStringList{"base plane"};
         part->setShape(BRepBuilderAPI_MakeFace(gp_Pln(gp::Origin(), normal), -b / 2, b / 2, -b / 2, b / 2).Shape());
         insertPart(std::move(part), coll);
@@ -12880,7 +12873,10 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         menu->clear();
         for (Viewer* other : myViews) {
             if (other == view) continue;
-            QAction* a = menu->addAction(QString("3D view %1").arg(other->id()));
+            QString title = QString("3D view %1").arg(other->id());
+            for (QDockWidget* d : myViewDocks)
+                if (d->isAncestorOf(other)) title = d->windowTitle();  // its own name (issue 172)
+            QAction* a = menu->addAction(title);
             a->setCheckable(true);
             const int one = view->id(), two = other->id();
             a->setChecked(mySyncPairs.count({std::min(one, two), std::max(one, two)}) > 0);
