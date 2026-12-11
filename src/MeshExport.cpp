@@ -291,6 +291,12 @@ bool writeTriangles(const QString& path, Format format, const Triangles& source,
             ++report.degenerate;
             continue;
         }
+        {  // needle-like: the longest side over the height on it
+            double longest = 0;
+            for (int k = 0; k < 3; ++k) longest = std::max(longest, mesh.nodes[v[k]].Distance(mesh.nodes[v[(k + 1) % 3]]));
+            const double height = n.Magnitude() / std::max(longest, 1e-300);
+            if (longest / std::max(height, 1e-300) > 1e6) ++report.needles;
+        }
         mesh.tris.push_back(v);
         for (int k = 0; k < 3; ++k) ++uses[{std::min(v[k], v[(k + 1) % 3]), std::max(v[k], v[(k + 1) % 3])}];
     }

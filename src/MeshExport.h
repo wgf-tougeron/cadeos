@@ -35,6 +35,7 @@ void levelValues(const TopoDS_Shape& shape, double level, double& deflection, do
 struct Report {
     int triangles = 0;
     int degenerate = 0;  // dropped (zero area)
+    int needles = 0;     // kept, but needle-like: longest side over its height above 1e6 (nearly no area)
     int openEdges = 0;   // triangle edges with one triangle only, in closed shells / solids
     int faces = 0;       // faces meshed
     bool cancelled = false;

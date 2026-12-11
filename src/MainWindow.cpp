@@ -12147,6 +12147,7 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
             error = failed.isEmpty() ? QString("Nothing to mesh.") : failed.join("; ");
         }
         for (const QString& f : failed) r.warnings << f;
+        if (ok && r.needles > 0) r.warnings << QString("%1 needle-like triangle(s) (nearly no area)").arg(r.needles);
         progress.close();
         QApplication::setOverrideCursor(Qt::WaitCursor);
         if (ok && r.openEdges > 0) report.holes << QString("%1: %2 open triangle edges").arg(label).arg(r.openEdges);
@@ -12379,8 +12380,21 @@ QJsonObject MainWindow::agentExport(const QJsonObject& args, QString& error) {
     ExportChoices c;
     c.folder = folderPath;
     c.format = format;
-    c.mesh.level = args["level"].toDouble(3);
+    c.mesh.level = args["level"].toDouble(4);
     c.meshSettings = QJsonObject{{"level", c.mesh.level}};
+    // A level asked: objects meshed with other settings (by Triangulate or an earlier export) are meshed again
+    // with it (issue 157); without one, every mesh is written as it is.
+    if (args.contains("level")) {
+        const QJsonObject wanted = meshview::Settings::fromJson(c.meshSettings).toJson();
+        for (const ExportItem& item : items) {
+            std::vector<Part*> parts;
+            if (Part* p = partOf(item.item)) parts.push_back(p);
+            else if (item.item && isCollection(item.item))
+                walk(item.item, [&](QTreeWidgetItem* it) { if (Part* p = partOf(it)) parts.push_back(p); });
+            for (Part* p : parts)
+                if (meshview::Settings::fromJson(p->meshSettings).toJson() != wanted) dropMesh(p->id);
+        }
+    }
     c.ascii = args["ascii"].toBool(false);
     ExportReport report;
     const QDir dir(folderPath);
