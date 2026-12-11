@@ -3996,6 +3996,9 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
 /// expected input, the relevant tab is chosen from what is selected.
 void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum selectedType) {
     DLOG_SLOW("MainWindow::openOperationPanel");
+    myChannelsAtStart = myChannels;
+    myChannelsAtStart[size_t(myActiveChannel)] = captureSelection();
+    myActiveChannelAtStart = myAgentStart ? -1 : myActiveChannel;
     myPanel = panel;
     connect(panel, &OperationPanel::expectedInputChanged, this,
             &MainWindow::applyPanelSelectionMode);
@@ -5618,6 +5621,16 @@ void MainWindow::finishOperation(bool accept) {
             dlog::write("selection", QString("result of the operation: %1 object(s)").arg(result.size()));
         }
     }
+    // Cancel: the selection as it was before the operation, every channel (issue 166).
+    if (!accept && myActiveChannelAtStart >= 0) {
+        const QScopedValueRollback syncing(mySyncingPanel, true);
+        const int start = myActiveChannelAtStart;
+        switchChannel(start);
+        myChannels = myChannelsAtStart;
+        restoreSelection(myChannels[size_t(start)]);
+        myChannels[size_t(start)] = Channel();  // it lives in the view and the tree
+    }
+    myActiveChannelAtStart = -1;
     myPropsScroll->show();
     refreshProperties();
     if (accept) myNextUndoLabel = myOpTitle;  // "Undo Translation"...
@@ -7300,7 +7313,7 @@ void SceneTree::startDrag(Qt::DropActions) {
     for (QTreeWidgetItem* it : selectedItems()) {
         QStringList names{it->text(0)};
         for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) names.prepend(up->text(0));
-        paths << "Tree:" + names.join('/');  // where it comes from, even at the root (issue 131)
+        paths << myDragPrefix + ":" + names.join('/');  // where it comes from (issues 131, 163)
     }
     data->setText(paths.join('\n'));
     auto* drag = new QDrag(this);
@@ -7944,10 +7957,12 @@ void MainWindow::startOp(Op op) {
     // is a new object (moves: the objects stay, copies move).
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||
         op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
-        op == Op::AddSubShapes)
+        op == Op::AddSubShapes || op == Op::Cut)
         // Add / Remove sub-shapes: never a copy by default (issue 104).
         p->addOption(-1, "copy", "Make a copy",
-                     op == Op::AddSubShapes || op == Op::RemoveSubShapes || op == Op::Split ? false : gOptions.copy);
+                     op == Op::AddSubShapes || op == Op::RemoveSubShapes || op == Op::Split ? false
+                     : op == Op::Cut                                                        ? true  // as before (issue 169)
+                                                                                            : gOptions.copy);
     // Split / Cut: the tools can go too (they were only there to cut).
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "deleteTools", "Delete tools", false);
     // New wire / shell / compsolid / compound: their sources can go.
@@ -9183,6 +9198,26 @@ void MainWindow::updateOp() {
             else if (myOp == Op::Cut && p->shapes("tools").empty()) need = "Click the tools.";
             else shape = build::boolean(op, p->shapes("shapes"), p->shapes("tools"), &error, &myOpWarning);
             if (!shape.IsNull()) kind = kindFor(shape);
+            // Cut without "Make a copy" (issue 169): each object of Shapes is cut in place (sub-shapes: a new object).
+            myInPlace.clear();
+            if (myOp == Op::Cut && !shape.IsNull() && p->hasOption("copy") && !p->option("copy")) {
+                std::vector<std::pair<Part*, TopoDS_Shape>> cut;
+                for (const TopoDS_Shape& s : p->shapes("shapes")) {
+                    Part* whole = wholePartOf(s);
+                    if (!whole) {
+                        cut.clear();
+                        break;
+                    }
+                    QString ignored;
+                    const TopoDS_Shape r = build::boolean(op, {s}, p->shapes("tools"), &ignored, nullptr);
+                    if (r.IsNull()) {
+                        cut.clear();
+                        break;
+                    }
+                    cut.emplace_back(whole, build::simplest(r));
+                }
+                myInPlace = cut;
+            }
             break;
         }
         case Op::Duplicate: {
@@ -9250,7 +9285,7 @@ void MainWindow::updateOp() {
     }
     // Modify operations: each object gets its own new shape (on OK).
     if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
-        myOp != Op::Fillet && myOp != Op::Chamfer && myOp != Op::Sew)
+        myOp != Op::Fillet && myOp != Op::Chamfer && myOp != Op::Sew && myOp != Op::Cut)
         myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();
@@ -9805,7 +9840,8 @@ bool MainWindow::saveStudyAs() {
 
 bool MainWindow::saveStudyTo(const QString& path) {
     DLOG_SLOW("MainWindow::saveStudyTo");
-    finishOperation();  // save the final positions
+    // Save the final positions; Triangulate stays open (saving must not triangulate, issue 175).
+    if (!(myPanel && myOp == Op::Triangulate)) finishOperation();
     QString error;
     if (!writeStudy(path, QJsonObject(), &error)) {
         QMessageBox::warning(this, "Save study", "Could not save\n" + path + "\n\n" + error);

@@ -1350,6 +1350,8 @@ void MainWindow::updateAgentLabel() {
     }
     const bool on = myAgentServer && myAgentServer->running();
     myAgentLabel->setText(on ? "MCP " + agentServerName(myAgentServer->port()) : QString("MCP (empty)"));
+    // Tree items dragged out of Cadeos: "cadeos-2:Folder/Box_1" (the MCP name), "cadeos:..." without server (issue 163).
+    if (auto* tree = dynamic_cast<SceneTree*>(myTree)) tree->setDragPrefix(on ? agentServerName(myAgentServer->port()) : QString("cadeos"));
     myAgentLabel->show();
 }
 

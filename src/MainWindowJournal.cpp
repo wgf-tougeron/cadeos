@@ -443,6 +443,9 @@ void MainWindow::refreshJournal(bool keepScroll) {
     const int scroll = bar->value();
     myJournalView->setHtml(html);
     bar->setValue(keepScroll ? scroll : bar->maximum());  // a fold keeps the place; otherwise the latest
+    // The document's height is known only once laid out: the end again after that (issue 153).
+    if (!keepScroll)
+        QTimer::singleShot(0, myJournalView, [bar] { bar->setValue(bar->maximum()); });
 }
 
 void MainWindow::journalLinkClicked(const QUrl& url) {

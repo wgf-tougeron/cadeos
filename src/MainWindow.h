@@ -59,6 +59,8 @@ public:
     /// The names column scrolled sideways (Shift + wheel, issue 139): its branches, icons and names
     /// drawn that many pixels to the left; the icon columns stay. 0: as usual.
     int nameScroll() const { return myNameScroll; }
+    /// What names the tree in the text of a drag ("cadeos-1": "cadeos-1:Folder/Box_1").
+    void setDragPrefix(const QString& prefix) { myDragPrefix = prefix; }
     bool drawingNamesOnly() const { return myNamesOnly; }  // (the shifted pass: the names column alone)
     void setNameScroll(int pixels);
     int maxNameScroll() const;  // how far the longest shown name needs (its rows unfolded)
@@ -91,6 +93,7 @@ private:
     int myHoveredArrow = -1;
     bool myArrowPressed = false;  // the press was on an arrow: its release is ours too
     int myNameScroll = 0;
+    QString myDragPrefix = "cadeos";
     mutable bool myNamesOnly = false;
     QPointF shifted(const QPointF& pos) const;  // a point of the names column as drawn -> as laid out
     void hoverArrow(int index);
@@ -275,6 +278,9 @@ private:
     // --- Operation fields and channels: the active Set / List field shows its channel's selection, a
     // Single field takes the active channel's; the other fields are frozen (drawn white / red) ---
     QString myPanelFieldKey;     // the active field last synchronized
+    // The channels when the operation started: given back by Cancel (issue 166).
+    std::array<Channel, kChannels> myChannelsAtStart;
+    int myActiveChannelAtStart = -1;  // -1: nothing to give back (agents)
     bool mySyncingPanel = false;
     /// The active field changed: its channel becomes active and holds what the field holds.
     void syncPanelField(bool force = false);
