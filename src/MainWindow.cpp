@@ -7393,7 +7393,7 @@ TopoDS_Shape oneOrCompound(const std::vector<TopoDS_Shape>& shapes) {
 void MainWindow::startOp(Op op) {
     DLOG_SLOW("MainWindow::startOp");
     dlog::write("operation", QString("start %1").arg(int(op)));
-    finishOperation();  // another operation starts
+    finishOperation(false);  // another operation starts: the one open is cancelled (starting never validates)
     // An operation that would change locked objects of the selection does not start.
     {
         const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale ||
@@ -13529,7 +13529,7 @@ void MainWindow::editSelectedSketch() {
     DLOG_SLOW("MainWindow::editSelectedSketch");
     Part* part = selectedSketch();
     if (!part || mySketching) return;
-    finishOperation();
+    finishOperation(false);  // like starting an operation: the one open is cancelled
     sketch::Sketch loaded;
     if (!sketch::fromJson(part->sketch, loaded)) {
         statusBar()->showMessage("This sketch cannot be read.", 4000);
