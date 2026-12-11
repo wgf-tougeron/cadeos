@@ -7610,10 +7610,11 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, single("top", "Top", "click the facing quadrangle", TopAbs_FACE));
             break;
         case Op::Filling:
+            // Only edges / wires themselves: a bigger shape (a solid, a shell...) never gives all its edges (issue 170).
             p->addField(p->addTab("Edges"), {"edges", "Profiles", "click edges (in order)", K::List,
-                                             {TopAbs_EDGE}, TopAbs_EDGE});
+                                             {TopAbs_EDGE}, TopAbs_EDGE, false, false});
             p->addField(p->addTab("Wires"), {"wires", "Profiles", "click wires (in order)", K::List,
-                                             {TopAbs_WIRE}, TopAbs_SHAPE});
+                                             {TopAbs_WIRE}, TopAbs_SHAPE, false, false});
             p->addOption(-1, "broken",
                          "A surface between each pair of profiles (otherwise one surface "
                          "through all of them)");
