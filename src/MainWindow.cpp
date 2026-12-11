@@ -1966,6 +1966,8 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/View/Bring to front", "To Front"},
     {"menu/View/Change color", "Color"},
     {"menu/View/Connections", "Connect."},
+    {"menu/View/Orientation", "Orient."},
+    {"menu/Modify/Reverse edges", "Reverse"},
     {"menu/View/Display mode/Shading with edges", "Edges"},
     {"menu/View/Display mode/Wireframe", "Wirefr."},
     {"menu/View/Display precision", "Prec."},
