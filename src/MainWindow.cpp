@@ -1968,6 +1968,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/View/Connections", "Connect."},
     {"menu/View/Orientation", "Orient."},
     {"menu/Modify/Reverse edges", "Reverse"},
+    {"menu/Measure/Get boundary shapes", "Bound."},
     {"menu/View/Display mode/Shading with edges", "Edges"},
     {"menu/View/Display mode/Wireframe", "Wirefr."},
     {"menu/View/Display precision", "Prec."},
