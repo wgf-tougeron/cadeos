@@ -1519,8 +1519,12 @@ void MainWindow::createActions() {
     modifyActs.push_back(splitAct);
     modifyActs.push_back(modifyMenu->addAction(icons::fillet(), "Fillet", this, [this] { startOp(Op::Fillet); }));
     modifyActs.push_back(modifyMenu->addAction(icons::chamfer(), "Chamfer", this, [this] { startOp(Op::Chamfer); }));
-    modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
     modifyMenu->addSeparator();
+    modifyActs.push_back(nullptr);  // (a separator on the bar)
+    modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
+    modifyMenu->addSeparator();
+    modifyActs.push_back(nullptr);
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
                                                [this] { startOp(Op::AddSubShapes); });
     modifyActs.push_back(addSubAct);
@@ -1531,7 +1535,6 @@ void MainWindow::createActions() {
     QAction* removeSubAct = modifyMenu->addAction(icons::removeSubShapes(), "Remove sub-shapes", this,
                                                   [this] { startOp(Op::RemoveSubShapes); });
     modifyActs.push_back(removeSubAct);
-    modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
 
     // --- Measure: dimensions (objects of the tree; drag a label to move it) ---
     QMenu* measureMenu = menuBar()->addMenu("Mea&sure");
@@ -1762,7 +1765,10 @@ void MainWindow::createActions() {
     QToolBar* modifyBar = addToolBar("Modify");
     modifyBar->setObjectName("ModifyToolbar");
     modifyBar->setIconSize(iconSize);
-    for (QAction* a : modifyActs) modifyBar->addAction(a);
+    for (QAction* a : modifyActs) {
+        if (a) modifyBar->addAction(a);
+        else modifyBar->addSeparator();
+    }
     QToolBar* measureBar = addToolBar("Measure");
     measureBar->setObjectName("MeasureToolbar");
     measureBar->setIconSize(iconSize);
@@ -4369,7 +4375,15 @@ void MainWindow::syncPanelField(bool force) {
     const QString key = myOpPanel->activeFieldKey();
     if (key == myPanelFieldKey && !force) return;
     myPanelFieldKey = key;
-    if (key.isEmpty()) return;  // the folder field: a click in the tree
+    if (key == "folder") return;  // the folder field: a click in the tree
+    if (key.isEmpty()) {  // no field active: all frozen (white / red), the selection free again
+        if (!myOpPanel->visibleInputs().empty()) {
+            const QScopedValueRollback syncing(mySyncingPanel, true);
+            selectShapes({});
+        }
+        updateInputMarker();
+        return;
+    }
     const QScopedValueRollback syncing(mySyncingPanel, true);
     const int channel = myOpPanel->activeChannel();
     if (channel >= 0) {
@@ -5712,6 +5726,8 @@ void MainWindow::onUserSelectionChanged() {
             }
             return;
         }
+        // No field active: the selection is free (nothing goes into the fields).
+        if (myOpPanel->activeFieldKey().isEmpty() && !myOpPanel->visibleInputs().empty()) return;
         // A Single field: the last thing selected that it takes; then the next empty field, if any.
         if (myOpPanel->activeIsSingle()) {
             auto picks = selectionInputs();

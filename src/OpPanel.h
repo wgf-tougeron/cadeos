@@ -130,7 +130,9 @@ public:
     bool activeMirrors() const;
     int activeChannel() const;  // the active field's channel (-1: none)
     bool activeIsSingle() const;
-    /// Identifies the active field ("" : none, or the folder field).
+    /// Leaves the pick mode: no field active (all frozen).
+    void deactivate();
+    /// Identifies the active field ("": none, "folder": the folder field).
     QString activeFieldKey() const;
     /// What the active field holds.
     std::vector<std::pair<TopoDS_Shape, QString>> activeContent() const;
@@ -227,6 +229,7 @@ signals:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;  // a click on the panel itself: no field active
 
 private:
     struct Field {

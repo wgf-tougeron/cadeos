@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QMouseEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -475,6 +476,8 @@ QString OpPanel::activeField() const {
 }
 
 void OpPanel::finish() {
+    for (const Value& v : myValues)
+        if (v.widget) v.widget->installEventFilter(this);  // clicked or focused: no field active
     // Another tab: its fields start empty (the common ones are kept).
     connect(myTabs, &QTabWidget::currentChanged, this, [this] {
         for (auto& f : myFields)
@@ -889,8 +892,22 @@ bool OpPanel::activeIsSingle() const {
     return !myFolderActive && myActive && myActive->spec.kind == FieldKind::Single;
 }
 
+void OpPanel::deactivate() {
+    if (!myActive && !myFolderActive) return;
+    myActive = nullptr;
+    myFolderActive = false;
+    refresh();
+    emit expectedInputChanged();
+}
+
+void OpPanel::mousePressEvent(QMouseEvent* event) {
+    deactivate();
+    OperationPanel::mousePressEvent(event);
+}
+
 QString OpPanel::activeFieldKey() const {
-    if (myFolderActive || !myActive) return {};
+    if (myFolderActive) return "folder";
+    if (!myActive) return {};
     return QString("%1:%2").arg(myActive->spec.name).arg(myActive->tab);
 }
 
@@ -1057,6 +1074,10 @@ void OpPanel::emitAllChanged() {
 }
 
 bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
+    // A value (number, choice, option...) clicked or focused: no field active.
+    if ((event->type() == QEvent::MouseButtonPress || event->type() == QEvent::FocusIn) &&
+        std::any_of(myValues.begin(), myValues.end(), [&](const Value& v) { return v.widget == watched; }))
+        deactivate();
     if (myFolder && watched == myFolder) {
         if (event->type() == QEvent::MouseButtonPress && !myFolderActive) {  // the next tree click: the folder
             myFolderActive = true;
@@ -1226,12 +1247,14 @@ OperationPanel::Pick OpPanel::takeSelection() {
         f->shapes = {shape};
         f->names = QStringList{name};
         f->ids = {myNextId++};
-        // A single shape: on to the next empty field, if any.
+        // A single shape: on to the next empty field, if any; otherwise no field is active (it is frozen).
+        Field* next = nullptr;
         for (Field* g : visibleFields())
             if (g->shapes.empty()) {
-                myActive = g;
+                next = g;
                 break;
             }
+        myActive = next;
     }
     if (!any) {
         if (replaced) {
