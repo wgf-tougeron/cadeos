@@ -1200,6 +1200,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     connect(myNavTimer, &QTimer::timeout, this, &MainWindow::navigationTick);
     buildShortcutRegistry();
     applyShortcuts();
+    if (!mySketchBar) createSketchBar();  // now (hidden): its buttons get their labels like the others'
     applyToolbarLabels();
 
     // Left of the status bar: the keys usable now (hidden while a message is shown).
@@ -13753,6 +13754,17 @@ void MainWindow::createSketchBar() {
     mySketchBar->addSeparator();
     mySketchBar->addAction(icons::accept(), "Finish sketch", this, [this] { finishSketch(true); });
     mySketchBar->addAction(icons::reject(), "Cancel sketch", this, [this] { finishSketch(false); });
+    // Short labels by default (the toolbars' label rule: a reminder only); the user's own win (Toolbar labels).
+    static const std::map<QString, QString> shortLabels = {
+        {"Point", "Point"}, {"Segment", "Seg."}, {"Arc", "Arc"}, {"Circle", "Circle"}, {"Rectangle", "Rect."},
+        {"Ellipse", "Ellipse"}, {"Spline (through points)", "Spline"}, {"B-spline (poles)", "B-spl."},
+        {"Project an edge", "Proj."}, {"Auxiliary", "Aux."}, {"Coincident", "Coinc."}, {"Horizontal", "Horiz."},
+        {"Vertical", "Vert."}, {"Parallel", "Para."}, {"Perpendicular", "Perp."}, {"Tangent", "Tang."},
+        {"Equal", "Equal"}, {"Distance", "Dist."}, {"Horizontal distance", "H dist."},
+        {"Vertical distance", "V dist."}, {"Radius", "Radius"}, {"Angle", "Angle"}, {"Measure only", "Meas."},
+        {"Anchor", "Anchor"}, {"Face the sketch", "Face"}, {"Finish sketch", "Finish"}, {"Cancel sketch", "Cancel"}};
+    for (QAction* a : mySketchBar->actions())
+        if (const auto it = shortLabels.find(a->text()); it != shortLabels.end()) a->setProperty("shortLabel", it->second);
     mySketchBar->hide();
 }
 
