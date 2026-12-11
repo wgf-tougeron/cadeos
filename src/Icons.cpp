@@ -297,6 +297,10 @@ QIcon orientation() {
     return renderPixels(pixelicons::orientation());
 }
 
+QIcon boundary() {
+    return renderPixels(pixelicons::boundary());
+}
+
 QIcon reverseEdges() {
     return renderPixels(pixelicons::reverseEdges());
 }

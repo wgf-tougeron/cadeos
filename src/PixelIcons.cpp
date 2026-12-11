@@ -760,6 +760,17 @@ QImage orientation() {
     return im;
 }
 
+QImage boundary() {
+    // A light square face, its outline in thick ink: the boundary.
+    QImage im = blank();
+    Pix inside, ring;
+    for (int y = 4; y <= 19; ++y)
+        for (int x = 4; x <= 19; ++x) (x <= 6 || x >= 17 || y <= 6 || y >= 17 ? ring : inside).insert({x, y});
+    put(im, inside, kGrayTop);
+    put(im, ring, kInk);
+    return im;
+}
+
 QImage reverseEdges() {
     // Two edges, the top one pointing right, the bottom one left (2-pixel strokes, 45-degree heads).
     QImage im = blank();

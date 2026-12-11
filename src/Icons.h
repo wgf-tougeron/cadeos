@@ -58,6 +58,7 @@ QIcon circleSelection();
 QIcon connections();
 QIcon orientation();  // edges' directions shown
 QIcon reverseEdges();
+QIcon boundary();
 /// The application's icon: an iso cube cut through (two slabs and an empty
 /// third), the blue gradients of the faces; transparent background.
 QIcon application();

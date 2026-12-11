@@ -1624,6 +1624,8 @@ void MainWindow::createActions() {
     measureActs.push_back(measureMenu->addAction(icons::normal(), "Normal", this, [this] { startOp(Op::Normal); }));
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
+    measureActs.push_back(measureMenu->addAction(icons::boundary(), "Get boundary shapes", this,
+                                                 [this] { startOp(Op::Boundary); }));
 
     // --- Mesh: meshes of the objects, for viewing (in memory; their settings saved) ---
     QMenu* meshMenu = menuBar()->addMenu("Mes&h");
@@ -5537,7 +5539,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse edges"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse edges"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -7704,6 +7706,9 @@ void MainWindow::startOp(Op op) {
             p->addField(p->addTab("With tools"), {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
             p->addTab("Between their parts");  // each compound: its shapes cut one another
             break;
+        case Op::Boundary:  // each shape: its boundary (free ends, boundary wires, boundary shells)
+            p->addField(-1, {"shapes", "Shapes", "click the wires / shells / compsolids", K::Set, {}, userMode, true, false});
+            break;
         case Op::ReverseEdges:  // edges, or whole objects / sub-shapes for all their edges
             p->addField(-1, {"shapes", "Shapes", "click the edges (or shapes: all their edges)", K::Set, {}, userMode,
                              true, false});
@@ -8228,7 +8233,7 @@ void MainWindow::updateOp() {
     if (!p) return;
     // Several shapes processed one by one: one result each (into a collection).
     myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate || myOp == Op::Sweep ||
-                   myOp == Op::Offset ||
+                   myOp == Op::Offset || myOp == Op::Boundary ||
                    myOp == Op::Helix ||
                    myOp == Op::Projection || myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation ||
                    myOp == Op::MoveTo) &&
@@ -9219,6 +9224,24 @@ void MainWindow::updateOp() {
             if (result.IsNull()) break;
             myInPlace.emplace_back(owner, build::simplest(result));
             shape = result;
+            break;
+        }
+        case Op::Boundary: {
+            baseName = "Boundary";
+            const auto sources = p->shapes("shapes");
+            if (sources.empty()) {
+                need = "Click the wires / shells / compsolids.";
+                break;
+            }
+            std::vector<TopoDS_Shape> results;
+            for (const TopoDS_Shape& s : sources) {
+                const TopoDS_Shape b = build::boundary(s, &error);
+                if (b.IsNull()) break;
+                results.push_back(b);
+            }
+            if (!error.isEmpty()) break;
+            shape = oneOrCompound(results);
+            kind = kindFor(shape);
             break;
         }
         case Op::ReverseEdges: {

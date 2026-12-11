@@ -740,6 +740,58 @@ TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, co
     }
 }
 
+TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error) {
+    try {
+        TopoDS_Compound pieces;
+        BRep_Builder builder;
+        builder.MakeCompound(pieces);
+        if (TopExp_Explorer(shape, TopAbs_SOLID).More()) {
+            TopTools_IndexedDataMapOfShapeListOfShape solidsOf;
+            TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_FACE, TopAbs_SOLID, solidsOf);
+            std::vector<TopoDS_Shape> faces;
+            for (int i = 1; i <= solidsOf.Extent(); ++i)
+                if (solidsOf(i).Extent() == 1) faces.push_back(solidsOf.FindKey(i));
+            if (faces.empty()) return fail(error, "No boundary: every face is shared by two solids.");
+            return simplest(make(PrimKind::Shell, faces, error));
+        }
+        if (TopExp_Explorer(shape, TopAbs_FACE).More()) {
+            TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+            TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
+            Handle(TopTools_HSequenceOfShape) edges = new TopTools_HSequenceOfShape();
+            for (int i = 1; i <= facesOf.Extent(); ++i) {
+                const TopoDS_Edge& e = TopoDS::Edge(facesOf.FindKey(i));
+                if (facesOf(i).Extent() != 1 || BRep_Tool::Degenerated(e)) continue;
+                if (BRep_Tool::IsClosed(e, TopoDS::Face(facesOf(i).First()))) continue;  // a seam: inside the face
+                edges->Append(e);
+            }
+            if (edges->IsEmpty()) return fail(error, "No boundary: the faces are closed.");
+            Handle(TopTools_HSequenceOfShape) wires;
+            ShapeAnalysis_FreeBounds::ConnectEdgesToWires(edges, 1e-7, Standard_False, wires);
+            for (int i = 1; i <= wires->Length(); ++i) builder.Add(pieces, wires->Value(i));
+            return simplest(pieces);
+        }
+        // Edges: the vertices where one edge end only meets (a closed edge counts twice).
+        std::map<int, int> ends;
+        TopTools_IndexedMapOfShape vertices;
+        for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) {
+            TopoDS_Vertex a, b;
+            TopExp::Vertices(TopoDS::Edge(ex.Current()), a, b);
+            for (const TopoDS_Vertex& v : {a, b})
+                if (!v.IsNull()) ++ends[vertices.Add(v)];
+        }
+        bool any = false;
+        for (const auto& [i, n] : ends)
+            if (n == 1) {
+                builder.Add(pieces, vertices(i));
+                any = true;
+            }
+        if (!any) return fail(error, vertices.IsEmpty() ? "No boundary: no edges." : "No boundary: the edges are closed.");
+        return simplest(pieces);
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
 TopoDS_Shape reverseEdges(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, int* kept) {
     if (kept) *kept = 0;
     TopTools_IndexedDataMapOfShapeListOfShape facesOf;

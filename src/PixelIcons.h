@@ -29,6 +29,7 @@ QImage displayMode(int mode);
 QImage connections();
 QImage orientation();
 QImage reverseEdges();
+QImage boundary();
 QImage changeColor();
 QImage randomColors();
 QImage transparency();
