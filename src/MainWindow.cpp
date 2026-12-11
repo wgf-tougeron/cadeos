@@ -4387,10 +4387,6 @@ void MainWindow::syncPanelField(bool force) {
     const QString key = myOpPanel->activeFieldKey();
     if (key == myPanelFieldKey && !force) return;
     myPanelFieldKey = key;
-    // Hide tools / sources: they hide / show again as their field is left / entered.
-    if ((myOpPanel->hasOption("hideTools") && myOpPanel->option("hideTools")) ||
-        (myOpPanel->hasOption("hideSources") && myOpPanel->option("hideSources")))
-        QTimer::singleShot(0, this, [this] { if (myOpPanel) updateOp(); });
     if (key == "folder") return;  // the folder field: a click in the tree
     if (key.isEmpty()) {  // no field active: all frozen (white / red), the selection free again
         if (!myOpPanel->visibleInputs().empty()) {
@@ -7996,15 +7992,13 @@ void MainWindow::startOp(Op op) {
                      : op == Op::Cut                                                        ? true  // as before (issue 169)
                                                                                             : gOptions.copy);
     // Split / Cut: the tools can go too (they were only there to cut), or be hidden meanwhile (issue 162).
-    if (op == Op::Split || op == Op::Cut) {
-        p->addOption(-1, "deleteTools", "Delete tools", false);
-        p->addOption(-1, "hideTools", "Hide tools", false);
-    }
+    if (op == Op::Split || op == Op::Cut) p->addOption(-1, "deleteTools", "Delete tools", false);
     // Hide sources: the objects of Shapes hidden while the operation is open, as if hidden in the tree (the
     // white wireframe is Show original's, apart); no effect on objects moving themselves (no copy).
     if (p->fieldTab("shapes") != -2 && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
         op != Op::Triangulate)
         p->addOption(-1, "hideSources", "Hide sources", false);
+    if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
@@ -8168,11 +8162,11 @@ void MainWindow::updateOp() {
     myInPlace.clear();
     myInPlaceDeleted.clear();
     // Hide tools (issue 162) / Hide sources: their objects not drawn in the active view while the operation
-    // is open (not while their field is being filled: a click must still reach them).
+    // is open (checked: hidden, nothing else).
     {
         std::set<int> hidden;
         for (const auto& [option, field] : {std::pair{"hideTools", "tools"}, {"hideSources", "shapes"}})
-            if (p->hasOption(option) && p->option(option) && !p->activeFieldKey().startsWith(QString(field) + ":"))
+            if (p->hasOption(option) && p->option(option))
                 for (const TopoDS_Shape& t : p->shapes(field)) {
                     int index = 0;
                     Part* whole = wholePartOf(t);
