@@ -4048,6 +4048,9 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
         updateInputMarker();
         return;
     }
+    // Until the selection is taken, an active field must not empty it (issue 156: New point, a face
+    // selected: the "On face" tab's Face field emptied the selection before taking it).
+    mySyncingPanel = true;
     panel->selectTabFor(selectedType);  // takes the selected input if it changes the tab
     applyPanelSelectionMode();
     // The active channel fills the fields (issue 103); other channels clicked during the
@@ -4067,6 +4070,8 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
             myOpPanel->setCurrentTab(1);
             applyPanelSelectionMode();
         } else if (any && !onlyPoints) {
+            mySyncingPanel = false;
+            syncPanelField(true);
             updateInputMarker();
             return;  // nothing taken
         }
@@ -4074,6 +4079,7 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     // An input may already be selected (several, in order, for a list of inputs).
     const OperationPanel::Pick initial = panel->takeSelection();
     if (initial != OperationPanel::Pick::None) panel->initialSelectionTaken();  // on to the next field (axis...)
+    mySyncingPanel = false;
     if (myOpPanel) syncPanelField(true);  // the selection: what the active field holds
     else if (initial != OperationPanel::Pick::None && panel->consumesSelection()) clearSelectionQuietly();
     updateInputMarker();
@@ -5730,6 +5736,18 @@ void MainWindow::applyPanelSelectionMode() {
 void MainWindow::onUserSelectionChanged() {
     DLOG_SLOW("MainWindow::onUserSelectionChanged");
     if (!myPanel || (myGrabbing && !myGrabPassClick)) return;
+    // New point, Coordinates, not live: a point clicked gives its X, Y, Z (issue 164).
+    if (myOp == Op::Point && myOpPanel && !myAgentStart && !mySyncingPanel && myOpPanel->currentTab() == 0 && !myPointLive) {
+        for (const auto& [shape, name] : selectionInputs())
+            if (!shape.IsNull() && shape.ShapeType() == TopAbs_VERTEX) {
+                const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(shape));
+                QString ignored;
+                myOpPanel->setValues(QJsonObject{{"x", at.X()}, {"y", at.Y()}, {"z", at.Z()}}, &ignored);
+                updateOp();
+                break;
+            }
+        return;
+    }
     if (myOpPanel && !myAgentStart && !mySyncingPanel) {
         // The active Set / List field: a copy of its channel's selection (another channel active:
         // the field stays as it is).
