@@ -3357,7 +3357,11 @@ bool MainWindow::removeSelectedSubShapes() {
 void MainWindow::deleteSelection() {
     DLOG_SLOW("MainWindow::deleteSelection");
     // Inputs selected in a list of the operation panel: Del removes them from it.
-    if (myOpPanel && myOpPanel->removeHighlighted()) return;
+    // During an operation Del deletes nothing else (the selection is the operation's inputs).
+    if (myPanel) {
+        if (myOpPanel && myOpPanel->removeHighlighted() && myOpPanel->activeMirrors()) syncPanelField(true);
+        return;
+    }
     finishOperation();  // the panel may refer to the objects being deleted
     // Sub-shapes selected: removed from their objects at once (no confirmation:
     // Ctrl+Z gives them back).
@@ -3986,6 +3990,9 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     myPanel = panel;
     connect(panel, &OperationPanel::expectedInputChanged, this,
             &MainWindow::applyPanelSelectionMode);
+    connect(panel, &OperationPanel::expectedInputChanged, this, [this] { syncPanelField(); });
+    if (auto* op = qobject_cast<OpPanel*>(panel)) connect(op, &OpPanel::channelChosen, this, &MainWindow::panelChannelChosen);
+    myPanelFieldKey.clear();
     connect(panel, &OperationPanel::inputsChanged, this, &MainWindow::updateInputMarker);
     myParamsDock->raise();  // in front of Info
     myPropsScroll->hide();
@@ -4054,10 +4061,9 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     }
     // An input may already be selected (several, in order, for a list of inputs).
     const OperationPanel::Pick initial = panel->takeSelection();
-    if (initial != OperationPanel::Pick::None) {
-        panel->initialSelectionTaken();  // on to the next field (axis, points...)
-        if (panel->consumesSelection()) clearSelectionQuietly();
-    }
+    if (initial != OperationPanel::Pick::None) panel->initialSelectionTaken();  // on to the next field (axis...)
+    if (myOpPanel) syncPanelField(true);  // the selection: what the active field holds
+    else if (initial != OperationPanel::Pick::None && panel->consumesSelection()) clearSelectionQuietly();
     updateInputMarker();
 }
 
@@ -4204,6 +4210,7 @@ void MainWindow::okAndContinue() {
     myTransformed.clear();
     myTransformDelta = gp_Trsf();
     p->clearInputs();
+    syncPanelField(true);  // its channel emptied with it
     p->setResultName(QString());
     myMouseModeDone = false;  // the mouse mode again once the shapes are given
     if (myOp == Op::Point) myPointLive = true;  // New point: the point under the cursor again
@@ -4282,22 +4289,20 @@ void MainWindow::restoreSelection(const Channel& c) {
 void MainWindow::setActiveChannel(int channel) {
     DLOG_SLOW("MainWindow::setActiveChannel");
     if (channel == myActiveChannel || channel < 0 || channel >= kChannels) return;
-    if (myPanel) {  // during an operation: the channel's content goes into the active field
-        myChannelActs[myActiveChannel]->setChecked(true);
-        const auto inputs = channelInputs(myChannels[channel]);
-        if (!myOpPanel || inputs.empty()) {
-            statusBar()->showMessage(QString("Channel %1 is empty.").arg(channel + 1), 3000);
-            return;
-        }
-        if (!myOpPanel->fillActive(inputs)) {
-            statusBar()->showMessage("This cannot go into the active field of the operation.", 4000);
-            return;
-        }
-        myOpChannels.insert(channel);  // emptied on OK
-        updateInputMarker();
+    const QScopedValueRollback syncing(mySyncingPanel, true);
+    switchChannel(channel);
+    // During an operation: the active field showing this channel follows it (another channel: it
+    // stays frozen, e.g. while objects to hide are selected there).
+    if (myOpPanel && !myAgentStart && myOpPanel->activeMirrors() && myOpPanel->activeChannel() == channel) {
+        myOpPanel->mirrorActive(selectionInputs());
         tryStartMouseMode();
-        return;
     }
+    if (myPanel) updateInputMarker();
+}
+
+void MainWindow::switchChannel(int channel) {
+    DLOG_SLOW("MainWindow::switchChannel");
+    if (channel == myActiveChannel || channel < 0 || channel >= kChannels) return;
     myChannels[myActiveChannel] = captureSelection();
     // The channel left: unselected first, so that it never shows the new color.
     mySyncing = true;
@@ -4336,6 +4341,57 @@ std::vector<std::pair<TopoDS_Shape, QString>> MainWindow::channelInputs(const Ch
         if (subShapeMap(part, k.shape.ShapeType()).Contains(k.shape)) inputs.emplace_back(k.shape, k.name);
     }
     return inputs;
+}
+
+std::vector<std::pair<TopoDS_Shape, QString>> MainWindow::selectionInputs() const {
+    std::vector<std::pair<TopoDS_Shape, QString>> inputs;
+    for (const SubShape& s : selectionInOrder()) inputs.emplace_back(s.shape, s.name);
+    return inputs;
+}
+
+void MainWindow::selectShapes(const std::vector<std::pair<TopoDS_Shape, QString>>& shapes) {
+    DLOG_SLOW("MainWindow::selectShapes");
+    Channel c;
+    for (const auto& [shape, name] : shapes) {
+        if (Part* whole = wholePartOf(shape)) {
+            c.parts.push_back(whole->id);
+            continue;
+        }
+        int index = 0;
+        if (Part* owner = subShapeOwner(shape, index)) c.subShapes.push_back({owner->id, shape, name});
+    }
+    restoreSelection(c);
+}
+
+void MainWindow::syncPanelField(bool force) {
+    DLOG_SLOW("MainWindow::syncPanelField");
+    if (!myOpPanel || myAgentStart || mySyncingPanel) return;
+    const QString key = myOpPanel->activeFieldKey();
+    if (key == myPanelFieldKey && !force) return;
+    myPanelFieldKey = key;
+    if (key.isEmpty()) return;  // the folder field: a click in the tree
+    const QScopedValueRollback syncing(mySyncingPanel, true);
+    const int channel = myOpPanel->activeChannel();
+    if (channel >= 0) {
+        switchChannel(channel);
+        myOpChannels.insert(channel);  // emptied on OK
+    } else if (!myOpPanel->activeIsSingle()) {
+        return;  // a field filled by buttons
+    }
+    selectShapes(myOpPanel->activeContent());  // the channel holds what the field holds
+    updateInputMarker();
+}
+
+void MainWindow::panelChannelChosen(int channel) {
+    DLOG_SLOW("MainWindow::panelChannelChosen");
+    if (!myOpPanel) return;
+    const QScopedValueRollback syncing(mySyncingPanel, true);
+    myPanelFieldKey = myOpPanel->activeFieldKey();
+    switchChannel(channel);
+    myOpChannels.insert(channel);
+    myOpPanel->mirrorActive(selectionInputs());  // the field shows that channel's selection
+    updateInputMarker();
+    tryStartMouseMode();
 }
 
 void MainWindow::setSelectMode(SelectMode mode) {
@@ -5590,6 +5646,10 @@ void MainWindow::updateInputMarker() {
         ctx->Remove(myHighlightMarker, Standard_False);
         myHighlightMarker.Nullify();
     }
+    if (!mySecondaryMarker.IsNull()) {
+        ctx->Remove(mySecondaryMarker, Standard_False);
+        mySecondaryMarker.Nullify();
+    }
     auto marker = [&](const TopoDS_Shape& shape, const Quantity_Color& color) {
         Handle(AIS_Shape) m = new AIS_Shape(shape);
         m->SetColor(color);
@@ -5603,21 +5663,17 @@ void MainWindow::updateInputMarker() {
     // Change color: the colors themselves are the feedback (no white over them);
     // the panel's "Show original" unchecked: none either.
     const bool show = myOpPanel && myOp != Op::ChangeColor && myOpPanel->option("showOriginal");
-    TopoDS_Shape inputs = myPanel && show ? myPanel->inputsShape() : TopoDS_Shape();
-    // The tools (Split, Cut, Remove sub-shapes...) are not originals: not drawn in white (issue 122).
-    if (!inputs.IsNull() && myOpPanel) {
-        const auto tools = myOpPanel->shapes("tools");
-        if (!tools.empty()) {
-            TopoDS_Compound kept;
-            BRep_Builder builder;
-            builder.MakeCompound(kept);
-            for (TopoDS_Iterator it(inputs); it.More(); it.Next())
-                if (std::none_of(tools.begin(), tools.end(), [&](const TopoDS_Shape& t) { return t.IsSame(it.Value()); }))
-                    builder.Add(kept, it.Value());
-            inputs = kept;
-        }
+    // The frozen fields: the main one (the shapes processed) in white, the others (axis, tools...) in red.
+    // The active field is the selection itself (in its channel's color), unless its channel is not the
+    // active one.
+    if (show) {
+        const bool activeShown = !myAgentStart && ((myOpPanel->activeMirrors() && myOpPanel->activeChannel() == myActiveChannel) ||
+                                                   myOpPanel->activeIsSingle());
+        const TopoDS_Shape main = myOpPanel->markedShape(true, !activeShown);
+        const TopoDS_Shape secondary = myOpPanel->markedShape(false, !activeShown);
+        if (!main.IsNull()) myInputMarker = marker(main, Quantity_Color(Quantity_NOC_WHITE));
+        if (!secondary.IsNull()) mySecondaryMarker = marker(secondary, Quantity_Color(Quantity_NOC_RED));
     }
-    if (!inputs.IsNull()) myInputMarker = marker(inputs, Quantity_Color(Quantity_NOC_WHITE));
     // Inputs selected in the panel's lists, on top of the white ones.
     const TopoDS_Shape picked = myPanel ? myPanel->highlightedShape() : TopoDS_Shape();
     if (!picked.IsNull()) myHighlightMarker = marker(picked, previewColor());
@@ -5644,6 +5700,31 @@ void MainWindow::applyPanelSelectionMode() {
 void MainWindow::onUserSelectionChanged() {
     DLOG_SLOW("MainWindow::onUserSelectionChanged");
     if (!myPanel || (myGrabbing && !myGrabPassClick)) return;
+    if (myOpPanel && !myAgentStart && !mySyncingPanel) {
+        // The active Set / List field: a copy of its channel's selection (another channel active:
+        // the field stays as it is).
+        if (myOpPanel->activeMirrors()) {
+            if (myOpPanel->activeChannel() == myActiveChannel) {
+                const QScopedValueRollback syncing(mySyncingPanel, true);
+                myOpPanel->mirrorActive(selectionInputs());
+                updateInputMarker();
+                tryStartMouseMode();
+            }
+            return;
+        }
+        // A Single field: the last thing selected that it takes; then the next empty field, if any.
+        if (myOpPanel->activeIsSingle()) {
+            auto picks = selectionInputs();
+            if (picks.empty()) return;
+            std::reverse(picks.begin(), picks.end());
+            const QString key = myOpPanel->activeFieldKey();
+            if (!myOpPanel->fillActive(picks))
+                statusBar()->showMessage("This cannot go into the active field of the operation.", 4000);
+            if (myOpPanel->activeFieldKey() == key) syncPanelField(true);  // the selection: the field's shape
+            tryStartMouseMode();
+            return;
+        }
+    }
     // Shift (or Ctrl, or the Add / Remove selection modes): the active Set / List
     // field gets more (or less); otherwise only what was clicked.
     const Qt::KeyboardModifiers keys = QGuiApplication::queryKeyboardModifiers();
@@ -7289,6 +7370,11 @@ void MainWindow::startOp(Op op) {
     const auto& titles = opTitles();
     const QString title = op == Op::Primitive ? "New " + prim::kindName(myPrimKind).toLower() : titles.at(op);
     myOpTitle = title;
+    {
+        std::vector<QIcon> channelIcons;
+        for (int i = 0; i < kChannels; ++i) channelIcons.push_back(icons::channel(i + 1, gTheme.channels[i]));
+        OpPanel::setChannelIcons(channelIcons);
+    }
     auto* p = new OpPanel(title, [this] {
         std::vector<std::pair<TopoDS_Shape, QString>> inputs;
         for (const SubShape& s : selectionInOrder()) inputs.emplace_back(s.shape, s.name);
@@ -7807,6 +7893,7 @@ void MainWindow::startOp(Op op) {
         }
     }
     p->finish();
+    p->setChannels(myActiveChannel);  // its Set / List fields show the active channel
     myOp = op;
     // Every operation that can make a new object (or folder): its name can be
     // given (translation / rotation: copies of sub-shapes; Detach: the detached

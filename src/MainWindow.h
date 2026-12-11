@@ -269,6 +269,19 @@ private:
     static bool sameChannel(const Channel& a, const Channel& b);
     void restoreSelection(const Channel& channel);
     void setActiveChannel(int channel);
+    /// The channel switch itself (the selection saved in the channel left, the other one restored).
+    void switchChannel(int channel);
+    // --- Operation fields and channels: the active Set / List field shows its channel's selection, a
+    // Single field takes the active channel's; the other fields are frozen (drawn white / red) ---
+    QString myPanelFieldKey;     // the active field last synchronized
+    bool mySyncingPanel = false;
+    /// The active field changed: its channel becomes active and holds what the field holds.
+    void syncPanelField(bool force = false);
+    /// A channel button of the active field: the field shows that channel.
+    void panelChannelChosen(int channel);
+    /// The selection of the active channel becomes these shapes (objects and sub-shapes).
+    void selectShapes(const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
+    std::vector<std::pair<TopoDS_Shape, QString>> selectionInputs() const;
     /// The shapes of a channel, as inputs (objects of collections included).
     std::vector<std::pair<TopoDS_Shape, QString>> channelInputs(const Channel& channel) const;
     /// Fills the operation's fields from the channels (see above); false if
@@ -582,6 +595,7 @@ private:
     void applyPanelSelectionMode();    // selection mode expected by the panel's inputs
     void updateInputMarker();          // the panel's inputs drawn in white
     Handle(AIS_Shape) myInputMarker;
+    Handle(AIS_Shape) mySecondaryMarker;  // the other fields' inputs (axis, tools...), in red
     void onUserSelectionChanged();     // feeds the panel, or ends the operation
     void updateOwnerHighlight();       // tree: objects owning the selected sub-shapes
     std::set<TopAbs_ShapeEnum> mySubShapeTypesBefore;  // restored when the panel closes

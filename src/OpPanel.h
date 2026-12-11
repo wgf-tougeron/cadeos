@@ -10,8 +10,13 @@
 //             reordered by drag and drop.
 // Fields above the tabs ("common") are shared by all the tabs.
 //
-// The *active* field (its frame outlined) receives the next click in the 3D view
-// or the tree, and the selection mode follows it. After a click, a Single field
+// The *active* field (its frame outlined, "pick mode") follows the selection; the
+// others are frozen. A Set / List field shows one selection channel (4 buttons
+// under its name; by default the channel active when the panel opened): while
+// active it is a copy of that channel's selection, made with any selection tool.
+// A Single field, while active, takes the active channel's selection. The selection
+// mode follows the active field. (Older description, for Single fields and for the
+// agents' / programmatic fillings:) After a click, a Single field
 // hands over to the next empty field (if any); a Set / List field stays active.
 // A click in a field makes it active. A shape already
 // in the active Set / List field is removed by a click; in a Set / List, items
@@ -27,6 +32,7 @@
 #include "OperationPanel.h"
 
 #include <QColor>
+#include <QIcon>
 #include <QJsonArray>
 #include <QStringList>
 #include <memory>
@@ -116,6 +122,24 @@ public:
     /// The field of the current tab (or the first common one), for manual fields.
     QString activeField() const;
     void finish();
+    /// The channel buttons' icons (set once by the main window, before panels are made).
+    static void setChannelIcons(const std::vector<QIcon>& icons);
+    /// Every Set / List field shows this channel (at opening: the active one).
+    void setChannels(int channel);
+    /// The active field follows a channel's selection (a Set / List field, not manual).
+    bool activeMirrors() const;
+    int activeChannel() const;  // the active field's channel (-1: none)
+    bool activeIsSingle() const;
+    /// Identifies the active field ("" : none, or the folder field).
+    QString activeFieldKey() const;
+    /// What the active field holds.
+    std::vector<std::pair<TopoDS_Shape, QString>> activeContent() const;
+    /// The active Set / List field becomes these shapes (those it takes, bigger shapes giving their
+    /// sub-shapes of its type); false if nothing changed.
+    bool mirrorActive(const std::vector<std::pair<TopoDS_Shape, QString>>& picks);
+    /// The inputs of the visible fields: the first field's (main: drawn in white) or the others'
+    /// (secondary: axis, tools...), the active field left out unless `withActive`.
+    TopoDS_Shape markedShape(bool main, bool withActive) const;
 
     // --- Values ---
     int currentTab() const;  // -1 without tabs
@@ -194,6 +218,8 @@ public:
     void initialSelectionTaken() override;
 
 signals:
+    /// A channel button of the active field was clicked: the field now shows this channel.
+    void channelChosen(int channel);
     /// An input or a value changed: the result must be recomputed.
     void changed();
     /// A display option of the preview changed (on top, show original): nothing to recompute.
@@ -212,6 +238,8 @@ private:
         QLineEdit* line = nullptr;   // Single
         QListWidget* list = nullptr; // Set / List
         QToolButton* button = nullptr;
+        int channel = 0;  // Set / List: the selection channel it shows
+        std::vector<QToolButton*> channelButtons;
     };
     struct Value {
         QString name;
@@ -221,6 +249,7 @@ private:
         QString label;
     };
 
+    static std::vector<QIcon>& channelIcons();
     QFormLayout* form(int tab);
     /// Where a value goes: its tab; common to all tabs: the general options (show original, preview,
     /// make a copy...) above the tabs, the others (both sides, scale, repetitions...) below them.

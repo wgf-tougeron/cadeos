@@ -176,7 +176,39 @@ void OpPanel::addField(int tab, const FieldSpec& spec) {
         row->addWidget(f->button, 0, Qt::AlignTop);
     }
     f->button->hide();  // a click in the field itself makes it active (the button only shows the state)
-    form(tab)->addRow(spec.label, row);
+    if (spec.kind != FieldKind::Single && !spec.manual && channelIcons().size() >= 4) {
+        // Under its name, the channel it shows: a click makes the field active and shows that channel.
+        auto* label = new QWidget;
+        auto* v = new QVBoxLayout(label);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->setSpacing(2);
+        v->addWidget(new QLabel(spec.label));
+        auto* grid = new QGridLayout;
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setSpacing(1);
+        for (int c = 0; c < 4; ++c) {
+            auto* b = new QToolButton;
+            b->setIcon(channelIcons()[size_t(c)]);
+            b->setIconSize(QSize(14, 14));
+            b->setCheckable(true);
+            b->setAutoRaise(true);
+            b->setObjectName(QString("channel%1_%2").arg(c + 1).arg(spec.name));
+            b->setToolTip(QString("Channel %1").arg(c + 1));
+            connect(b, &QToolButton::clicked, this, [this, raw, c] {
+                raw->channel = c;
+                if (myActive != raw) activate(raw);
+                refresh();
+                emit channelChosen(c);
+            });
+            grid->addWidget(b, c, 0);  // one column: 1 to 4 downwards
+            raw->channelButtons.push_back(b);
+        }
+        v->addLayout(grid);
+        v->addStretch();
+        form(tab)->addRow(label, row);
+    } else {
+        form(tab)->addRow(spec.label, row);
+    }
     myFields.push_back(std::move(f));
 }
 
@@ -831,6 +863,83 @@ bool OpPanel::accepts(const Field* f, TopAbs_ShapeEnum type) const {
     return acc.empty() || std::find(acc.begin(), acc.end(), type) != acc.end();
 }
 
+std::vector<QIcon>& OpPanel::channelIcons() {
+    static std::vector<QIcon> icons;
+    return icons;
+}
+
+void OpPanel::setChannelIcons(const std::vector<QIcon>& icons) {
+    channelIcons() = icons;
+}
+
+void OpPanel::setChannels(int channel) {
+    for (const auto& f : myFields) f->channel = channel;
+    refresh();
+}
+
+bool OpPanel::activeMirrors() const {
+    return !myFolderActive && myActive && myActive->spec.kind != FieldKind::Single && !myActive->spec.manual;
+}
+
+int OpPanel::activeChannel() const {
+    return activeMirrors() ? myActive->channel : -1;
+}
+
+bool OpPanel::activeIsSingle() const {
+    return !myFolderActive && myActive && myActive->spec.kind == FieldKind::Single;
+}
+
+QString OpPanel::activeFieldKey() const {
+    if (myFolderActive || !myActive) return {};
+    return QString("%1:%2").arg(myActive->spec.name).arg(myActive->tab);
+}
+
+std::vector<std::pair<TopoDS_Shape, QString>> OpPanel::activeContent() const {
+    std::vector<std::pair<TopoDS_Shape, QString>> content;
+    if (!myActive) return content;
+    for (size_t i = 0; i < myActive->shapes.size(); ++i) content.emplace_back(myActive->shapes[i], myActive->names.value(int(i)));
+    return content;
+}
+
+bool OpPanel::mirrorActive(const std::vector<std::pair<TopoDS_Shape, QString>>& picks) {
+    if (!activeMirrors()) return false;
+    Field* f = myActive;
+    const std::vector<TopoDS_Shape> before = f->shapes;
+    f->shapes.clear();
+    f->names.clear();
+    f->ids.clear();
+    if (!picks.empty()) {  // taken like clicks into the emptied field (types, sub-shapes of bigger shapes)
+        myPicksOverride = picks;
+        takeSelection();
+        myPicksOverride.reset();
+    }
+    const bool same = before.size() == f->shapes.size() &&
+                      std::equal(before.begin(), before.end(), f->shapes.begin(),
+                                 [](const TopoDS_Shape& a, const TopoDS_Shape& b) { return a.IsSame(b); });
+    if (same) return false;
+    refresh();
+    emit expectedInputChanged();
+    emitAllChanged();
+    return true;
+}
+
+TopoDS_Shape OpPanel::markedShape(bool main, bool withActive) const {
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    bool any = false;
+    const auto fields = visibleFields();
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if ((i == 0) != main) continue;
+        if (fields[i] == myActive && !myFolderActive && !withActive) continue;
+        for (const TopoDS_Shape& s : fields[i]->shapes) {
+            builder.Add(compound, s);
+            any = true;
+        }
+    }
+    return any ? TopoDS_Shape(compound) : TopoDS_Shape();
+}
+
 void OpPanel::activate(Field* f) {
     myFolderActive = false;
     myActive = f;
@@ -862,6 +971,8 @@ QString OpPanel::fieldStyle(const Field* f, bool active) const {
 
 void OpPanel::refresh() {
     myRefreshing = true;
+    for (const auto& f : myFields)
+        for (size_t c = 0; c < f->channelButtons.size(); ++c) f->channelButtons[c]->setChecked(int(c) == f->channel);
     if (myFolder) myFolder->setStyleSheet(myFolderActive ? kOutline : "");
     for (const auto& f : myFields) {
         const bool active = !myFolderActive && f.get() == myActive;
