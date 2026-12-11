@@ -5713,9 +5713,7 @@ void MainWindow::updateInputMarker() {
     if (show) {
         const bool activeShown = !myAgentStart && ((myOpPanel->activeMirrors() && myOpPanel->activeChannel() == myActiveChannel) ||
                                                    myOpPanel->activeIsSingle());
-        // Hide sources: no white trace of them either.
-        const bool hideMain = myOpPanel->hasOption("hideSources") && myOpPanel->option("hideSources");
-        const TopoDS_Shape main = hideMain ? TopoDS_Shape() : myOpPanel->markedShape(true, !activeShown);
+        const TopoDS_Shape main = myOpPanel->markedShape(true, !activeShown);
         const TopoDS_Shape secondary = myOpPanel->markedShape(false, !activeShown);
         if (!main.IsNull()) myInputMarker = marker(main, Quantity_Color(Quantity_NOC_WHITE));
         if (!secondary.IsNull()) mySecondaryMarker = marker(secondary, Quantity_Color(Quantity_NOC_RED));
@@ -7996,8 +7994,8 @@ void MainWindow::startOp(Op op) {
         p->addOption(-1, "deleteTools", "Delete tools", false);
         p->addOption(-1, "hideTools", "Hide tools", false);
     }
-    // Hide sources: what stays of Shapes where it was (its objects, or their white trace when they move
-    // themselves) not drawn while the result is previewed over it; not for the restyling operations.
+    // Hide sources: the objects of Shapes hidden while the operation is open, as if hidden in the tree (the
+    // white wireframe is Show original's, apart); no effect on objects moving themselves (no copy).
     if (p->fieldTab("shapes") != -2 && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
         op != Op::Triangulate)
         p->addOption(-1, "hideSources", "Hide sources", false);
