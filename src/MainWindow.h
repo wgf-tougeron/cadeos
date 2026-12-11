@@ -279,6 +279,9 @@ private:
     // Single field takes the active channel's; the other fields are frozen (drawn white / red) ---
     QString myPanelFieldKey;     // the active field last synchronized
     // The channels when the operation started: given back by Cancel (issue 166).
+    std::set<int> myOpHiddenParts;  // Hide tools: not drawn in the active view during the operation
+    bool hiddenForOp(const Part* p, int view) const { return myOpHiddenParts.count(p->id) && view == activeViewId(); }
+    QString myExportFolder;  // this study's batch export folder (app data "exportFolder")
     std::array<Channel, kChannels> myChannelsAtStart;
     int myActiveChannelAtStart = -1;  // -1: nothing to give back (agents)
     bool mySyncingPanel = false;

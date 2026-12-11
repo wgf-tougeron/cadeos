@@ -9,6 +9,7 @@
 #include <BRep_Tool.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <Graphic3d_ArrayOfPoints.hxx>
+#include <TColStd_HArray1OfByte.hxx>
 #include <Graphic3d_ArrayOfPolylines.hxx>
 #include <Graphic3d_ArrayOfTriangles.hxx>
 #include <Graphic3d_AspectFillArea3d.hxx>
@@ -607,10 +608,24 @@ void Presentation::Compute(const Handle(PrsMgr_PresentationManager)&, const Hand
         Handle(Graphic3d_Group) group = prs->NewGroup();
         group->SetGroupPrimitivesAspect(new Graphic3d_AspectLine3d(myColor, Aspect_TOL_SOLID, 1.5));
         group->AddPrimitiveArray(lines);
-        Handle(Graphic3d_Group) nodes = prs->NewGroup();
-        nodes->SetGroupPrimitivesAspect(
-            new Graphic3d_AspectMarker3d(Aspect_TOM_POINT, Quantity_Color(0.1, 0.1, 0.1, Quantity_TOC_RGB), 3));
-        nodes->AddPrimitiveArray(dots);
+        // The nodes with the triangle edges (issue 159): a bit bigger than the lines, so that they show.
+        if (myTriangleEdges) {
+            Handle(Graphic3d_Group) nodes = prs->NewGroup();
+            // A filled disk a few pixels wide (Aspect_TOM_POINT ignores its size here).
+            const int size = int(std::max(5.0, std::round(myEdgeWidth + 4)));
+            Handle(TColStd_HArray1OfByte) bits = new TColStd_HArray1OfByte(1, ((size + 7) / 8) * size);
+            bits->Init(0);
+            const double r = size / 2.0;
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x)
+                    if ((x + 0.5 - r) * (x + 0.5 - r) + (y + 0.5 - r) * (y + 0.5 - r) <= r * r) {
+                        const int byte = 1 + y * ((size + 7) / 8) + x / 8;
+                        bits->SetValue(byte, Standard_Byte(bits->Value(byte) | (0x80 >> (x % 8))));
+                    }
+            nodes->SetGroupPrimitivesAspect(new Graphic3d_AspectMarker3d(
+                Quantity_Color(0.1, 0.1, 0.1, Quantity_TOC_RGB), size, size, bits));
+            nodes->AddPrimitiveArray(dots);
+        }
     }
 }
 

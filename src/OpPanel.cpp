@@ -120,7 +120,7 @@ int OpPanel::addTab(const QString& label) {
 }
 
 QFormLayout* OpPanel::valueForm(int tab, const QString& name) {
-    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "Preview"};
+    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "hideTools", "hideSources", "Preview"};
     if (tab >= 0 || general.contains(name)) return form(tab);
     mySecondary->show();
     return static_cast<QFormLayout*>(mySecondary->layout());
@@ -314,7 +314,7 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
         if (name == "onTop" || name == "showOriginal") emit lookChanged(name);  // display only (issue 134)
         else emit changed();
     });
-    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools"};
+    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "hideTools", "hideSources"};
     if (tab < 0 && general.contains(name)) {  // the general options side by side, two per row
         if (!myGeneral) {
             auto* grid = new QWidget;

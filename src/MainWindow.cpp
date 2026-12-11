@@ -4387,6 +4387,10 @@ void MainWindow::syncPanelField(bool force) {
     const QString key = myOpPanel->activeFieldKey();
     if (key == myPanelFieldKey && !force) return;
     myPanelFieldKey = key;
+    // Hide tools / sources: they hide / show again as their field is left / entered.
+    if ((myOpPanel->hasOption("hideTools") && myOpPanel->option("hideTools")) ||
+        (myOpPanel->hasOption("hideSources") && myOpPanel->option("hideSources")))
+        QTimer::singleShot(0, this, [this] { if (myOpPanel) updateOp(); });
     if (key == "folder") return;  // the folder field: a click in the tree
     if (key.isEmpty()) {  // no field active: all frozen (white / red), the selection free again
         if (!myOpPanel->visibleInputs().empty()) {
@@ -5637,6 +5641,10 @@ void MainWindow::finishOperation(bool accept) {
         myChannels[size_t(start)] = Channel();  // it lives in the view and the tree
     }
     myActiveChannelAtStart = -1;
+    if (!myOpHiddenParts.empty()) {  // the hidden tools come back
+        myOpHiddenParts.clear();
+        updateVisibility();
+    }
     myPropsScroll->show();
     refreshProperties();
     if (accept) myNextUndoLabel = myOpTitle;  // "Undo Translation"...
@@ -5705,7 +5713,9 @@ void MainWindow::updateInputMarker() {
     if (show) {
         const bool activeShown = !myAgentStart && ((myOpPanel->activeMirrors() && myOpPanel->activeChannel() == myActiveChannel) ||
                                                    myOpPanel->activeIsSingle());
-        const TopoDS_Shape main = myOpPanel->markedShape(true, !activeShown);
+        // Hide sources: no white trace of them either.
+        const bool hideMain = myOpPanel->hasOption("hideSources") && myOpPanel->option("hideSources");
+        const TopoDS_Shape main = hideMain ? TopoDS_Shape() : myOpPanel->markedShape(true, !activeShown);
         const TopoDS_Shape secondary = myOpPanel->markedShape(false, !activeShown);
         if (!main.IsNull()) myInputMarker = marker(main, Quantity_Color(Quantity_NOC_WHITE));
         if (!secondary.IsNull()) mySecondaryMarker = marker(secondary, Quantity_Color(Quantity_NOC_RED));
@@ -6632,7 +6642,7 @@ void MainWindow::updateVisibility() {
         // in the active view; each view has its own look).
         // Shown in a view: itself and every folder above it, in that view.
         auto shownIn = [&](int view) {
-            return p != mySketchEdited && p->lookIn(view).visible && ancestorsVisibleIn(it, view);
+            return p != mySketchEdited && !hiddenForOp(p, view) && p->lookIn(view).visible && ancestorsVisibleIn(it, view);
         };
         const bool parentVisible = ancestorsVisibleIn(it, activeViewId());
         const bool visibleHere = p->lookIn(activeViewId()).visible;
@@ -7981,8 +7991,16 @@ void MainWindow::startOp(Op op) {
                      op == Op::AddSubShapes || op == Op::RemoveSubShapes || op == Op::Split ? false
                      : op == Op::Cut                                                        ? true  // as before (issue 169)
                                                                                             : gOptions.copy);
-    // Split / Cut: the tools can go too (they were only there to cut).
-    if (op == Op::Split || op == Op::Cut) p->addOption(-1, "deleteTools", "Delete tools", false);
+    // Split / Cut: the tools can go too (they were only there to cut), or be hidden meanwhile (issue 162).
+    if (op == Op::Split || op == Op::Cut) {
+        p->addOption(-1, "deleteTools", "Delete tools", false);
+        p->addOption(-1, "hideTools", "Hide tools", false);
+    }
+    // Hide sources: what stays of Shapes where it was (its objects, or their white trace when they move
+    // themselves) not drawn while the result is previewed over it; not for the restyling operations.
+    if (p->fieldTab("shapes") != -2 && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
+        op != Op::Triangulate)
+        p->addOption(-1, "hideSources", "Hide sources", false);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
@@ -8145,6 +8163,26 @@ void MainWindow::updateOp() {
                   (myOp == Op::Plane && p->currentTab() == 1 && p->shapes("faces").size() > 1);
     myInPlace.clear();
     myInPlaceDeleted.clear();
+    // Hide tools (issue 162) / Hide sources: their objects not drawn in the active view while the operation
+    // is open (not while their field is being filled: a click must still reach them).
+    {
+        std::set<int> hidden;
+        for (const auto& [option, field] : {std::pair{"hideTools", "tools"}, {"hideSources", "shapes"}})
+            if (p->hasOption(option) && p->option(option) && !p->activeFieldKey().startsWith(QString(field) + ":"))
+                for (const TopoDS_Shape& t : p->shapes(field)) {
+                    int index = 0;
+                    Part* whole = wholePartOf(t);
+                    if (!whole) whole = subShapeOwner(t, index);  // a sub-shape: its object
+                    // An object moving itself (translation... without copy) is the preview: kept.
+                    const bool movesItself = (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) &&
+                                             !(p->hasOption("copy") && p->option("copy")) && wholePartOf(t);
+                    if (whole && !movesItself) hidden.insert(whole->id);
+                }
+        if (hidden != myOpHiddenParts) {
+            myOpHiddenParts = hidden;
+            updateVisibility();
+        }
+    }
     // The preview: off by itself for big inputs (unless the box was clicked); off,
     // nothing is computed before OK (finishOperation asks for it then).
     // (While moving with the mouse, T / R / E / Scale, the preview stays: the
@@ -9804,6 +9842,7 @@ void MainWindow::newStudy() {
             Viewer::CenterMode(std::clamp(openSettings()->value("view/centerMode", 0).toInt(), 0, 2)));
     if (!myViews.empty()) setViewAntialiasing(myViews.front(), openSettings()->value("view/antialiasing", false).toBool());
     restoreCameras({});
+    myExportFolder.clear();
     myViewBackgrounds.clear();
     applyBackground(myViewer);
     setViewSize(myViewer, QSize());
@@ -9919,6 +9958,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     content.app["views"] = viewsState();
     content.app["cameras"] = camerasState();
     content.app["nextUid"] = myNextUid;
+    if (!myExportFolder.isEmpty()) content.app["exportFolder"] = myExportFolder;
     content.app["journal"] = myJournal;
     for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
         content.app[it.key()] = it.value();
@@ -9980,6 +10020,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     restoreViews(content.app["views"].toObject());
     restoreCameras(content.app["cameras"].toArray());
     myNextUid = std::max<qint64>(1, content.app["nextUid"].toInteger(1));
+    myExportFolder = content.app["exportFolder"].toString();
     giveUids();
     myJournal = content.app["journal"].toArray();
     for (int i = 0; i < myJournal.size(); ++i) {  // (no times kept: older journals had them)
@@ -11706,7 +11747,11 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     QLineEdit* separatorEdit = nullptr;  // batch export only
     DLOG_SLOW("MainWindow::exportOptionsDialog");
     const auto settings = openSettings();
-    c.folder = settings->value("export/folder", QDir::homePath()).toString();
+    // The folder of this study's batch exports (issue 160): its own, else the study file's folder (unsaved:
+    // the current directory).
+    c.folder = !myExportFolder.isEmpty()       ? myExportFolder
+               : !myStudyPath.isEmpty()        ? QFileInfo(myStudyPath).absolutePath()
+                                               : QDir::currentPath();
     c.format = std::max<int>(0, kExportFormats.indexOf(settings->value("export/format", "STL").toString()));
     c.meshSettings = QJsonDocument::fromJson(settings->value("export/meshSettings").toString().toUtf8()).object();
     c.mesh.level = meshview::Settings::fromJson(c.meshSettings).level;
@@ -11859,7 +11904,10 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     if (batch && separatorEdit) c.separator = separatorEdit->text();  // anything, several characters too (even nothing)
     // Remembered for the next time.
     if (batch) {
-        settings->setValue("export/folder", c.folder);
+        if (myExportFolder != c.folder) {  // this study's (saved with it)
+            myExportFolder = c.folder;
+            setModified(true);
+        }
         settings->setValue("export/format", kExportFormats[c.format]);
     }
     settings->setValue("export/meshSettings", QString::fromUtf8(QJsonDocument(c.meshSettings).toJson(QJsonDocument::Compact)));
@@ -12593,7 +12641,7 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
     std::set<int> meshViews;  // its mesh drawn there instead
     for (Viewer* v : myViews) {
         const Part::ViewLook look = p->lookIn(v->id());
-        if (p == mySketchEdited || !look.visible || !ancestorsVisibleIn(item, v->id())) continue;
+        if (p == mySketchEdited || hiddenForOp(p, v->id()) || !look.visible || !ancestorsVisibleIn(item, v->id())) continue;
         if (mesh && mesh->views.count(v->id())) {
             meshViews.insert(v->id());
             continue;
