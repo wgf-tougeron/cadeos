@@ -1,6 +1,8 @@
 // Qt widget hosting the OpenCascade 3D view, with Salome-like navigation.
 #pragma once
 
+class QTimer;
+
 #include <array>
 #include <functional>
 #include <gp_Lin.hxx>
@@ -137,6 +139,11 @@ public:
     void setCameraLocked(bool locked);
     void setStandardView(V3d_TypeOfOrientation orientation);
     void turnView(bool clockwise);
+    /// Look at a face (its outward normal `normal`): the camera turns about the rotation center only (no
+    /// pan, no zoom), smoothly, to look against the normal; the screen's up becomes the world axis (X, Y or
+    /// Z, projected on the face's plane, either way) nearest to the present up: the least turning.
+    /// `ups`: the directions the up may take (either way); none: the world's X, Y, Z.
+    void lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups = {});
     /// Sketch mode: a box (or a polygon with Shift) drawn from there by the left
     /// button held; given back by sketchRegion.
     void startRegionSelection(const QPoint& from);
@@ -280,6 +287,7 @@ protected:
     void leaveEvent(QEvent*) override;
 
 private:
+    QTimer* myLookTimer = nullptr;  // lookAt: the smooth turn
     enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick, PendingRightClick };
     bool myLeftDragSelects = true;  // preference: left drag = box / polygon, right drag = rotation
     bool mySketchMode = false;

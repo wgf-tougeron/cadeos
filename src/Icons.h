@@ -59,6 +59,7 @@ QIcon connections();
 QIcon orientation();  // edges' directions shown
 QIcon reverseEdges();
 QIcon boundary();
+QIcon lookAt();  // view bar: look at the selected face
 /// The application's icon: an iso cube cut through (two slabs and an empty
 /// third), the blue gradients of the faces; transparent background.
 QIcon application();

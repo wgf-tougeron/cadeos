@@ -224,6 +224,7 @@ private:
     bool myOpSeveral = false;  // the operation processes several shapes (results: a collection)
     void setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable);
     void setSelectionLocked(bool locked);
+    void lookAtSelectedFace(Viewer* view);
     /// What a folder's objects are, for its icons (and the objects themselves).
     struct FolderStates {
         icons::EyeState eye = icons::EyeState::Visible, selectable = icons::EyeState::Visible,

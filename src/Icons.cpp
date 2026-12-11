@@ -297,6 +297,22 @@ QIcon orientation() {
     return renderPixels(pixelicons::orientation());
 }
 
+QIcon lookAt() {
+    // A blue face seen straight on, an arrow coming at it from the viewer (a circle with a dot).
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.setBrush(QColor(0x5B, 0x86, 0xF0));
+        p.drawRect(QRectF(8, 8, 48, 48));
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(Qt::white);
+        p.drawEllipse(QPointF(32, 32), 13, 13);
+        p.setBrush(ink);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(32, 32), 4.5, 4.5);
+    }, true);
+}
+
 QIcon boundary() {
     return renderPixels(pixelicons::boundary());
 }

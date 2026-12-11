@@ -39,6 +39,7 @@
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepLProp_SLProps.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GC_MakeCircle.hxx>
 #include <Geom_TrimmedCurve.hxx>
@@ -6633,6 +6634,40 @@ void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelect
     setModified(true);
 }
 
+/// Look at face (view bar): the view turns about its rotation center to face the selected face (the normal at
+/// its parametric center, its orientation counted); no pan, no zoom.
+void MainWindow::lookAtSelectedFace(Viewer* view) {
+    DLOG_SLOW("MainWindow::lookAtSelectedFace");
+    TopoDS_Face face;
+    for (const SubShape& s : selectedSubShapes())
+        if (s.shape.ShapeType() == TopAbs_FACE) {
+            face = TopoDS::Face(s.shape);
+            break;
+        }
+    if (face.IsNull())
+        for (Part* p : selectedObjects())
+            if (!p->shape.IsNull() && p->shape.ShapeType() == TopAbs_FACE) {
+                face = TopoDS::Face(p->shape);
+                break;
+            }
+    if (face.IsNull()) {
+        statusBar()->showMessage("Look at face: select a face.", 3000);
+        return;
+    }
+    try {
+        BRepAdaptor_Surface surface(face);
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        BRepLProp_SLProps props(surface, (u0 + u1) / 2, (v0 + v1) / 2, 1, 1e-9);
+        if (!props.IsNormalDefined()) throw Standard_Failure("no normal");
+        gp_Dir normal = props.Normal();
+        if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+        view->lookAt(normal);
+    } catch (const Standard_Failure&) {
+        statusBar()->showMessage("Look at face: this face has no normal at its center.", 3000);
+    }
+}
+
 /// Lock / Unlock (issue 148): the selected objects, a folder's content too.
 void MainWindow::setSelectionLocked(bool locked) {
     DLOG_SLOW("MainWindow::setSelectionLocked");
@@ -13173,6 +13208,7 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         }
     add(icons::turnView(false), "Turn 90° counterclockwise", [view] { view->turnView(false); });
     add(icons::turnView(true), "Turn 90° clockwise", [view] { view->turnView(true); });
+    add(icons::lookAt(), "Look at face", [this, view] { lookAtSelectedFace(view); });
     bar->addSeparator();
     add(icons::saveView(), "Save image of the view", [this, view] { saveViewImage(view); });
     {  // antialiasing of this view (its default: Preferences)
@@ -13820,7 +13856,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
         v->setHoverEnabled(false);
     }
     setSketchTool(edited ? SketchTool::None : SketchTool::Segment);
-    if (!edited) faceSketchPlane();  // edited: the camera stays where it is
+    faceSketchPlane();  // new or edited: the view turns to face it
     if (edited) updateVisibility();  // the object hidden while it is edited
     dlog::write("sketch", edited ? "edit " + edited->name : QString("start"));
     sketchChanged();
@@ -13870,10 +13906,9 @@ void MainWindow::setSketchTool(SketchTool tool) {
 void MainWindow::faceSketchPlane() {
     DLOG_SLOW("MainWindow::faceSketchPlane");
     if (!mySketching) return;
-    const gp_Dir n = mySketch.plane.Direction(), up = mySketch.plane.YDirection();
-    myViewer->view()->SetProj(n.X(), n.Y(), n.Z());
-    myViewer->view()->SetUp(up.X(), up.Y(), up.Z());
-    myViewer->fitAll();
+    // Like Look at face: a smooth turn about the rotation center, the sketch's X or Y up (the nearest), no
+    // pan, no zoom.
+    myViewer->lookAt(mySketch.plane.Direction(), {mySketch.plane.XDirection(), mySketch.plane.YDirection()});
     updateSketchDisplay();
 }
 

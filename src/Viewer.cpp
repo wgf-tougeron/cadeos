@@ -1,4 +1,9 @@
 #include "Viewer.h"
+#include <memory>
+#include <QTimer>
+#include <QElapsedTimer>
+#include <gp_QuaternionSLerp.hxx>
+#include <gp_Quaternion.hxx>
 #include <Graphic3d_AspectFillArea3d.hxx>
 #include <map>
 #include <AIS_ColoredDrawer.hxx>
@@ -704,6 +709,63 @@ void Viewer::turnView(bool clockwise) {
     up.Rotate(gp_Ax1(gp::Origin(), cam->Direction()), clockwise ? -M_PI / 2 : M_PI / 2);
     cam->SetUp(up);
     myView->Redraw();
+}
+
+void Viewer::lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups) {
+    DLOG_SLOW("Viewer::lookAt");
+    const Handle(Graphic3d_Camera)& cam = myView->Camera();
+    const gp_Dir dir0 = cam->Direction(), up0 = cam->Up();
+    const gp_Dir dir1 = normal.Reversed();  // looking at the face from the side its normal points to
+    // The up: the world axis, projected on the plane facing the camera, nearest to the present up.
+    gp_Vec upNow = gp_Vec(up0) - gp_Vec(dir1) * gp_Vec(up0).Dot(gp_Vec(dir1));
+    if (upNow.Magnitude() < 1e-9) upNow = gp_Vec(dir0) - gp_Vec(dir1) * gp_Vec(dir0).Dot(gp_Vec(dir1));
+    gp_Dir up1 = gp::DZ();
+    double best = -2;
+    const std::vector<gp_Dir> axes = ups.empty() ? std::vector<gp_Dir>{gp::DX(), gp::DY(), gp::DZ()} : ups;
+    for (const gp_Dir& axis : axes)
+        for (double sign : {1.0, -1.0}) {
+            const gp_Vec v = gp_Vec(axis) * sign - gp_Vec(dir1) * (gp_Vec(axis) * sign).Dot(gp_Vec(dir1));
+            if (v.Magnitude() < 1e-6) continue;  // along the viewing direction
+            const double dot = upNow.Magnitude() < 1e-9 ? 0 : gp_Dir(v).Dot(gp_Dir(upNow));
+            if (dot > best) {
+                best = dot;
+                up1 = gp_Dir(v);
+            }
+        }
+    // The rotation taking the present frame (direction, up) to the new one, then slerped.
+    auto frame = [](const gp_Dir& d, const gp_Dir& u) {
+        const gp_Dir side = d.Crossed(u);
+        return gp_Mat(d.X(), u.X(), side.X(), d.Y(), u.Y(), side.Y(), d.Z(), u.Z(), side.Z());
+    };
+    const gp_Mat turn = frame(dir1, up1) * frame(dir0, up0).Transposed();
+    gp_Quaternion target;
+    target.SetMatrix(turn);
+    const gp_Pnt pivot = rotationCenter();
+    const gp_Pnt eye0 = cam->Eye(), center0 = cam->Center();
+    auto apply = [this, pivot, eye0, center0, up0](const gp_Quaternion& q) {
+        const Handle(Graphic3d_Camera)& c = myView->Camera();
+        auto turned = [&](const gp_Pnt& p) { return pivot.Translated(q.Multiply(gp_Vec(pivot, p))); };
+        c->SetEyeAndCenter(turned(eye0), turned(center0));
+        c->SetUp(gp_Dir(q.Multiply(gp_Vec(up0))));
+        myView->Redraw();
+    };
+    if (!myLookTimer) {
+        myLookTimer = new QTimer(this);
+        myLookTimer->setInterval(15);
+    }
+    myLookTimer->stop();
+    myLookTimer->disconnect();
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    connect(myLookTimer, &QTimer::timeout, this, [this, apply, target, clock] {
+        const double t = std::min(1.0, clock->elapsed() / 300.0);
+        const double eased = t * t * (3 - 2 * t);  // smooth start and end
+        gp_Quaternion q;
+        gp_QuaternionSLerp(gp_Quaternion(), target).Interpolate(eased, q);
+        apply(q);
+        if (t >= 1.0) myLookTimer->stop();
+    });
+    myLookTimer->start();
 }
 
 void Viewer::setAntialiasing(bool on) {
