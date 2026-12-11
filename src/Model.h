@@ -37,7 +37,8 @@ constexpr PrimKind kAllKinds[] = {
 /// flags (`Part::display`).
 // kShowConnections: how the shown edges / vertices look (shared edges dashed, wire
 // junctions and free ends marked), only for the objects having it (View > Connections).
-enum DisplayFlag : int { kShowPoints = 1, kShowEdges = 2, kShowFaces = 4, kShowConnections = 8 };
+// kShowOrientation: an arrow head at the end of every edge, along its direction (View > Orientation).
+enum DisplayFlag : int { kShowPoints = 1, kShowEdges = 2, kShowFaces = 4, kShowConnections = 8, kShowOrientation = 16 };
 constexpr int kDefaultDisplay = kShowEdges | kShowFaces;
 /// Presets (shortcuts W / S / Shift+E): they set the edges and faces flags.
 enum class DisplayMode { ShadedWithEdges, Shaded, Wireframe };
@@ -169,6 +170,7 @@ struct Part {
     // meet, diamonds on the free ends (where a wire is open).
     Handle(AIS_Shape) junctions;
     Handle(AIS_Shape) wireEnds;
+    Handle(AIS_Shape) orientation;  // arrow heads at the edges' ends (Orientation)
     Handle(AIS_Shape) vertices;  // all vertices as black points, shown when vertices are
                                  // selectable (not selectable themselves)
     // Sub-shape display modes: edges of the faces wanting them when the object
@@ -190,7 +192,7 @@ struct Part {
     /// Replaces the geometry (and marks it as new for the next save).
     /// All the presentations of the object (display, overlays).
     std::vector<Handle(AIS_Shape)> presentations() const {
-        return {ais, edges, vertices, junctions, wireEnds, subEdges, subShaded};
+        return {ais, edges, vertices, junctions, wireEnds, orientation, subEdges, subShaded};
     }
     void nullifyPresentations() {
         subEdges.Nullify();
@@ -200,6 +202,7 @@ struct Part {
         vertices.Nullify();
         junctions.Nullify();
         wireEnds.Nullify();
+        orientation.Nullify();
         dimension.Nullify();
     }
 

@@ -484,6 +484,8 @@ private:
     bool myPointLive = false;   // New point: X, Y, Z follow the cursor (until a click / typing)
     bool myProbeFilling = false;  // X, Y, Z being filled by the probe (not typed)
     gp_Pnt myProbePoint;
+    QAction* myOrientationAct = nullptr;
+    void toggleOrientation();
     QAction* myConnectionsAct = nullptr;   // shortcuts: +/- 10 %
     /// Change color: the colors before the operation (restored by Cancel).
     std::map<Part*, std::pair<Quantity_Color, std::map<Part::SubKey, quint32>>> myColorOriginals;

@@ -1051,7 +1051,7 @@ Hints:
             std::vector<int> views;
             if (!agentTargets(args, parts, error) || !agentViews(args["view"], views, error)) return QJsonArray();
             const std::pair<const char*, int> flags[] = {
-                {"points", kShowPoints}, {"edges", kShowEdges}, {"faces", kShowFaces}, {"connections", kShowConnections}};
+                {"points", kShowPoints}, {"edges", kShowEdges}, {"faces", kShowFaces}, {"connections", kShowConnections}, {"orientation", kShowOrientation}};
             for (Part* p : parts)
                 for (int view : views) {
                     Part::ViewLook look = p->lookIn(view);

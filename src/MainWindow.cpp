@@ -39,6 +39,7 @@
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <GC_MakeCircle.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <Geom2d_BSplineCurve.hxx>
@@ -883,6 +884,50 @@ void updateDimension(Part& part, const Quantity_Color& color) {
     part.dimension = dim;
 }
 
+/// Orientation: an arrow head (like a vector's: 8 lines and a circle) at the end of every edge, along its
+/// direction as it lies in the shape (its orientation counted); 10 % of the edge's length, at most 5 % of the
+/// shape's size.
+TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
+    TopoDS_Compound arrows;
+    BRep_Builder builder;
+    builder.MakeCompound(arrows);
+    if (shape.IsNull()) return arrows;
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+        if (BRep_Tool::Degenerated(e)) continue;
+        try {
+            BRepAdaptor_Curve c(e);
+            const double length = GCPnts_AbscissaPoint::Length(c);
+            if (length < 1e-12) continue;
+            const bool reversed = e.Orientation() == TopAbs_REVERSED;
+            gp_Pnt tip;
+            gp_Vec d;
+            c.D1(reversed ? c.FirstParameter() : c.LastParameter(), tip, d);
+            if (reversed) d.Reverse();
+            if (d.Magnitude() < 1e-12) continue;
+            const gp_Dir dir(d);
+            const double headLength = std::min(0.1 * length, 0.05 * size);
+            const double headRadius = 0.175 * headLength;
+            const gp_Ax2 axis(tip.Translated(-gp_Vec(dir) * headLength), dir);
+            for (int k = 0; k < 8; ++k) {
+                const double angle = 2 * M_PI * k / 8;
+                const gp_Pnt rim = axis.Location()
+                                       .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
+                                       .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
+                builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
+            }
+            builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
+        } catch (const Standard_Failure&) {
+        }
+    }
+    return arrows;
+}
+
 void updatePresentation(Part& part) {
     DLOG_SLOW("updatePresentation");
     const TopoDS_Shape shown = part.displayShape();
@@ -937,6 +982,17 @@ void updatePresentation(Part& part) {
     }
     part.junctions->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O, markColor, 2.0 * gPointSize / 11.0));
     part.wireEnds->Attributes()->SetPointAspect(diamondAspect(markColor));
+    // Orientation: the arrow heads, in the edges' color (computed only when shown).
+    {
+        const TopoDS_Shape arrows =
+            (part.display & kShowOrientation) ? edgeArrows(part.displayShape()) : TopoDS_Shape(TopoDS_Compound());
+        if (part.orientation.IsNull()) part.orientation = new AIS_Shape(arrows);
+        else part.orientation->SetShape(arrows);
+        const bool faces = TopExp_Explorer(part.shape, TopAbs_FACE).More();
+        part.orientation->Attributes()->SetWireAspect(
+            new Prs3d_LineAspect(faces ? markColor : part.color, Aspect_TOL_SOLID, gEdgeWidth));
+        part.orientation->SetToUpdate();
+    }
     // Display flags of faces (their own, or their solid's; otherwise the
     // object's): `edges` = the edges wanted (an edge of faces: one of them shows
     // edges; a free edge: the object), drawn over the faces; `subEdges` = the
@@ -1396,6 +1452,9 @@ void MainWindow::createActions() {
     // Connections: on / off for the selected objects (off if the first one has them), in the active view.
     myConnectionsAct = viewMenu->addAction(icons::connections(), "Connections", this, &MainWindow::toggleConnections);
     myConnectionsAct->setCheckable(true);
+    // Orientation: arrow heads showing the edges' directions, on / off like Connections.
+    myOrientationAct = viewMenu->addAction(icons::orientation(), "Orientation", this, &MainWindow::toggleOrientation);
+    myOrientationAct->setCheckable(true);
     // Bring to front: the selected objects drawn over everything else, in the active view.
     myFrontAct = viewMenu->addAction(icons::bringToFront(), "Bring to front", this, &MainWindow::toggleFront);
     myFrontAct->setCheckable(true);
@@ -1729,6 +1788,7 @@ void MainWindow::createActions() {
         displayBar->addAction(myDisplayActions[m]);
     displayBar->addSeparator();
     displayBar->addAction(myConnectionsAct);
+    displayBar->addAction(myOrientationAct);
     displayBar->addAction(myFrontAct);
     displayBar->addSeparator();
     displayBar->addAction(myChangeColorAct);
@@ -9658,7 +9718,7 @@ void MainWindow::changeDisplay(const std::function<int(int)>& change) {
 /// Presets (W / S / Shift+E): edges and faces set, points kept.
 void MainWindow::setDisplayMode(DisplayMode mode) {
     DLOG_SLOW("MainWindow::setDisplayMode");
-    changeDisplay([mode](int flags) { return (flags & (kShowPoints | kShowConnections)) | edgesAndFaces(mode); });
+    changeDisplay([mode](int flags) { return (flags & (kShowPoints | kShowConnections | kShowOrientation)) | edgesAndFaces(mode); });
 }
 
 /// Points / Edges / Faces: off if the first of the selection shows it, on otherwise.
@@ -9772,6 +9832,10 @@ void MainWindow::updateDisplayActions() {
         myDisplayFlagActs[i]->setChecked(current >= 0 && (current & flags[i]));
     }
     if (myResetDisplayAct) myResetDisplayAct->setEnabled(facesOrSolids);
+    if (myOrientationAct) {
+        myOrientationAct->setEnabled(!parts.empty());
+        myOrientationAct->setChecked(!parts.empty() && (parts.front()->lookIn(activeViewId()).display & kShowOrientation));
+    }
     if (myConnectionsAct) {
         myConnectionsAct->setEnabled(!parts.empty());
         myConnectionsAct->setChecked(!parts.empty() && (parts.front()->lookIn(activeViewId()).display & kShowConnections));
@@ -10410,6 +10474,28 @@ void MainWindow::setUnitMeters(bool meters) {
     myUnitMeters = meters;
     prim::setBaseSize(meters ? 1.0 : 1000.0);
     shapeio::setModelUnitMeters(meters);
+}
+
+void MainWindow::toggleOrientation() {
+    DLOG_SLOW("MainWindow::toggleOrientation");
+    const auto parts = selectedObjects();
+    if (parts.empty()) {
+        updateDisplayActions();
+        return;
+    }
+    const int view = activeViewId();
+    const bool on = !(parts.front()->lookIn(view).display & kShowOrientation);
+    for (Part* p : parts) {
+        if (p->kind == PrimKind::Measure || p->ais.IsNull()) continue;
+        Part::ViewLook look = p->lookIn(view);
+        const int flags = on ? look.display | kShowOrientation : look.display & ~kShowOrientation;
+        if (flags == look.display) continue;
+        look.display = flags;
+        refreshGeometry(p, [p, look, view, ids = viewIds()] { p->setLookIn(view, look, ids); }, false);
+    }
+    updateVisibility();
+    setModified(true);
+    updateDisplayActions();
 }
 
 void MainWindow::toggleConnections() {
@@ -12783,6 +12869,9 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
              shown && (pointsShown || verticesSelectable) && (p->display & kShowConnections) &&
                  TopoDS_Iterator(marks->Shape()).More(),
              !pointsShown);
+    show(p->orientation, AIS_WireFrame,
+         shown && (p->display & kShowOrientation) && !p->orientation->Shape().IsNull() &&
+             TopoDS_Iterator(p->orientation->Shape()).More());
     show(p->subEdges, AIS_WireFrame,
          shown && mode != AIS_WireFrame && edgesSelectable && TopoDS_Iterator(p->subEdges->Shape()).More(), true);
     show(p->subShaded, AIS_Shaded, shown && !faces && TopoDS_Iterator(p->subShaded->Shape()).More());

@@ -745,6 +745,21 @@ QImage connections() {
     return im;
 }
 
+QImage orientation() {
+    // An edge with an arrow head at its end (2-pixel strokes, 45-degree head).
+    QImage im = blank();
+    Pix s;
+    for (int x = 3; x <= 19; ++x)
+        for (int y : {11, 12}) s.insert({x, y});
+    for (int k = 0; k <= 6; ++k)
+        for (int t = 0; t <= 1; ++t) {
+            s.insert({20 - k - t, 11 - k});
+            s.insert({20 - k - t, 12 + k});
+        }
+    put(im, s, kInk);
+    return im;
+}
+
 QImage changeColor() {
     QImage im = blank();
     const std::pair<QPointF, QColor> drops[] = {

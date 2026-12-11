@@ -323,6 +323,7 @@ QString id(int flags) {
     if (flags & kShowEdges) parts << "edges";
     if (flags & kShowFaces) parts << "faces";
     if (flags & kShowConnections) parts << "connections";
+    if (flags & kShowOrientation) parts << "orientation";
     return parts.isEmpty() ? QString("none") : parts.join('+');
 }
 
@@ -338,6 +339,7 @@ bool fromId(const QString& s, int& flags) {
             else if (part == "edges") f |= kShowEdges;
             else if (part == "faces") f |= kShowFaces;
             else if (part == "connections") f |= kShowConnections;
+            else if (part == "orientation") f |= kShowOrientation;
             else return false;
         }
         flags = f;

@@ -27,6 +27,7 @@ QImage displayFlag(int flag);
 /// Display presets: 0 wireframe, 1 shading, 2 shading with edges (an iso cube).
 QImage displayMode(int mode);
 QImage connections();
+QImage orientation();
 QImage changeColor();
 QImage randomColors();
 QImage transparency();
