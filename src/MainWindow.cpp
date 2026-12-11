@@ -2384,6 +2384,8 @@ void MainWindow::createSidePanel() {
         menu.addAction(folder, "New folder", this,
                        [this, it] { isCollection(it) && !isLabel(it) ? newCollection(it) : newCollection(nullptr, it); });
         menu.addAction(icons::newLabel(), "New label", this, [this, it] { newLabel(it); });
+        // Collapse all (issue 171): every folder folded, only the top level seen.
+        menu.addAction("Collapse all", this, [this] { myTree->collapseAll(); });
         if (isLabel(it)) {  // a label: its text, its style, deleted
             menu.addAction("Label style...", this, [this, it] { editLabelStyle(it); });
             menu.addAction(style()->standardIcon(QStyle::SP_FileDialogDetailedView), "Rename", this,
@@ -8151,7 +8153,8 @@ void MainWindow::startOp(Op op) {
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "deleteTools", "Delete tools", false);
     // Hide sources: the objects of Shapes hidden while the operation is open, as if hidden in the tree (the
     // white wireframe is Show original's, apart); no effect on objects moving themselves (no copy).
-    if (p->fieldTab("shapes") != -2 && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
+    // (the sources: the first field's shapes, whatever its name: Shapes, Edges of fillets / chamfers...)
+    if (!p->visibleInputs().empty() && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
         op != Op::Triangulate)
         p->addOption(-1, "hideSources", "Hide sources", false);
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
@@ -8321,7 +8324,9 @@ void MainWindow::updateOp() {
     // is open (checked: hidden, nothing else).
     {
         std::set<int> hidden;
-        for (const auto& [option, field] : {std::pair{"hideTools", "tools"}, {"hideSources", "shapes"}})
+        const auto fields = p->visibleInputs();
+        const QString sourceField = fields.empty() ? QString("shapes") : fields.front().name;
+        for (const auto& [option, field] : {std::pair<QString, QString>{"hideTools", "tools"}, {"hideSources", sourceField}})
             if (p->hasOption(option) && p->option(option))
                 for (const TopoDS_Shape& t : p->shapes(field)) {
                     int index = 0;
@@ -8362,6 +8367,7 @@ void MainWindow::updateOp() {
         }
         if (!p->option("preview") && !myComputeOnOk) {
             clearOpResult();
+            if (myOp == Op::ReverseEdges) clearFilletMarks();  // its orientation arrows go with the preview
             p->setStatus("Preview off: OK computes the result.", false);
             return;
         }
@@ -9379,7 +9385,8 @@ void MainWindow::updateOp() {
                 myViewer->showOnlyHere(m);
                 myFilletMarks.push_back(m);
             };
-            arrows(oneOrCompound(sources), occColor(gTheme.edges));
+            // Each set of arrows only while what it belongs to is seen: the sources (not hidden), the preview.
+            if (!(p->hasOption("hideSources") && p->option("hideSources"))) arrows(oneOrCompound(sources), occColor(gTheme.edges));
             if (!shape.IsNull()) arrows(shape, previewColor());
             ctx->UpdateCurrentViewer();
             break;
