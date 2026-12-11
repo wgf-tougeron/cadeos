@@ -1247,6 +1247,9 @@ void MainWindow::createActions() {
     // The Delete key itself is bound to the tree and the 3D view only (see
     // createSidePanel), so that it keeps working normally in text fields.
     editMenu->addAction("&Delete selection\tDel", this, &MainWindow::deleteSelection);
+    // Lock / Unlock (issue 148): the selected objects (a folder: what it holds).
+    editMenu->addAction(icons::lock(icons::EyeState::Visible), "Lock", this, [this] { setSelectionLocked(true); });
+    editMenu->addAction(icons::lock(icons::EyeState::Hidden), "Unlock", this, [this] { setSelectionLocked(false); });
     // F2 everywhere (not only in the tree): renames the item selected in the tree.
     // Find in the tree (issue 106): a field above it; what contains the text gets selected.
     QAction* findAct = editMenu->addAction("Find in tree", this, [this] {
@@ -1336,25 +1339,32 @@ void MainWindow::createActions() {
         for (Viewer* v : myViews) v->setHoverEnabled(on);
     });
     myHoverAct = hoverAct;
-    QAction* hideAct = myHideAct = viewMenu->addAction("Show / &hide selection", this,
+    using EyeState = icons::EyeState;
+    QAction* hideAct = myHideAct = viewMenu->addAction(icons::eye(EyeState::PartlyHidden), "Show / &hide selection", this,
                                            &MainWindow::toggleSelectionVisibility);
     hideAct->setShortcut(Qt::Key_H);
     // Pure Show and Hide (issue 115), next to the H toggle; keys can be given in the shortcuts.
-    viewMenu->addAction("Show selection", this, [this] { setSelectionFlags(true, true, false, false); });
-    viewMenu->addAction("Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
-    viewMenu->addAction("Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
-    viewMenu->addAction("Hide selection", this, [this] {
+    viewMenu->addAction(icons::eye(EyeState::Visible), "Show selection", this,
+                        [this] { setSelectionFlags(true, true, false, false); });
+    viewMenu->addAction(icons::eye(EyeState::Hidden), "Hide selection", this, [this] {
         if (!hideSelectedFaces()) setSelectionFlags(true, false, false, false);
     });
-    viewMenu->addAction("Show all sub-shapes", this, &MainWindow::showAllFaces);
-    QAction* showOnlyAct = myShowOnlyAct = viewMenu->addAction("Show &only selection", this,
+    viewMenu->addAction(icons::meshState(3), "Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
+    viewMenu->addAction(icons::meshState(2), "Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
+    viewMenu->addAction(icons::eye(EyeState::Visible), "Show all sub-shapes", this, &MainWindow::showAllFaces);
+    QAction* showOnlyAct = myShowOnlyAct = viewMenu->addAction(icons::eye(EyeState::Visible), "Show &only selection", this,
                                                &MainWindow::showOnlySelection);
     showOnlyAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_H));
     viewMenu->addSeparator();
-    QAction* activateAct = viewMenu->addAction("&Activate / deactivate selection", this,
+    QAction* activateAct = viewMenu->addAction(icons::check(EyeState::PartlyHidden), "&Activate / deactivate selection", this,
                                                &MainWindow::toggleSelectionSelectable);
     activateAct->setShortcut(Qt::Key_C);
-    QAction* activateOnlyAct = myActivateOnlyAct = viewMenu->addAction("Activate o&nly selection", this,
+    // Pure Activate and Deactivate (issue 150), like Show / Hide.
+    viewMenu->addAction(icons::check(EyeState::Visible), "Activate selection", this,
+                        [this] { setSelectionFlags(false, false, true, true); });
+    viewMenu->addAction(icons::check(EyeState::Hidden), "Deactivate selection", this,
+                        [this] { setSelectionFlags(false, false, true, false); });
+    QAction* activateOnlyAct = myActivateOnlyAct = viewMenu->addAction(icons::check(EyeState::Visible), "Activate o&nly selection", this,
                                                    &MainWindow::selectableOnlySelection);
     activateOnlyAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_C));
     viewMenu->addSeparator();
@@ -2374,6 +2384,8 @@ void MainWindow::createSidePanel() {
                 }
                 selectableOnlySelection();
             })->setShortcut(myActivateOnlyAct->shortcut());
+            menu.addAction(icons::lock(ES::Visible), "Lock", this, apply([this] { setSelectionLocked(true); }));
+            menu.addAction(icons::lock(ES::Hidden), "Unlock", this, apply([this] { setSelectionLocked(false); }));
             menu.addSeparator();
             addDisplayMenu(menu);
             menu.addAction(myChangeColorAct);
@@ -6506,6 +6518,14 @@ void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelect
     updateVisibility();
     resyncSelection();
     onTreeSelectionChanged();
+    setModified(true);
+}
+
+/// Lock / Unlock (issue 148): the selected objects, a folder's content too.
+void MainWindow::setSelectionLocked(bool locked) {
+    DLOG_SLOW("MainWindow::setSelectionLocked");
+    for (Part* p : selectedObjects()) p->locked = locked;
+    updateVisibility();
     setModified(true);
 }
 

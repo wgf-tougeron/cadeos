@@ -216,6 +216,7 @@ private:
     bool myUnitMeters = true;
     bool myOpSeveral = false;  // the operation processes several shapes (results: a collection)
     void setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable);
+    void setSelectionLocked(bool locked);
     bool hideSelectedFaces();  // the selected sub-faces stop being displayed
     void setPartVisible(Part* p, bool visible);  // shown again: all its faces
     void showAllFaces();       // of the selected objects
