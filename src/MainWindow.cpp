@@ -2203,6 +2203,10 @@ void MainWindow::createSidePanel() {
         return canDrop(moved, parent);
     });
     myTree->setExpandsOnDoubleClick(false);  // a double click sets the target folder, never folds / unfolds it
+    static_cast<SceneTree*>(myTree)->setUidOf([this](QTreeWidgetItem* it) -> qint64 {
+        const Part* p = partOf(it);
+        return p ? p->uid : 0;
+    });
     myTree->setItemDelegate(new CutItemDelegate(myTree));
     myTree->setColumnCount(5);
     myTree->setHeaderHidden(true);
@@ -7341,7 +7345,9 @@ void SceneTree::startDrag(Qt::DropActions) {
     for (QTreeWidgetItem* it : selectedItems()) {
         QStringList names{it->text(0)};
         for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) names.prepend(up->text(0));
-        paths << myDragPrefix + ":" + names.join('/');  // where it comes from (issues 131, 163)
+        QString text = myDragPrefix + ":" + names.join('/');  // where it comes from (issues 131, 163)
+        if (const qint64 uid = myUidOf ? myUidOf(it) : 0) text += ":" + QString::number(uid);  // the object's unique id
+        paths << text;
     }
     data->setText(paths.join('\n'));
     auto* drag = new QDrag(this);

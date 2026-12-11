@@ -61,6 +61,8 @@ public:
     int nameScroll() const { return myNameScroll; }
     /// What names the tree in the text of a drag ("cadeos-1": "cadeos-1:Folder/Box_1").
     void setDragPrefix(const QString& prefix) { myDragPrefix = prefix; }
+    /// An object's unique id, added to its drag text ("cadeos-1:Folder/Box_1:42"); 0: none (a folder).
+    void setUidOf(std::function<qint64(QTreeWidgetItem*)> uidOf) { myUidOf = std::move(uidOf); }
     bool drawingNamesOnly() const { return myNamesOnly; }  // (the shifted pass: the names column alone)
     void setNameScroll(int pixels);
     int maxNameScroll() const;  // how far the longest shown name needs (its rows unfolded)
@@ -94,6 +96,7 @@ private:
     bool myArrowPressed = false;  // the press was on an arrow: its release is ours too
     int myNameScroll = 0;
     QString myDragPrefix = "cadeos";
+    std::function<qint64(QTreeWidgetItem*)> myUidOf;
     mutable bool myNamesOnly = false;
     QPointF shifted(const QPointF& pos) const;  // a point of the names column as drawn -> as laid out
     void hoverArrow(int index);
