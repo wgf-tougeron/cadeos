@@ -813,9 +813,17 @@ QIcon check(EyeState state) {
     static const QIcon on = paint(QColor(40, 40, 40));
     static const QIcon byParent = paint(QColor(115, 115, 115));
     static const QIcon off = paint(QColor(190, 190, 190));
+    static const QIcon partly = render([](QPainter& p) {  // a folder holding active and inactive objects
+        p.setPen(QPen(QColor(40, 40, 40), 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(40, 40, 40));
+        const QPointF arrow[] = {{20, 6}, {20, 50}, {30, 40}, {37, 56}, {45, 52}, {38, 37}, {51, 37}};
+        p.drawPolygon(arrow, 7);
+        p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+        p.fillRect(QRectF(32, 0, 32, 64), QColor(190, 190, 190));
+    }, true);
     switch (state) {
-        case EyeState::Visible:
-        case EyeState::PartlyHidden: return on;
+        case EyeState::Visible: return on;
+        case EyeState::PartlyHidden: return partly;
         case EyeState::HiddenByParent: return byParent;
         case EyeState::Hidden: return off;
     }
@@ -952,9 +960,24 @@ QIcon lock(EyeState state) {
     static const QIcon locked = paint(QColor(40, 40, 40), true);
     static const QIcon byParent = paint(QColor(115, 115, 115), true);
     static const QIcon free = paint(QColor(200, 200, 200), false);
+    static const QIcon partly = render([](QPainter& p) {  // a folder holding locked and free objects
+        p.setPen(QPen(QColor(40, 40, 40), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        QPainterPath shackle;
+        shackle.moveTo(20, 30);
+        shackle.lineTo(20, 22);
+        shackle.arcTo(QRectF(20, 8, 24, 28), 180, -180);
+        shackle.lineTo(44, 30);
+        p.drawPath(shackle);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(40, 40, 40));
+        p.drawRoundedRect(QRectF(12, 30, 40, 26), 4, 4);
+        p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+        p.fillRect(QRectF(32, 0, 32, 64), QColor(200, 200, 200));
+    }, true);
     switch (state) {
-        case EyeState::Visible:
-        case EyeState::PartlyHidden: return locked;
+        case EyeState::Visible: return locked;
+        case EyeState::PartlyHidden: return partly;
         case EyeState::HiddenByParent: return byParent;
         case EyeState::Hidden: return free;
     }

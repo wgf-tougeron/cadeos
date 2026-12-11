@@ -2,6 +2,7 @@
 
 #include "Archive.h"
 #include "Build.h"
+#include "Icons.h"
 #include "LineageGutter.h"
 #include "MeshExport.h"
 #include "Model.h"
@@ -223,6 +224,13 @@ private:
     bool myOpSeveral = false;  // the operation processes several shapes (results: a collection)
     void setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable);
     void setSelectionLocked(bool locked);
+    /// What a folder's objects are, for its icons (and the objects themselves).
+    struct FolderStates {
+        icons::EyeState eye = icons::EyeState::Visible, selectable = icons::EyeState::Visible,
+                        locked = icons::EyeState::Hidden;
+        std::vector<Part*> parts;
+    };
+    FolderStates folderStates(QTreeWidgetItem* folder);
     bool hideSelectedFaces();  // the selected sub-faces stop being displayed
     void setPartVisible(Part* p, bool visible);  // shown again: all its faces
     void showAllFaces();       // of the selected objects

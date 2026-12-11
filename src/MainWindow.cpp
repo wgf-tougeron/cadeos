@@ -6703,9 +6703,17 @@ void MainWindow::updateVisibility() {
         return !own ? icons::EyeState::Hidden
                     : above ? icons::EyeState::Visible : icons::EyeState::HiddenByParent;
     };
-    for (QTreeWidgetItem* c : collectionItems()) {  // a folder: no eye, check mark or padlock of its own
+    for (QTreeWidgetItem* c : collectionItems()) {  // a folder: its icons sum up what it holds (no state of its own)
         setIconIfNew(c, kColName, icons::folder());
-        for (int column : {kColEye, kColSel, kColLock, kColMesh}) setIconIfNew(c, column, QIcon());
+        if (isLabel(c)) {
+            for (int column : {kColEye, kColSel, kColLock, kColMesh}) setIconIfNew(c, column, QIcon());
+            continue;
+        }
+        const FolderStates f = folderStates(c);
+        setIconIfNew(c, kColEye, icons::eye(f.eye));
+        setIconIfNew(c, kColSel, icons::check(f.selectable));
+        setIconIfNew(c, kColLock, icons::lock(f.locked));
+        setIconIfNew(c, kColMesh, QIcon());
     }
     for (QTreeWidgetItem* it : partItems()) {
         Part* p = partOf(it);
@@ -11326,8 +11334,53 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 
 /// A click on the eye (shown / hidden) or the check mark (active or not) of a
 /// tree item: the selection does not change.
+/// A folder's icons: what its objects (all levels down, labels left out) are, in the active view: all of them
+/// (dark), none (light), some (half and half). Empty: the state of a new object (shown, active, free).
+MainWindow::FolderStates MainWindow::folderStates(QTreeWidgetItem* folder) {
+    FolderStates f;
+    walk(folder, [&](QTreeWidgetItem* it) { if (Part* p = partOf(it)) f.parts.push_back(p); });
+    const int view = activeViewId();
+    auto sum = [&](auto full, auto none, icons::EyeState emptyState) {
+        if (f.parts.empty()) return emptyState;
+        bool allFull = true, allNone = true;
+        for (const Part* p : f.parts) {
+            allFull = allFull && full(p);
+            allNone = allNone && none(p);
+        }
+        return allFull ? icons::EyeState::Visible : allNone ? icons::EyeState::Hidden : icons::EyeState::PartlyHidden;
+    };
+    using ES = icons::EyeState;
+    f.eye = sum([view](const Part* p) { return p->lookIn(view).visible && !p->hasHiddenSubShapes(); },
+                [view](const Part* p) { return !p->lookIn(view).visible; }, ES::Visible);
+    f.selectable = sum([](const Part* p) { return p->selectable; }, [](const Part* p) { return !p->selectable; }, ES::Visible);
+    f.locked = sum([](const Part* p) { return p->locked; }, [](const Part* p) { return !p->locked; }, ES::Hidden);
+    return f;
+}
+
 void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
-    if (isLabel(item) || isCollection(item)) return;  // labels, folders: no eye, check mark or padlock
+    if (isLabel(item)) return;  // labels: no eye, check mark or padlock
+    if (isCollection(item)) {
+        // A folder: all its objects one way. All of them shown (active, locked): all hidden (inactive, free);
+        // otherwise (none, some): all shown, hidden faces too (active, locked). Empty: nothing to do.
+        DLOG_SLOW("MainWindow::toggleTreeColumn");
+        const FolderStates f = folderStates(item);
+        if (f.parts.empty()) return;
+        const bool all = (column == kColEye ? f.eye : column == kColSel ? f.selectable : f.locked) == icons::EyeState::Visible;
+        if (column == kColEye)
+            for (Part* p : f.parts) setPartVisible(p, !all);
+        else if (column == kColSel)
+            for (Part* p : f.parts) p->selectable = !all;
+        else if (column == kColLock)
+            for (Part* p : f.parts) p->locked = !all;
+        else
+            return;
+        updateVisibility();
+        mySyncing = true;
+        resyncSelection();
+        mySyncing = false;
+        setModified(true);
+        return;
+    }
     if (column == kColMesh) {  // its mesh shown or not in the active view (none yet: Triangulate)
         if (Part* p = partOf(item)) toggleMesh(p);
         return;
