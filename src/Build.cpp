@@ -792,16 +792,13 @@ TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error) {
     }
 }
 
-TopoDS_Shape reverseEdges(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, int* kept) {
+TopoDS_Shape reverse(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
+                     const std::vector<TopoDS_Shape>& faces, int* kept) {
     if (kept) *kept = 0;
     TopTools_IndexedDataMapOfShapeListOfShape facesOf;
     TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
-    std::vector<TopoDS_Shape> wanted = edges;
-    if (wanted.empty())
-        for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) wanted.push_back(ex.Current());
-    TopTools_MapOfShape targets;  // (orientation ignored)
-    TopTools_MapOfShape seen;
-    for (const TopoDS_Shape& e : wanted) {
+    TopTools_MapOfShape targets, seen;  // (orientation ignored)
+    for (const TopoDS_Shape& e : edges) {
         if (!seen.Add(e)) continue;
         const int i = facesOf.FindIndex(e);
         if (i > 0 && !facesOf(i).IsEmpty()) {
@@ -810,15 +807,15 @@ TopoDS_Shape reverseEdges(const TopoDS_Shape& shape, const std::vector<TopoDS_Sh
         }
         targets.Add(e);
     }
+    for (const TopoDS_Shape& f : faces) targets.Add(f);
     if (targets.IsEmpty()) return shape;
-    // Rebuilt from the top: every container holding a target edge copied, the edge used the other way.
+    // Rebuilt from the top: every container holding a target copied, the target used the other way.
     std::function<TopoDS_Shape(const TopoDS_Shape&)> rebuild = [&](const TopoDS_Shape& s) -> TopoDS_Shape {
-        if (s.ShapeType() == TopAbs_EDGE) return targets.Contains(s) ? s.Reversed() : s;
-        if (s.ShapeType() == TopAbs_VERTEX || s.ShapeType() == TopAbs_FACE || s.ShapeType() == TopAbs_SHELL ||
-            s.ShapeType() == TopAbs_SOLID || s.ShapeType() == TopAbs_COMPSOLID)
-            return s;  // faces keep their edges
+        if (targets.Contains(s)) return s.Reversed();
+        if (s.ShapeType() == TopAbs_VERTEX || s.ShapeType() == TopAbs_EDGE || s.ShapeType() == TopAbs_FACE) return s;
         bool any = false;
-        for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More() && !any; ex.Next()) any = targets.Contains(ex.Current());
+        for (const TopAbs_ShapeEnum type : {TopAbs_FACE, TopAbs_EDGE})
+            for (TopExp_Explorer ex(s, type); ex.More() && !any; ex.Next()) any = targets.Contains(ex.Current());
         if (!any) return s;
         TopoDS_Shape copy = s.EmptyCopied();  // same type, location and orientation
         BRep_Builder builder;

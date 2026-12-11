@@ -211,13 +211,14 @@ TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
 /// tMax of the edge (0 and 1: the edge itself; below 0 or above 1: beyond its ends, the
 /// curve extended if it ends there).
 TopoDS_Shape restoreEdge(const TopoDS_Shape& edge, double tMin, double tMax, QString* error);
-/// The shape with these edges reversed (empty: all its edges). Edges bounding faces keep their direction (the
-/// faces' own): they are counted in `kept`.
 /// The boundary of a shape (issue 167): of solids / a compsolid, the faces held by one solid only, as shells;
 /// of faces / a shell, the edges held by one face only, as wires; of edges / a wire, the free ends (vertices).
 /// One piece: that piece; several: a compound. Null with `error` when there is none (closed).
 TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error);
-TopoDS_Shape reverseEdges(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, int* kept);
+/// The shape with these edges and faces reversed (a face: its normal, its edges' loops with it). Edges bounding
+/// faces keep their direction (the faces' own): they are counted in `kept`.
+TopoDS_Shape reverse(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
+                     const std::vector<TopoDS_Shape>& faces, int* kept);
 /// The face's surface over the relative U / V bounds of the face's UV box (0..1: the face
 /// without its trimming and holes; beyond: the surface extended if it ends there).
 TopoDS_Shape restoreFace(const TopoDS_Shape& face, double uMin, double uMax, double vMin, double vMax,

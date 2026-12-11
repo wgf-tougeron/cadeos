@@ -887,7 +887,8 @@ void updateDimension(Part& part, const Quantity_Color& color) {
 
 /// Orientation: an arrow head (like a vector's: 8 lines and a circle) at the end of every edge, along its
 /// direction as it lies in the shape (its orientation counted); 10 % of the edge's length, at most 5 % of the
-/// shape's size.
+/// shape's size. Every face: its normal as a vector from its parametric center (its orientation counted),
+/// 10 % of the shape's size long.
 TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
     TopoDS_Compound arrows;
     BRep_Builder builder;
@@ -915,6 +916,35 @@ TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
             const double headLength = std::min(0.1 * length, 0.05 * size);
             const double headRadius = 0.175 * headLength;
             const gp_Ax2 axis(tip.Translated(-gp_Vec(dir) * headLength), dir);
+            for (int k = 0; k < 8; ++k) {
+                const double angle = 2 * M_PI * k / 8;
+                const gp_Pnt rim = axis.Location()
+                                       .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
+                                       .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
+                builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
+            }
+            builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
+        } catch (const Standard_Failure&) {
+        }
+    }
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Face& f = TopoDS::Face(faces(i));
+        try {
+            BRepAdaptor_Surface surface(f);
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(f, u0, u1, v0, v1);
+            BRepLProp_SLProps props(surface, (u0 + u1) / 2, (v0 + v1) / 2, 1, 1e-9);
+            if (!props.IsNormalDefined()) continue;
+            gp_Dir n = props.Normal();
+            if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+            const gp_Pnt from = props.Value();
+            const double length = 0.1 * size;
+            const gp_Pnt tip = from.Translated(gp_Vec(n) * length);
+            builder.Add(arrows, BRepBuilderAPI_MakeEdge(from, tip).Shape());
+            const double headLength = 0.2 * length, headRadius = 0.175 * headLength;
+            const gp_Ax2 axis(tip.Translated(-gp_Vec(n) * headLength), n);
             for (int k = 0; k < 8; ++k) {
                 const double angle = 2 * M_PI * k / 8;
                 const gp_Pnt rim = axis.Location()
@@ -1594,8 +1624,8 @@ void MainWindow::createActions() {
     modifyActs.push_back(nullptr);  // (a separator on the bar)
     modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
     modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
-    modifyActs.push_back(modifyMenu->addAction(icons::reverseEdges(), "Reverse edges", this,
-                                               [this] { startOp(Op::ReverseEdges); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::reverseEdges(), "Reverse", this,
+                                               [this] { startOp(Op::ReverseEdges); }));  // edges and faces
     modifyMenu->addSeparator();
     modifyActs.push_back(nullptr);
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
@@ -1969,7 +1999,6 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/View/Change color", "Color"},
     {"menu/View/Connections", "Connect."},
     {"menu/View/Orientation", "Orient."},
-    {"menu/Modify/Reverse edges", "Reverse"},
     {"menu/Measure/Get boundary shapes", "Bound."},
     {"menu/View/Display mode/Shading with edges", "Edges"},
     {"menu/View/Display mode/Wireframe", "Wirefr."},
@@ -5544,7 +5573,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse edges"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -7757,8 +7786,8 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, {"shapes", "Shapes", "click the wires / shells / compsolids", K::Set, {}, userMode, true, false});
             break;
         case Op::ReverseEdges:  // edges, or whole objects / sub-shapes for all their edges
-            p->addField(-1, {"shapes", "Shapes", "click the edges (or shapes: all their edges)", K::Set, {}, userMode,
-                             true, false});
+            p->addField(-1, {"shapes", "Shapes", "click the edges / faces (or shapes: all of theirs)", K::Set, {},
+                             userMode, true, false});
             break;
         case Op::Restore:  // each edge / face: its curve / surface between relative bounds
             p->addField(-1, {"shapes", "Shapes", "click the edges / faces", K::Set, {TopAbs_EDGE, TopAbs_FACE},
@@ -9294,34 +9323,65 @@ void MainWindow::updateOp() {
         case Op::ReverseEdges: {
             myInPlace.clear();
             myInPlaceDeleted.clear();
-            // Per object: the edges to reverse (a whole object: all of them; a sub-shape: its edges).
-            std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byOwner;
+            clearFilletMarks();  // (the orientation arrows of the last update)
+            // Per object: the edges and faces to reverse. A whole object (or a wire, shell, solid of it): all its
+            // faces and its free edges; a face: its normal; an edge: its direction.
+            struct Targets {
+                Part* owner;
+                std::vector<TopoDS_Shape> edges, faces;
+            };
+            std::vector<Targets> byOwner;
             for (const TopoDS_Shape& src : p->shapes("shapes")) {
                 int index = 0;
                 Part* owner = wholePartOf(src);
                 if (!owner) owner = subShapeOwner(src, index);
                 if (!owner) continue;
-                auto it = std::find_if(byOwner.begin(), byOwner.end(), [owner](const auto& e) { return e.first == owner; });
-                if (it == byOwner.end()) it = byOwner.insert(byOwner.end(), {owner, {}});
-                for (TopExp_Explorer ex(src, TopAbs_EDGE); ex.More(); ex.Next()) it->second.push_back(ex.Current());
+                auto it = std::find_if(byOwner.begin(), byOwner.end(), [owner](const Targets& t) { return t.owner == owner; });
+                if (it == byOwner.end()) it = byOwner.insert(byOwner.end(), Targets{owner, {}, {}});
+                if (src.ShapeType() == TopAbs_EDGE) {
+                    it->edges.push_back(src);
+                    continue;
+                }
+                TopTools_IndexedMapOfShape faceEdges;
+                for (TopExp_Explorer ex(src, TopAbs_FACE); ex.More(); ex.Next()) {
+                    it->faces.push_back(ex.Current());
+                    TopExp::MapShapes(ex.Current(), TopAbs_EDGE, faceEdges);
+                }
+                for (TopExp_Explorer ex(src, TopAbs_EDGE); ex.More(); ex.Next())
+                    if (!faceEdges.Contains(ex.Current())) it->edges.push_back(ex.Current());
             }
             if (byOwner.empty()) {
-                need = "Click the edges to reverse (or shapes: all their edges).";
+                need = "Click the edges / faces to reverse (or shapes: all of theirs).";
                 break;
             }
             int kept = 0;
-            std::vector<TopoDS_Shape> results;
-            for (const auto& [owner, edges] : byOwner) {
+            std::vector<TopoDS_Shape> results, sources;
+            for (const Targets& t : byOwner) {
                 int k = 0;
-                const TopoDS_Shape r = build::reverseEdges(owner->shape, edges, &k);
+                const TopoDS_Shape r = build::reverse(t.owner->shape, t.edges, t.faces, &k);
                 kept += k;
                 if (r.IsNull()) continue;
-                myInPlace.emplace_back(owner, r);
+                myInPlace.emplace_back(t.owner, r);
                 results.push_back(r);
+                sources.push_back(t.owner->shape);
             }
-            if (kept > 0) myOpWarning = QString("%1 edge(s) of faces kept as they are (their faces give their direction).").arg(kept);
+            if (kept > 0) myOpWarning = QString("%1 edge(s) of faces not reversed: their faces give their direction.").arg(kept);
             shape = oneOrCompound(results);
             kind = kindFor(shape);
+            // The orientation seen on the sources (the edges' color) and on the result (the preview's), active view.
+            const auto& ctx = myViewer->context();
+            auto arrows = [&](const TopoDS_Shape& of, const Quantity_Color& color) {
+                Handle(AIS_Shape) m = new AIS_Shape(edgeArrows(of));
+                m->SetColor(color);
+                m->SetWidth(2.0);
+                ctx->Display(m, AIS_WireFrame, -1, Standard_False);
+                ctx->SetZLayer(m, Graphic3d_ZLayerId_Topmost);
+                myViewer->showOnlyHere(m);
+                myFilletMarks.push_back(m);
+            };
+            arrows(oneOrCompound(sources), occColor(gTheme.edges));
+            if (!shape.IsNull()) arrows(shape, previewColor());
+            ctx->UpdateCurrentViewer();
             break;
         }
         case Op::Sew: {
@@ -9561,7 +9621,8 @@ void MainWindow::updateOp() {
         clearOpResult();
         return;
     }
-    p->setStatus(myOp == Op::ClosestPoints ? need : myOpWarning.isEmpty() ? QString() : "Warning: " + myOpWarning, false);
+    if (myOp != Op::ClosestPoints && !myOpWarning.isEmpty()) p->setWarning("Warning: " + myOpWarning);  // in the trouble color
+    else p->setStatus(myOp == Op::ClosestPoints ? need : QString(), false);
     if (myOp != Op::Compound && myOp != Op::ClosestPoints) {  // the simplest type (an explicit New compound stays one)
         const TopoDS_Shape simple = build::simplest(shape);
         if (!simple.IsSame(shape)) kind = kindFor(simple);

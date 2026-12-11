@@ -204,6 +204,8 @@ public:
     QStringList inputNames() const;
     /// What is missing (error = false) or why the operation fails.
     void setStatus(const QString& text, bool error);
+    /// A problem that does not stop the operation (the trouble color, like faces that could not be meshed).
+    void setWarning(const QString& text);
 
     // --- OperationPanel ---
     TopAbs_ShapeEnum expectedInput() const override;

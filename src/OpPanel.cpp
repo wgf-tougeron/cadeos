@@ -830,6 +830,12 @@ void OpPanel::setStatus(const QString& text, bool error) {
     myStatus->setText(text);
 }
 
+void OpPanel::setWarning(const QString& text) {
+    myStatusError = false;
+    myStatus->setStyleSheet("color: #d00000; font-weight: bold");
+    myStatus->setText(text);
+}
+
 // ---------------------------------------------------------------------------
 // Fields
 // ---------------------------------------------------------------------------
