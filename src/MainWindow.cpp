@@ -1592,6 +1592,8 @@ void MainWindow::createActions() {
     modifyActs.push_back(nullptr);  // (a separator on the bar)
     modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
     modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::reverseEdges(), "Reverse edges", this,
+                                               [this] { startOp(Op::ReverseEdges); }));
     modifyMenu->addSeparator();
     modifyActs.push_back(nullptr);
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
@@ -5535,7 +5537,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse edges"},
         {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -7073,7 +7075,8 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     myOpResultDisplay = myOpResult->display;
     // Wire / shell / compsolid: their connections shown (junctions, shared edges / faces).
     const bool connections = myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid;
-    myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0);
+    myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0) |
+                          (myOp == Op::ReverseEdges ? kShowOrientation : 0);  // the new directions seen
     // Its level of detail (the panel's Detail; the object made gets the default).
     myOpResult->deflection = std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
@@ -7459,6 +7462,7 @@ void MainWindow::startOp(Op op) {
         const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale ||
                            op == Op::Mirror;
         const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
+                             op == Op::ReverseEdges ||
                              op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
         const bool copies = gOptions.copy && op != Op::Detach && op != Op::ChangeColor;  // "Make a copy" checked at start
         if ((moves || changes) && !copies) {
@@ -7698,6 +7702,10 @@ void MainWindow::startOp(Op op) {
                              userMode, true});
             p->addField(p->addTab("With tools"), {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
             p->addTab("Between their parts");  // each compound: its shapes cut one another
+            break;
+        case Op::ReverseEdges:  // edges, or whole objects / sub-shapes for all their edges
+            p->addField(-1, {"shapes", "Shapes", "click the edges (or shapes: all their edges)", K::Set, {}, userMode,
+                             true, false});
             break;
         case Op::Restore:  // each edge / face: its curve / surface between relative bounds
             p->addField(-1, {"shapes", "Shapes", "click the edges / faces", K::Set, {TopAbs_EDGE, TopAbs_FACE},
@@ -8051,7 +8059,7 @@ void MainWindow::startOp(Op op) {
     // is a new object (moves: the objects stay, copies move).
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||
         op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
-        op == Op::AddSubShapes || op == Op::Cut)
+        op == Op::AddSubShapes || op == Op::Cut || op == Op::ReverseEdges)
         // Add / Remove sub-shapes: never a copy by default (issue 104).
         p->addOption(-1, "copy", "Make a copy",
                      op == Op::AddSubShapes || op == Op::RemoveSubShapes || op == Op::Split ? false
@@ -9212,6 +9220,39 @@ void MainWindow::updateOp() {
             shape = result;
             break;
         }
+        case Op::ReverseEdges: {
+            myInPlace.clear();
+            myInPlaceDeleted.clear();
+            // Per object: the edges to reverse (a whole object: all of them; a sub-shape: its edges).
+            std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byOwner;
+            for (const TopoDS_Shape& src : p->shapes("shapes")) {
+                int index = 0;
+                Part* owner = wholePartOf(src);
+                if (!owner) owner = subShapeOwner(src, index);
+                if (!owner) continue;
+                auto it = std::find_if(byOwner.begin(), byOwner.end(), [owner](const auto& e) { return e.first == owner; });
+                if (it == byOwner.end()) it = byOwner.insert(byOwner.end(), {owner, {}});
+                for (TopExp_Explorer ex(src, TopAbs_EDGE); ex.More(); ex.Next()) it->second.push_back(ex.Current());
+            }
+            if (byOwner.empty()) {
+                need = "Click the edges to reverse (or shapes: all their edges).";
+                break;
+            }
+            int kept = 0;
+            std::vector<TopoDS_Shape> results;
+            for (const auto& [owner, edges] : byOwner) {
+                int k = 0;
+                const TopoDS_Shape r = build::reverseEdges(owner->shape, edges, &k);
+                kept += k;
+                if (r.IsNull()) continue;
+                myInPlace.emplace_back(owner, r);
+                results.push_back(r);
+            }
+            if (kept > 0) myOpWarning = QString("%1 edge(s) of faces kept as they are (their faces give their direction).").arg(kept);
+            shape = oneOrCompound(results);
+            kind = kindFor(shape);
+            break;
+        }
         case Op::Sew: {
             myInPlace.clear();
             myInPlaceDeleted.clear();
@@ -9405,7 +9446,7 @@ void MainWindow::updateOp() {
     }
     // Modify operations: each object gets its own new shape (on OK).
     if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
-        myOp != Op::Fillet && myOp != Op::Chamfer && myOp != Op::Sew && myOp != Op::Cut)
+        myOp != Op::Fillet && myOp != Op::Chamfer && myOp != Op::Sew && myOp != Op::Cut && myOp != Op::ReverseEdges)
         myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();

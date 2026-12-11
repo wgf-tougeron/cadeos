@@ -63,6 +63,8 @@
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
+#include <TopTools_MapOfShape.hxx>
+#include <BRepTools_ReShape.hxx>
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepLib.hxx>
@@ -736,6 +738,44 @@ TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, co
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }
+}
+
+TopoDS_Shape reverseEdges(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, int* kept) {
+    if (kept) *kept = 0;
+    TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
+    std::vector<TopoDS_Shape> wanted = edges;
+    if (wanted.empty())
+        for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) wanted.push_back(ex.Current());
+    TopTools_MapOfShape targets;  // (orientation ignored)
+    TopTools_MapOfShape seen;
+    for (const TopoDS_Shape& e : wanted) {
+        if (!seen.Add(e)) continue;
+        const int i = facesOf.FindIndex(e);
+        if (i > 0 && !facesOf(i).IsEmpty()) {
+            if (kept) ++*kept;
+            continue;
+        }
+        targets.Add(e);
+    }
+    if (targets.IsEmpty()) return shape;
+    // Rebuilt from the top: every container holding a target edge copied, the edge used the other way.
+    std::function<TopoDS_Shape(const TopoDS_Shape&)> rebuild = [&](const TopoDS_Shape& s) -> TopoDS_Shape {
+        if (s.ShapeType() == TopAbs_EDGE) return targets.Contains(s) ? s.Reversed() : s;
+        if (s.ShapeType() == TopAbs_VERTEX || s.ShapeType() == TopAbs_FACE || s.ShapeType() == TopAbs_SHELL ||
+            s.ShapeType() == TopAbs_SOLID || s.ShapeType() == TopAbs_COMPSOLID)
+            return s;  // faces keep their edges
+        bool any = false;
+        for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More() && !any; ex.Next()) any = targets.Contains(ex.Current());
+        if (!any) return s;
+        TopoDS_Shape copy = s.EmptyCopied();  // same type, location and orientation
+        BRep_Builder builder;
+        for (TopoDS_Iterator it(s, Standard_False, Standard_False); it.More(); it.Next())
+            builder.Add(copy, rebuild(it.Value()));
+        copy.Closed(s.Closed());
+        return copy;
+    };
+    return rebuild(shape);
 }
 
 namespace {

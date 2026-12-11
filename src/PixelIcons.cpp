@@ -760,6 +760,27 @@ QImage orientation() {
     return im;
 }
 
+QImage reverseEdges() {
+    // Two edges, the top one pointing right, the bottom one left (2-pixel strokes, 45-degree heads).
+    QImage im = blank();
+    Pix s;
+    auto arrow = [&s](int y, bool right) {
+        for (int x = 3; x <= 20; ++x)
+            for (int t : {0, 1}) s.insert({x, y + t});
+        const int tip = right ? 20 : 3;
+        for (int k = 0; k <= 4; ++k)
+            for (int t = 0; t <= 1; ++t) {
+                const int x = right ? tip - k - t : tip + k + t;
+                s.insert({x, y - k});
+                s.insert({x, y + 1 + k});
+            }
+    };
+    arrow(6, true);
+    arrow(16, false);
+    put(im, s, kInk);
+    return im;
+}
+
 QImage changeColor() {
     QImage im = blank();
     const std::pair<QPointF, QColor> drops[] = {

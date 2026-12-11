@@ -297,6 +297,10 @@ QIcon orientation() {
     return renderPixels(pixelicons::orientation());
 }
 
+QIcon reverseEdges() {
+    return renderPixels(pixelicons::reverseEdges());
+}
+
 QIcon pick() {
     return render([](QPainter& p) {
         QPainterPath arrow;  // classic mouse pointer
