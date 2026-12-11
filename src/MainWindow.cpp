@@ -5818,6 +5818,12 @@ void MainWindow::tryStartMouseMode() {
         return;
     const auto shapes = myOpPanel->shapes("shapes");
     if (shapes.empty()) return;
+    // Shapes above the preview limit: no mouse mode at all (issue 151): the values are typed.
+    if (myOpPanel->hasOption("preview")) {
+        TopTools_IndexedMapOfShape vertices;
+        for (const TopoDS_Shape& s : shapes) TopExp::MapShapes(s, TopAbs_VERTEX, vertices);
+        if (vertices.Extent() > gPreviewLimit) return;
+    }
     // Revolution, rotation in its Axis tab, translation / extrusion in their Vector tab: the
     // axis / vector first (X / Y / Z: the origin's); Two points: no mouse mode.
     const int tab = myOpPanel->currentTab();
