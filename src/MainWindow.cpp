@@ -1329,6 +1329,18 @@ void MainWindow::createActions() {
     myParametricAct->setToolTip("Parametric: the objects made stay linked to their parents (always a copy; "
                                 "Detach and the options deleting inputs off)");
     connect(myParametricAct, &QAction::toggled, this, [this] { updateDisplayActions(); });
+    // Update: the selected parametric objects made again (their stale ancestors first).
+    QAction* updateAct = editMenu->addAction(icons::updateParametric(), "Update", this, [this] {
+        std::vector<qint64> uids;
+        for (const Part* p : selectedObjects())
+            if (p->hasRemake()) uids.push_back(p->uid);
+        if (uids.empty()) {
+            statusBar()->showMessage("Update: select parametric objects.", 3000);
+            return;
+        }
+        for (qint64 uid : uids) updateParametric(partByUid(uid));
+    });
+    myUpdateAct = updateAct;
     editMenu->addSeparator();
     editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
@@ -1901,6 +1913,7 @@ void MainWindow::createActions() {
     parametricBar->setObjectName("ParametricToolbar");
     parametricBar->setIconSize(iconSize);
     parametricBar->addAction(myParametricAct);
+    parametricBar->addAction(myUpdateAct);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
     for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, newBar, generateBar,
@@ -2392,6 +2405,12 @@ void MainWindow::createSidePanel() {
                 it->setSelected(true);
                 editSelectedSketch();
             });
+            menu.addSeparator();
+        }
+        // On a parametric object: Update it (its stale ancestors first).
+        if (const Part* p = partOf(it); p && p->hasRemake()) {
+            const qint64 uid = p->uid;
+            menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
             menu.addSeparator();
         }
         // On a folder: the new folder goes inside it.

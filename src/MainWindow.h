@@ -416,11 +416,16 @@ private:
     // changes or deletes inputs (Detach, Delete the sources / tools, Remove originals) off.
     QAction* myParametricAct = nullptr;
     QAction* myDetachAct = nullptr;
+    QAction* myUpdateAct = nullptr;
     bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
     /// These objects changed: their parametric descendants (through parametric links only) are stale.
     void markDescendantsStale(const std::set<qint64>& changedUids);
     /// The tree's look of parametric objects: stale in gray italics, a failed Update in red.
     void updateRemakeStyles();
+    bool remakeShape(const Part* part, TopoDS_Shape& result, QString& error);
+    /// Update: its stale parametric ancestors made again (the oldest first), then itself; not its children
+    /// (they become stale). One undo step; a failure stops the chain (that object keeps its shape, red).
+    void updateParametric(Part* target);
     OpRecord recordOperation() const;
     /// After OK / OK & Continue: the new objects get their parents, everything is journaled.
     void journalOperation(const OpRecord& record, const std::set<int>& before, const std::set<int>& changed,

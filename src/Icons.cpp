@@ -320,6 +320,21 @@ QIcon parametric() {
     }, true);
 }
 
+QIcon updateParametric() {
+    // A circular arrow (made again), in the parametric links' red.
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QColor red(0xc0, 0x30, 0x30);
+        p.setPen(QPen(red, 6, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(12, 12, 40, 40), 60 * 16, 290 * 16);
+        p.setPen(Qt::NoPen);
+        p.setBrush(red);
+        const QPointF head[] = {{44, 4}, {56, 18}, {38, 22}};
+        p.drawPolygon(head, 3);
+    }, true);
+}
+
 QIcon lookAt() {
     // A blue face seen straight on, an arrow coming at it from the viewer (a circle with a dot).
     return render([](QPainter& p) {

@@ -209,6 +209,9 @@ void MainWindow::journalOperation(const OpRecord& record, const std::set<int>& b
     const bool inPlace = e["inPlace"].toBool();
     e.remove("inPlace");
     QJsonArray made, modified;
+    int pieces = 0, piece = 0;  // several objects made (one result each): each its own piece
+    for (const auto& up : myParts)
+        if (!before.count(up->id)) ++pieces;
     for (const auto& up : myParts) {
         Part* part = up.get();
         if (!before.count(part->id)) {  // made by the operation
@@ -216,6 +219,8 @@ void MainWindow::journalOperation(const OpRecord& record, const std::set<int>& b
             for (qint64 uid : parents)
                 if (uid != part->uid) part->parents.push_back(uid);
             part->remake = record.remake;  // parametric: made again from its parents (empty: not)
+            if (!part->remake.isEmpty() && pieces > 1) part->remake["piece"] = piece;  // its own piece
+            ++piece;
             made.append(journalRef(part));
         } else if (changed.count(part->id)) {
             // Changed in place: the tools (Split, Add sub-shapes...) are parents too.
