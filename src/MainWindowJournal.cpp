@@ -152,19 +152,24 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
         e["tabIndex"] = p->currentTab();
     }
     QJsonArray inputs;
+    QJsonObject remakeInputs;  // by field name, by uid (names change)
     bool first = true;
     for (const OpPanel::FieldInputs& f : p->visibleInputs()) {
-        QJsonArray items;
+        QJsonArray items, refs;
         for (size_t i = 0; i < f.shapes.size(); ++i) {
             QJsonObject item{{"name", int(i) < f.names.size() ? f.names[int(i)] : QString()}};
             int index = 0;
             if (const Part* owner = ownerOf(f.shapes[i], index)) {
                 item["uid"] = owner->uid;
+                QJsonObject ref{{"uid", owner->uid}};
                 if (index > 0) {  // a sub-shape: found again only while its object is the same
                     item["type"] = int(f.shapes[i].ShapeType());
                     item["index"] = index;
                     item["geom"] = owner->geomKey;
+                    ref["type"] = int(f.shapes[i].ShapeType());
+                    ref["index"] = index;
                 }
+                refs.append(ref);
                 addUnique(record.inputs, owner->uid);
                 if (!first) addUnique(record.tools, owner->uid);
             }
@@ -172,6 +177,7 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
         }
         first = false;
         if (!items.isEmpty()) inputs.append(QJsonObject{{"label", f.label}, {"items", items}});
+        if (!refs.isEmpty()) remakeInputs[f.name] = refs;
     }
     if (!mySnapRefs.isEmpty()) {  // what the values were snapped to
         inputs.append(QJsonObject{{"label", "Snapped to"}, {"items", mySnapRefs}});
@@ -185,6 +191,11 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     if (!values.isEmpty()) e["values"] = values;
     if (!myInPlace.empty()) e["inPlace"] = true;
     record.entry = e;
+    if (parametricMode()) {
+        QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"inputs", remakeInputs}, {"values", values}};
+        if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
+        record.remake = r;
+    }
     return record;
 }
 
@@ -204,6 +215,7 @@ void MainWindow::journalOperation(const OpRecord& record, const std::set<int>& b
             part->parents.clear();
             for (qint64 uid : parents)
                 if (uid != part->uid) part->parents.push_back(uid);
+            part->remake = record.remake;  // parametric: made again from its parents (empty: not)
             made.append(journalRef(part));
         } else if (changed.count(part->id)) {
             // Changed in place: the tools (Split, Add sub-shapes...) are parents too.

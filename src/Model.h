@@ -64,6 +64,10 @@ struct Part {
     /// Its closest existing parents (uids): what it was made from. When a parent is
     /// deleted, its own parents take its place.
     std::vector<qint64> parents;
+    /// Parametric: the operation that makes it again from its parents ({op, prim, tab, inputs: {field:
+    /// [{uid} or {uid, type, index}]}, values}); empty: an ordinary object (its parents only recorded).
+    QJsonObject remake;
+    bool hasRemake() const { return !remake.isEmpty(); }
     QString name;
     PrimKind kind = PrimKind::Box;
     std::array<double, 3> base{0, 0, 0};  // base point, see prim::baseLabel()

@@ -1323,6 +1323,13 @@ void MainWindow::createActions() {
     myRedoAct = editMenu->addAction("&Redo", this, &MainWindow::redo);
     myRedoAct->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
     editMenu->addSeparator();
+    // Parametric (down until released): the objects made stay linked to what they are made from.
+    myParametricAct = editMenu->addAction(icons::parametric(), "Parametric");
+    myParametricAct->setCheckable(true);
+    myParametricAct->setToolTip("Parametric: the objects made stay linked to their parents (always a copy; "
+                                "Detach and the options deleting inputs off)");
+    connect(myParametricAct, &QAction::toggled, this, [this] { updateDisplayActions(); });
+    editMenu->addSeparator();
     editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
     editMenu->addAction(icons::newLabel(), "New &label", this, [this] {
@@ -1633,8 +1640,8 @@ void MainWindow::createActions() {
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
                                                [this] { startOp(Op::AddSubShapes); });
     modifyActs.push_back(addSubAct);
-    modifyActs.push_back(modifyMenu->addAction(icons::detach(), "Detach", this,
-                                               [this] { startOp(Op::Detach); }));
+    myDetachAct = modifyMenu->addAction(icons::detach(), "Detach", this, [this] { startOp(Op::Detach); });
+    modifyActs.push_back(myDetachAct);
     modifyMenu->addAction(duplicateAct);  // (very much like Detach)
     modifyActs.push_back(duplicateAct);
     QAction* removeSubAct = modifyMenu->addAction(icons::removeSubShapes(), "Remove sub-shapes", this,
@@ -1890,10 +1897,14 @@ void MainWindow::createActions() {
     booleanBar->setObjectName("BooleanToolbar");
     booleanBar->setIconSize(iconSize);
     for (QAction* a : booleanActs) booleanBar->addAction(a);
+    QToolBar* parametricBar = addToolBar("Parametric");
+    parametricBar->setObjectName("ParametricToolbar");
+    parametricBar->setIconSize(iconSize);
+    parametricBar->addAction(myParametricAct);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
     for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, newBar, generateBar,
-                          modifyBar, booleanBar, measureBar, meshBar, transformBar})
+                          modifyBar, booleanBar, measureBar, meshBar, transformBar, parametricBar})
         toolbarsMenu->addAction(bar->toggleViewAction());
 
 }
@@ -1950,6 +1961,7 @@ void MainWindow::buildShortcutRegistry() {
 static const std::map<QString, QString>& defaultToolbarLabels() {
     static const std::map<QString, QString> labels{
     {"menu/New/New arc", "Arc"},
+    {"menu/Edit/Parametric", "Param."},
     {"menu/Generate/Block", "Block"},
     {"menu/New/New circle", "Circle"},
     {"menu/New/New ellipse", "Ellipse"},
@@ -2665,11 +2677,15 @@ void MainWindow::createSidePanel() {
         const Part* part = partOf(current);
         if (!part) return links;
         links.selected = current;
+        links.parametricParents = part->hasRemake();
         for (qint64 uid : part->parents)
             if (QTreeWidgetItem* it = itemFor(partByUid(uid))) links.parents.push_back(it);
         for (const auto& up : myParts)
             if (std::find(up->parents.begin(), up->parents.end(), part->uid) != up->parents.end())
-                if (QTreeWidgetItem* it = itemFor(up.get())) links.children.push_back(it);
+                if (QTreeWidgetItem* it = itemFor(up.get())) {
+                    links.children.push_back(it);
+                    links.parametricChildren.push_back(up->hasRemake());
+                }
         return links;
     }, [this](const std::vector<QTreeWidgetItem*>& items) {  // a click on the arrows: all their objects
         if (items.empty()) return;
@@ -6726,7 +6742,7 @@ void MainWindow::setLookAtPicking(Viewer* view, bool on) {
     }
     if (myLookAtActs.count(view)) myLookAtActs[view]->setChecked(true);
     view->setCursor(Qt::CrossCursor);
-    statusBar()->showMessage("Look at face: click a face (the button again or Esc: done).");
+    statusBar()->showMessage("Look at face: click a face (the button again or Esc: cancel).");
 }
 
 /// The front face under a pixel (physical pixels) among the objects shown in the view (null: none).
@@ -6778,9 +6794,13 @@ bool MainWindow::lookAtPickEvent(QEvent* event) {
     myLookAtPress = QPoint(-1, -1);
     if (!click) return true;
     const TopoDS_Face face = faceUnder(myLookAtView, pixel);
-    if (face.IsNull()) statusBar()->showMessage("Look at face: no face there (the button again or Esc: done).");
-    else if (!lookAtFace(myLookAtView, face))
-        statusBar()->showMessage("Look at face: this face has no normal at its center.", 3000);
+    if (face.IsNull()) {  // missed: still down
+        statusBar()->showMessage("Look at face: no face there (the button again or Esc: cancel).");
+        return true;
+    }
+    Viewer* view = myLookAtView;
+    setLookAtPicking(view, false);  // one face: the button up again
+    if (!lookAtFace(view, face)) statusBar()->showMessage("Look at face: this face has no normal at its center.", 3000);
     return true;
 }
 
@@ -7616,6 +7636,10 @@ void MainWindow::startOp(Op op) {
     DLOG_SLOW("MainWindow::startOp");
     dlog::write("operation", QString("start %1").arg(int(op)));
     finishOperation(false);  // another operation starts: the one open is cancelled (starting never validates)
+    if (op == Op::Detach && parametricMode()) {  // it changes its input: not parametric
+        statusBar()->showMessage("Detach: not while Parametric is down.", 4000);
+        return;
+    }
     // An operation that would change locked objects of the selection does not start.
     {
         const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale ||
@@ -7623,7 +7647,8 @@ void MainWindow::startOp(Op op) {
         const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                              op == Op::ReverseEdges ||
                              op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
-        const bool copies = gOptions.copy && op != Op::Detach && op != Op::ChangeColor;  // "Make a copy" checked at start
+        const bool copies = (gOptions.copy || parametricMode()) && op != Op::Detach &&
+                            op != Op::ChangeColor;  // "Make a copy" checked at start
         if ((moves || changes) && !copies) {
             std::vector<Part*> touched = selectedObjects();
             if (changes)
@@ -8372,6 +8397,18 @@ void MainWindow::startOp(Op op) {
                 if (myGrabbing) endGrab();
                 mySnapRefs = QJsonArray();  // typed: no longer snapped
             });
+    // Parametric: always a copy; nothing deleting or changing the inputs.
+    if (parametricMode()) {
+        if (p->hasOption("copy")) {
+            p->setOption("copy", true);
+            p->setOptionEnabled("copy", false);
+        }
+        for (const char* option : {"deleteSources", "deleteTools", "removeOriginals"})
+            if (p->hasOption(option)) {
+                p->setOption(option, false);
+                p->setOptionEnabled(option, false);
+            }
+    }
     myMouseModeDone = false;
     mySnapRefs = QJsonArray();
     openOperationPanel(p, tabType);
@@ -10085,6 +10122,7 @@ void MainWindow::updateDisplayActions() {
     // T / R / E also take selected sub-shapes (they go into the Shapes field).
     const bool anything = !parts.empty() || !selectedSubShapes().empty();
     for (QAction* a : mySelectionActions) a->setEnabled(a == myExportAct ? !parts.empty() : anything);
+    if (myDetachAct) myDetachAct->setEnabled(!parametricMode());  // it changes its input
     if (myEditSketchAct) myEditSketchAct->setEnabled(!mySketching && selectedSketch());
     if (myFitSelectionAct)  // objects or sub-shapes (edges, faces...)
         myFitSelectionAct->setEnabled(!parts.empty() || !selectedSubShapes().empty());
@@ -13403,13 +13441,14 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         });
         return a;
     };
-    add(icons::fitAll(), "Fit all", [view] { view->fitAll(); });
-    add(icons::fitSelected(), "Fit selected", [this] { fitSelection(); });
+    // Fits and standard views: a smooth move (the turns by 90°: at once).
+    add(icons::fitAll(), "Fit all", [view] { view->smoothly([view] { view->fitAll(); }); });
+    add(icons::fitSelected(), "Fit selected", [this, view] { view->smoothly([this] { fitSelection(); }); });
     bar->addSeparator();
     for (const auto& v : kStandardViews)
         if (v.inToolbar) {
             const V3d_TypeOfOrientation o = v.orientation;
-            add(icons::view(o), QString(v.label) + " view", [view, o] { view->setStandardView(o); });
+            add(icons::view(o), QString(v.label) + " view", [view, o] { view->smoothly([view, o] { view->setStandardView(o); }); });
         }
     add(icons::turnView(false), "Turn 90° counterclockwise", [view] { view->turnView(false); });
     add(icons::turnView(true), "Turn 90° clockwise", [view] { view->turnView(true); });

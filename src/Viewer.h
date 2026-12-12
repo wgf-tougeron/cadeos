@@ -144,6 +144,9 @@ public:
     /// Z, projected on the face's plane, either way) nearest to the present up: the least turning.
     /// `ups`: the directions the up may take (either way); none: the world's X, Y, Z.
     void lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups = {});
+    /// A camera change (a standard view, a fit) made smoothly: the camera goes from where it is to where
+    /// `change` puts it in 0.3 s.
+    void smoothly(const std::function<void()>& change);
     /// Sketch mode: a box (or a polygon with Shift) drawn from there by the left
     /// button held; given back by sketchRegion.
     void startRegionSelection(const QPoint& from);
@@ -287,7 +290,9 @@ protected:
     void leaveEvent(QEvent*) override;
 
 private:
-    QTimer* myLookTimer = nullptr;  // lookAt: the smooth turn
+    QTimer* myLookTimer = nullptr;  // lookAt / smoothly: the smooth move
+    bool myHoldRedraw = false;      // smoothly: the change computed, not drawn
+    void animateCamera(const std::function<void(double)>& step);
     enum class Mode { None, PendingClick, Rotate, Pan, Zoom, BoxSelect, PolygonSelect, DragLabel, CirclePaint, PendingCtrlClick, PendingRightClick };
     bool myLeftDragSelects = true;  // preference: left drag = box / polygon, right drag = rotation
     bool mySketchMode = false;

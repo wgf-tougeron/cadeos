@@ -225,8 +225,8 @@ private:
     void setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable);
     void setSelectionLocked(bool locked);
     void lookAtSelectedFace(Viewer* view);
-    // Look at face, nothing selected: the button stays down and a click on a face in its view turns the
-    // view to it (a pick of its own: no selection, no channel changed) until the button or Esc.
+    // Look at face, nothing selected: the button stays down until a face is clicked in its view (the view
+    // turns to it; a pick of its own: no selection, no channel changed), the button again or Esc.
     std::map<Viewer*, QAction*> myLookAtActs;
     Viewer* myLookAtView = nullptr;
     QPoint myLookAtPress{-1, -1};
@@ -409,8 +409,14 @@ private:
         std::vector<qint64> inputs;  // the input objects (owners of the sub-shapes)
         std::vector<qint64> tools;   // ... of the fields after the first one
         std::vector<qint64> snaps;   // what the values were snapped to
+        QJsonObject remake;          // the operation again, for parametric objects (Part::remake)
         bool valid = false;
     };
+    // Parametric (a button staying down): the objects made get their remake; Make a copy forced, what
+    // changes or deletes inputs (Detach, Delete the sources / tools, Remove originals) off.
+    QAction* myParametricAct = nullptr;
+    QAction* myDetachAct = nullptr;
+    bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
     OpRecord recordOperation() const;
     /// After OK / OK & Continue: the new objects get their parents, everything is journaled.
     void journalOperation(const OpRecord& record, const std::set<int>& before, const std::set<int>& changed,

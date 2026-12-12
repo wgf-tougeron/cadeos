@@ -11,6 +11,8 @@ namespace {
 
 const QColor kParentColor(0x2f, 0x6f, 0xd0);  // from a parent to the selected object
 const QColor kChildColor(0x2e, 0x9a, 0x4a);   // from the selected object to a child
+const QColor kParametricParentColor(0xc0, 0x30, 0x30);  // the same, parametric links
+const QColor kParametricChildColor(0x8a, 0x55, 0x2a);
 
 // x of the circles and of the two vertical lines, from the viewport's right edge.
 // The right edge: the end of the names column (columns may follow it: the mesh icons).
@@ -45,8 +47,10 @@ std::vector<Arrow> arrows(const QTreeWidget* tree, const Links& links) {
     std::vector<Arrow> list;
     if (!links.selected) return list;
     const int self = rowY(tree, links.selected);
-    for (QTreeWidgetItem* p : links.parents) list.push_back({p, self, rowY(tree, p), true});
-    for (QTreeWidgetItem* c : links.children) list.push_back({c, self, rowY(tree, c), false});
+    for (QTreeWidgetItem* p : links.parents) list.push_back({p, self, rowY(tree, p), true, links.parametricParents});
+    for (size_t i = 0; i < links.children.size(); ++i)
+        list.push_back({links.children[i], self, rowY(tree, links.children[i]), false,
+                        i < links.parametricChildren.size() && links.parametricChildren[i]});
     std::stable_sort(list.begin(), list.end(),
                      [](const Arrow& a, const Arrow& b) { return std::abs(a.far - a.self) > std::abs(b.far - b.self); });
     return list;
@@ -71,7 +75,8 @@ void paint(QPainter& painter, const QTreeWidget* tree, const std::vector<Arrow>&
     painter.setRenderHint(QPainter::Antialiasing);
     const double bx = bulletX(tree);
     auto draw = [&](const Arrow& a, bool thick) {
-        const QColor color = a.parent ? kParentColor : kChildColor;
+        const QColor color = a.parent ? (a.parametric ? kParametricParentColor : kParentColor)
+                                      : (a.parametric ? kParametricChildColor : kChildColor);
         const double lane = laneX(tree, a.parent);
         double self, far;
         ends(a, self, far);

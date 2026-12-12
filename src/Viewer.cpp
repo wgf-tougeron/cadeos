@@ -362,7 +362,7 @@ void Viewer::fitAll() {
     // Empty scene: show a default area around the origin.
     if (myView->View()->MinMaxValues().IsVoid()) myView->SetSize(400.0);
     myView->ZFitAll();
-    myView->Redraw();
+    if (!myHoldRedraw) myView->Redraw();
 }
 
 void Viewer::fitBox(const Bnd_Box& box) {
@@ -376,7 +376,7 @@ void Viewer::fitBox(const Bnd_Box& box) {
     if (size < 1e-6) framed.Enlarge(10.0);
     myView->FitAll(framed, 0.1, false);
     myView->ZFitAll();
-    myView->Redraw();
+    if (!myHoldRedraw) myView->Redraw();
 }
 
 void Viewer::moveCamera(double rightPixels, double zoomFactor, double orbitAngle,
@@ -749,6 +749,14 @@ void Viewer::lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups) {
         c->SetUp(gp_Dir(q.Multiply(gp_Vec(up0))));
         myView->Redraw();
     };
+    animateCamera([apply, target](double eased) {
+        gp_Quaternion q;
+        gp_QuaternionSLerp(gp_Quaternion(), target).Interpolate(eased, q);
+        apply(q);
+    });
+}
+
+void Viewer::animateCamera(const std::function<void(double)>& step) {
     if (!myLookTimer) {
         myLookTimer = new QTimer(this);
         myLookTimer->setInterval(15);
@@ -757,15 +765,33 @@ void Viewer::lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups) {
     myLookTimer->disconnect();
     auto clock = std::make_shared<QElapsedTimer>();
     clock->start();
-    connect(myLookTimer, &QTimer::timeout, this, [this, apply, target, clock] {
+    connect(myLookTimer, &QTimer::timeout, this, [this, step, clock] {
         const double t = std::min(1.0, clock->elapsed() / 300.0);
-        const double eased = t * t * (3 - 2 * t);  // smooth start and end
-        gp_Quaternion q;
-        gp_QuaternionSLerp(gp_Quaternion(), target).Interpolate(eased, q);
-        apply(q);
+        step(t * t * (3 - 2 * t));  // smooth start and end
         if (t >= 1.0) myLookTimer->stop();
     });
     myLookTimer->start();
+}
+
+void Viewer::smoothly(const std::function<void()>& change) {
+    DLOG_SLOW("Viewer::smoothly");
+    if (myLookTimer) myLookTimer->stop();  // (a move under way: from where it is now)
+    const Handle(Graphic3d_Camera) from = new Graphic3d_Camera(myView->Camera());
+    // The change computed without being drawn, then the camera put back and moved there.
+    const bool immediate = myView->SetImmediateUpdate(Standard_False);
+    myHoldRedraw = true;
+    change();
+    myHoldRedraw = false;
+    myView->SetImmediateUpdate(immediate);
+    const Handle(Graphic3d_Camera) to = new Graphic3d_Camera(myView->Camera());
+    myView->Camera()->Copy(from);
+    animateCamera([this, from, to](double eased) {
+        Handle(Graphic3d_Camera) now = new Graphic3d_Camera();
+        Graphic3d_Camera::Interpolate(from, to, eased, now);
+        myView->Camera()->Copy(now);
+        myView->ZFitAll();
+        myView->Redraw();
+    });
 }
 
 void Viewer::setAntialiasing(bool on) {

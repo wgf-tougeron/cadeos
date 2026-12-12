@@ -308,6 +308,18 @@ QIcon collapseAll() {
     }, true);
 }
 
+QIcon parametric() {
+    // Two chain links (the result kept linked to what it is made from), in the parametric links' red.
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0xc0, 0x30, 0x30), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRoundedRect(QRectF(6, 20, 30, 18), 9, 9);
+        p.setPen(QPen(QColor(0x8a, 0x55, 0x2a), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRoundedRect(QRectF(28, 26, 30, 18), 9, 9);
+    }, true);
+}
+
 QIcon lookAt() {
     // A blue face seen straight on, an arrow coming at it from the viewer (a circle with a dot).
     return render([](QPainter& p) {
