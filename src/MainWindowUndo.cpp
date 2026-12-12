@@ -183,18 +183,10 @@ void MainWindow::restoreScene(const SceneState& state) {
                                          !p->textPosition.IsEqual(saved.textPosition, 1e-12);
             const bool colorChanged = !p->color.IsEqual(saved.color);
             auto apply = [p, &saved] {
-                const Handle(AIS_Shape) ais = p->ais, edges = p->edges, vertices = p->vertices,
-                                        junctions = p->junctions, wireEnds = p->wireEnds,
-                                        subEdges = p->subEdges, subShaded = p->subShaded;
+                const Part::Presentations own = p->savePresentations();
                 const Handle(AIS_InteractiveObject) dimension = p->dimension;
                 *p = saved;
-                p->ais = ais;
-                p->edges = edges;
-                p->vertices = vertices;
-                p->junctions = junctions;
-                p->wireEnds = wireEnds;
-                p->subEdges = subEdges;
-                p->subShaded = subShaded;
+                p->restorePresentations(own);
                 p->dimension = dimension;
                 p->updatePlacedShape();
             };
@@ -218,13 +210,8 @@ void MainWindow::restoreScene(const SceneState& state) {
             ++it;
             continue;
         }
-        ctx->Remove((*it)->ais, Standard_False);
-        ctx->Remove((*it)->edges, Standard_False);
-        ctx->Remove((*it)->vertices, Standard_False);
-        ctx->Remove((*it)->junctions, Standard_False);
-        ctx->Remove((*it)->wireEnds, Standard_False);
-        ctx->Remove((*it)->subEdges, Standard_False);
-        ctx->Remove((*it)->subShaded, Standard_False);
+        for (const Handle(AIS_Shape)& o : (*it)->presentations())
+            if (!o.IsNull()) ctx->Remove(o, Standard_False);
         if (!(*it)->dimension.IsNull()) ctx->Remove((*it)->dimension, Standard_False);
         removeShadows((*it)->id);
         it = myParts.erase(it);

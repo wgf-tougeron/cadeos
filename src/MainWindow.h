@@ -225,6 +225,15 @@ private:
     void setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable);
     void setSelectionLocked(bool locked);
     void lookAtSelectedFace(Viewer* view);
+    // Look at face, nothing selected: the button stays down and a click on a face in its view turns the
+    // view to it (a pick of its own: no selection, no channel changed) until the button or Esc.
+    std::map<Viewer*, QAction*> myLookAtActs;
+    Viewer* myLookAtView = nullptr;
+    QPoint myLookAtPress{-1, -1};
+    void setLookAtPicking(Viewer* view, bool on);
+    bool lookAtPickEvent(QEvent* event);
+    TopoDS_Face faceUnder(Viewer* view, const QPoint& pixel) const;
+    static bool lookAtFace(Viewer* view, const TopoDS_Face& face);
     /// What a folder's objects are, for its icons (and the objects themselves).
     struct FolderStates {
         icons::EyeState eye = icons::EyeState::Visible, selectable = icons::EyeState::Visible,

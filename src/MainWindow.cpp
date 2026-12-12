@@ -40,6 +40,7 @@
 #include <Precision.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepLProp_SLProps.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GC_MakeCircle.hxx>
 #include <Geom_TrimmedCurve.hxx>
@@ -3737,13 +3738,8 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     while (it->childCount() > 0) removePartItem(it->child(0));  // its groups
     inheritParents(p);  // its children take its parents
     const auto& ctx = myViewer->context();
-    ctx->Remove(p->ais, Standard_False);
-    ctx->Remove(p->edges, Standard_False);
-    ctx->Remove(p->vertices, Standard_False);
-    ctx->Remove(p->junctions, Standard_False);
-    ctx->Remove(p->wireEnds, Standard_False);
-    ctx->Remove(p->subEdges, Standard_False);
-    ctx->Remove(p->subShaded, Standard_False);
+    for (const Handle(AIS_Shape)& o : p->presentations())
+        if (!o.IsNull()) ctx->Remove(o, Standard_False);
     if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
     removeShadows(p->id);
     if (it == myActiveCollection) myActiveCollection = nullptr;  // the target (an object) goes
@@ -4002,13 +3998,8 @@ void MainWindow::clearScene() {
     mySubShapeMaps.clear();
     const auto& ctx = myViewer->context();
     for (const auto& p : myParts) {
-        ctx->Remove(p->ais, Standard_False);
-        ctx->Remove(p->edges, Standard_False);
-        ctx->Remove(p->vertices, Standard_False);
-        ctx->Remove(p->junctions, Standard_False);
-        ctx->Remove(p->wireEnds, Standard_False);
-        ctx->Remove(p->subEdges, Standard_False);
-        ctx->Remove(p->subShaded, Standard_False);
+        for (const Handle(AIS_Shape)& o : p->presentations())
+            if (!o.IsNull()) ctx->Remove(o, Standard_False);
         if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
         removeShadows(p->id);
     }
@@ -6682,6 +6673,10 @@ void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelect
 /// its parametric center, its orientation counted); no pan, no zoom.
 void MainWindow::lookAtSelectedFace(Viewer* view) {
     DLOG_SLOW("MainWindow::lookAtSelectedFace");
+    if (myLookAtView == view) {  // the button down: up again
+        setLookAtPicking(view, false);
+        return;
+    }
     TopoDS_Face face;
     for (const SubShape& s : selectedSubShapes())
         if (s.shape.ShapeType() == TopAbs_FACE) {
@@ -6694,22 +6689,99 @@ void MainWindow::lookAtSelectedFace(Viewer* view) {
                 face = TopoDS::Face(p->shape);
                 break;
             }
-    if (face.IsNull()) {
-        statusBar()->showMessage("Look at face: select a face.", 3000);
+    if (face.IsNull()) {  // nothing selected: faces clicked in the view, until the button again or Esc
+        setLookAtPicking(view, true);
         return;
     }
+    if (myLookAtActs.count(view)) myLookAtActs[view]->setChecked(false);
+    if (!lookAtFace(view, face)) statusBar()->showMessage("Look at face: this face has no normal at its center.", 3000);
+}
+
+/// The view turned to face the face (its normal at its UV center).
+bool MainWindow::lookAtFace(Viewer* view, const TopoDS_Face& face) {
     try {
         BRepAdaptor_Surface surface(face);
         double u0, u1, v0, v1;
         BRepTools::UVBounds(face, u0, u1, v0, v1);
         BRepLProp_SLProps props(surface, (u0 + u1) / 2, (v0 + v1) / 2, 1, 1e-9);
-        if (!props.IsNormalDefined()) throw Standard_Failure("no normal");
+        if (!props.IsNormalDefined()) return false;
         gp_Dir normal = props.Normal();
         if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
         view->lookAt(normal);
+        return true;
     } catch (const Standard_Failure&) {
-        statusBar()->showMessage("Look at face: this face has no normal at its center.", 3000);
+        return false;
     }
+}
+
+void MainWindow::setLookAtPicking(Viewer* view, bool on) {
+    DLOG_SLOW("MainWindow::setLookAtPicking");
+    if (myLookAtView && myLookAtActs.count(myLookAtView)) myLookAtActs[myLookAtView]->setChecked(false);
+    if (myLookAtView) myLookAtView->unsetCursor();
+    myLookAtView = on ? view : nullptr;
+    myLookAtPress = QPoint(-1, -1);
+    if (!on) {
+        statusBar()->clearMessage();
+        return;
+    }
+    if (myLookAtActs.count(view)) myLookAtActs[view]->setChecked(true);
+    view->setCursor(Qt::CrossCursor);
+    statusBar()->showMessage("Look at face: click a face (the button again or Esc: done).");
+}
+
+/// The front face under a pixel (physical pixels) among the objects shown in the view (null: none).
+TopoDS_Face MainWindow::faceUnder(Viewer* view, const QPoint& pixel) const {
+    DLOG_SLOW("MainWindow::faceUnder");
+    Standard_Real x, y, z, vx, vy, vz;
+    view->view()->ConvertWithProj(pixel.x(), pixel.y(), x, y, z, vx, vy, vz);
+    const gp_Vec v(vx, vy, vz);
+    if (v.Magnitude() < 1e-12) return {};
+    const gp_Lin ray(gp_Pnt(x, y, z), gp_Dir(v));
+    const auto& ctx = view->context();
+    TopoDS_Face best;
+    double nearest = Precision::Infinite();
+    for (const auto& up : myParts) {
+        const Part* p = up.get();
+        if (p->ais.IsNull() || !ctx->IsDisplayed(p->ais) || !p->lookIn(view->id()).visible) continue;
+        if (!TopExp_Explorer(p->shape, TopAbs_FACE).More()) continue;
+        try {
+            IntCurvesFace_ShapeIntersector hits;
+            hits.Load(p->displayShape(), Precision::Confusion());
+            hits.Perform(ray, -Precision::Infinite(), Precision::Infinite());
+            for (int i = 1; hits.IsDone() && i <= hits.NbPnt(); ++i)
+                if (hits.WParameter(i) < nearest) {
+                    nearest = hits.WParameter(i);
+                    best = hits.Face(i);
+                }
+        } catch (const Standard_Failure&) {
+        }
+    }
+    return best;
+}
+
+/// Look at face's own clicks (true: the event is taken): a left click (no drag) on a face turns the view.
+bool MainWindow::lookAtPickEvent(QEvent* event) {
+    if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        setLookAtPicking(nullptr, false);
+        return true;
+    }
+    if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonRelease) return false;
+    auto* m = static_cast<QMouseEvent*>(event);
+    if (m->button() != Qt::LeftButton) return false;
+    const double r = myLookAtView->devicePixelRatioF();
+    const QPoint pixel(int(m->position().x() * r), int(m->position().y() * r));
+    if (event->type() == QEvent::MouseButtonPress) {
+        myLookAtPress = pixel;
+        return true;
+    }
+    const bool click = myLookAtPress.x() >= 0 && (pixel - myLookAtPress).manhattanLength() <= 6 * r;
+    myLookAtPress = QPoint(-1, -1);
+    if (!click) return true;
+    const TopoDS_Face face = faceUnder(myLookAtView, pixel);
+    if (face.IsNull()) statusBar()->showMessage("Look at face: no face there (the button again or Esc: done).");
+    else if (!lookAtFace(myLookAtView, face))
+        statusBar()->showMessage("Look at face: this face has no normal at its center.", 3000);
+    return true;
 }
 
 /// Lock / Unlock (issue 148): the selected objects, a folder's content too.
@@ -6870,8 +6942,8 @@ void MainWindow::updateVisibility() {
                 p->lookIn(activeViewId()).front ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Top;
             if (p->ais->ZLayer() != layer) ctx->SetZLayer(p->ais, layer);
         }
-        for (const Handle(AIS_Shape)& o : {p->edges, p->vertices, p->junctions, p->wireEnds, p->subEdges, p->subShaded})
-            if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);  // drawn by the views' drawings
+        for (const Handle(AIS_Shape)& o : p->presentations())  // (all but the carrier) drawn by the views' drawings
+            if (!o.IsNull() && o != p->ais && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);
         // Its drawings: one per look, in the views showing it with that look.
         if (!myDrawingsDeferred) updateDrawings(p, it);
         applySelectionModes(p);
@@ -7152,11 +7224,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     DLOG_SLOW("MainWindow::setOpResult");
     const auto& ctx = myViewer->context();
     if (myOpResult) {  // reuse the presentations: no flicker
-        part->ais = myOpResult->ais;
-        part->edges = myOpResult->edges;
-        part->vertices = myOpResult->vertices;
-        part->junctions = myOpResult->junctions;
-        part->wireEnds = myOpResult->wireEnds;
+        part->restorePresentations(myOpResult->savePresentations());
         part->dimension = myOpResult->dimension;
         myOpResult.reset();
     }
@@ -11541,6 +11609,8 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     DLOG_SLOW("MainWindow::eventFilter");
     if (myAgentWorking && agentInputBlocked(watched, event)) return true;  // an agent at work
+    if (myLookAtView && (watched == myLookAtView || event->type() == QEvent::KeyPress) && lookAtPickEvent(event))
+        return true;
     // The wheel over the operation panel only scrolls it: a tab, a field or a list
     // changes with the wheel only when it has the focus (clicked on purpose).
     if (event->type() == QEvent::Wheel && myPanelBox) {
@@ -13012,17 +13082,9 @@ int MainWindow::activeViewId() const {
 /// A drawing takes the object's data with a look, and keeps its own presentations.
 static void copyForLook(Part& shadow, const Part& part, const Part::ViewLook& look) {
     DLOG_SLOW("copyForLook");
-    const Handle(AIS_Shape) ais = shadow.ais, edges = shadow.edges, vertices = shadow.vertices,
-                            junctions = shadow.junctions, wireEnds = shadow.wireEnds,
-                            subEdges = shadow.subEdges, subShaded = shadow.subShaded;
+    const Part::Presentations own = shadow.savePresentations();
     shadow = part;
-    shadow.ais = ais;
-    shadow.edges = edges;
-    shadow.vertices = vertices;
-    shadow.junctions = junctions;
-    shadow.wireEnds = wireEnds;
-    shadow.subEdges = subEdges;
-    shadow.subShaded = subShaded;
+    shadow.restorePresentations(own);
     shadow.dimension.Nullify();
     shadow.visible = look.visible;
     shadow.display = look.display;
@@ -13351,7 +13413,11 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         }
     add(icons::turnView(false), "Turn 90° counterclockwise", [view] { view->turnView(false); });
     add(icons::turnView(true), "Turn 90° clockwise", [view] { view->turnView(true); });
-    add(icons::lookAt(), "Look at face", [this, view] { lookAtSelectedFace(view); });
+    {  // down while faces are clicked in the view (nothing selected when pressed)
+        QAction* a = add(icons::lookAt(), "Look at face", [this, view] { lookAtSelectedFace(view); });
+        a->setCheckable(true);
+        myLookAtActs[view] = a;
+    }
     bar->addSeparator();
     add(icons::saveView(), "Save image of the view", [this, view] { saveViewImage(view); });
     {  // antialiasing of this view (its default: Preferences)

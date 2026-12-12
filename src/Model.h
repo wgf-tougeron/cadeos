@@ -194,6 +194,23 @@ struct Part {
     std::vector<Handle(AIS_Shape)> presentations() const {
         return {ais, edges, vertices, junctions, wireEnds, orientation, subEdges, subShaded};
     }
+    /// The same, to keep them while the object's data is replaced (copied from another).
+    struct Presentations {
+        Handle(AIS_Shape) ais, edges, vertices, junctions, wireEnds, orientation, subEdges, subShaded;
+    };
+    Presentations savePresentations() const {
+        return {ais, edges, vertices, junctions, wireEnds, orientation, subEdges, subShaded};
+    }
+    void restorePresentations(const Presentations& p) {
+        ais = p.ais;
+        edges = p.edges;
+        vertices = p.vertices;
+        junctions = p.junctions;
+        wireEnds = p.wireEnds;
+        orientation = p.orientation;
+        subEdges = p.subEdges;
+        subShaded = p.subShaded;
+    }
     void nullifyPresentations() {
         subEdges.Nullify();
         subShaded.Nullify();
