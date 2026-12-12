@@ -293,6 +293,10 @@ private:
     // The channels when the operation started: given back by Cancel (issue 166).
     std::set<int> myOpHiddenParts;  // Hide tools: not drawn in the active view during the operation
     bool hiddenForOp(const Part* p, int view) const { return myOpHiddenParts.count(p->id) && view == activeViewId(); }
+    // Objects moving themselves (translation... without copy), Hide sources unchecked: drawn at their start
+    // too (active view, not selectable), by object id.
+    std::map<int, Handle(AIS_Shape)> myStartGhosts;
+    void showStartGhosts(const std::set<int>& ids);
     QString myExportFolder;  // this study's batch export folder (app data "exportFolder")
     std::array<Channel, kChannels> myChannelsAtStart;
     int myActiveChannelAtStart = -1;  // -1: nothing to give back (agents)

@@ -5746,6 +5746,7 @@ void MainWindow::finishOperation(bool accept) {
         myOpHiddenParts.clear();
         updateVisibility();
     }
+    showStartGhosts({});
     myPropsScroll->show();
     refreshProperties();
     if (accept) myNextUndoLabel = myOpTitle;  // "Undo Translation"...
@@ -8162,11 +8163,14 @@ void MainWindow::startOp(Op op) {
     // Split / Cut: the tools can go too (they were only there to cut), or be hidden meanwhile (issue 162).
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "deleteTools", "Delete tools", false);
     // Hide sources: the objects of Shapes hidden while the operation is open, as if hidden in the tree (the
-    // white wireframe is Show original's, apart); no effect on objects moving themselves (no copy).
+    // white wireframe is Show original's, apart); objects moving themselves (no copy): unchecked, drawn at their start too.
     // (the sources: the first field's shapes, whatever its name: Shapes, Edges of fillets / chamfers...)
     if (!p->visibleInputs().empty() && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
         op != Op::Triangulate)
-        p->addOption(-1, "hideSources", "Hide sources", false);
+        // Checked by default where the result lies over its sources (the same place).
+        p->addOption(-1, "hideSources", "Hide sources",
+                     op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
+                         op == Op::Chamfer || op == Op::Duplicate || op == Op::Detach);
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
@@ -8334,9 +8338,16 @@ void MainWindow::updateOp() {
     myInPlace.clear();
     myInPlaceDeleted.clear();
     // Hide tools (issue 162) / Hide sources: their objects not drawn in the active view while the operation
-    // is open (checked: hidden, nothing else).
+    // is open (checked: hidden, nothing else). An object moving itself (translation... without copy) is the
+    // preview: Hide sources unchecked, it is drawn at its start too.
     {
-        std::set<int> hidden;
+        std::set<int> hidden, ghosts;
+        const bool movesThemselves = (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) &&
+                                     !(p->hasOption("copy") && p->option("copy"));
+        if (movesThemselves && p->hasOption("hideSources") && !p->option("hideSources"))
+            for (const TopoDS_Shape& t : p->shapes("shapes"))
+                if (const Part* whole = wholePartOf(t)) ghosts.insert(whole->id);
+        showStartGhosts(ghosts);
         const auto fields = p->visibleInputs();
         const QString sourceField = fields.empty() ? QString("shapes") : fields.front().name;
         for (const auto& [option, field] : {std::pair<QString, QString>{"hideTools", "tools"}, {"hideSources", sourceField}})
@@ -8345,10 +8356,7 @@ void MainWindow::updateOp() {
                     int index = 0;
                     Part* whole = wholePartOf(t);
                     if (!whole) whole = subShapeOwner(t, index);  // a sub-shape: its object
-                    // An object moving itself (translation... without copy) is the preview: kept.
-                    const bool movesItself = (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) &&
-                                             !(p->hasOption("copy") && p->option("copy")) && wholePartOf(t);
-                    if (whole && !movesItself) hidden.insert(whole->id);
+                    if (whole && !(movesThemselves && wholePartOf(t))) hidden.insert(whole->id);
                 }
         if (hidden != myOpHiddenParts) {
             myOpHiddenParts = hidden;
@@ -12751,6 +12759,32 @@ void MainWindow::updateOwnerHighlight() {
         if (owner && !it->isSelected()) myTree->scrollToItem(it);
     }
     updateOrientationSelected();  // (the selection's other mark)
+}
+
+void MainWindow::showStartGhosts(const std::set<int>& ids) {
+    DLOG_SLOW("MainWindow::showStartGhosts");
+    const auto& ctx = myViewer->context();
+    for (auto it = myStartGhosts.begin(); it != myStartGhosts.end();)
+        if (!ids.count(it->first)) {
+            ctx->Remove(it->second, Standard_False);
+            it = myStartGhosts.erase(it);
+        } else {
+            ++it;
+        }
+    for (const int id : ids) {
+        if (myStartGhosts.count(id)) continue;
+        const Part* part = nullptr;
+        for (const auto& up : myParts)
+            if (up->id == id) part = up.get();
+        if (!part) continue;
+        Handle(AIS_Shape) ghost = new AIS_Shape(part->displayShape());  // (its mesh: the object's)
+        ghost->SetColor(part->color);
+        const bool faces = TopExp_Explorer(part->shape, TopAbs_FACE).More() && (part->lookIn(activeViewId()).display & kShowFaces);
+        ctx->Display(ghost, faces ? AIS_Shaded : AIS_WireFrame, -1, Standard_False);  // not selectable
+        myViewer->showOnlyHere(ghost);
+        myStartGhosts[id] = ghost;
+    }
+    ctx->UpdateCurrentViewer();
 }
 
 void MainWindow::updateOrientationSelected() {
