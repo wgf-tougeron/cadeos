@@ -5808,13 +5808,21 @@ void MainWindow::updateInputMarker() {
     // Change color: the colors themselves are the feedback (no white over them);
     // the panel's "Show original" unchecked: none either.
     const bool show = myOpPanel && myOp != Op::ChangeColor && myOpPanel->option("showOriginal");
-    // The frozen fields: the main one (the shapes processed) in white, the others (axis, tools...) in red.
-    // The active field is the selection itself (in its channel's color), unless its channel is not the
-    // active one.
+    // The main field (the shapes processed): the original, in white, always (Reverse: with its
+    // orientation, the start). The other fields (axis, tools...) in red when frozen: the active one is the
+    // selection itself (in its channel's color), unless its channel is not the active one.
     if (show) {
+        TopoDS_Shape main = myOpPanel->markedShape(true, true);
+        if (!main.IsNull() && myOp == Op::ReverseEdges) {
+            TopoDS_Compound both;
+            BRep_Builder b;
+            b.MakeCompound(both);
+            b.Add(both, main);
+            b.Add(both, edgeArrows(main));
+            main = both;
+        }
         const bool activeShown = !myAgentStart && ((myOpPanel->activeMirrors() && myOpPanel->activeChannel() == myActiveChannel) ||
                                                    myOpPanel->activeIsSingle());
-        const TopoDS_Shape main = myOpPanel->markedShape(true, !activeShown);
         const TopoDS_Shape secondary = myOpPanel->markedShape(false, !activeShown);
         if (!main.IsNull()) myInputMarker = marker(main, Quantity_Color(Quantity_NOC_WHITE));
         if (!secondary.IsNull()) mySecondaryMarker = marker(secondary, Quantity_Color(Quantity_NOC_RED));
@@ -9362,16 +9370,11 @@ void MainWindow::updateOp() {
                 history.Bind(t.owner->shape, r);
             }
             if (kept > 0) myOpWarning = QString("%1 face(s) of solids not reversed: a solid gives its faces' side.").arg(kept);
-            std::vector<TopoDS_Shape> processed, pieces;
-            for (const TopoDS_Shape& src : p->shapes("shapes")) {
-                processed.push_back(src);
-                pieces.push_back(history.IsBound(src) ? history(src) : src);
-            }
+            std::vector<TopoDS_Shape> pieces;
+            for (const TopoDS_Shape& src : p->shapes("shapes")) pieces.push_back(history.IsBound(src) ? history(src) : src);
             shape = oneOrCompound(pieces);
             kind = kindFor(shape);
-            // The orientation seen on what was clicked (the edges' color, while it is seen) and on the preview.
-            if (!(p->hasOption("hideSources") && p->option("hideSources")))
-                addOpMark(edgeArrows(oneOrCompound(processed)), occColor(gTheme.edges), 2.0);
+            // The new orientation on the preview (the start's: in the original, Show original).
             addOpMark(edgeArrows(shape), previewColor(), 2.0);
             break;
         }
