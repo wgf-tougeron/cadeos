@@ -906,11 +906,11 @@ TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
             BRepAdaptor_Curve c(e);
             const double length = GCPnts_AbscissaPoint::Length(c);
             if (length < 1e-12) continue;
-            const bool reversed = e.Orientation() == TopAbs_REVERSED;
+            // The edge's own sense (its curve's), whatever way a face or a wire uses it:
+            // a face's side is shown by its normal.
             gp_Pnt tip;
             gp_Vec d;
-            c.D1(reversed ? c.FirstParameter() : c.LastParameter(), tip, d);
-            if (reversed) d.Reverse();
+            c.D1(c.LastParameter(), tip, d);
             if (d.Magnitude() < 1e-12) continue;
             const gp_Dir dir(d);
             const double headLength = std::min(0.1 * length, 0.05 * size);
@@ -9330,8 +9330,8 @@ void MainWindow::updateOp() {
             myInPlace.clear();
             myInPlaceDeleted.clear();
             clearFilletMarks();  // (the orientation arrows of the last update)
-            // Per object: the edges and faces to reverse. A whole object (or a wire, shell, solid of it): all its
-            // faces and its free edges; a face: its normal; an edge: its direction.
+            // Per object: the edges and faces to reverse. A face: its normal; an edge: its own direction; a whole
+            // object (or a wire, shell, solid of it): all its faces and all its edges.
             struct Targets {
                 Part* owner;
                 std::vector<TopoDS_Shape> edges, faces;
@@ -9348,13 +9348,9 @@ void MainWindow::updateOp() {
                     it->edges.push_back(src);
                     continue;
                 }
-                TopTools_IndexedMapOfShape faceEdges;
-                for (TopExp_Explorer ex(src, TopAbs_FACE); ex.More(); ex.Next()) {
-                    it->faces.push_back(ex.Current());
-                    TopExp::MapShapes(ex.Current(), TopAbs_EDGE, faceEdges);
-                }
-                for (TopExp_Explorer ex(src, TopAbs_EDGE); ex.More(); ex.Next())
-                    if (!faceEdges.Contains(ex.Current())) it->edges.push_back(ex.Current());
+                for (TopExp_Explorer ex(src, TopAbs_FACE); ex.More(); ex.Next()) it->faces.push_back(ex.Current());
+                if (src.ShapeType() != TopAbs_FACE)
+                    for (TopExp_Explorer ex(src, TopAbs_EDGE); ex.More(); ex.Next()) it->edges.push_back(ex.Current());
             }
             if (byOwner.empty()) {
                 need = "Click the edges / faces to reverse (or shapes: all of theirs).";
@@ -9371,7 +9367,7 @@ void MainWindow::updateOp() {
                 results.push_back(r);
                 sources.push_back(t.owner->shape);
             }
-            if (kept > 0) myOpWarning = QString("%1 edge(s) of faces not reversed: their faces give their direction.").arg(kept);
+            if (kept > 0) myOpWarning = QString("%1 face(s) of solids not reversed: a solid gives its faces' side.").arg(kept);
             shape = oneOrCompound(results);
             kind = kindFor(shape);
             // The orientation seen on the sources (the edges' color) and on the result (the preview's), active view.

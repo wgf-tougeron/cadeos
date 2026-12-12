@@ -15,6 +15,8 @@
 #include <TopoDS_CompSolid.hxx>
 
 #include <BRepBuilderAPI_MakeEdge.hxx>
+#include <TopTools_DataMapOfShapeShape.hxx>
+#include <TopAbs.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepOffsetAPI_MakeFilling.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -795,36 +797,96 @@ TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error) {
 TopoDS_Shape reverse(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
                      const std::vector<TopoDS_Shape>& faces, int* kept) {
     if (kept) *kept = 0;
-    TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+    TopTools_IndexedDataMapOfShapeListOfShape facesOf, solidsOf;
     TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
+    TopExp::MapShapesAndAncestors(shape, TopAbs_FACE, TopAbs_SOLID, solidsOf);
     TopTools_MapOfShape targets, seen;  // (orientation ignored)
-    for (const TopoDS_Shape& e : edges) {
-        if (!seen.Add(e)) continue;
-        const int i = facesOf.FindIndex(e);
-        if (i > 0 && !facesOf(i).IsEmpty()) {
+    for (const TopoDS_Shape& e : edges) targets.Add(e);
+    for (const TopoDS_Shape& f : faces) {  // a face of a solid: the solid gives its side
+        if (!seen.Add(f)) continue;
+        const int i = solidsOf.FindIndex(f);
+        if (i > 0 && !solidsOf(i).IsEmpty()) {
             if (kept) ++*kept;
             continue;
         }
-        targets.Add(e);
+        targets.Add(f);
     }
-    for (const TopoDS_Shape& f : faces) targets.Add(f);
     if (targets.IsEmpty()) return shape;
+    // An edge's own sense is its curve's: a reversed edge is a new edge on the reversed curve, between
+    // the same vertices (shared edges stay shared: one new edge each).
+    TopTools_DataMapOfShapeShape newEdges;
+    auto reversedEdge = [&](const TopoDS_Edge& e) -> TopoDS_Edge {
+        if (newEdges.IsBound(e)) return TopoDS::Edge(newEdges(e));
+        const TopoDS_Edge fe = TopoDS::Edge(e.Oriented(TopAbs_FORWARD));
+        double first = 0, last = 0;
+        Handle(Geom_Curve) curve = BRep_Tool::Curve(fe, first, last);  // (located: a copy if moved)
+        TopoDS_Vertex v1, v2;
+        TopExp::Vertices(fe, v1, v2);
+        Handle(Geom_Curve) back = curve->Reversed();
+        BRepBuilderAPI_MakeEdge make(back, TopoDS::Vertex(v2.Oriented(TopAbs_FORWARD)),
+                                     TopoDS::Vertex(v1.Oriented(TopAbs_FORWARD)), curve->ReversedParameter(last),
+                                     curve->ReversedParameter(first));
+        if (!make.IsDone()) return TopoDS::Edge(fe.Reversed());
+        const TopoDS_Edge made = make.Edge();
+        // Its curves on the faces using it: the old ones reversed (on a seam, the two swapped: the side
+        // used forward is now used reversed), then put on the 3D curve's parameters.
+        const int i = facesOf.FindIndex(e);
+        if (i > 0) {
+            BRep_Builder builder;
+            const double tolerance = BRep_Tool::Tolerance(fe);
+            TopTools_MapOfShape done;
+            for (const TopoDS_Shape& face : facesOf(i)) {
+                if (!done.Add(face)) continue;
+                const TopoDS_Face f = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
+                double f1 = 0, l1 = 0, f2 = 0, l2 = 0;
+                Handle(Geom2d_Curve) c1 = BRep_Tool::CurveOnSurface(fe, f, f1, l1);
+                if (c1.IsNull()) continue;  // (a plane's computed on demand)
+                Handle(Geom2d_Curve) r1 = c1->Reversed();
+                if (BRep_Tool::IsClosed(fe, f)) {
+                    Handle(Geom2d_Curve) c2 =
+                        BRep_Tool::CurveOnSurface(TopoDS::Edge(fe.Oriented(TopAbs_REVERSED)), f, f2, l2);
+                    builder.UpdateEdge(made, c2->Reversed(), r1, f, tolerance);
+                } else {
+                    builder.UpdateEdge(made, r1, f, tolerance);
+                }
+                builder.Range(made, f, c1->ReversedParameter(l1), c1->ReversedParameter(f1));
+            }
+            builder.SameRange(made, Standard_False);
+            builder.SameParameter(made, Standard_False);
+            BRepLib::SameParameter(made, tolerance);
+        }
+        newEdges.Bind(e, made);
+        return made;
+    };
     // Rebuilt from the top: every container holding a target copied, the target used the other way.
-    std::function<TopoDS_Shape(const TopoDS_Shape&)> rebuild = [&](const TopoDS_Shape& s) -> TopoDS_Shape {
-        if (targets.Contains(s)) return s.Reversed();
-        if (s.ShapeType() == TopAbs_VERTEX || s.ShapeType() == TopAbs_EDGE || s.ShapeType() == TopAbs_FACE) return s;
+    // In a wire, a reversed edge is used the other way too, so the wire still runs from end to end.
+    std::function<TopoDS_Shape(const TopoDS_Shape&, bool)> rebuild = [&](const TopoDS_Shape& s,
+                                                                        bool inWire) -> TopoDS_Shape {
+        if (targets.Contains(s) && s.ShapeType() == TopAbs_EDGE) {
+            const TopoDS_Edge made = reversedEdge(TopoDS::Edge(s));
+            const TopAbs_Orientation o = inWire ? TopAbs::Reverse(s.Orientation()) : s.Orientation();
+            return made.Oriented(o);
+        }
+        if (s.ShapeType() == TopAbs_VERTEX || s.ShapeType() == TopAbs_EDGE) return s;
         bool any = false;
         for (const TopAbs_ShapeEnum type : {TopAbs_FACE, TopAbs_EDGE})
-            for (TopExp_Explorer ex(s, type); ex.More() && !any; ex.Next()) any = targets.Contains(ex.Current());
-        if (!any) return s;
-        TopoDS_Shape copy = s.EmptyCopied();  // same type, location and orientation
+            for (TopExp_Explorer ex(s, type); ex.More() && !any; ex.Next())
+                any = !ex.Current().IsSame(s) && targets.Contains(ex.Current());
+        if (!any) return targets.Contains(s) ? s.Reversed() : s;
+        // Filled forward and unmoved (Add would compose the children with the copy's orientation and
+        // location), then given the original's.
+        TopoDS_Shape copy = s.EmptyCopied();
+        copy.Orientation(TopAbs_FORWARD);
+        copy.Location(TopLoc_Location());
         BRep_Builder builder;
         for (TopoDS_Iterator it(s, Standard_False, Standard_False); it.More(); it.Next())
-            builder.Add(copy, rebuild(it.Value()));
+            builder.Add(copy, rebuild(it.Value(), s.ShapeType() == TopAbs_WIRE));
         copy.Closed(s.Closed());
-        return copy;
+        copy.Location(s.Location());
+        copy.Orientation(s.Orientation());
+        return targets.Contains(s) ? copy.Reversed() : copy;  // a face reversed and its edges too
     };
-    return rebuild(shape);
+    return rebuild(shape, false);
 }
 
 namespace {
