@@ -68,6 +68,10 @@ struct Part {
     /// [{uid} or {uid, type, index}]}, values}); empty: an ordinary object (its parents only recorded).
     QJsonObject remake;
     bool hasRemake() const { return !remake.isEmpty(); }
+    /// Parametric: something it is made from changed since it was made (Update makes it again);
+    /// `remakeError`: why its last Update failed (it kept its geometry).
+    bool stale = false;
+    QString remakeError;
     QString name;
     PrimKind kind = PrimKind::Box;
     std::array<double, 3> base{0, 0, 0};  // base point, see prim::baseLabel()

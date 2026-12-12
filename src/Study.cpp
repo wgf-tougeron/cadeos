@@ -121,6 +121,8 @@ QJsonObject recipeOf(const Part& p) {
         r["parents"] = parents;
     }
     if (p.hasRemake()) r["remake"] = p.remake;  // parametric
+    if (p.stale) r["stale"] = true;
+    if (!p.remakeError.isEmpty()) r["remakeError"] = p.remakeError;
     if (p.transparency != 0) r["transparency"] = p.transparency;
     if (p.front) r["front"] = true;
     if (p.locked) r["locked"] = true;
@@ -200,6 +202,8 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.parents.clear();
     for (const QJsonValue& v : r["parents"].toArray()) p.parents.push_back(v.toInteger());
     p.remake = r["remake"].toObject();
+    p.stale = r["stale"].toBool(false);
+    p.remakeError = r["remakeError"].toString();
     p.transparency = r["transparency"].toDouble(0);
     p.front = r["front"].toBool(false);
     p.locked = r["locked"].toBool(false);

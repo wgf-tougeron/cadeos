@@ -3405,6 +3405,8 @@ QTreeWidgetItem* MainWindow::insertPart(std::unique_ptr<Part> part, QTreeWidgetI
 }
 
 /// Tree item of an object, at the root (collection null) or in a collection.
+void applyRemakeStyle(QTreeWidgetItem* it, const Part* p);
+
 QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
     DLOG_SLOW("MainWindow::createPartItem");
     QSignalBlocker block(myTree);
@@ -3416,6 +3418,7 @@ QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
     item->setToolTip(kColSel, "Selectable");
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDragEnabled);
+    applyRemakeStyle(item, part);
     // Never unfolds its folder: folders open only when the user opens them.
     return item;
 }
@@ -5623,13 +5626,15 @@ void MainWindow::finishOperation(bool accept) {
     // On OK, what the operation made or changed becomes the selection (below).
     std::set<int> before;
     std::set<int> changed;
+    std::set<int> reshaped;  // moved or changed in place (not only colors / looks)
     if (accept) {
         for (const auto& up : myParts) before.insert(up->id);
         for (const auto& [part, saved] : myColorOriginals) changed.insert(part->id);
         for (const auto& [part, saved] : myLookOriginals) changed.insert(part->id);
         if (transformInProgress())  // (a movement of nothing changes nothing)
-            for (const auto& [part, start] : myTransformed) changed.insert(part->id);
-        for (const auto& [part, shape] : myInPlace) changed.insert(part->id);
+            for (const auto& [part, start] : myTransformed) reshaped.insert(part->id);
+        for (const auto& [part, shape] : myInPlace) reshaped.insert(part->id);
+        changed.insert(reshaped.begin(), reshaped.end());
         if (myOp == Op::Triangulate) applyTriangulate(changed);
     }
     if (myOp == Op::ChangeColor && !accept) restoreColors();
@@ -5697,7 +5702,10 @@ void MainWindow::finishOperation(bool accept) {
                                               [this](Part* d) { return isLocked(d); }),
                                myInPlaceDeleted.end());
         for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
-        for (const auto& [part, shape] : myInPlace) changed.insert(part->id);
+        for (const auto& [part, shape] : myInPlace) {
+            changed.insert(part->id);
+            reshaped.insert(part->id);
+        }
         if (!myInPlace.empty() || !myInPlaceDeleted.empty()) applyInPlace();
         myInPlace.clear();
     }
@@ -5717,6 +5725,12 @@ void MainWindow::finishOperation(bool accept) {
     setSubShapeTypes({});  // back to "no filter": whole objects
     logSelectionModes("end of the operation");
     if (accept) journalOperation(record, before, changed, deletedRefs);  // (parents of the new objects too)
+    if (accept) {  // changed in place or moved: their parametric descendants are stale
+        std::set<qint64> moved;
+        for (const auto& up : myParts)
+            if (reshaped.count(up->id)) moved.insert(up->uid);
+        markDescendantsStale(moved);
+    }
     if (accept) {  // the new objects; none: the objects changed in place
         std::vector<QTreeWidgetItem*> made, result;
         for (QTreeWidgetItem* it : partItems())
@@ -15563,7 +15577,56 @@ void MainWindow::updateSketchObject(Part* part, const sketch::Sketch& s, const T
         part->setShape(shape);
         part->dashedEdges = auxiliary;
     });
+    markDescendantsStale({part->uid});
     updateVisibility();
+}
+
+void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
+    DLOG_SLOW("MainWindow::markDescendantsStale");
+    std::set<qint64> reached = changedUids;
+    std::vector<qint64> todo(changedUids.begin(), changedUids.end());
+    bool any = false;
+    while (!todo.empty()) {
+        const qint64 uid = todo.back();
+        todo.pop_back();
+        for (const auto& up : myParts) {
+            Part* child = up.get();
+            if (!child->hasRemake() || reached.count(child->uid)) continue;
+            if (std::find(child->parents.begin(), child->parents.end(), uid) == child->parents.end()) continue;
+            reached.insert(child->uid);
+            todo.push_back(child->uid);
+            if (!child->stale) {
+                child->stale = true;
+                any = true;
+            }
+        }
+    }
+    if (any) updateRemakeStyles();
+}
+
+void MainWindow::updateRemakeStyles() {
+    DLOG_SLOW("MainWindow::updateRemakeStyles");
+    QSignalBlocker block(myTree);
+    for (QTreeWidgetItem* it : partItems())
+        if (const Part* p = partOf(it)) applyRemakeStyle(it, p);
+}
+
+/// A parametric object's row: stale in gray italics, a failed Update in red (its tooltip says why).
+void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
+    QFont f = it->font(kColName);
+    const bool failed = p->hasRemake() && !p->remakeError.isEmpty();
+    const bool stale = p->hasRemake() && p->stale;
+    if (f.italic() != stale) {
+        f.setItalic(stale);
+        it->setFont(kColName, f);
+    }
+    const QBrush brush = failed  ? QBrush(QColor(0xc0, 0x20, 0x20))
+                         : stale ? QBrush(QColor(0x80, 0x80, 0x80))
+                                 : QBrush();
+    if (it->foreground(kColName) != brush) it->setForeground(kColName, brush);
+    it->setToolTip(kColName, failed  ? "Update failed: " + p->remakeError
+                             : stale ? "Out of date: what it is made from changed (Update)"
+                                     : QString());
 }
 
 /// A small dialog asking numbers (and, for a dimension, whether it only

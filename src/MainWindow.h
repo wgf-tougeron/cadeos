@@ -417,6 +417,10 @@ private:
     QAction* myParametricAct = nullptr;
     QAction* myDetachAct = nullptr;
     bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
+    /// These objects changed: their parametric descendants (through parametric links only) are stale.
+    void markDescendantsStale(const std::set<qint64>& changedUids);
+    /// The tree's look of parametric objects: stale in gray italics, a failed Update in red.
+    void updateRemakeStyles();
     OpRecord recordOperation() const;
     /// After OK / OK & Continue: the new objects get their parents, everything is journaled.
     void journalOperation(const OpRecord& record, const std::set<int>& before, const std::set<int>& changed,
