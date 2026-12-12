@@ -1029,6 +1029,10 @@ private:
     // arrows): active view only, on top, never selectable; all removed at each update (updateOp) and
     // when the operation ends.
     std::vector<Handle(AIS_InteractiveObject)> myOpMarks;
+    // Orientation shown on selected objects / sub-shapes: their arrows (and normals) drawn again in the
+    // selection color, over the others (active view).
+    Handle(AIS_Shape) myOrientationSelected;
+    void updateOrientationSelected();
     Handle(AIS_Shape) addOpMark(const TopoDS_Shape& shape, const Quantity_Color& color, double width,
                                 int mode = AIS_WireFrame);
     void clearOpMarks();

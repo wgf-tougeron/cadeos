@@ -10664,6 +10664,7 @@ void MainWindow::toggleOrientation() {
         refreshGeometry(p, [p, look, view, ids = viewIds()] { p->setLookIn(view, look, ids); }, false);
     }
     updateVisibility();
+    updateOrientationSelected();
     setModified(true);
     updateDisplayActions();
 }
@@ -12726,6 +12727,43 @@ void MainWindow::updateOwnerHighlight() {
             it->setBackground(column, owner ? QBrush(ownerColor) : QBrush());
         if (owner && !it->isSelected()) myTree->scrollToItem(it);
     }
+    updateOrientationSelected();  // (the selection's other mark)
+}
+
+void MainWindow::updateOrientationSelected() {
+    DLOG_SLOW("MainWindow::updateOrientationSelected");
+    if (!myViewer) return;
+    const auto& ctx = myViewer->context();
+    if (!myOrientationSelected.IsNull()) ctx->Remove(myOrientationSelected, Standard_False);
+    myOrientationSelected.Nullify();
+    const int view = activeViewId();
+    auto showsOrientation = [view](const Part* p) {
+        const Part::ViewLook look = p->lookIn(view);
+        return look.visible && (look.display & kShowOrientation);
+    };
+    TopoDS_Compound arrows;
+    BRep_Builder b;
+    b.MakeCompound(arrows);
+    bool any = false;
+    for (const Part* p : selectedObjects())
+        if (showsOrientation(p)) {
+            b.Add(arrows, edgeArrows(p->displayShape()));
+            any = true;
+        }
+    for (const SubShape& s : selectedSubShapes())
+        if (s.part && showsOrientation(s.part)) {
+            b.Add(arrows, edgeArrows(s.shape));
+            any = true;
+        }
+    if (any) {
+        myOrientationSelected = new AIS_Shape(arrows);
+        myOrientationSelected->SetColor(occColor(gTheme.channels[myActiveChannel]));
+        myOrientationSelected->SetWidth(gEdgeWidth);
+        ctx->Display(myOrientationSelected, AIS_WireFrame, -1, Standard_False);  // not selectable
+        ctx->SetZLayer(myOrientationSelected, Graphic3d_ZLayerId_Topmost);
+        myViewer->showOnlyHere(myOrientationSelected);
+    }
+    ctx->UpdateCurrentViewer();
 }
 
 void MainWindow::onTreeSelectionChanged() {
@@ -13397,6 +13435,7 @@ void MainWindow::setActiveView(Viewer* view) {
     updateActiveFrame();
     updateVisibility();      // the eyes show the active view
     updateDisplayActions();  // so do the display buttons
+    updateOrientationSelected();
     // The selection highlight follows the carriers into the new active view.
     myViewer->context()->UnhilightSelected(Standard_False);
     myViewer->context()->HilightSelected(Standard_True);
