@@ -9349,25 +9349,30 @@ void MainWindow::updateOp() {
                 need = "Click the edges / faces to reverse (or shapes: all of theirs).";
                 break;
             }
+            // Each object changed in place (on OK); the preview (and a copy) only what was processed: each
+            // shape clicked as it became.
             int kept = 0;
-            std::vector<TopoDS_Shape> results, sources;
+            TopTools_DataMapOfShapeShape history;
             for (const Targets& t : byOwner) {
                 int k = 0;
-                const TopoDS_Shape r = build::reverse(t.owner->shape, t.edges, t.faces, &k);
+                const TopoDS_Shape r = build::reverse(t.owner->shape, t.edges, t.faces, &k, &history);
                 kept += k;
                 if (r.IsNull()) continue;
                 myInPlace.emplace_back(t.owner, r);
-                results.push_back(r);
-                sources.push_back(t.owner->shape);
+                history.Bind(t.owner->shape, r);
             }
             if (kept > 0) myOpWarning = QString("%1 face(s) of solids not reversed: a solid gives its faces' side.").arg(kept);
-            shape = oneOrCompound(results);
+            std::vector<TopoDS_Shape> processed, pieces;
+            for (const TopoDS_Shape& src : p->shapes("shapes")) {
+                processed.push_back(src);
+                pieces.push_back(history.IsBound(src) ? history(src) : src);
+            }
+            shape = oneOrCompound(pieces);
             kind = kindFor(shape);
-            // The orientation seen on the sources (the edges' color, while they are seen) and on the result
-            // (the preview's).
+            // The orientation seen on what was clicked (the edges' color, while it is seen) and on the preview.
             if (!(p->hasOption("hideSources") && p->option("hideSources")))
-                addOpMark(edgeArrows(oneOrCompound(sources)), occColor(gTheme.edges), 2.0);
-            if (!shape.IsNull()) addOpMark(edgeArrows(shape), previewColor(), 2.0);
+                addOpMark(edgeArrows(oneOrCompound(processed)), occColor(gTheme.edges), 2.0);
+            addOpMark(edgeArrows(shape), previewColor(), 2.0);
             break;
         }
         case Op::Sew: {
@@ -9451,15 +9456,17 @@ void MainWindow::updateOp() {
             std::vector<TopoDS_Shape> results;
             for (const auto& [part, subs] : owners) {
                 const bool whole = !subs.empty() && subs.front().IsNull();
+                // In place: the whole object (on OK); the preview (and a copy): what was clicked, split.
+                TopoDS_Shape pieces;
                 const TopoDS_Shape result = whole ? build::split(part->shape, p->shapes("tools"), &error)
-                                                  : build::splitSubShapes(part->shape, subs, p->shapes("tools"), &error);
+                                                  : build::splitSubShapes(part->shape, subs, p->shapes("tools"), &error, &pieces);
                 if (result.IsNull()) {
                     myInPlace.clear();
                     results.clear();
                     break;
                 }
                 myInPlace.emplace_back(part, build::simplest(result));
-                results.push_back(result);
+                results.push_back(whole ? result : pieces);
             }
             if (!results.empty()) shape = oneOrCompound(results);
             break;

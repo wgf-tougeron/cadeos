@@ -795,7 +795,7 @@ TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error) {
 }
 
 TopoDS_Shape reverse(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
-                     const std::vector<TopoDS_Shape>& faces, int* kept) {
+                     const std::vector<TopoDS_Shape>& faces, int* kept, TopTools_DataMapOfShapeShape* history) {
     if (kept) *kept = 0;
     TopTools_IndexedDataMapOfShapeListOfShape facesOf, solidsOf;
     TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
@@ -860,19 +860,24 @@ TopoDS_Shape reverse(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>&
     };
     // Rebuilt from the top: every container holding a target copied, the target used the other way.
     // In a wire, a reversed edge is used the other way too, so the wire still runs from end to end.
+    // Each sub-shape changed: what it became (its first use).
+    auto changed = [&](const TopoDS_Shape& s, const TopoDS_Shape& r) {
+        if (history && !history->IsBound(s)) history->Bind(s, r);
+        return r;
+    };
     std::function<TopoDS_Shape(const TopoDS_Shape&, bool)> rebuild = [&](const TopoDS_Shape& s,
                                                                         bool inWire) -> TopoDS_Shape {
         if (targets.Contains(s) && s.ShapeType() == TopAbs_EDGE) {
             const TopoDS_Edge made = reversedEdge(TopoDS::Edge(s));
             const TopAbs_Orientation o = inWire ? TopAbs::Reverse(s.Orientation()) : s.Orientation();
-            return made.Oriented(o);
+            return changed(s, made.Oriented(o));
         }
         if (s.ShapeType() == TopAbs_VERTEX || s.ShapeType() == TopAbs_EDGE) return s;
         bool any = false;
         for (const TopAbs_ShapeEnum type : {TopAbs_FACE, TopAbs_EDGE})
             for (TopExp_Explorer ex(s, type); ex.More() && !any; ex.Next())
                 any = !ex.Current().IsSame(s) && targets.Contains(ex.Current());
-        if (!any) return targets.Contains(s) ? s.Reversed() : s;
+        if (!any) return targets.Contains(s) ? changed(s, s.Reversed()) : s;
         // Filled forward and unmoved (Add would compose the children with the copy's orientation and
         // location), then given the original's.
         TopoDS_Shape copy = s.EmptyCopied();
@@ -884,7 +889,7 @@ TopoDS_Shape reverse(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>&
         copy.Closed(s.Closed());
         copy.Location(s.Location());
         copy.Orientation(s.Orientation());
-        return targets.Contains(s) ? copy.Reversed() : copy;  // a face reversed and its edges too
+        return changed(s, targets.Contains(s) ? copy.Reversed() : copy);  // (a face reversed and its edges too)
     };
     return rebuild(shape, false);
 }
@@ -1462,13 +1467,13 @@ TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error) {
 }
 
 TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
-                            const std::vector<TopoDS_Shape>& tools, QString* error) {
+                            const std::vector<TopoDS_Shape>& tools, QString* error, TopoDS_Shape* pieces) {
     if (tools.empty()) return fail(error, "Select the cutting tools.");
     try {
-        TopoDS_Compound toolShape, pieces;
+        TopoDS_Compound toolShape, cuts;
         BRep_Builder b;
         b.MakeCompound(toolShape);
-        b.MakeCompound(pieces);
+        b.MakeCompound(cuts);
         for (const TopoDS_Shape& t : tools) b.Add(toolShape, t);
         bool any = false;
         for (const TopoDS_Shape& sub : subShapes) {
@@ -1481,11 +1486,26 @@ TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_
                 if (section.IsDone()) cut = section.Shape();
             }
             if (cut.IsNull() || !TopExp_Explorer(cut, TopAbs_VERTEX).More()) continue;
-            b.Add(pieces, cut);
+            b.Add(cuts, cut);
             any = true;
         }
         if (!any) return fail(error, "The tools do not cut these sub-shapes.");
-        return split(shape, {pieces}, error);
+        BRepAlgoAPI_Splitter splitter;
+        splitter.SetArguments(listOf({shape}));
+        splitter.SetTools(listOf({cuts}));
+        splitter.Build();
+        if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The shape cannot be split.");
+        if (pieces) {  // each sub-shape's pieces (itself when not cut)
+            TopoDS_Compound all;
+            b.MakeCompound(all);
+            for (const TopoDS_Shape& sub : subShapes) {
+                const TopTools_ListOfShape& made = splitter.Modified(sub);
+                if (made.IsEmpty()) b.Add(all, sub);
+                for (const TopoDS_Shape& m : made) b.Add(all, m);
+            }
+            *pieces = all;
+        }
+        return splitter.Shape();
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }

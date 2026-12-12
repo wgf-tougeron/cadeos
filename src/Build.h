@@ -3,6 +3,8 @@
 
 #include "Model.h"
 
+#include <TopTools_DataMapOfShapeShape.hxx>
+
 #include <TopoDS_Shape.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Dir.hxx>
@@ -137,8 +139,9 @@ TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>
 /// The shapes of a compound cut one another (no tools): a compound of the
 /// pieces, sharing what they share.
 TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error);
+/// `pieces` (optional): what the sub-shapes became (a compound of their pieces).
 TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
-                            const std::vector<TopoDS_Shape>& tools, QString* error);
+                            const std::vector<TopoDS_Shape>& tools, QString* error, TopoDS_Shape* pieces = nullptr);
 
 enum class BooleanOp { Fuse, Common, Cut };
 /// Fuse / Common: of all the shapes; Cut: the shapes minus the tools.
@@ -215,10 +218,12 @@ TopoDS_Shape restoreEdge(const TopoDS_Shape& edge, double tMin, double tMax, QSt
 /// of faces / a shell, the edges held by one face only, as wires; of edges / a wire, the free ends (vertices).
 /// One piece: that piece; several: a compound. Null with `error` when there is none (closed).
 TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error);
-/// The shape with these edges and faces reversed (a face: its normal, its edges' loops with it). Edges bounding
-/// faces keep their direction (the faces' own): they are counted in `kept`.
+/// The shape with these edges (their own sense: their curve's) and faces (their normal) reversed. Faces of
+/// solids are not (a solid gives its faces' side): they are counted in `kept`. `history` (optional): each
+/// sub-shape changed -> what it became.
 TopoDS_Shape reverse(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
-                     const std::vector<TopoDS_Shape>& faces, int* kept);
+                     const std::vector<TopoDS_Shape>& faces, int* kept,
+                     TopTools_DataMapOfShapeShape* history = nullptr);
 /// The face's surface over the relative U / V bounds of the face's UV box (0..1: the face
 /// without its trimming and holes; beyond: the surface extended if it ends there).
 TopoDS_Shape restoreFace(const TopoDS_Shape& face, double uMin, double uMax, double vMin, double vMax,
