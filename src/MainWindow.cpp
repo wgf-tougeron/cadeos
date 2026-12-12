@@ -103,6 +103,7 @@
 #include <QTableWidget>
 #include <QLabel>
 #include <QToolButton>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScreen>
 #include <QFrame>
@@ -5044,40 +5045,40 @@ void MainWindow::rebuildChamferSides(const QStringList& keys, const std::vector<
 void MainWindow::showFilletMarks(const std::vector<build::FilletContour>& contours,
                                  const std::vector<std::vector<std::pair<double, double>>>& laws, bool points) {
     DLOG_SLOW("MainWindow::showFilletMarks");
-    clearFilletMarks();
-    const auto& ctx = myViewer->context();
     for (size_t i = 0; i < contours.size(); ++i) {
         const Quantity_Color color = occColor(filletColor(int(i)));
         TopoDS_Compound edges;
         BRep_Builder b;
         b.MakeCompound(edges);
         for (const TopoDS_Shape& e : contours[i].edges) b.Add(edges, e);
-        Handle(AIS_Shape) line = new AIS_Shape(edges);
-        line->SetColor(color);
-        line->SetWidth(gEdgeWidth + 2);
-        ctx->Display(line, AIS_WireFrame, -1, Standard_False);
-        ctx->SetZLayer(line, Graphic3d_ZLayerId_Topmost);
-        myViewer->showOnlyHere(line);
-        myFilletMarks.push_back(line);
+        addOpMark(edges, color, gEdgeWidth + 2);
         if (!points || i >= laws.size()) continue;
         TopoDS_Compound marks;
         b.MakeCompound(marks);
         for (const auto& [pos, radius] : laws[i]) b.Add(marks, BRepBuilderAPI_MakeVertex(build::pointOnContour(contours[i], pos)).Shape());
-        Handle(AIS_Shape) dots = new AIS_Shape(marks);
-        dots->SetColor(color);
+        Handle(AIS_Shape) dots = addOpMark(marks, color, 1.0);
         dots->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_BALL, color, 3.0));
-        ctx->Display(dots, AIS_WireFrame, -1, Standard_False);
-        ctx->SetZLayer(dots, Graphic3d_ZLayerId_Topmost);
-        myViewer->showOnlyHere(dots);
-        myFilletMarks.push_back(dots);
+        myViewer->context()->Redisplay(dots, Standard_False);
     }
-    ctx->UpdateCurrentViewer();
 }
 
-void MainWindow::clearFilletMarks() {
-    DLOG_SLOW("MainWindow::clearFilletMarks");
-    for (const auto& m : myFilletMarks) myViewer->context()->Remove(m, Standard_False);
-    myFilletMarks.clear();
+Handle(AIS_Shape) MainWindow::addOpMark(const TopoDS_Shape& shape, const Quantity_Color& color, double width, int mode) {
+    DLOG_SLOW("MainWindow::addOpMark");
+    const auto& ctx = myViewer->context();
+    Handle(AIS_Shape) m = new AIS_Shape(shape);
+    m->SetColor(color);
+    m->SetWidth(width);
+    ctx->Display(m, mode, -1, Standard_False);  // (-1: not selectable)
+    ctx->SetZLayer(m, Graphic3d_ZLayerId_Topmost);
+    myViewer->showOnlyHere(m);
+    myOpMarks.push_back(m);
+    return m;
+}
+
+void MainWindow::clearOpMarks() {
+    DLOG_SLOW("MainWindow::clearOpMarks");
+    for (const auto& m : myOpMarks) myViewer->context()->Remove(m, Standard_False);
+    myOpMarks.clear();
 }
 
 /// Select all in contact: every sub-shape connected to a selected one (same
@@ -5589,7 +5590,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
     scheduleKeyHints();
-    clearFilletMarks();
+    clearOpMarks();
     myFilletTables = nullptr;  // deleted with the panel
     myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
     if (!myPanel) return;
@@ -7155,8 +7156,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     myOpResultDisplay = myOpResult->display;
     // Wire / shell / compsolid: their connections shown (junctions, shared edges / faces).
     const bool connections = myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid;
-    myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0) |
-                          (myOp == Op::ReverseEdges ? kShowOrientation : 0);  // the new directions seen
+    myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0);
     // Its level of detail (the panel's Detail; the object made gets the default).
     myOpResult->deflection = std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
@@ -8310,6 +8310,9 @@ void MainWindow::updateOp() {
     }
     OpPanel* p = myOpPanel;
     if (!p) return;
+    // The marks of the last update gone; the view drawn once, whatever way this update ends.
+    clearOpMarks();
+    const auto redraw = qScopeGuard([this] { myViewer->context()->UpdateCurrentViewer(); });
     // Several shapes processed one by one: one result each (into a collection).
     myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate || myOp == Op::Sweep ||
                    myOp == Op::Offset || myOp == Op::Boundary ||
@@ -8367,7 +8370,6 @@ void MainWindow::updateOp() {
         }
         if (!p->option("preview") && !myComputeOnOk) {
             clearOpResult();
-            if (myOp == Op::ReverseEdges) clearFilletMarks();  // its orientation arrows go with the preview
             p->setStatus("Preview off: OK computes the result.", false);
             return;
         }
@@ -9177,7 +9179,6 @@ void MainWindow::updateOp() {
         }
         case Op::Chamfer: {
             myInPlace.clear();
-            clearFilletMarks();
             const auto edges = p->shapes("edges");
             if (edges.empty()) {
                 need = "Click the edges to chamfer.";
@@ -9222,14 +9223,8 @@ void MainWindow::updateOp() {
                 for (size_t i = 0; i < contours.size(); ++i) {
                     const auto faces = build::contourFaces(owner->shape, contours[i]);
                     if (faces.size() != 2) continue;
-                    Handle(AIS_Shape) face = new AIS_Shape(faces[swapped[i] ? 1 : 0]);
-                    face->SetColor(occColor(filletColor(int(i))));
-                    face->SetTransparency(0.5);
-                    const auto& ctx = myViewer->context();
-                    ctx->Display(face, AIS_Shaded, -1, Standard_False);
-                    ctx->SetZLayer(face, Graphic3d_ZLayerId_Topmost);
-                    myViewer->showOnlyHere(face);
-                    myFilletMarks.push_back(face);
+                    Handle(AIS_Shape) face = addOpMark(faces[swapped[i] ? 1 : 0], occColor(filletColor(int(i))), 1.0, AIS_Shaded);
+                    myViewer->context()->SetTransparency(face, 0.5, Standard_False);
                 }
             if (p->number("scale") <= 0) {
                 error = "The OCC factor must be positive.";
@@ -9243,7 +9238,6 @@ void MainWindow::updateOp() {
         }
         case Op::Fillet: {
             myInPlace.clear();
-            clearFilletMarks();
             const auto edges = p->shapes("edges");
             if (edges.empty()) {
                 need = "Click the edges to round.";
@@ -9329,7 +9323,6 @@ void MainWindow::updateOp() {
         case Op::ReverseEdges: {
             myInPlace.clear();
             myInPlaceDeleted.clear();
-            clearFilletMarks();  // (the orientation arrows of the last update)
             // Per object: the edges and faces to reverse. A face: its normal; an edge: its own direction; a whole
             // object (or a wire, shell, solid of it): all its faces and all its edges.
             struct Targets {
@@ -9370,21 +9363,11 @@ void MainWindow::updateOp() {
             if (kept > 0) myOpWarning = QString("%1 face(s) of solids not reversed: a solid gives its faces' side.").arg(kept);
             shape = oneOrCompound(results);
             kind = kindFor(shape);
-            // The orientation seen on the sources (the edges' color) and on the result (the preview's), active view.
-            const auto& ctx = myViewer->context();
-            auto arrows = [&](const TopoDS_Shape& of, const Quantity_Color& color) {
-                Handle(AIS_Shape) m = new AIS_Shape(edgeArrows(of));
-                m->SetColor(color);
-                m->SetWidth(2.0);
-                ctx->Display(m, AIS_WireFrame, -1, Standard_False);
-                ctx->SetZLayer(m, Graphic3d_ZLayerId_Topmost);
-                myViewer->showOnlyHere(m);
-                myFilletMarks.push_back(m);
-            };
-            // Each set of arrows only while what it belongs to is seen: the sources (not hidden), the preview.
-            if (!(p->hasOption("hideSources") && p->option("hideSources"))) arrows(oneOrCompound(sources), occColor(gTheme.edges));
-            if (!shape.IsNull()) arrows(shape, previewColor());
-            ctx->UpdateCurrentViewer();
+            // The orientation seen on the sources (the edges' color, while they are seen) and on the result
+            // (the preview's).
+            if (!(p->hasOption("hideSources") && p->option("hideSources")))
+                addOpMark(edgeArrows(oneOrCompound(sources)), occColor(gTheme.edges), 2.0);
+            if (!shape.IsNull()) addOpMark(edgeArrows(shape), previewColor(), 2.0);
             break;
         }
         case Op::Sew: {

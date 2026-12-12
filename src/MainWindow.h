@@ -1022,11 +1022,16 @@ private:
     QWidget* myFilletTables = nullptr;
     QStringList myFilletKeys;  // the contours shown (first edge's index)
     std::map<QString, std::vector<std::pair<QString, QString>>> myFilletRows;  // contour -> (position, radius) texts
-    std::vector<Handle(AIS_InteractiveObject)> myFilletMarks;
     void rebuildFilletTables(const QStringList& keys, const std::vector<QString>& titles);
     void showFilletMarks(const std::vector<build::FilletContour>& contours,
                          const std::vector<std::vector<std::pair<double, double>>>& laws, bool points);
-    void clearFilletMarks();
+    // The marks an operation draws besides its preview (fillet contours, chamfer faces, orientation
+    // arrows): active view only, on top, never selectable; all removed at each update (updateOp) and
+    // when the operation ends.
+    std::vector<Handle(AIS_InteractiveObject)> myOpMarks;
+    Handle(AIS_Shape) addOpMark(const TopoDS_Shape& shape, const Quantity_Color& color, double width,
+                                int mode = AIS_WireFrame);
+    void clearOpMarks();
     // Chamfer: a one-row table per contour in each tab (Symmetric, Two distances,
     // Distance and angle), the texts typed kept per contour.
     struct ChamferValues {
