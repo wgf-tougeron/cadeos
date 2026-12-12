@@ -156,7 +156,23 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
 void MainWindow::updateParametric(Part* target) {
     DLOG_SLOW("MainWindow::updateParametric");
     if (!target || !target->hasRemake()) return;
-    // Its stale ancestors (through parametric links), the oldest first, then itself.
+    remakeInOrder({target});
+}
+
+void MainWindow::updateAllParametric() {
+    DLOG_SLOW("MainWindow::updateAllParametric");
+    std::vector<Part*> stale;
+    for (const auto& up : myParts)
+        if (up->hasRemake() && up->stale) stale.push_back(up.get());
+    if (stale.empty()) {
+        statusBar()->showMessage("Update all: nothing out of date.", 3000);
+        return;
+    }
+    remakeInOrder(stale);
+}
+
+/// These objects made again, each after its stale parametric ancestors (the oldest first).
+void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     std::vector<Part*> order;
     std::set<qint64> seen;
     std::function<void(Part*)> visit = [&](Part* p) {
@@ -165,7 +181,7 @@ void MainWindow::updateParametric(Part* target) {
             if (Part* parent = partByUid(uid); parent && parent->hasRemake() && parent->stale) visit(parent);
         order.push_back(p);
     };
-    visit(target);
+    for (Part* t : targets) visit(t);
     finishOperation(false);
     beginUndoGroup();
     QJsonArray changed;
@@ -185,7 +201,7 @@ void MainWindow::updateParametric(Part* target) {
         p->stale = false;
         p->remakeError.clear();
         changed.append(journalRef(p));
-        // Its own parametric children (not updated) are out of date now.
+        // Its parametric children are out of date now (those later in the order are made again below).
         markDescendantsStale({p->uid});
     }
     if (!changed.isEmpty()) addJournal({{"kind", "edit"}, {"title", "Update"}, {"changed", changed}});

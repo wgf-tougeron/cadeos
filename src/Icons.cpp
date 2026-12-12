@@ -361,6 +361,23 @@ QIcon dissociate() {
     }, true);
 }
 
+QIcon updateAllParametric() {
+    // Two circular arrows (everything made again).
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QColor red(0xc0, 0x30, 0x30);
+        for (const QPointF& at : {QPointF(0, 0), QPointF(14, 14)}) {
+            p.setPen(QPen(red, 5, Qt::SolidLine, Qt::RoundCap));
+            p.setBrush(Qt::NoBrush);
+            p.drawArc(QRectF(at.x() + 6, at.y() + 6, 36, 36), 60 * 16, 290 * 16);
+            p.setPen(Qt::NoPen);
+            p.setBrush(red);
+            const QPointF head[] = {{at.x() + 34, at.y() + 0}, {at.x() + 46, at.y() + 12}, {at.x() + 30, at.y() + 16}};
+            p.drawPolygon(head, 3);
+        }
+    }, true);
+}
+
 QIcon lookAt() {
     // A blue face seen straight on, an arrow coming at it from the viewer (a circle with a dot).
     return render([](QPainter& p) {

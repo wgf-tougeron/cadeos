@@ -1342,6 +1342,7 @@ void MainWindow::createActions() {
     });
     myUpdateAct = updateAct;
     // Parameters: the selected parametric object's operation again, its inputs and values to change.
+    myUpdateAllAct = editMenu->addAction(icons::updateAllParametric(), "Update all", this, [this] { updateAllParametric(); });
     myDissociateAct = editMenu->addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
     myParametersAct = editMenu->addAction(icons::parameters(), "Parameters", this, [this] {
         for (Part* p : selectedObjects())
@@ -1924,6 +1925,7 @@ void MainWindow::createActions() {
     parametricBar->setIconSize(iconSize);
     parametricBar->addAction(myParametricAct);
     parametricBar->addAction(myUpdateAct);
+    parametricBar->addAction(myUpdateAllAct);
     parametricBar->addAction(myParametersAct);
     parametricBar->addAction(myDissociateAct);
 
@@ -1989,6 +1991,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/Edit/Parametric", "Param."},
     {"menu/Edit/Parameters", "Params"},
     {"menu/Edit/Dissociate", "Dissoc."},
+    {"menu/Edit/Update all", "All"},
     {"menu/Generate/Block", "Block"},
     {"menu/New/New circle", "Circle"},
     {"menu/New/New ellipse", "Ellipse"},

@@ -421,6 +421,7 @@ private:
     QAction* myDetachAct = nullptr;
     QAction* myUpdateAct = nullptr;
     QAction* myParametersAct = nullptr;
+    QAction* myUpdateAllAct = nullptr;
     bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
     /// These objects changed: their parametric descendants (through parametric links only) are stale.
     void markDescendantsStale(const std::set<qint64>& changedUids);
@@ -443,6 +444,9 @@ private:
     /// Update: its stale parametric ancestors made again (the oldest first), then itself; not its children
     /// (they become stale). One undo step; a failure stops the chain (that object keeps its shape, red).
     void updateParametric(Part* target);
+    /// Update all: every stale parametric object made again (parents first). One undo step.
+    void updateAllParametric();
+    void remakeInOrder(const std::vector<Part*>& targets);
     OpRecord recordOperation() const;
     /// After OK / OK & Continue: the new objects get their parents, everything is journaled.
     void journalOperation(const OpRecord& record, const std::set<int>& before, const std::set<int>& changed,
