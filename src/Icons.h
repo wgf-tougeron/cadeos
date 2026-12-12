@@ -63,6 +63,7 @@ QIcon lookAt();
 QIcon parametric();
 QIcon updateParametric();
 QIcon parameters();
+QIcon dissociate();
 QIcon collapseAll();  // the tree's Collapse all: a folded branch's arrow  // view bar: look at the selected face
 /// The application's icon: an iso cube cut through (two slabs and an empty
 /// third), the blue gradients of the faces; transparent background.

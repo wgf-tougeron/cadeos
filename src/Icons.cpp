@@ -349,6 +349,18 @@ QIcon parameters() {
     }, true);
 }
 
+QIcon dissociate() {
+    // The two chain links apart, a gap between them.
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0xc0, 0x30, 0x30), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRoundedRect(QRectF(4, 14, 26, 18), 9, 9);
+        p.setPen(QPen(QColor(0x8a, 0x55, 0x2a), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRoundedRect(QRectF(34, 32, 26, 18), 9, 9);
+    }, true);
+}
+
 QIcon lookAt() {
     // A blue face seen straight on, an arrow coming at it from the viewer (a circle with a dot).
     return render([](QPainter& p) {

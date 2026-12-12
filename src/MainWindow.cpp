@@ -1342,6 +1342,7 @@ void MainWindow::createActions() {
     });
     myUpdateAct = updateAct;
     // Parameters: the selected parametric object's operation again, its inputs and values to change.
+    myDissociateAct = editMenu->addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
     myParametersAct = editMenu->addAction(icons::parameters(), "Parameters", this, [this] {
         for (Part* p : selectedObjects())
             if (p->hasRemake()) {
@@ -1924,6 +1925,7 @@ void MainWindow::createActions() {
     parametricBar->addAction(myParametricAct);
     parametricBar->addAction(myUpdateAct);
     parametricBar->addAction(myParametersAct);
+    parametricBar->addAction(myDissociateAct);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
     for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, newBar, generateBar,
@@ -1986,6 +1988,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/New/New arc", "Arc"},
     {"menu/Edit/Parametric", "Param."},
     {"menu/Edit/Parameters", "Params"},
+    {"menu/Edit/Dissociate", "Dissoc."},
     {"menu/Generate/Block", "Block"},
     {"menu/New/New circle", "Circle"},
     {"menu/New/New ellipse", "Ellipse"},
@@ -2423,6 +2426,7 @@ void MainWindow::createSidePanel() {
             const qint64 uid = p->uid;
             menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
             menu.addAction(icons::parameters(), "Parameters", this, [this, uid] { editParameters(partByUid(uid)); });
+            menu.addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
             menu.addSeparator();
         }
         // On a folder: the new folder goes inside it.
@@ -3554,6 +3558,19 @@ void MainWindow::deleteSelection() {
         }
     }
     if (!locked.isEmpty()) statusBar()->showMessage("Locked, not deleted: " + locked.join(", "), 6000);
+    // Parents of parametric objects that stay: not deleted (Dissociate first).
+    {
+        std::set<qint64> doomed;
+        for (QTreeWidgetItem* it : myTree->selectedItems())
+            walk(it, [&](QTreeWidgetItem* inside) {
+                if (const Part* p = partOf(inside)) doomed.insert(p->uid);
+            });
+        const QStringList parents = parametricParentsAmong(doomed);
+        if (!parents.isEmpty()) {
+            statusBar()->showMessage("Parametric parents, not deleted (Dissociate first): " + parents.join("; "), 8000);
+            return;
+        }
+    }
     const auto selectedItems = myTree->selectedItems();
     if (selectedItems.isEmpty()) return;
     // No confirmation (issue 168): Ctrl+Z gives them back.

@@ -197,3 +197,50 @@ void MainWindow::updateParametric(Part* target) {
                                                : "Update stopped: " + failure,
                              failure.isEmpty() ? 3000 : 8000);
 }
+
+QStringList MainWindow::parametricParentsAmong(const std::set<qint64>& doomed) const {
+    QStringList found;
+    for (const auto& up : myParts) {
+        if (!doomed.count(up->uid)) continue;
+        QStringList children;
+        for (const auto& child : myParts)
+            if (child->hasRemake() && !doomed.count(child->uid) &&
+                std::find(child->parents.begin(), child->parents.end(), up->uid) != child->parents.end())
+                children << child->name;
+        if (!children.isEmpty()) found << up->name + " (for " + children.join(", ") + ")";
+    }
+    return found;
+}
+
+void MainWindow::dissociateSelection() {
+    DLOG_SLOW("MainWindow::dissociateSelection");
+    const auto selected = selectedObjects();
+    std::set<qint64> uids;
+    for (const Part* p : selected) uids.insert(p->uid);
+    std::vector<Part*> targets;  // a parametric object and one of its parents selected: that link
+    for (Part* p : selected)
+        if (p->hasRemake() && std::any_of(p->parents.begin(), p->parents.end(), [&](qint64 u) { return uids.count(u) > 0; }))
+            targets.push_back(p);
+    if (targets.empty())  // no pair: the parametric objects selected
+        for (Part* p : selected)
+            if (p->hasRemake()) targets.push_back(p);
+    if (targets.empty()) {
+        statusBar()->showMessage("Dissociate: select parametric objects (or one with its parent).", 3000);
+        return;
+    }
+    finishOperation(false);
+    beginUndoGroup();
+    QJsonArray changed;
+    for (Part* p : targets) {
+        p->remake = QJsonObject();
+        p->stale = false;
+        p->remakeError.clear();
+        changed.append(journalRef(p));
+    }
+    addJournal({{"kind", "edit"}, {"title", "Dissociate"}, {"changed", changed}});
+    updateRemakeStyles();
+    myTree->viewport()->update();  // the lineage arrows' colors
+    setModified(true);
+    endUndoGroup();
+    statusBar()->showMessage(QString("Dissociated: %1 object(s), now ordinary.").arg(changed.size()), 3000);
+}

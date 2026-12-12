@@ -433,6 +433,13 @@ private:
     void editParameters(Part* part);
     qint64 myRemakeEdited = 0;  // the object whose parameters the panel shows (0: none)
     void applyRemakeEdit(const OpRecord& record);
+    /// Of these objects about to be deleted, those a parametric object not deleted is made from ("A (for
+    /// B, C)"): they are not deleted (Dissociate first).
+    QStringList parametricParentsAmong(const std::set<qint64>& doomed) const;
+    /// Dissociate: the selected parametric objects whose parent is selected too become ordinary (if there is
+    /// no such pair: the selected parametric objects); they keep their shape.
+    void dissociateSelection();
+    QAction* myDissociateAct = nullptr;
     /// Update: its stale parametric ancestors made again (the oldest first), then itself; not its children
     /// (they become stale). One undo step; a failure stops the chain (that object keeps its shape, red).
     void updateParametric(Part* target);
