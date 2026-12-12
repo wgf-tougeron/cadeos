@@ -294,7 +294,9 @@ private:
     std::function<bool()> myRightClickHandler;
     Qt::MouseButton selectButton() const { return myLeftDragSelects ? Qt::LeftButton : Qt::RightButton; }
     /// Polygon: the other button fixes the vertices.
-    Qt::MouseButton vertexButton() const { return myLeftDragSelects || mySketchMode ? Qt::RightButton : Qt::LeftButton; }
+    // The polygon's vertices: a left click (the polygon is drawn with Ctrl + right button held); in the sketch
+    // (Shift + left drag) a right click.
+    Qt::MouseButton vertexButton() const { return mySketchMode ? Qt::RightButton : Qt::LeftButton; }
     void contextClick(const QPoint& pixel);
     bool myProbe = false;
     double mySnapPixels = 10;
@@ -356,6 +358,11 @@ private:
     AIS_SelectionScheme clickScheme() const {
         if (myScheme != AIS_SelectionScheme_Replace) return myScheme;
         return myShiftAtPress ? AIS_SelectionScheme_XOR : AIS_SelectionScheme_Replace;
+    }
+    /// A box or polygon: Shift adds to the selection (issue 165), like a Shift click.
+    AIS_SelectionScheme regionScheme() const {
+        if (myScheme != AIS_SelectionScheme_Replace) return myScheme;
+        return myShiftAtPress ? AIS_SelectionScheme_Add : AIS_SelectionScheme_Replace;
     }
     bool myCameraLocked = false;
     double myRotationZoneRatio = 0.45;

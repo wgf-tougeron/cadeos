@@ -965,8 +965,17 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
         myMode = Mode::None;
         return;
     }
-    // Right drag rotates (preference, default): a right click without drag
-    // still opens the context menu.
+    // Ctrl + right button held: a selection polygon (issue 165); a left click fixes each vertex, releasing the
+    // right button closes it; Shift too: added to the selection.
+    if (!mySketchMode && e->button() == Qt::RightButton && ctrl) {
+        myMode = Mode::PolygonSelect;
+        myPolygon = {p};
+        myContext->ClearDetected(Standard_False);
+        updateSelectionOverlay();
+        emit polygonSelection(true);
+        return;
+    }
+    // Right drag rotates: a right click without drag still opens the context menu.
     if (myLeftDragSelects && e->button() == Qt::RightButton && !ctrl) {
         myMode = Mode::PendingRightClick;
         return;
@@ -1032,13 +1041,12 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         beginRotation(myPressPos, inScreenPlaneRotationZone(QPoint(int(myPressPos.x() / r), int(myPressPos.y() / r))));
         setRotationZoneVisible(true);
     }
-    // Left drag selects (preference): a box, or a polygon with Shift, from the press.
+    // Left drag selects: a box from the press (Shift: added to the selection).
     if (myLeftDragSelects && myMode == Mode::PendingClick && myDraggedDimension.IsNull() &&
         (p - myPressPos).manhattanLength() > kDragThreshold) {
-        myMode = myShiftAtPress ? Mode::PolygonSelect : Mode::BoxSelect;
+        myMode = Mode::BoxSelect;
         myPolygon = {myPressPos};
         myContext->ClearDetected(Standard_False);
-        if (myMode == Mode::PolygonSelect) emit polygonSelection(true);
     }
 
     if (myMode == Mode::PendingClick && !myDraggedDimension.IsNull() &&
@@ -1076,8 +1084,10 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         case Mode::BoxSelect:
         case Mode::PolygonSelect:
             myLastPos = p;
-            // Releasing Shift ends the polygon (the key may go to another widget).
-            if (myMode == Mode::PolygonSelect && !(e->modifiers() & Qt::ShiftModifier))
+            // The polygon ends when its button is released (the release may go to another widget): the right
+            // button; in the sketch, Shift.
+            if (myMode == Mode::PolygonSelect &&
+                (mySketchMode ? !(e->modifiers() & Qt::ShiftModifier) : !(e->buttons() & Qt::RightButton)))
                 finishPolygonSelection();
             else
                 updateSelectionOverlay();
@@ -1166,7 +1176,7 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
         finishBoxSelection();
         return;
     }
-    if (e->button() == selectButton() && myMode == Mode::PolygonSelect) {
+    if (myMode == Mode::PolygonSelect && e->button() == (mySketchMode ? selectButton() : Qt::RightButton)) {
         myLastPos = toPixels(e->position());
         finishPolygonSelection();
         return;
@@ -1856,7 +1866,7 @@ void Viewer::finishCircleStroke() {
 
 void Viewer::keyReleaseEvent(QKeyEvent* e) {
     DLOG_SLOW("Viewer::keyReleaseEvent");
-    if (e->key() == Qt::Key_Shift && myMode == Mode::PolygonSelect) {
+    if (e->key() == Qt::Key_Shift && myMode == Mode::PolygonSelect && mySketchMode) {
         finishPolygonSelection();
         return;
     }
@@ -2066,10 +2076,10 @@ void Viewer::finishBoxSelection() {
         return;
     }
     myContext->MainSelector()->AllowOverlapDetection(Standard_False);  // entirely inside
-    myLastScheme = clickScheme();
+    myLastScheme = regionScheme();
     myContext->SelectRectangle(Graphic3d_Vec2i(std::min(a.x(), c.x()), std::min(a.y(), c.y())),
                                Graphic3d_Vec2i(std::max(a.x(), c.x()), std::max(a.y(), c.y())),
-                               myView, clickScheme());
+                               myView, regionScheme());
     myContext->UpdateCurrentViewer();
     emit selectionChanged();
 }
@@ -2103,8 +2113,8 @@ void Viewer::finishPolygonSelection() {
     for (size_t i = 0; i < polygon.size(); ++i)
         points.SetValue(int(i) + 1, gp_Pnt2d(polygon[i].x(), polygon[i].y()));
     myContext->MainSelector()->AllowOverlapDetection(Standard_True);  // touching counts
-    myLastScheme = myScheme;
-    myContext->SelectPolygon(points, myView, myScheme);  // Shift draws the polygon: no toggle
+    myLastScheme = regionScheme();
+    myContext->SelectPolygon(points, myView, regionScheme());  // Shift: added
     myContext->MainSelector()->AllowOverlapDetection(Standard_False);
     myContext->UpdateCurrentViewer();
     emit selectionChanged();

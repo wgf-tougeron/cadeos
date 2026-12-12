@@ -10507,7 +10507,7 @@ void MainWindow::restoreLayout() {
     for (Viewer* v : myViews) v->setRotationZoneShown(s->value("view/showRotationZone", true).toBool());
     for (Viewer* v : myViews) v->setRotationZoneSquare(s->value("view/rotationZoneSquare", false).toBool());
     for (Viewer* v : myViews) v->setRotationCenterShown(s->value("view/showRotationCenter", false).toBool());
-    for (Viewer* v : myViews) v->setLeftDragSelects(s->value("view/leftDragSelects", true).toBool());
+    // (One mouse layout: left drag selects, right drag rotates; the other one was removed on 2026-12-12.)
     for (Viewer* v : myViews) v->setRotationStyle(s->value("view/rotationStyle", "gravity").toString() == "sceneCenter"
                                    ? Viewer::RotationStyle::SceneCenter
                                    : Viewer::RotationStyle::GravityPoint);
@@ -10847,14 +10847,6 @@ void MainWindow::showPreferences(const QString& openTab) {
         scheduleLayoutSave();
     });
     form->addRow("Mouse rotation", style);
-    auto* mouseButtons = new QComboBox;
-    mouseButtons->addItems({"Left drag selects, right drag rotates", "Left drag rotates, right drag selects"});
-    mouseButtons->setCurrentIndex(myViewer->leftDragSelects() ? 0 : 1);
-    connect(mouseButtons, &QComboBox::currentIndexChanged, this, [this](int index) {
-        for (Viewer* v : myViews) v->setLeftDragSelects(index == 0);
-        scheduleLayoutSave();
-    });
-    form->addRow("Mouse buttons", mouseButtons);
     auto* showCenter = new QCheckBox("Show the rotation center (when set by a click)");
     showCenter->setChecked(myViewer->rotationCenterShown());
     connect(showCenter, &QCheckBox::toggled, this, [this](bool on) {
@@ -11204,7 +11196,6 @@ void MainWindow::saveLayout() {
     s->setValue("view/showRotationZone", myViewer->rotationZoneShown());
     s->setValue("view/rotationZoneSquare", myViewer->rotationZoneSquare());
     s->setValue("view/showRotationCenter", myViewer->rotationCenterShown());
-    s->setValue("view/leftDragSelects", myViewer->leftDragSelects());
     s->setValue("view/rotationStyle", myViewer->rotationStyle() == Viewer::RotationStyle::SceneCenter
                                           ? "sceneCenter" : "gravity");
     s->setValue("view/isoLines", gIsoLines);
@@ -12636,14 +12627,13 @@ void MainWindow::showMouseControls() {
         "sub-shape to this one (Ctrl + left drag: zoom)</td></tr>"
         "<tr><td><b>O</b></td><td>Circle selection: left button held adds what is seen under the "
         "circle, Shift + left removes, wheel: radius, right click / Esc / O: leave</td></tr>"
-        "<tr><td><b>" + select + " drag</b></td><td>Box selection: what is entirely inside the box, "
-        "hidden or not</td></tr>"
-        "<tr><td><b>Shift + " + select + " drag</b></td><td>Polygon selection: move the mouse to "
-        "draw a side, " + rotate.toLower() + " click to start the next one; release the " + select.toLower() +
-        " button or Shift to close it. Selects what is inside or touches it. Sides cannot cross.</td></tr>"
-        "<tr><td><b>" + rotate + " drag</b></td><td>Rotate. Started near the center: free rotation; "
-        "started far from the center: rotation in the screen plane. (Swapped in Preferences: "
-        "Mouse buttons.)</td></tr>"
+        "<tr><td><b>Left drag</b></td><td>Box selection: what is entirely inside the box, "
+        "hidden or not (Shift: added to the selection)</td></tr>"
+        "<tr><td><b>Ctrl + right button held</b></td><td>Polygon selection: move the mouse to "
+        "draw a side, left click to start the next one; release the right button to close it. Selects what "
+        "is inside or touches it (Shift: added to the selection). Sides cannot cross.</td></tr>"
+        "<tr><td><b>Right drag</b></td><td>Rotate. Started near the center: free rotation; "
+        "started far from the center: rotation in the screen plane.</td></tr>"
         "<tr><td><b>Middle drag</b></td><td>Pan</td></tr>"
         "<tr><td><b>Wheel</b></td><td>Zoom towards the cursor</td></tr>"
         "<tr><td colspan=2><br><i>Alternative mouse controls</i></td></tr>"
@@ -13606,7 +13596,7 @@ void MainWindow::updateKeyHints() {
     const int tab = myOpPanel ? myOpPanel->currentTab() : -1;
     const bool left = !myViewer || myViewer->leftDragSelects();  // left drag selects (else right drag)
     if (myPolygonSelecting) {
-        h << (left ? "Right click: vertex" : "Click: vertex") << "Release: close";
+        h << (mySketching ? "Right click: vertex" : "Click: vertex") << (mySketching ? "Release: close" : "Release right: close");
     } else if (mySketching) {
         if (mySketchTool >= T::Point && mySketchTool <= T::BSpline) h << "Ctrl: point" << "Shift: curve";
         if (mySketchTool == T::Spline || mySketchTool == T::BSpline) h << "Return: end";
@@ -13643,7 +13633,7 @@ void MainWindow::updateKeyHints() {
     } else {  // selecting
         const bool selected = !myTree->selectedItems().isEmpty() || (myViewer && myViewer->context()->NbSelected() > 0);
         if (selected) h << "Shift + click: more" << "Ctrl + click: path";
-        h << (left ? "Drag: box" : "Right drag: box") << (left ? "Shift + drag: polygon" : "Shift + right drag: polygon");
+        h << "Drag: box" << "Ctrl + right: polygon";
     }
     myKeyHints->setText(h.join("  \u00b7  "));
 }
