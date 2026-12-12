@@ -2385,7 +2385,7 @@ void MainWindow::createSidePanel() {
                        [this, it] { isCollection(it) && !isLabel(it) ? newCollection(it) : newCollection(nullptr, it); });
         menu.addAction(icons::newLabel(), "New label", this, [this, it] { newLabel(it); });
         // Collapse all (issue 171): every folder folded, only the top level seen.
-        menu.addAction("Collapse all", this, [this] { myTree->collapseAll(); });
+        menu.addAction(icons::collapseAll(), "Collapse all", this, [this] { myTree->collapseAll(); });
         if (isLabel(it)) {  // a label: its text, its style, deleted
             menu.addAction("Label style...", this, [this, it] { editLabelStyle(it); });
             menu.addAction(style()->standardIcon(QStyle::SP_FileDialogDetailedView), "Rename", this,

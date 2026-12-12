@@ -297,6 +297,17 @@ QIcon orientation() {
     return renderPixels(pixelicons::orientation());
 }
 
+QIcon collapseAll() {
+    // A small arrow to the right, like the one before a folded folder.
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(30, 36, 48));
+        const QPointF arrow[] = {{22, 14}, {46, 32}, {22, 50}};
+        p.drawPolygon(arrow, 3);
+    }, true);
+}
+
 QIcon lookAt() {
     // A blue face seen straight on, an arrow coming at it from the viewer (a circle with a dot).
     return render([](QPainter& p) {
