@@ -5962,6 +5962,7 @@ void MainWindow::tryStartMouseMode() {
     myGrabStarted = false;  // the start: the cursor's first move in the view
     myGrabHasAngle = false;
     myGrabPassClick = false;
+    myGrabStartValues = myOpPanel->values();
     myGrabbing = true;
     myViewer->context()->ClearDetected(Standard_True);  // no hover highlight while moving
     scheduleKeyHints();
@@ -6415,9 +6416,10 @@ bool MainWindow::handleGrabEvent(QObject* watched, QEvent* event) {
             case Qt::Key_Enter:
                 endGrab();
                 return true;
-            case Qt::Key_Escape:  // cancels the movement: back to the start, no undo step
+            case Qt::Key_Escape:  // leaves the mouse mode: the values back to the start, the panel stays open
                 endGrab();
-                finishOperation(false);
+                myOpPanel->applyValues(myGrabStartValues);
+                updateOp();
                 return true;
             default:
                 return false;
@@ -12672,9 +12674,9 @@ void MainWindow::showMouseControls() {
         "solids only</td></tr>"
         "<tr><td><b>5</b> (top row)</td><td>Select whole objects</td></tr>"
         "<tr><td><b>T</b></td><td>Move the selection with the mouse; then X / Y / Z: along an "
-        "axis; Return or a click: validate; Esc: cancel the movement</td></tr>"
+        "axis; Return or a click: validate; Esc: leave the mouse (the values back, the panel open)</td></tr>"
         "<tr><td><b>R</b></td><td>Rotate the selection with the mouse (turn around it); then "
-        "X / Y / Z: around an axis; Return or a click: validate; Esc: cancel</td></tr>"
+        "X / Y / Z: around an axis; Return or a click: validate; Esc: leave the mouse (the values back, the panel open)</td></tr>"
         "<tr><td><b>Ctrl+Z</b></td><td>Undo (a whole operation at once)</td></tr>"
         "<tr><td><b>Ctrl+Y / Ctrl+Shift+Z</b></td><td>Redo</td></tr>"
         "<tr><td><b>Esc</b></td><td>Close the operation panel (nothing is undone)</td></tr>"

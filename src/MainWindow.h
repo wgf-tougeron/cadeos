@@ -644,6 +644,7 @@ private:
     /// folder by its direction (OX, else OX.org, OX.org.org...), created there if none is.
     Part* originAxis(int index);
     void endGrab();
+    QJsonArray myGrabStartValues;  // the panel's values when the mouse mode started (Esc: back to them)
     void updateGrab(const QPoint& pixel, bool snap);
     QPoint cursorPixel() const;
     /// Snapping (Ctrl held during mouse operations): round step adapted to the
