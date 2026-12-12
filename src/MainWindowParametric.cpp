@@ -12,9 +12,9 @@
 #include <functional>
 #include <optional>
 
-/// The object's remake played again on its parents as they are now: the shape it would get (its own
-/// piece when the operation made several objects). False with `error` when it cannot be made.
-bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& error) {
+/// The panel of the object's remake, opened and filled with its parents as they are now (inputs by uid,
+/// sub-shapes by type and index in their object), its tab and values. False with `error` (no panel).
+bool MainWindow::openRemakePanel(const Part* part, QString& error) {
     const QJsonObject r = part->remake;
     const QString name = r["op"].toString();
     std::optional<Op> op;
@@ -29,7 +29,6 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
         error = "Unknown primitive.";
         return false;
     }
-    // The inputs, by uid (sub-shapes by type and index in their object as it is now).
     std::map<QString, std::vector<std::pair<TopoDS_Shape, QString>>> inputs;
     const QJsonObject given = r["inputs"].toObject();
     for (auto it = given.begin(); it != given.end(); ++it)
@@ -51,11 +50,9 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
                 error = QString("%1 has no longer a sub-shape %2 of this type (numbering changed).").arg(owner->name).arg(index);
                 return false;
             }
-            inputs[it.key()].push_back({map(index), QString("%1:%2").arg(owner->name).arg(index)});
+            inputs[it.key()].push_back({map(index), QString("%1:%2_%3").arg(owner->name, typeName(type)).arg(index)});
         }
-    // The panel, filled as an agent fills it, computed, then closed without OK.
-    const Channel before = captureSelection();
-    clearSelectionNow();
+    clearSelectionNow();  // the panel takes these inputs only
     const PrimKind keptPrim = myPrimKind;
     myPrimKind = prim;
     myAgentStart = true;
@@ -63,23 +60,44 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
     myAgentStart = false;
     myPrimKind = keptPrim;
     OpPanel* p = myOpPanel;
+    if (!p) {
+        error = "The operation could not start.";
+        return false;
+    }
+    myMouseModeDone = true;  // no mouse mode: the values are the remake's
+    myPointLive = false;
+    const int tab = r["tab"].toInt(-1);
+    if (tab >= 0) p->setCurrentTab(tab);
+    for (const auto& [field, shapes] : inputs)
+        if (!p->setFieldShapes(field, shapes, &error)) {
+            finishOperation(false);
+            return false;
+        }
+    p->applyValues(r["values"].toArray());
+    return true;
+}
+
+/// The object's own piece of a result (several objects made by one operation: the remake's piece).
+static TopoDS_Shape ownPiece(const QJsonObject& remake, const TopoDS_Shape& result) {
+    const int piece = remake["piece"].toInt(-1);
+    if (piece < 0) return result;
+    int k = 0;
+    for (TopoDS_Iterator it(result); it.More(); it.Next(), ++k)
+        if (k == piece) return it.Value();
+    return {};
+}
+
+/// The object's remake played again on its parents as they are now: the shape it would get. False with
+/// `error` when it cannot be made.
+bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& error) {
+    const Channel before = captureSelection();
     auto done = [&](bool ok) {
         if (myPanel) finishOperation(false);
         restoreSelection(before);
         return ok;
     };
-    if (!p) {
-        error = "The operation could not start.";
-        return done(false);
-    }
-    myMouseModeDone = true;
-    myPointLive = false;
-    const int tab = r["tab"].toInt(-1);
-    if (tab >= 0) p->setCurrentTab(tab);
-    for (const auto& [field, shapes] : inputs)
-        if (!p->setFieldShapes(field, shapes, &error)) return done(false);
-    p->applyValues(r["values"].toArray());
-    myMouseModeDone = true;
+    if (!openRemakePanel(part, error)) return done(false);
+    OpPanel* p = myOpPanel;
     myComputeOnOk = p->hasOption("preview") && !p->option("preview");
     updateOp();
     myComputeOnOk = false;
@@ -87,20 +105,52 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
         error = p->statusText().isEmpty() ? "No result." : p->statusText();
         return done(false);
     }
-    result = myOpResult->shape;
-    const int piece = r["piece"].toInt(-1);  // one of several objects made: its own
-    if (piece >= 0) {
-        int k = 0;
-        TopoDS_Shape found;
-        for (TopoDS_Iterator it(result); it.More(); it.Next(), ++k)
-            if (k == piece) found = it.Value();
-        if (found.IsNull()) {
-            error = "Fewer pieces than before.";
-            return done(false);
-        }
-        result = found;
+    result = ownPiece(part->remake, myOpResult->shape);
+    if (result.IsNull()) {
+        error = "Fewer pieces than before.";
+        return done(false);
     }
     return done(true);
+}
+
+void MainWindow::editParameters(Part* part) {
+    DLOG_SLOW("MainWindow::editParameters");
+    if (!part || !part->hasRemake()) return;
+    QString error;
+    if (!openRemakePanel(part, error)) {
+        statusBar()->showMessage("Parameters: " + error, 6000);
+        return;
+    }
+    myRemakeEdited = part->uid;  // OK: this object takes the result (no new object)
+    updateOp();
+    statusBar()->showMessage("Parameters of " + part->name + ": OK changes it (its parametric children become stale).");
+}
+
+/// OK on an object's parameters: its new shape and remake (its parents: the inputs now).
+void MainWindow::applyRemakeEdit(const OpRecord& record) {
+    Part* part = partByUid(myRemakeEdited);
+    if (!part || !myOpResult || myOpResult->shape.IsNull()) return;
+    const TopoDS_Shape shape = ownPiece(part->remake, myOpResult->shape);
+    if (shape.IsNull()) return;
+    clearOpResult();
+    refreshGeometry(part, [part, shape] {
+        part->placement = gp_Trsf();
+        part->setShape(shape);
+    });
+    const int piece = part->remake["piece"].toInt(-1);
+    part->remake = record.remake;
+    if (piece >= 0) part->remake["piece"] = piece;
+    part->parents.clear();
+    for (qint64 uid : liveParents(record.inputs))
+        if (uid != part->uid) part->parents.push_back(uid);
+    part->stale = false;
+    part->remakeError.clear();
+    QJsonObject e = record.entry;
+    e.remove("inPlace");
+    e["title"] = "Parameters (" + e["title"].toString() + ")";
+    e["changed"] = QJsonArray{journalRef(part)};
+    addJournal(e);
+    updateRemakeStyles();
 }
 
 void MainWindow::updateParametric(Part* target) {

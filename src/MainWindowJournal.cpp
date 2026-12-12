@@ -191,7 +191,7 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     if (!values.isEmpty()) e["values"] = values;
     if (!myInPlace.empty()) e["inPlace"] = true;
     record.entry = e;
-    if (parametricMode()) {
+    if (parametricMode() || myRemakeEdited) {
         QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"inputs", remakeInputs}, {"values", values}};
         if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
         record.remake = r;

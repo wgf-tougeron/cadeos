@@ -103,6 +103,9 @@ private:
     void hoverArrow(int index);
 };
 
+/// "face", "edge"... (sub-shape names: Box_1:face_3).
+const char* typeName(TopAbs_ShapeEnum type);
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -417,12 +420,19 @@ private:
     QAction* myParametricAct = nullptr;
     QAction* myDetachAct = nullptr;
     QAction* myUpdateAct = nullptr;
+    QAction* myParametersAct = nullptr;
     bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
     /// These objects changed: their parametric descendants (through parametric links only) are stale.
     void markDescendantsStale(const std::set<qint64>& changedUids);
     /// The tree's look of parametric objects: stale in gray italics, a failed Update in red.
     void updateRemakeStyles();
     bool remakeShape(const Part* part, TopoDS_Shape& result, QString& error);
+    bool openRemakePanel(const Part* part, QString& error);
+    /// Parameters: the panel of a parametric object's operation, opened with its inputs and values; OK
+    /// changes that object (no new one) and makes its parametric children stale.
+    void editParameters(Part* part);
+    qint64 myRemakeEdited = 0;  // the object whose parameters the panel shows (0: none)
+    void applyRemakeEdit(const OpRecord& record);
     /// Update: its stale parametric ancestors made again (the oldest first), then itself; not its children
     /// (they become stale). One undo step; a failure stops the chain (that object keeps its shape, red).
     void updateParametric(Part* target);

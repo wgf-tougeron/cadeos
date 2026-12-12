@@ -51,11 +51,7 @@
 #include <QTreeWidget>
 #include <cmath>
 
-namespace {
-
-constexpr int kColName = 0;  // name column of the scene tree (see MainWindow.cpp)
-constexpr int kRoleCollLocked = Qt::UserRole + 9;  // a folder locking its content (see MainWindow.cpp)
-
+/// "face", "edge"... (sub-shape names: Box_1:face_3).
 const char* typeName(TopAbs_ShapeEnum type) {
     switch (type) {
         case TopAbs_COMPOUND: return "compound";
@@ -69,6 +65,11 @@ const char* typeName(TopAbs_ShapeEnum type) {
         default: return "shape";
     }
 }
+
+namespace {
+
+constexpr int kColName = 0;  // name column of the scene tree (see MainWindow.cpp)
+constexpr int kRoleCollLocked = Qt::UserRole + 9;  // a folder locking its content (see MainWindow.cpp)
 
 /// A coordinate without the noise of the last digits.
 double clean(double v) {

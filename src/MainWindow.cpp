@@ -1341,6 +1341,15 @@ void MainWindow::createActions() {
         for (qint64 uid : uids) updateParametric(partByUid(uid));
     });
     myUpdateAct = updateAct;
+    // Parameters: the selected parametric object's operation again, its inputs and values to change.
+    myParametersAct = editMenu->addAction(icons::parameters(), "Parameters", this, [this] {
+        for (Part* p : selectedObjects())
+            if (p->hasRemake()) {
+                editParameters(p);
+                return;
+            }
+        statusBar()->showMessage("Parameters: select a parametric object.", 3000);
+    });
     editMenu->addSeparator();
     editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
@@ -1914,6 +1923,7 @@ void MainWindow::createActions() {
     parametricBar->setIconSize(iconSize);
     parametricBar->addAction(myParametricAct);
     parametricBar->addAction(myUpdateAct);
+    parametricBar->addAction(myParametersAct);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
     for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, newBar, generateBar,
@@ -1975,6 +1985,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     static const std::map<QString, QString> labels{
     {"menu/New/New arc", "Arc"},
     {"menu/Edit/Parametric", "Param."},
+    {"menu/Edit/Parameters", "Params"},
     {"menu/Generate/Block", "Block"},
     {"menu/New/New circle", "Circle"},
     {"menu/New/New ellipse", "Ellipse"},
@@ -2411,6 +2422,7 @@ void MainWindow::createSidePanel() {
         if (const Part* p = partOf(it); p && p->hasRemake()) {
             const qint64 uid = p->uid;
             menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
+            menu.addAction(icons::parameters(), "Parameters", this, [this, uid] { editParameters(partByUid(uid)); });
             menu.addSeparator();
         }
         // On a folder: the new folder goes inside it.
@@ -5683,7 +5695,11 @@ void MainWindow::finishOperation(bool accept) {
     QJsonArray deletedRefs;
     if (accept)
         for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
-    if (accept && (myOp == Op::Scale || myOp == Op::Mirror) && !myInPlaceCopies.IsNull()) {
+    if (accept && myRemakeEdited) {  // Parameters: the object itself changes
+        applyRemakeEdit(record);
+        changed.insert(partByUid(myRemakeEdited) ? partByUid(myRemakeEdited)->id : -1);
+        if (const Part* edited = partByUid(myRemakeEdited)) reshaped.insert(edited->id);
+    } else if (accept && (myOp == Op::Scale || myOp == Op::Mirror) && !myInPlaceCopies.IsNull()) {
         // The scaled copies of sub-shapes: a new object (the preview reduced to them).
         if (myOpResult) {
             myOpResult->setShape(myInPlaceCopies);
@@ -5743,7 +5759,8 @@ void MainWindow::finishOperation(bool accept) {
     updateVisibility();
     setSubShapeTypes({});  // back to "no filter": whole objects
     logSelectionModes("end of the operation");
-    if (accept) journalOperation(record, before, changed, deletedRefs);  // (parents of the new objects too)
+    if (accept && !myRemakeEdited) journalOperation(record, before, changed, deletedRefs);  // (parents of new objects too)
+    myRemakeEdited = 0;
     if (accept) {  // changed in place or moved: their parametric descendants are stale
         std::set<qint64> moved;
         for (const auto& up : myParts)
@@ -8480,6 +8497,7 @@ void MainWindow::updateOp() {
     // preview: Hide sources unchecked, it is drawn at its start too.
     {
         std::set<int> hidden, ghosts;
+        if (const Part* edited = partByUid(myRemakeEdited)) hidden.insert(edited->id);  // Parameters: the preview instead
         const bool movesThemselves = (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) &&
                                      !(p->hasOption("copy") && p->option("copy"));
         if (movesThemselves && p->hasOption("hideSources") && !p->option("hideSources"))
