@@ -9337,6 +9337,15 @@ void MainWindow::updateOp() {
                 Part* owner;
                 std::vector<TopoDS_Shape> edges, faces;
             };
+            auto addTargets = [](const TopoDS_Shape& src, std::vector<TopoDS_Shape>& edges, std::vector<TopoDS_Shape>& faces) {
+                if (src.ShapeType() == TopAbs_EDGE) {
+                    edges.push_back(src);
+                    return;
+                }
+                for (TopExp_Explorer ex(src, TopAbs_FACE); ex.More(); ex.Next()) faces.push_back(ex.Current());
+                if (src.ShapeType() != TopAbs_FACE)
+                    for (TopExp_Explorer ex(src, TopAbs_EDGE); ex.More(); ex.Next()) edges.push_back(ex.Current());
+            };
             std::vector<Targets> byOwner;
             for (const TopoDS_Shape& src : p->shapes("shapes")) {
                 int index = 0;
@@ -9345,22 +9354,34 @@ void MainWindow::updateOp() {
                 if (!owner) continue;
                 auto it = std::find_if(byOwner.begin(), byOwner.end(), [owner](const Targets& t) { return t.owner == owner; });
                 if (it == byOwner.end()) it = byOwner.insert(byOwner.end(), Targets{owner, {}, {}});
-                if (src.ShapeType() == TopAbs_EDGE) {
-                    it->edges.push_back(src);
-                    continue;
-                }
-                for (TopExp_Explorer ex(src, TopAbs_FACE); ex.More(); ex.Next()) it->faces.push_back(ex.Current());
-                if (src.ShapeType() != TopAbs_FACE)
-                    for (TopExp_Explorer ex(src, TopAbs_EDGE); ex.More(); ex.Next()) it->edges.push_back(ex.Current());
+                addTargets(src, it->edges, it->faces);
             }
             if (byOwner.empty()) {
                 need = "Click the edges / faces to reverse (or shapes: all of theirs).";
                 break;
             }
-            // Each object changed in place (on OK); the preview (and a copy) only what was processed: each
+            // Make a copy: each shape clicked reversed on its own (a face copied alone is no solid's: its side
+            // can turn). In place: each object changed (on OK); the preview only what was processed: each
             // shape clicked as it became.
             int kept = 0;
             TopTools_DataMapOfShapeShape history;
+            if (p->hasOption("copy") && p->option("copy")) {
+                std::vector<TopoDS_Shape> pieces;
+                for (const TopoDS_Shape& src : p->shapes("shapes")) {
+                    std::vector<TopoDS_Shape> edges, faces;
+                    addTargets(src, edges, faces);
+                    int k = 0;
+                    // A copy of its own (new sub-shapes: not the same as the object's, as a reversed face
+                    // alone would be).
+                    pieces.push_back(BRepBuilderAPI_Copy(build::reverse(src, edges, faces, &k)).Shape());
+                    kept += k;
+                }
+                if (kept > 0) myOpWarning = QString("%1 face(s) of solids not reversed: a solid gives its faces' side.").arg(kept);
+                shape = oneOrCompound(pieces);
+                kind = kindFor(shape);
+                addOpMark(edgeArrows(shape), previewColor(), 2.0);
+                break;
+            }
             for (const Targets& t : byOwner) {
                 int k = 0;
                 const TopoDS_Shape r = build::reverse(t.owner->shape, t.edges, t.faces, &k, &history);
