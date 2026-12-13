@@ -17,6 +17,8 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QMainWindow>
+#include <QDockWidget>
+#include <QTableWidget>
 #include <QPointer>
 #include <QSet>
 #include <array>
@@ -428,7 +430,8 @@ private:
     void markDescendantsStale(const std::set<qint64>& changedUids);
     /// The tree's look of parametric objects: stale in gray italics, a failed Update in red.
     void updateRemakeStyles();
-    bool remakeShape(const Part* part, TopoDS_Shape& result, QString& error);
+    /// `primitive` (optional): a primitive made again gives its kind, parameters, base and placement there.
+    bool remakeShape(const Part* part, TopoDS_Shape& result, QString& error, Part* primitive = nullptr);
     bool openRemakePanel(const Part* part, QString& error);
     /// Edit (parametric): the panel of a parametric object's operation, opened with its inputs and values; OK
     /// changes that object (no new one) and makes its parametric children stale.
@@ -761,6 +764,30 @@ private:
     void pruneGhosts();
     QJsonArray ghostsJson() const;
     void readGhosts(const QJsonArray& ghosts);
+    // The study's parameters (Parameters panel): a name and an expression (numbers, other parameters,
+    // functions); its value computed (error: why not).
+    struct Parameter {
+        QString name, expression;
+        double value = 0;
+        QString error;
+    };
+    std::vector<Parameter> myParameters;
+    QDockWidget* myParametersDock = nullptr;
+    QTableWidget* myParametersTable = nullptr;
+    bool myFillingParameters = false;
+    void createParametersPanel(QDockWidget::DockWidgetFeatures features);
+    /// The values again (each after those it uses; a loop: an error), then the table.
+    void recomputeParameters();
+    bool parameterValue(const QString& name, double& value) const;
+    void refreshParametersTable();
+    void parameterCellChanged(int row, int column);
+    /// Where a parameter is used: other parameters, parametric objects (their remakes' values).
+    QStringList parameterUsers(const QString& name, std::vector<Part*>* objects = nullptr) const;
+    void markParameterUsersStale(const QString& name);
+    /// A field's "h = expression": h made or changed (its users out of date).
+    void setParameter(const QString& name, const QString& expression);
+    QJsonArray parametersJson() const;
+    void readParameters(const QJsonArray& list);
     struct SceneState {
         struct Entry {
             bool isCollection = false;
@@ -783,6 +810,7 @@ private:
         QString label;  // what made this state (shown as "Undo <label>")
         QJsonArray journal;  // the journal follows undo / redo
         std::map<qint64, Ghost> ghosts;  // ... and so do the ghosts
+        QJsonArray parameters;           // ... and the parameters (name, expression)
     };
     static QString describeChange(const SceneState& before, const SceneState& after);
     QString myNextUndoLabel;  // the next step's name (an operation's), else worked out

@@ -1,0 +1,279 @@
+// The study's parameters: the Parameters panel (a table name / expression / value), their values, where they are used.
+#include "Expression.h"
+#include "Log.h"
+#include "MainWindow.h"
+#include "Icons.h"
+
+#include <QDialog>
+#include <QHBoxLayout>
+#include <QScopedValueRollback>
+#include <QHeaderView>
+#include <QLabel>
+#include <QMessageBox>
+#include <QStatusBar>
+#include <QTextBrowser>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <functional>
+#include <set>
+
+namespace {
+constexpr int kColParamName = 0, kColParamExpression = 1, kColParamValue = 2;
+}
+
+void MainWindow::createParametersPanel(QDockWidget::DockWidgetFeatures features) {
+    auto* box = new QWidget;
+    auto* layout = new QVBoxLayout(box);
+    layout->setContentsMargins(2, 2, 2, 2);
+    auto* buttons = new QHBoxLayout;
+    auto* add = new QToolButton;
+    add->setText("+");
+    add->setToolTip("New parameter");
+    auto* remove = new QToolButton;
+    remove->setText("−");
+    remove->setToolTip("Delete the selected parameters");
+    auto* help = new QToolButton;
+    help->setText("?");
+    help->setToolTip("What can be written");
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+    buttons->addWidget(help);
+    layout->addLayout(buttons);
+    myParametersTable = new QTableWidget(0, 3);
+    myParametersTable->setHorizontalHeaderLabels({"Name", "Expression", "Value"});
+    myParametersTable->horizontalHeader()->setSectionResizeMode(kColParamExpression, QHeaderView::Stretch);
+    myParametersTable->verticalHeader()->hide();
+    myParametersTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    layout->addWidget(myParametersTable);
+    myParametersDock = new QDockWidget("Parameters", this);
+    myParametersDock->setObjectName("ParametersDock");
+    myParametersDock->setFeatures(features);
+    myParametersDock->setWidget(box);
+    myParametersDock->setMinimumWidth(200);
+    addDockWidget(Qt::LeftDockWidgetArea, myParametersDock);
+
+    connect(add, &QToolButton::clicked, this, [this] {
+        int n = 1;
+        auto taken = [this](const QString& name) {
+            return std::any_of(myParameters.begin(), myParameters.end(), [&](const Parameter& p) { return p.name == name; });
+        };
+        while (taken(QString("p%1").arg(n))) ++n;
+        myParameters.push_back({QString("p%1").arg(n), "0"});
+        recomputeParameters();
+        setModified(true);
+        myParametersTable->editItem(myParametersTable->item(int(myParameters.size()) - 1, kColParamName));
+    });
+    connect(remove, &QToolButton::clicked, this, [this] {
+        std::set<int> rows;
+        for (const QModelIndex& i : myParametersTable->selectionModel()->selectedRows()) rows.insert(i.row());
+        QStringList refused;
+        for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+            const QString name = myParameters[*it].name;
+            const QStringList users = parameterUsers(name);
+            if (!users.isEmpty()) {
+                refused << name + " (" + users.join(", ") + ")";
+                continue;
+            }
+            myParameters.erase(myParameters.begin() + *it);
+        }
+        if (!refused.isEmpty()) statusBar()->showMessage("Used, not deleted: " + refused.join("; "), 8000);
+        recomputeParameters();
+        setModified(true);
+    });
+    connect(help, &QToolButton::clicked, this, [this] {
+        auto* text = new QTextBrowser;
+        text->setHtml(expr::help());
+        QDialog dialog(this);
+        dialog.setWindowTitle("Parameters and expressions");
+        auto* l = new QVBoxLayout(&dialog);
+        l->addWidget(text);
+        dialog.resize(560, 560);
+        dialog.exec();
+    });
+    connect(myParametersTable, &QTableWidget::cellChanged, this, &MainWindow::parameterCellChanged);
+    // A parameter selected: the objects using it highlighted in the tree (magenta).
+    connect(myParametersTable, &QTableWidget::itemSelectionChanged, this, [this] {
+        std::vector<Part*> users;
+        for (const QModelIndex& i : myParametersTable->selectionModel()->selectedRows())
+            if (i.row() < int(myParameters.size())) parameterUsers(myParameters[size_t(i.row())].name, &users);
+        const QBrush magenta(QColor(0xf0, 0xb0, 0xf0));
+        QSignalBlocker block(myTree);
+        for (QTreeWidgetItem* it : partItems()) {
+            const bool used = std::find(users.begin(), users.end(), partOf(it)) != users.end();
+            const bool marked = it->data(0, Qt::UserRole + 40).toBool();
+            if (used == marked) continue;
+            it->setData(0, Qt::UserRole + 40, used);
+            for (int c = 0; c < myTree->columnCount(); ++c) it->setBackground(c, used ? magenta : QBrush());
+            if (used) myTree->scrollToItem(it);
+        }
+    });
+}
+
+bool MainWindow::parameterValue(const QString& name, double& value) const {
+    for (const Parameter& p : myParameters)
+        if (p.name == name && p.error.isEmpty()) {
+            value = p.value;
+            return true;
+        }
+    return false;
+}
+
+void MainWindow::recomputeParameters() {
+    DLOG_SLOW("MainWindow::recomputeParameters");
+    std::map<QString, int> state;  // 1: being computed (a loop if met again), 2: done
+    std::function<bool(size_t)> compute = [&](size_t i) -> bool {
+        Parameter& p = myParameters[i];
+        if (state[p.name] == 2) return p.error.isEmpty();
+        if (state[p.name] == 1) {
+            p.error = "Uses itself (a loop)";
+            return false;
+        }
+        state[p.name] = 1;
+        double v = 0;
+        QString why, used;  // used: a parameter it uses that has an error (a loop...)
+        const bool ok = expr::evaluate(p.expression, [&](const QString& name, double& out) {
+            for (size_t j = 0; j < myParameters.size(); ++j)
+                if (myParameters[j].name == name) {
+                    if (!compute(j)) {
+                        if (used.isEmpty()) used = name;
+                        return false;
+                    }
+                    out = myParameters[j].value;
+                    return true;
+                }
+            return false;
+        }, v, &why);
+        p.value = ok ? v : 0;
+        Parameter& self = myParameters[i];  // (the vector is not resized meanwhile)
+        self.error = ok ? QString() : used.isEmpty() ? why : QString("Uses %1, which has an error (a loop?)").arg(used);
+        state[p.name] = 2;
+        return ok;
+    };
+    for (size_t i = 0; i < myParameters.size(); ++i) compute(i);
+    refreshParametersTable();
+}
+
+void MainWindow::refreshParametersTable() {
+    if (!myParametersTable) return;
+    const QScopedValueRollback filling(myFillingParameters, true);
+    myParametersTable->setRowCount(int(myParameters.size()));
+    for (int r = 0; r < int(myParameters.size()); ++r) {
+        const Parameter& p = myParameters[size_t(r)];
+        auto cell = [&](int c, const QString& text, bool editable) {
+            QTableWidgetItem* it = myParametersTable->item(r, c);
+            if (!it) {
+                it = new QTableWidgetItem;
+                myParametersTable->setItem(r, c, it);
+            }
+            if (it->text() != text) it->setText(text);
+            it->setFlags(editable ? Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable
+                                  : Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+            return it;
+        };
+        cell(kColParamName, p.name, true);
+        cell(kColParamExpression, p.expression, true);
+        QTableWidgetItem* value = cell(kColParamValue, p.error.isEmpty() ? QString::number(p.value, 'g', 12) : "error", false);
+        value->setForeground(p.error.isEmpty() ? QBrush() : QBrush(QColor(0xd0, 0, 0)));
+        value->setToolTip(p.error);
+    }
+}
+
+void MainWindow::parameterCellChanged(int row, int column) {
+    if (myFillingParameters || row >= int(myParameters.size())) return;
+    Parameter& p = myParameters[size_t(row)];
+    const QString text = myParametersTable->item(row, column)->text().trimmed();
+    const QString old = p.name;
+    if (column == kColParamName) {
+        if (text == p.name) return;
+        const bool taken = std::any_of(myParameters.begin(), myParameters.end(), [&](const Parameter& q) { return q.name == text; });
+        if (!expr::isName(text) || taken) {
+            statusBar()->showMessage(taken ? text + ": another parameter has this name."
+                                           : text + ": a name starts with a letter or _, then letters, digits or _ "
+                                                    "(not a function or a constant).", 6000);
+            refreshParametersTable();
+            return;
+        }
+        if (!parameterUsers(old).isEmpty()) {
+            statusBar()->showMessage(old + " is used (" + parameterUsers(old).join(", ") + "): not renamed.", 6000);
+            refreshParametersTable();
+            return;
+        }
+        p.name = text;
+    } else if (column == kColParamExpression) {
+        if (text == p.expression) return;
+        p.expression = text;
+    } else {
+        return;
+    }
+    recomputeParameters();
+    markParameterUsersStale(p.name);
+    setModified(true);
+}
+
+QStringList MainWindow::parameterUsers(const QString& name, std::vector<Part*>* objects) const {
+    QStringList users;
+    for (const Parameter& p : myParameters)
+        if (p.name != name && expr::namesIn(p.expression).contains(name)) users << p.name;
+    for (const auto& up : myParts) {
+        if (!up->hasRemake()) continue;
+        bool uses = false;
+        for (const QJsonValue& v : up->remake["values"].toArray())
+            if (expr::namesIn(v.toObject()["value"].toString()).contains(name)) uses = true;
+        if (!uses) continue;
+        users << up->name;
+        if (objects) objects->push_back(up.get());
+    }
+    return users;
+}
+
+/// The parametric objects using this parameter (or a parameter using it) are out of date.
+void MainWindow::markParameterUsersStale(const QString& name) {
+    std::set<QString> names{name};
+    bool grew = true;
+    while (grew) {
+        grew = false;
+        for (const Parameter& p : myParameters)
+            if (!names.count(p.name))
+                for (const QString& n : expr::namesIn(p.expression))
+                    if (names.count(n) && names.insert(p.name).second) grew = true;
+    }
+    std::set<qint64> users;
+    for (const QString& n : names) {
+        std::vector<Part*> objects;
+        parameterUsers(n, &objects);
+        for (Part* o : objects)
+            if (!o->stale) {
+                refreshGeometry(o, [o] { o->stale = true; });
+                users.insert(o->uid);
+            }
+    }
+    if (users.empty()) return;
+    markDescendantsStale(users);
+    updateRemakeStyles();
+    updateVisibility();
+}
+
+QJsonArray MainWindow::parametersJson() const {
+    QJsonArray list;
+    for (const Parameter& p : myParameters) list.append(QJsonObject{{"name", p.name}, {"expression", p.expression}});
+    return list;
+}
+
+void MainWindow::readParameters(const QJsonArray& list) {
+    myParameters.clear();
+    for (const QJsonValue& v : list)
+        myParameters.push_back({v.toObject()["name"].toString(), v.toObject()["expression"].toString()});
+    recomputeParameters();
+}
+
+void MainWindow::setParameter(const QString& name, const QString& expression) {
+    auto it = std::find_if(myParameters.begin(), myParameters.end(), [&](const Parameter& p) { return p.name == name; });
+    if (it == myParameters.end()) myParameters.push_back({name, expression});
+    else if (it->expression == expression) return;
+    else it->expression = expression;
+    recomputeParameters();
+    markParameterUsersStale(name);
+    setModified(true);
+}

@@ -117,7 +117,7 @@ static TopoDS_Shape ownPiece(const QJsonObject& remake, const TopoDS_Shape& resu
 
 /// The object's remake played again on its parents as they are now: the shape it would get. False with
 /// `error` when it cannot be made.
-bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& error) {
+bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& error, Part* primitive) {
     const Channel before = captureSelection();
     auto done = [&](bool ok) {
         if (myPanel) finishOperation(false);
@@ -138,6 +138,13 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
     if (result.IsNull()) {
         error = "Fewer pieces than before.";
         return done(false);
+    }
+    if (primitive && myOp == Op::Primitive) {
+        primitive->kind = myOpResult->kind;
+        primitive->params = myOpResult->params;
+        primitive->base = myOpResult->base;
+        primitive->placement = myOpResult->placement;
+        primitive->geometry = myOpResult->geometry;
     }
     return done(true);
 }
@@ -218,10 +225,27 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
     if (!part || !myOpResult || myOpResult->shape.IsNull()) return;
     const TopoDS_Shape shape = ownPiece(part->remake, myOpResult->shape);
     if (shape.IsNull()) return;
+    Part made;  // a primitive: its parameters follow
+    const bool isPrimitive = myOp == Op::Primitive;
+    if (isPrimitive) {
+        made.kind = myOpResult->kind;
+        made.params = myOpResult->params;
+        made.base = myOpResult->base;
+        made.placement = myOpResult->placement;
+        made.geometry = myOpResult->geometry;
+    }
     clearOpResult();
-    refreshGeometry(part, [part, shape] {
-        part->placement = gp_Trsf();
-        part->setShape(shape);
+    refreshGeometry(part, [part, shape, made, isPrimitive] {
+        if (isPrimitive) {
+            part->kind = made.kind;
+            part->params = made.params;
+            part->base = made.base;
+            part->placement = made.placement;
+            part->setShape(made.geometry);
+        } else {
+            part->placement = gp_Trsf();
+            part->setShape(shape);
+        }
         part->stale = false;
         part->remakeError.clear();
     });
@@ -278,15 +302,26 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     for (Part* p : order) {
         TopoDS_Shape shape;
         QString error;
-        if (!remakeShape(p, shape, error)) {
+        Part primitive;  // (a primitive: its parameters too)
+        primitive.kind = PrimKind::Compound;
+        if (!remakeShape(p, shape, error, &primitive)) {
             p->remakeError = error;
             refreshGeometry(p, [] {});  // in red
             failure = p->name + ": " + error;
             break;  // the chain stops here
         }
-        refreshGeometry(p, [p, shape] {  // (up to date before it is drawn: its own colors)
-            p->placement = gp_Trsf();
-            p->setShape(shape);
+        const bool isPrimitive = !primitive.geometry.IsNull();
+        refreshGeometry(p, [p, shape, primitive, isPrimitive] {  // (up to date before it is drawn: its own colors)
+            if (isPrimitive) {  // its parameters follow (Info, the journal)
+                p->kind = primitive.kind;
+                p->params = primitive.params;
+                p->base = primitive.base;
+                p->placement = primitive.placement;
+                p->setShape(primitive.geometry);
+            } else {
+                p->placement = gp_Trsf();
+                p->setShape(shape);
+            }
             p->stale = false;
             p->remakeError.clear();
         });

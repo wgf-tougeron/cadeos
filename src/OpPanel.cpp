@@ -531,7 +531,9 @@ QJsonArray OpPanel::values() const {
         QJsonObject o{{"name", v.name}, {"label", QString(v.label).remove('&')}};
         bool isDefault = false;  // left as the panel started: not shown in the journal
         if (auto* edit = qobject_cast<NumberEdit*>(v.widget)) {
-            o["value"] = edit->text().trimmed();
+            // "h = 10" was set in the parameters: the value is the reference h (made again with h's value).
+            const QString reference = NumberEdit::referenceIn(edit->text());
+            o["value"] = reference.isEmpty() ? edit->text().trimmed() : reference;
             bool ok = false;
             const double value = edit->value(&ok);
             isDefault = ok && value == v.defaultValue;

@@ -1617,6 +1617,7 @@ void MainWindow::createActions() {
     viewMenu->addAction(myDock->toggleViewAction());
     viewMenu->addAction(myOperationDock->toggleViewAction());
     viewMenu->addAction(myInfoDock->toggleViewAction());
+    viewMenu->addAction(myParametersDock->toggleViewAction());
     viewMenu->addAction(myJournalDock->toggleViewAction());
 
     // --- New: every shape made from others or from scratch, from the lesser dimensions to the greater,
@@ -2900,6 +2901,13 @@ void MainWindow::createSidePanel() {
     myInfoDock->setMinimumWidth(280);
     addDockWidget(Qt::LeftDockWidgetArea, myInfoDock);
     tabifyDockWidget(myOperationDock, myInfoDock);
+    createParametersPanel(features);  // the study's parameters, a tab next to Info
+    // Number fields read and set them (references kept when parametric).
+    NumberEdit::setParameters([this](const QString& name, double& value) { return parameterValue(name, value); },
+                              [this](const QString& name, const QString& expression) { setParameter(name, expression); },
+                              [this] { return parametricMode() || myRemakeEdited != 0; });
+    tabifyDockWidget(myInfoDock, myParametersDock);
+    myOperationDock->raise();
     myOperationDock->raise();
     connect(myInfoDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
         if (visible) updateInfo();
@@ -4116,6 +4124,8 @@ void MainWindow::clearScene() {
     DLOG_SLOW("MainWindow::clearScene");
     finishOperation();
     myGhosts.clear();
+    myParameters.clear();
+    refreshParametersTable();
     mySubShapeMaps.clear();
     const auto& ctx = myViewer->context();
     for (const auto& p : myParts) {
@@ -10675,6 +10685,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     if (!myExportFolder.isEmpty()) content.app["exportFolder"] = myExportFolder;
     content.app["journal"] = myJournal;
     if (!myGhosts.empty()) content.app["ghosts"] = ghostsJson();  // deleted, still needed by parametric objects
+    if (!myParameters.empty()) content.app["parameters"] = parametersJson();
     for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
         content.app[it.key()] = it.value();
 
@@ -10739,6 +10750,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     giveUids();
     myJournal = content.app["journal"].toArray();
     readGhosts(content.app["ghosts"].toArray());
+    readParameters(content.app["parameters"].toArray());
     for (int i = 0; i < myJournal.size(); ++i) {  // (no times kept: older journals had them)
         QJsonObject e = myJournal[i].toObject();
         if (e.remove("time"), true) myJournal[i] = e;

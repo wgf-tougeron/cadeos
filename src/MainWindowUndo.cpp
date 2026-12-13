@@ -101,6 +101,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
     state.activeChannel = myActiveChannel;
     state.journal = myJournal;
     state.ghosts = myGhosts;
+    state.parameters = parametersJson();
     return state;
 }
 
@@ -231,6 +232,7 @@ void MainWindow::restoreScene(const SceneState& state) {
     myLoading = false;
     myJournal = state.journal;  // the journal follows undo / redo
     myGhosts = state.ghosts;
+    if (state.parameters != parametersJson()) readParameters(state.parameters);
     scheduleJournal();
     updateCutMarks();  // items may have been recreated
     refreshProperties();
@@ -266,7 +268,7 @@ bool MainWindow::sameSceneContent(const SceneState& a, const SceneState& b) {
             }
             return true;
         };
-    if (a.journal.size() != b.journal.size()) return false;
+    if (a.journal.size() != b.journal.size() || a.parameters != b.parameters) return false;
     return sameEntries(a.entries, b.entries);
 }
 

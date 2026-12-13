@@ -48,7 +48,7 @@ add_executable(cadeos
   src/OpPanel.cpp src/OpPanel.h
   src/NumberEdit.cpp src/NumberEdit.h src/Palette.h src/Log.cpp src/Log.h src/Splash.cpp src/Splash.h
   src/OperationPanel.h
-  src/MainWindowJournal.cpp src/MainWindowParametric.cpp src/LineageGutter.cpp src/LineageGutter.h
+  src/MainWindowJournal.cpp src/MainWindowParametric.cpp src/Expression.cpp src/Expression.h src/MainWindowParameters.cpp src/LineageGutter.cpp src/LineageGutter.h
   src/MainWindowAgent.cpp src/AgentServer.cpp src/AgentServer.h
 )
 # The version shown by the application (splash screen, About, --version): the date of

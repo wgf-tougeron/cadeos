@@ -10,6 +10,8 @@
 
 #include <QLineEdit>
 
+#include <functional>
+
 class NumberEdit : public QLineEdit {
     Q_OBJECT
 public:
@@ -35,6 +37,15 @@ public:
     /// Shortest text giving back exactly this value.
     static QString format(double value);
 
+    // Parameters (the study's, Cadeos gives them): a field may hold an expression ("l / 2", "h") or set a
+    // parameter ("h = 10"); on Return / leaving the field the parameter is set, and the field shows the
+    // number, or keeps the reference ("h=10") when `keepReferences` says so (parametric).
+    using Lookup = std::function<bool(const QString& name, double& value)>;
+    using Assign = std::function<void(const QString& name, const QString& expression)>;
+    static void setParameters(Lookup lookup, Assign assign, std::function<bool()> keepReferences);
+    /// The parameter a text refers to ("h" or "h = ...": h); empty otherwise.
+    static QString referenceIn(const QString& text);
+
 signals:
     /// The text changed (typed, pasted, wheel); the value may be invalid.
     void edited();
@@ -45,6 +56,8 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
 
 private:
+    bool read(double& value, QString* error) const;  // a number, else an expression of the parameters
+    void commitParameters();
 
     double myStep = 1.0;
     bool myIntegerOnly = false;

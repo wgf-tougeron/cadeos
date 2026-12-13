@@ -1,9 +1,29 @@
 #include "NumberEdit.h"
 
+#include "Expression.h"
+
 #include <QWheelEvent>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+
+namespace {
+NumberEdit::Lookup gLookup;
+NumberEdit::Assign gAssign;
+std::function<bool()> gKeepReferences;
+}  // namespace
+
+void NumberEdit::setParameters(Lookup lookup, Assign assign, std::function<bool()> keepReferences) {
+    gLookup = std::move(lookup);
+    gAssign = std::move(assign);
+    gKeepReferences = std::move(keepReferences);
+}
+
+QString NumberEdit::referenceIn(const QString& text) {
+    QString name, expression;
+    if (expr::isAssignment(text, name, expression)) return name;
+    return expr::isName(text.trimmed()) ? text.trimmed() : QString();
+}
 
 NumberEdit::NumberEdit(double value, QWidget* parent) : QLineEdit(parent) {
     setValue(value);
@@ -11,6 +31,38 @@ NumberEdit::NumberEdit(double value, QWidget* parent) : QLineEdit(parent) {
         showValidity();
         emit edited();
     });
+    connect(this, &QLineEdit::editingFinished, this, &NumberEdit::commitParameters);
+}
+
+bool NumberEdit::read(double& value, QString* error) const {
+    QString why;
+    if (parse(text(), value, &why)) return true;
+    if (!gLookup) {
+        if (error) *error = why;
+        return false;
+    }
+    QString name, expression;
+    const QString right = expr::isAssignment(text(), name, expression) ? expression : text();
+    QString exprError;
+    if (expr::evaluate(right, gLookup, value, &exprError)) return true;
+    if (error) *error = exprError;
+    return false;
+}
+
+/// "h = expression": h set (made if new); then the number shown, or "h=value" (references kept). A reference
+/// alone ("h", "l / 2") is shown as a number unless references are kept.
+void NumberEdit::commitParameters() {
+    double v = 0;
+    if (parse(text(), v) || !gLookup) return;  // a plain number
+    QString name, expression;
+    const bool assigns = expr::isAssignment(text(), name, expression);
+    if (assigns && gAssign) gAssign(name, expression);
+    if (!read(v, nullptr)) return;  // (red: the reason in its tooltip)
+    const bool keep = gKeepReferences && gKeepReferences();
+    const QString reference = referenceIn(text());
+    QString shown = format(v);
+    if (keep) shown = reference.isEmpty() ? text().trimmed() : reference + "=" + format(v);
+    if (shown != text()) setText(shown);
 }
 
 bool NumberEdit::parse(const QString& text, double& value, QString* error) {
@@ -78,14 +130,14 @@ QString NumberEdit::format(double value) {
 
 double NumberEdit::value(bool* ok) const {
     double v = 0;
-    const bool valid = isValid() && parse(text(), v);
+    const bool valid = isValid() && read(v, nullptr);
     if (ok) *ok = valid;
     return valid ? v : 0;
 }
 
 bool NumberEdit::isValid() const {
     double v = 0;
-    if (!parse(text(), v)) return false;
+    if (!read(v, nullptr)) return false;
     return !myIntegerOnly || v == std::floor(v);
 }
 
@@ -106,7 +158,7 @@ void NumberEdit::setIntegerOnly(bool integer) {
 void NumberEdit::showValidity() {
     double v = 0;
     QString error;
-    bool valid = parse(text(), v, &error);
+    bool valid = read(v, &error);
     if (valid && myIntegerOnly && v != std::floor(v)) {
         valid = false;
         error = "Not a whole number";
