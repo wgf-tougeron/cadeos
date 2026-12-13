@@ -290,6 +290,7 @@ void MainWindow::createJournalDock() {
     myJournalView->setOpenLinks(false);
     myJournalView->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(myJournalView, &QTextBrowser::anchorClicked, this, &MainWindow::journalLinkClicked);
+    connect(myJournalView, qOverload<const QUrl&>(&QTextBrowser::highlighted), this, &MainWindow::journalLinkHovered);
     connect(myJournalView, &QWidget::customContextMenuRequested, this, &MainWindow::journalContextMenu);
     myJournalDock = new QDockWidget("Journal", this);
     myJournalDock->setObjectName("JournalDock");
@@ -436,13 +437,6 @@ void MainWindow::refreshJournal(bool keepScroll) {
     for (int i : history) {
         const QJsonObject e = myJournal[i].toObject();
         byAgent = e["agent"].toBool();
-        // A fold per operation: the triangle or the name folds / unfolds it.
-        const bool folded = myJournalFolded.count(i) > 0;
-        QString title = QString("<a href='fold:%1'><img src='%2'></a> <a name='e%1' href='fold:%1'><b>%3</b></a>")
-                            .arg(i)
-                            .arg(folded ? "journal-folded" : "journal-open")
-                            .arg(e["title"].toString().toHtmlEscaped());
-        if (e.contains("made")) title += " <span class='gone'>&rarr;</span> " + refs(e["made"].toArray());
         // A parametric operation (Edit can open it again): what it made, or changed in place, is parametric.
         editable = false;
         if (e["kind"].toString() == "operation") {
@@ -457,6 +451,18 @@ void MainWindow::refreshJournal(bool keepScroll) {
                 if (const Part* p = parametric(m.toObject()["uid"].toInteger());
                     p && p->remake["inPlace"].toBool() && p->remake["op"] == e["op"])
                     editable = true;
+        }
+        // A fold per operation: the triangle or the name folds / unfolds it.
+        const bool folded = myJournalFolded.count(i) > 0;
+        QString title = QString("<a href='fold:%1'><img src='%2'></a> <a name='e%1' href='fold:%1'><b>%3</b></a>")
+                            .arg(i)
+                            .arg(folded ? "journal-folded" : "journal-open")
+                            .arg(e["title"].toString().toHtmlEscaped());
+        if (e.contains("made")) title += " <span class='gone'>&rarr;</span> " + refs(e["made"].toArray());
+        if (editable) {  // parametric: its name and what it made in red too
+            title.replace("<a name=", "<a style='color:#d00000' name=");
+            title.replace("<a href='obj:", "<a style='color:#d00000' href='obj:");
+            title.replace("<span class='gone'>", "<span class='gone' style='color:#d00000'>");
         }
         QString rows;
         if (e.contains("tab")) rows += row("Mode", e["tab"].toString().toHtmlEscaped());
@@ -507,10 +513,41 @@ void MainWindow::journalLinkClicked(const QUrl& url) {
         }
         return;
     }
-    // A shape, or every shape of a field (those still existing): marked in the tree and the view (#ff0055),
-    // the selection (so the journal shown) kept; the same link again: unmarked.
-    std::vector<Part*> marked;
+    // A shape, or every shape of a field (those still existing): selected (hovered: marked, journalLinkHovered).
+    std::vector<Part*> objects;
     std::vector<TopoDS_Shape> shapes;
+    if (!journalLinkTargets(url, objects, shapes)) return;
+    showJournalMarks({}, {}, myJournalMarked);  // (the hover marks off)
+    Channel c;
+    for (Part* p : objects)
+        if (QTreeWidgetItem* it = itemFor(p))
+            for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) up->setExpanded(true);
+    for (const TopoDS_Shape& shape : shapes) {
+        Part* owner = nullptr;
+        for (Part* p : objects)
+            if (p->shape.IsSame(shape)) owner = p;
+        if (owner) {
+            if (std::find(c.parts.begin(), c.parts.end(), owner->id) == c.parts.end()) c.parts.push_back(owner->id);
+            continue;
+        }
+        for (Part* p : objects) {
+            int index = 0;
+            if (const Part* o = ownerOf(shape, index); o == p) {
+                c.subShapes.push_back({p->id, shape, url.toString()});
+                break;
+            }
+        }
+    }
+    clearSelectionNow();
+    restoreSelection(c);
+    if (!objects.empty())
+        if (QTreeWidgetItem* it = itemFor(objects.front())) myTree->scrollToItem(it);
+}
+
+/// What a journal link names: its objects (still existing) and their shapes / sub-shapes (unchanged since).
+bool MainWindow::journalLinkTargets(const QUrl& url, std::vector<Part*>& marked, std::vector<TopoDS_Shape>& shapes) {
+    const QStringList parts = url.toString().split(':');
+    if (parts.size() < 2) return false;
     auto take = [&](const QJsonObject& r) {
         Part* p = partByUid(r["uid"].toInteger());
         if (!p) return;
@@ -526,16 +563,28 @@ void MainWindow::journalLinkClicked(const QUrl& url) {
     };
     if (parts[0] == "all") {
         const size_t g = parts[1].toUInt();
-        if (g >= myJournalGroups.size()) return;
+        if (g >= myJournalGroups.size()) return false;
         for (const QJsonValue& v : myJournalGroups[g]) take(v.toObject());
     } else if (parts[0] == "sub" && parts.size() >= 5) {
         take(QJsonObject{{"uid", parts[1].toLongLong()}, {"type", parts[2].toInt()}, {"index", parts[3].toInt()}, {"geom", parts[4]}});
     } else if (parts[0] == "obj") {
         take(QJsonObject{{"uid", parts[1].toLongLong()}});
     } else {
+        return false;
+    }
+    return true;
+}
+
+/// The cursor over a journal link: what it names marked in the tree and the view (#ff0055); off when it leaves.
+void MainWindow::journalLinkHovered(const QUrl& url) {
+    std::vector<Part*> parts;
+    std::vector<TopoDS_Shape> shapes;
+    if (url.isEmpty() || !journalLinkTargets(url, parts, shapes)) {
+        showJournalMarks({}, {}, myJournalMarked);  // off
         return;
     }
-    showJournalMarks(marked, shapes, url.toString());
+    myJournalMarked.clear();  // (always shown, never toggled off by the same link)
+    showJournalMarks(parts, shapes, url.toString());
 }
 
 void MainWindow::journalContextMenu(const QPoint& pos) {

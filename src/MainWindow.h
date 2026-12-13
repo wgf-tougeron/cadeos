@@ -496,6 +496,8 @@ private:
     /// keepScroll: where it was (a fold); otherwise at the end (the latest operation).
     void refreshJournal(bool keepScroll = false);
     void journalLinkClicked(const QUrl& url);
+    void journalLinkHovered(const QUrl& url);
+    bool journalLinkTargets(const QUrl& url, std::vector<Part*>& parts, std::vector<TopoDS_Shape>& shapes);
     void journalContextMenu(const QPoint& pos);
     void redoJournalEntry(int index);
     /// A journal reference to an object, or to its sub-shape (name "Box_1:face_3").
