@@ -1015,6 +1015,7 @@ QJsonObject toJson(const Sketch& s) {
         if (c.sign != 1) o["sign"] = c.sign;
         if (isDimension(c.type)) o["value"] = c.value;
         if (c.measure) o["measure"] = true;
+        if (!c.expression.isEmpty()) o["expression"] = c.expression;
         if (c.reversed) o["reversed"] = true;
         if (c.type == Constraint::Type::Anchor) o["target"] = uv(c.target);
         if (c.hasText) o["text"] = uv(c.textAt);
@@ -1111,6 +1112,7 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
         c.sign = o["sign"].toDouble(1);
         c.value = o["value"].toDouble(0);
         c.measure = o["measure"].toBool(false);
+        c.expression = o["expression"].toString();
         c.reversed = o["reversed"].toBool(false);
         if (o.contains("target")) c.target = uvOf(o["target"]);
         c.hasText = o.contains("text");

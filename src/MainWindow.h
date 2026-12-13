@@ -1192,7 +1192,12 @@ private:
     void sketchEscape();
     void projectIntoSketch(const QPoint& pixel);
     void tryConstraint();
-    bool askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure);
+    bool askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure,
+                         std::vector<QString>* expressions = nullptr);
+    /// Sketch dimensions given by parameters: their values again, the sketches solved and rebuilt (their
+    /// parametric children out of date).
+    void updateSketchesFromParameters();
+    bool myKeepReferences = false;  // number fields keep references whatever the mode (sketch dimensions)
     void editSketchConstraint(int index);
     Handle(PrsDim_Dimension) sketchDimension(const sketch::Constraint& constraint, const Quantity_Color& color);
     QAction* mySketchMeasureAct = nullptr;

@@ -71,6 +71,7 @@ struct Constraint {
     // Distance to a line, horizontal / vertical distances, Angle (its turn).
     double sign = 1;
     double value = 0;      // dimensions (length, degrees)
+    QString expression;    // a dimension given by the study's parameters ("h", "l / 2"); empty: its value
     bool measure = false;  // a dimension that measures only
     // Angle: the second segment taken backwards, so that the angle is the one
     // between the two far ends as seen from where the lines cross.

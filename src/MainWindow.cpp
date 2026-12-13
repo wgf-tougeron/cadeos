@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include "CadeosVersion.h"
 #include "MainWindow.h"
+#include "Expression.h"
 #include "AgentServer.h"
 #include "LineageGutter.h"
 #include "Log.h"
@@ -2910,7 +2911,7 @@ void MainWindow::createSidePanel() {
     // Number fields read and set them (references kept when parametric).
     NumberEdit::setParameters([this](const QString& name, double& value) { return parameterValue(name, value); },
                               [this](const QString& name, const QString& expression) { setParameter(name, expression); },
-                              [this] { return parametricMode() || myRemakeEdited != 0; });
+                              [this] { return parametricMode() || myRemakeEdited != 0 || myKeepReferences; });
     tabifyDockWidget(myInfoDock, myParametersDock);
     myOperationDock->raise();
     myOperationDock->raise();
@@ -14806,11 +14807,13 @@ void MainWindow::tryConstraint() {
             c.measure = true;
         } else {
             std::vector<std::pair<QString, double>> values{{c.type == C::Angle ? "Angle (degrees)" : "Value", c.value}};
-            if (!askSketchValues(constraintName(c.type), values, nullptr)) {
+            std::vector<QString> expressions{c.expression};
+            if (!askSketchValues(constraintName(c.type), values, nullptr, &expressions)) {
                 updateSketchDisplay();
                 return;
             }
             c.value = values[0].second;
+            c.expression = expressions[0];
         }
     } else if (c.type == C::Anchor) {
         const gp_Pnt at = sketch::toSpace(mySketch, sketch::pointOf(mySketch, c.first));
@@ -16009,15 +16012,22 @@ void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
 
 /// A small dialog asking numbers (and, for a dimension, whether it only
 /// measures); false if cancelled or a field is not a number.
-bool MainWindow::askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure) {
+bool MainWindow::askSketchValues(const QString& title, std::vector<std::pair<QString, double>>& values, bool* measure,
+                                 std::vector<QString>* expressions) {
     DLOG_SLOW("MainWindow::askSketchValues");
+    // Sketches are parametric by nature: a parameter typed stays a reference ("h=10").
+    const QScopedValueRollback keep(myKeepReferences, expressions != nullptr);
     QDialog dialog(this);
     dialog.setWindowTitle(title);
     auto* form = new QFormLayout(&dialog);
     std::vector<NumberEdit*> edits;
-    for (const auto& [label, value] : values) {
-        auto* edit = new NumberEdit(value, &dialog);
-        form->addRow(label, edit);
+    for (size_t i = 0; i < values.size(); ++i) {
+        auto* edit = new NumberEdit(values[i].second, &dialog);
+        if (expressions && i < expressions->size() && !(*expressions)[i].isEmpty()) {
+            const QString& e = (*expressions)[i];
+            edit->setText(expr::isName(e) ? e + "=" + NumberEdit::format(values[i].second) : e);
+        }
+        form->addRow(values[i].first, edit);
         edits.push_back(edit);
     }
     QCheckBox* measureBox = nullptr;
@@ -16045,7 +16055,17 @@ bool MainWindow::askSketchValues(const QString& title, std::vector<std::pair<QSt
     while (true) {
         if (dialog.exec() != QDialog::Accepted) return false;
         bool ok = true;
-        for (size_t i = 0; i < edits.size() && ok; ++i) values[i].second = edits[i]->value(&ok);
+        for (size_t i = 0; i < edits.size() && ok; ++i) {
+            emit edits[i]->editingFinished();  // ("h = 10": h set before it is read)
+            values[i].second = edits[i]->value(&ok);
+            if (expressions) {
+                if (expressions->size() <= i) expressions->resize(i + 1);
+                double plain = 0;
+                const QString text = edits[i]->text().trimmed();
+                const QString reference = NumberEdit::referenceIn(text);
+                (*expressions)[i] = NumberEdit::parse(text, plain) ? QString() : reference.isEmpty() ? text : reference;
+            }
+        }
         if (measure) *measure = measureBox->isChecked();
         if (ok || (measure && *measure)) return true;
         statusBar()->showMessage(title + ": not a number.", 4000);
@@ -16064,9 +16084,13 @@ void MainWindow::editSketchConstraint(int index) {
         bool measure = c.measure;
         std::vector<std::pair<QString, double>> values{
             {c.type == C::Angle ? "Angle (degrees)" : "Value", c.measure ? sketch::measured(mySketch, c) : c.value}};
-        if (!askSketchValues(constraintName(c.type), values, &measure)) return;
+        std::vector<QString> expressions{c.expression};
+        if (!askSketchValues(constraintName(c.type), values, &measure, &expressions)) return;
         c.measure = measure;
-        if (!measure) c.value = values[0].second;
+        if (!measure) {
+            c.value = values[0].second;
+            c.expression = expressions[0];
+        }
     } else if (c.type == C::Anchor) {
         const gp_Pnt at = sketch::toSpace(mySketch, c.target);
         std::vector<std::pair<QString, double>> values{{"X", at.X()}, {"Y", at.Y()}, {"Z", at.Z()}};

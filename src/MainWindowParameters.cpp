@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "MainWindow.h"
 #include "Icons.h"
+#include "Sketch.h"
 
 #include <QDialog>
 #include <QHBoxLayout>
@@ -209,6 +210,7 @@ void MainWindow::parameterCellChanged(int row, int column) {
     }
     recomputeParameters();
     markParameterUsersStale(p.name);
+    updateSketchesFromParameters();
     setModified(true);
 }
 
@@ -216,6 +218,15 @@ QStringList MainWindow::parameterUsers(const QString& name, std::vector<Part*>* 
     QStringList users;
     for (const Parameter& p : myParameters)
         if (p.name != name && expr::namesIn(p.expression).contains(name)) users << p.name;
+    for (const auto& up : myParts) {  // sketches: their dimensions
+        if (up->kind != PrimKind::Sketch || up->sketch.isEmpty()) continue;
+        bool uses = false;
+        for (const QJsonValue& c : up->sketch["constraints"].toArray())
+            if (expr::namesIn(c.toObject()["expression"].toString()).contains(name)) uses = true;
+        if (!uses) continue;
+        users << up->name;
+        if (objects) objects->push_back(up.get());
+    }
     for (const auto& up : myParts) {
         if (!up->hasRemake()) continue;
         bool uses = false;
@@ -244,7 +255,7 @@ void MainWindow::markParameterUsersStale(const QString& name) {
         std::vector<Part*> objects;
         parameterUsers(n, &objects);
         for (Part* o : objects)
-            if (!o->stale) {
+            if (o->hasRemake() && !o->stale) {  // (a sketch: made again with the new values, below)
                 refreshGeometry(o, [o] { o->stale = true; });
                 users.insert(o->uid);
             }
@@ -275,5 +286,37 @@ void MainWindow::setParameter(const QString& name, const QString& expression) {
     else it->expression = expression;
     recomputeParameters();
     markParameterUsersStale(name);
+    updateSketchesFromParameters();
     setModified(true);
+}
+
+void MainWindow::updateSketchesFromParameters() {
+    DLOG_SLOW("MainWindow::updateSketchesFromParameters");
+    QStringList failed;
+    for (const auto& up : myParts) {
+        Part* part = up.get();
+        if (part->kind != PrimKind::Sketch || part->sketch.isEmpty() || part == mySketchEdited) continue;
+        sketch::Sketch s;
+        if (!sketch::fromJson(part->sketch, s)) continue;
+        bool changed = false;
+        for (sketch::Constraint& c : s.constraints) {
+            if (c.expression.isEmpty() || c.measure) continue;
+            double v = 0;
+            if (!expr::evaluate(c.expression, [this](const QString& n, double& out) { return parameterValue(n, out); }, v)) continue;
+            if (std::abs(v - c.value) > 1e-12 * std::max(1.0, std::abs(v))) {
+                c.value = v;
+                changed = true;
+            }
+        }
+        if (!changed) continue;
+        QString why;
+        std::vector<int> auxiliary;
+        TopoDS_Shape shape;
+        if (!sketch::solve(s) || (shape = sketch::build(s, &why, &auxiliary)).IsNull()) {
+            failed << part->name;
+            continue;
+        }
+        updateSketchObject(part, s, shape, auxiliary);  // (its parametric children out of date)
+    }
+    if (!failed.isEmpty()) statusBar()->showMessage("Not solved with the new values (unchanged): " + failed.join(", "), 8000);
 }
