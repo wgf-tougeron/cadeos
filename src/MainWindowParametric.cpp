@@ -136,6 +136,8 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
     refreshGeometry(part, [part, shape] {
         part->placement = gp_Trsf();
         part->setShape(shape);
+        part->stale = false;
+        part->remakeError.clear();
     });
     const int piece = part->remake["piece"].toInt(-1);
     part->remake = record.remake;
@@ -143,8 +145,6 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
     part->parents.clear();
     for (qint64 uid : liveParents(record.inputs))
         if (uid != part->uid) part->parents.push_back(uid);
-    part->stale = false;
-    part->remakeError.clear();
     QJsonObject e = record.entry;
     e.remove("inPlace");
     e["title"] = "Parameters (" + e["title"].toString() + ")";
@@ -191,15 +191,16 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
         QString error;
         if (!remakeShape(p, shape, error)) {
             p->remakeError = error;
+            refreshGeometry(p, [] {});  // in red
             failure = p->name + ": " + error;
             break;  // the chain stops here
         }
-        refreshGeometry(p, [p, shape] {
+        refreshGeometry(p, [p, shape] {  // (up to date before it is drawn: its own colors)
             p->placement = gp_Trsf();
             p->setShape(shape);
+            p->stale = false;
+            p->remakeError.clear();
         });
-        p->stale = false;
-        p->remakeError.clear();
         changed.append(journalRef(p));
         // Its parametric children are out of date now (those later in the order are made again below).
         markDescendantsStale({p->uid});
@@ -248,13 +249,16 @@ void MainWindow::dissociateSelection() {
     beginUndoGroup();
     QJsonArray changed;
     for (Part* p : targets) {
-        p->remake = QJsonObject();
-        p->stale = false;
-        p->remakeError.clear();
+        refreshGeometry(p, [p] {  // its own colors again
+            p->remake = QJsonObject();
+            p->stale = false;
+            p->remakeError.clear();
+        });
         changed.append(journalRef(p));
     }
     addJournal({{"kind", "edit"}, {"title", "Dissociate"}, {"changed", changed}});
     updateRemakeStyles();
+    updateVisibility();
     myTree->viewport()->update();  // the lineage arrows' colors
     setModified(true);
     endUndoGroup();

@@ -181,7 +181,8 @@ void MainWindow::restoreScene(const SceneState& state) {
                                          p->transparency != saved.transparency || p->deflection != saved.deflection ||
                                          p->hasTextPosition != saved.hasTextPosition ||
                                          !p->textPosition.IsEqual(saved.textPosition, 1e-12);
-            const bool colorChanged = !p->color.IsEqual(saved.color);
+            const bool colorChanged = !p->color.IsEqual(saved.color) || p->stale != saved.stale ||
+                                      p->remakeError != saved.remakeError;  // (out of date: drawn in red)
             auto apply = [p, &saved] {
                 const Part::Presentations own = p->savePresentations();
                 const Handle(AIS_InteractiveObject) dimension = p->dimension;

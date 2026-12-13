@@ -350,6 +350,8 @@ QIcon iconVariant(const QIcon& icon, int variant) {
                 } else if (variant == 3) {
                     const int g = 150 + l * 90 / 255;  // 150..240
                     out = QColor(g, g, g);
+                } else if (variant == 4) {  // dark red (ink) to light red (fills)
+                    out = QColor(120 + l * (250 - 120) / 255, 20 + l * (205 - 20) / 255, 20 + l * (205 - 20) / 255);
                 }
                 out.setAlpha(c.alpha());
                 im.setPixelColor(x, y, out);
@@ -389,7 +391,9 @@ QIcon treeIcon(const Part& part, int state = 0) {
     const bool empty = kind != PrimKind::Measure && isEmptyShape(part.shape);
     auto it = cache.find({kind, false});
     if (it == cache.end()) it = cache.emplace(std::make_pair(kind, false), icons::shapeType(kind)).first;
-    return iconVariant(it->second, empty || state == 2 ? 3 : state == 1 ? 1 : 0);
+    // Parametric, out of date (or its Update failed): red while shown.
+    const bool stale = part.hasRemake() && (part.stale || !part.remakeError.isEmpty());
+    return iconVariant(it->second, empty || state == 2 ? 3 : stale ? 4 : state == 1 ? 1 : 0);
 }
 
 Quantity_Color occColor(const QColor& c) {
@@ -660,6 +664,8 @@ void meshForDisplay(Part& part) {
     part.meshDeflection = deflection;
 }
 
+void tintWith(Part& part, const Quantity_Color& c);
+
 /// Color, line width, isolines and point marker of a part.
 void applyAppearance(Part& part) {
     DLOG_SLOW("applyAppearance");
@@ -710,6 +716,8 @@ void applyAppearance(Part& part) {
     // meshed" for shells and it would mesh them again, on one core).
     for (const Handle(AIS_Shape)& o : {part.ais, part.subShaded})
         if (!o.IsNull()) o->Attributes()->SetAutoTriangulation(Standard_False);
+    // Parametric, out of date (or its Update failed): drawn in red until made again.
+    if (part.hasRemake() && (part.stale || !part.remakeError.isEmpty())) tintWith(part, Quantity_Color(0.85, 0.15, 0.15, Quantity_TOC_sRGB));
 }
 
 /// Color of what an operation is making (preview, moved objects) and of the
@@ -723,7 +731,11 @@ void tint(Part& part, bool preview) {
         applyAppearance(part);
         return;
     }
-    const Quantity_Color c = previewColor();
+    tintWith(part, previewColor());
+}
+
+/// The whole object in one color, matte (sub-shape colors set aside).
+void tintWith(Part& part, const Quantity_Color& c) {
     if (auto colored = Handle(AIS_ColoredShape)::DownCast(part.ais)) colored->ClearCustomAspects();
     part.ais->SetColor(c);
     // Matte: a face seen straight on reflected the light and looked white.
@@ -15661,11 +15673,15 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
             todo.push_back(child->uid);
             if (!child->stale) {
                 child->stale = true;
+                refreshGeometry(child, [] {});  // in red (applyAppearance)
                 any = true;
             }
         }
     }
-    if (any) updateRemakeStyles();
+    if (any) {
+        updateRemakeStyles();
+        updateVisibility();  // the tree icons in red
+    }
 }
 
 void MainWindow::updateRemakeStyles() {
