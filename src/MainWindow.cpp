@@ -1379,9 +1379,10 @@ void MainWindow::createActions() {
     myParametricAct->setCheckable(true);
     myParametricAct->setToolTip("Parametric: the objects made stay linked to their parents (always a copy; "
                                 "Detach and the options deleting inputs off)");
-    connect(myParametricAct, &QAction::toggled, this, [this] {
+    connect(myParametricAct, &QAction::toggled, this, [this](bool on) {
         updateDisplayActions();
         showParametricMode();
+        if (on) statusBar()->showMessage("Parametric: the objects made stay linked to their parents.", 4000);
     });
     // Update: the selected parametric objects made again (their stale ancestors first).
     QAction* updateAct = editMenu->addAction(icons::updateParametric(), "Update", this, [this] {
@@ -5948,7 +5949,10 @@ void MainWindow::finishOperation(bool accept) {
     setSubShapeTypes({});  // back to "no filter": whole objects
     logSelectionModes("end of the operation");
     if (accept && !myRemakeEdited) journalOperation(record, before, changed, deletedRefs);  // (parents of new objects too)
-    myRemakeEdited = 0;
+    if (myRemakeEdited) {
+        myRemakeEdited = 0;
+        showParametricMode();  // (the red frame of an edit goes)
+    }
     myInstantValue = QString();
     myInstantChanged.clear();
     if (accept) {  // changed in place or moved: their parametric descendants are stale

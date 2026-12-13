@@ -159,6 +159,7 @@ void MainWindow::editOperation(Part* part) {
         return;
     }
     myRemakeEdited = part->uid;  // OK: this object takes the result (no new object)
+    showParametricMode();
     updateOp();
     statusBar()->showMessage("Edit " + part->name + ": OK changes it (its parametric children become stale).");
 }
@@ -179,6 +180,7 @@ void MainWindow::editGhost(qint64 uid) {
     }
     myOpPanel->freezeFields();  // its inputs are deleted objects: not changeable
     myRemakeEdited = uid;
+    showParametricMode();
     updateOp();
     statusBar()->showMessage("Edit " + temp.name + " (deleted): its values; OK makes what depends on it stale.");
 }
@@ -506,12 +508,11 @@ void MainWindow::readGhosts(const QJsonArray& ghosts) {
 }
 
 void MainWindow::showParametricMode() {
-    const bool on = parametricMode();
+    const bool on = parametricMode() || myRemakeEdited != 0;  // (also while a parametric object is edited)
     if (myOperationDock) {
         myOperationDock->setWindowTitle(on ? "Operation (parametric)" : "Operation");
         if (QWidget* area = myOperationDock->widget())
             area->setStyleSheet(on ? "QWidget#operationArea { border: 3px solid #e84a4a; }" : QString());
         if (myOperationLayout) myOperationLayout->setContentsMargins(on ? 3 : 0, on ? 3 : 0, on ? 3 : 0, on ? 3 : 0);
     }
-    statusBar()->showMessage(on ? "Parametric: the objects made stay linked to their parents." : QString(), on ? 4000 : 1);
 }
