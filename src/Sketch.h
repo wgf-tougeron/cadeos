@@ -54,6 +54,12 @@ struct Ref {
     bool operator!=(const Ref& o) const { return !(*this == o); }
 };
 
+/// A plane's axes as a person drawing on it expects them: its Y up (the global Z brought onto the plane, the
+/// global Y when the plane is about horizontal) and its X to the right, towards the positive side of its main
+/// axis (the side the plane is seen from follows: OXY: X right, Y up; OYZ: Y right, Z up; OZX: X right,
+/// Z up; a slightly turned plane alike).
+gp_Ax3 uprightPlane(const gp_Pnt& origin, const gp_Dir& normal);
+
 struct Constraint {
     enum class Type {
         Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal,

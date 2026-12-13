@@ -1123,3 +1123,26 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
 }
 
 }  // namespace sketch
+
+namespace sketch {
+
+gp_Ax3 uprightPlane(const gp_Pnt& origin, const gp_Dir& normal) {
+    auto onPlane = [&](const gp_Dir& d) { return gp_Vec(d) - gp_Vec(normal) * gp_Vec(d).Dot(gp_Vec(normal)); };
+    gp_Vec up = onPlane(gp::DZ());
+    if (up.Magnitude() < 0.2) up = onPlane(gp::DY());  // about horizontal: Y up
+    const gp_Dir y(up);
+    gp_Dir n = normal;
+    gp_Dir x = y.Crossed(n);  // right-handed: X = Y x N
+    // X towards the positive side of its main axis: else the plane seen from the other side.
+    const double c[3] = {x.X(), x.Y(), x.Z()};
+    int main = 0;
+    for (int i = 1; i < 3; ++i)
+        if (std::abs(c[i]) > std::abs(c[main])) main = i;
+    if (c[main] < 0) {
+        n.Reverse();
+        x.Reverse();
+    }
+    return gp_Ax3(origin, n, x);
+}
+
+}  // namespace sketch

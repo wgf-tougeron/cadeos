@@ -516,7 +516,6 @@ void MainWindow::readGhosts(const QJsonArray& ghosts) {
 void MainWindow::showParametricMode() {
     const bool on = parametricMode() || myRemakeEdited != 0;  // (also while a parametric object is edited)
     if (myOperationDock) {
-        myOperationDock->setWindowTitle(on ? "Operation (parametric)" : "Operation");
         if (QWidget* area = myOperationDock->widget())
             area->setStyleSheet(on ? "QWidget#operationArea { border: 3px solid #e84a4a; }" : QString());
         if (myOperationLayout) myOperationLayout->setContentsMargins(on ? 3 : 0, on ? 3 : 0, on ? 3 : 0, on ? 3 : 0);

@@ -9266,7 +9266,7 @@ void MainWindow::updateOp() {
                     if (error.isEmpty() && hasX && hasY && std::abs(xdir.Normalized().Dot(ydir.Normalized())) > 1e-6)
                         error = "The X and Y directions are not perpendicular.";
                     if (!error.isEmpty()) break;
-                    gp_Ax3 plane(onPlane, normal, position.XDirection());
+                    gp_Ax3 plane = sketch::uprightPlane(onPlane, normal);
                     if (hasX && hasY) plane = gp_Ax3(onPlane, gp_Dir(xdir.Crossed(ydir)), gp_Dir(xdir));
                     else if (hasX) plane = gp_Ax3(onPlane, normal, gp_Dir(xdir));
                     else if (hasY) plane = gp_Ax3(onPlane, normal, gp_Dir(ydir.Crossed(gp_Vec(normal))));
