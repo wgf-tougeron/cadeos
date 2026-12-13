@@ -630,6 +630,17 @@ void OpPanel::activateField(const QString& name) {
     if (Field* f = field(name)) activate(f);
 }
 
+OpPanel::Field* OpPanel::mainField() const {
+    for (Field* f : visibleFields())
+        if (!f->spec.secondary) return f;
+    return nullptr;
+}
+
+QString OpPanel::mainFieldName() const {
+    const Field* f = mainField();
+    return f ? f->spec.name : QString();
+}
+
 OpPanel::Field* OpPanel::field(const QString& name) const {
     for (const auto& f : myFields)
         if (f->spec.name == name) return f.get();
@@ -957,8 +968,9 @@ TopoDS_Shape OpPanel::markedShape(bool main, bool withActive) const {
     builder.MakeCompound(compound);
     bool any = false;
     const auto fields = visibleFields();
+    const Field* mainOne = mainField();
     for (size_t i = 0; i < fields.size(); ++i) {
-        if ((i == 0) != main) continue;
+        if ((fields[i] == mainOne) != main) continue;
         if (fields[i] == myActive && !myFolderActive && !withActive) continue;
         for (const TopoDS_Shape& s : fields[i]->shapes) {
             builder.Add(compound, s);
@@ -979,12 +991,12 @@ void OpPanel::activate(Field* f) {
 void OpPanel::activateFirstEmpty() {
     const auto fields = visibleFields();
     for (Field* f : fields)
-        if (f->shapes.empty()) {
+        if (f->shapes.empty() && !f->spec.secondary) {
             myActive = f;
             return;
         }
-    if (std::find(fields.begin(), fields.end(), myActive) != fields.end()) return;
-    myActive = fields.empty() ? nullptr : fields.front();
+    if (std::find(fields.begin(), fields.end(), myActive) != fields.end() && !(myActive && myActive->spec.secondary)) return;
+    myActive = mainField();  // (only secondary fields: none active; a click on one activates it)
 }
 
 /// A required field (not "optional", no default) on the blue of the main values; the
@@ -1127,8 +1139,9 @@ bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
 void OpPanel::initialSelectionTaken() {
     // At the opening, the main field (the first) is the active one, filled or not: never a secondary one
     // (axis, tools, directions...).
-    const auto fields = visibleFields();
-    if (!fields.empty()) activate(fields.front());
+    Field* f = mainField();
+    if (f) activate(f);
+    else if (myActive && myActive->spec.secondary) activate(nullptr);
 }
 
 TopAbs_ShapeEnum OpPanel::expectedInput() const {

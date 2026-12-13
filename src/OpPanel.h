@@ -68,6 +68,9 @@ public:
         /// Filled by buttons (addToField), not by clicks: clicks just select
         /// (the selection mode still follows the field).
         bool manual = false;
+        /// Never the main field (the shapes processed, white): a point placing a primitive... Not active
+        /// at the opening.
+        bool secondary = false;
     };
     /// The selected shapes (sub-shapes and objects), in selection order.
     using InputsPicker = std::function<std::vector<std::pair<TopoDS_Shape, QString>>()>;
@@ -198,6 +201,8 @@ public:
     void setFieldShape(const QString& field, const TopoDS_Shape& shape, const QString& name);
     /// This field becomes the active one (the next clicks fill it), filled or not.
     void activateField(const QString& name);
+    /// The main field (the shapes processed): the first visible one not secondary; empty: none.
+    QString mainFieldName() const;
     /// Every field emptied, the first one active (OK & Continue: the values stay).
     void clearInputs();
     /// Del: removes the items selected in the lists from them; false if none.
@@ -263,6 +268,7 @@ private:
     QFormLayout* valueForm(int tab, const QString& name);
     std::vector<Field*> visibleFields() const;
     Field* field(const QString& name) const;
+    Field* mainField() const;
     bool accepts(const Field* f, TopAbs_ShapeEnum type) const;
     void activate(Field* f);
     void activateFirstEmpty();

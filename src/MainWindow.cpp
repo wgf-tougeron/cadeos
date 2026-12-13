@@ -8347,7 +8347,7 @@ void MainWindow::startOp(Op op) {
     // Hide sources: the objects of Shapes hidden while the operation is open, as if hidden in the tree (the
     // white wireframe is Show original's, apart); objects moving themselves (no copy): unchecked, drawn at their start too.
     // (the sources: the first field's shapes, whatever its name: Shapes, Edges of fillets / chamfers...)
-    if (!p->visibleInputs().empty() && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
+    if (!p->mainFieldName().isEmpty() && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
         op != Op::Triangulate)
         // Checked by default where the result lies over its sources (the same place).
         p->addOption(-1, "hideSources", "Hide sources",
@@ -8543,8 +8543,7 @@ void MainWindow::updateOp() {
             for (const TopoDS_Shape& t : p->shapes("shapes"))
                 if (const Part* whole = wholePartOf(t)) ghosts.insert(whole->id);
         showStartGhosts(ghosts);
-        const auto fields = p->visibleInputs();
-        const QString sourceField = fields.empty() ? QString("shapes") : fields.front().name;
+        const QString sourceField = p->mainFieldName().isEmpty() ? QString("shapes") : p->mainFieldName();
         for (const auto& [option, field] : {std::pair<QString, QString>{"hideTools", "tools"}, {"hideSources", sourceField}})
             if (p->hasOption(option) && p->option(option))
                 for (const TopoDS_Shape& t : p->shapes(field)) {
