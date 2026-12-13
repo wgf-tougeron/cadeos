@@ -548,7 +548,25 @@ void MainWindow::journalContextMenu(const QPoint& pos) {
     QMenu menu(myJournalView);
     QAction* again = menu.addAction("Do it again");
     again->setEnabled(e["kind"].toString() == "operation" && !e["op"].toString().isEmpty() && !myPanel);
-    if (menu.exec(myJournalView->viewport()->mapToGlobal(pos)) == again) redoJournalEntry(index);
+    // Edit: the parametric object it made (first one), in the tree or a ghost (deleted: values only).
+    qint64 editable = 0;
+    if (e["kind"].toString() == "operation")
+        for (const QJsonValue& v : e["made"].toArray()) {
+            const qint64 uid = v.toObject()["uid"].toInteger();
+            const Part* p = partByUid(uid);
+            if ((p && p->hasRemake()) || (!p && myGhosts.count(uid) && !myGhosts[uid].remake.isEmpty())) {
+                editable = uid;
+                break;
+            }
+        }
+    QAction* editAct = menu.addAction(icons::editParametric(), "Edit");
+    editAct->setEnabled(editable != 0 && !myPanel);
+    QAction* chosen = menu.exec(myJournalView->viewport()->mapToGlobal(pos));
+    if (chosen == again) redoJournalEntry(index);
+    if (chosen == editAct) {
+        if (Part* p = partByUid(editable)) editOperation(p);
+        else editGhost(editable);
+    }
 }
 
 void MainWindow::redoJournalEntry(int index) {

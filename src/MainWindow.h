@@ -432,6 +432,8 @@ private:
     /// Edit (parametric): the panel of a parametric object's operation, opened with its inputs and values; OK
     /// changes that object (no new one) and makes its parametric children stale.
     void editOperation(Part* part);
+    /// Edit of a ghost (from the journal): its values and tab only (its inputs are not in the view).
+    void editGhost(qint64 uid);
     qint64 myRemakeEdited = 0;  // the object whose parameters the panel shows (0: none)
     bool myQuietRemake = false;
     // Change color, Transparency, Precision: instant. A new value is applied at once to what the field

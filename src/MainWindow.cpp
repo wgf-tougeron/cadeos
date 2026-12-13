@@ -5797,8 +5797,10 @@ void MainWindow::finishOperation(bool accept) {
         for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
     if (accept && myRemakeEdited) {  // Edit (parametric): the object itself changes
         applyRemakeEdit(record);
-        changed.insert(partByUid(myRemakeEdited) ? partByUid(myRemakeEdited)->id : -1);
-        if (const Part* edited = partByUid(myRemakeEdited)) reshaped.insert(edited->id);
+        if (const Part* edited = partByUid(myRemakeEdited)) {  // (a ghost: nothing in the tree)
+            changed.insert(edited->id);
+            reshaped.insert(edited->id);
+        }
     } else if (accept && (myOp == Op::Scale || myOp == Op::Mirror) && !myInPlaceCopies.IsNull()) {
         // The scaled copies of sub-shapes: a new object (the preview reduced to them).
         if (myOpResult) {

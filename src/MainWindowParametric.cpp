@@ -146,8 +146,65 @@ void MainWindow::editOperation(Part* part) {
     statusBar()->showMessage("Edit " + part->name + ": OK changes it (its parametric children become stale).");
 }
 
+void MainWindow::editGhost(qint64 uid) {
+    DLOG_SLOW("MainWindow::editGhost");
+    const auto it = myGhosts.find(uid);
+    if (it == myGhosts.end() || it->second.remake.isEmpty()) return;
+    Part temp;  // (what openRemakePanel reads)
+    temp.uid = uid;
+    temp.name = it->second.name;
+    temp.remake = it->second.remake;
+    myGhostsFresh.clear();
+    QString error;
+    if (!openRemakePanel(&temp, error)) {
+        statusBar()->showMessage("Edit: " + error, 6000);
+        return;
+    }
+    myOpPanel->freezeFields();  // its inputs are deleted objects: not changeable
+    myRemakeEdited = uid;
+    updateOp();
+    statusBar()->showMessage("Edit " + temp.name + " (deleted): its values; OK makes what depends on it stale.");
+}
+
 /// OK on an object's parameters: its new shape and remake (its parents: the inputs now).
 void MainWindow::applyRemakeEdit(const OpRecord& record) {
+    if (!partByUid(myRemakeEdited) && myGhosts.count(myRemakeEdited)) {  // a ghost: its values and tab
+        Ghost& g = myGhosts[myRemakeEdited];
+        g.remake["values"] = record.remake["values"];
+        g.remake["tab"] = record.remake["tab"];
+        if (myOpResult && !myOpResult->shape.IsNull()) g.shape = ownPiece(g.remake, myOpResult->shape);
+        clearOpResult();
+        QJsonObject e = record.entry;
+        e.remove("inPlace");
+        e["title"] = "Edit (" + e["title"].toString() + ", deleted " + g.name + ")";
+        addJournal(e);
+        // What depends on it (directly or through other ghosts) is stale.
+        std::set<qint64> sources{myRemakeEdited};
+        bool grew = true;
+        while (grew) {
+            grew = false;
+            for (const auto& [id, other] : myGhosts)
+                if (!sources.count(id))
+                    for (const QJsonValue& f : other.remake["inputs"].toObject())
+                        for (const QJsonValue& v : f.toArray())
+                            if (sources.count(v.toObject()["uid"].toInteger()) && sources.insert(id).second) grew = true;
+        }
+        std::set<qint64> users;
+        for (const auto& up : myParts)
+            if (up->hasRemake())
+                for (const QJsonValue& f : up->remake["inputs"].toObject())
+                    for (const QJsonValue& v : f.toArray())
+                        if (sources.count(v.toObject()["uid"].toInteger())) users.insert(up->uid);
+        for (qint64 u : users)
+            if (Part* p = partByUid(u); p && !p->stale) {
+                p->stale = true;
+                refreshGeometry(p, [] {});
+            }
+        markDescendantsStale(users);
+        updateRemakeStyles();
+        updateVisibility();
+        return;
+    }
     Part* part = partByUid(myRemakeEdited);
     if (!part || !myOpResult || myOpResult->shape.IsNull()) return;
     const TopoDS_Shape shape = ownPiece(part->remake, myOpResult->shape);

@@ -203,6 +203,8 @@ public:
     void activateField(const QString& name);
     /// The main field (the shapes processed): the first visible one not secondary; empty: none.
     QString mainFieldName() const;
+    /// The fields shown but not changeable (greyed, none active): only the values and tabs change.
+    void freezeFields();
     /// Every field emptied, the first one active (OK & Continue: the values stay).
     void clearInputs();
     /// Del: removes the items selected in the lists from them; false if none.
@@ -267,6 +269,7 @@ private:
     /// make a copy...) above the tabs, the others (both sides, scale, repetitions...) below them.
     QFormLayout* valueForm(int tab, const QString& name);
     std::vector<Field*> visibleFields() const;
+    bool myFieldsFrozen = false;
     Field* field(const QString& name) const;
     Field* mainField() const;
     bool accepts(const Field* f, TopAbs_ShapeEnum type) const;

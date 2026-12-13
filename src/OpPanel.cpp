@@ -980,7 +980,18 @@ TopoDS_Shape OpPanel::markedShape(bool main, bool withActive) const {
     return any ? TopoDS_Shape(compound) : TopoDS_Shape();
 }
 
+void OpPanel::freezeFields() {
+    myFieldsFrozen = true;
+    for (auto& f : myFields) {
+        for (QWidget* w : {static_cast<QWidget*>(f->line), static_cast<QWidget*>(f->list), static_cast<QWidget*>(f->button)})
+            if (w) w->setEnabled(false);
+        for (QToolButton* b : f->channelButtons) b->setEnabled(false);
+    }
+    activate(nullptr);
+}
+
 void OpPanel::activate(Field* f) {
+    if (myFieldsFrozen && f) return;  // (frozen: no field takes clicks)
     myFolderActive = false;
     myActive = f;
     refresh();
@@ -989,6 +1000,10 @@ void OpPanel::activate(Field* f) {
 
 /// The first empty field; if none, the active one stays (or the first one).
 void OpPanel::activateFirstEmpty() {
+    if (myFieldsFrozen) {
+        myActive = nullptr;
+        return;
+    }
     const auto fields = visibleFields();
     for (Field* f : fields)
         if (f->shapes.empty() && !f->spec.secondary) {
