@@ -479,10 +479,10 @@ QString OpPanel::activeField() const {
 void OpPanel::finish() {
     for (const Value& v : myValues)
         if (v.widget) v.widget->installEventFilter(this);  // clicked or focused: no field active
-    // Another tab: its fields start empty (the common ones are kept).
+    // Another tab: its fields start empty (the common ones are kept, and the secondary ones: their defaults).
     connect(myTabs, &QTabWidget::currentChanged, this, [this] {
         for (auto& f : myFields)
-            if (f->tab >= 0) {
+            if (f->tab >= 0 && !f->spec.secondary) {
                 f->shapes.clear();
                 f->names.clear();
                 f->ids.clear();
@@ -662,10 +662,22 @@ QStringList OpPanel::names(const QString& name) const {
     return f ? f->names : QStringList();
 }
 
+/// A value by name: the current tab's (a name may be in several tabs), else the common one, else any.
+const OpPanel::Value* OpPanel::valueNamed(const QString& name) const {
+    const Value* common = nullptr;
+    const Value* any = nullptr;
+    for (const Value& v : myValues) {
+        if (v.name != name) continue;
+        if (v.tab >= 0 && v.tab == currentTab()) return &v;
+        if (v.tab < 0 && !common) common = &v;
+        if (!any) any = &v;
+    }
+    return common ? common : any;
+}
+
 double OpPanel::number(const QString& name) const {
-    for (const Value& v : myValues)
-        if (v.name == name)
-            if (auto* e = qobject_cast<NumberEdit*>(v.widget)) return e->value();
+    if (const Value* v = valueNamed(name))
+        if (auto* e = qobject_cast<NumberEdit*>(v->widget)) return e->value();
     return 0;
 }
 
@@ -787,9 +799,7 @@ bool OpPanel::setFieldShapes(const QString& name, const std::vector<std::pair<To
 bool OpPanel::setValues(const QJsonObject& values, QString* error) {
     for (auto it = values.begin(); it != values.end(); ++it) {
         // By name, else by the label shown (in the current tab or common to all).
-        const Value* found = nullptr;
-        for (const Value& v : myValues)
-            if (v.name == it.key()) found = &v;
+        const Value* found = valueNamed(it.key());
         for (const Value& v : myValues)
             if (!found && (v.tab < 0 || v.tab == currentTab()) &&
                 QString(v.label).remove('&').compare(it.key(), Qt::CaseInsensitive) == 0)
@@ -1113,7 +1123,7 @@ void OpPanel::emitAllChanged() {
 
 bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
     // A value (number, choice, option...) clicked or focused: no field active.
-    if ((event->type() == QEvent::MouseButtonPress || event->type() == QEvent::FocusIn) &&
+    if (!myValuesKeepField && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::FocusIn) &&
         std::any_of(myValues.begin(), myValues.end(), [&](const Value& v) { return v.widget == watched; }))
         deactivate();
     if (myFolder && watched == myFolder) {

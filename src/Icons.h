@@ -65,7 +65,6 @@ QIcon updateParametric();
 QIcon updateAllParametric();
 QIcon parameters();
 QIcon editParametric();
-QIcon material();
 QIcon dissociate();
 QIcon makeParametric();
 QIcon collapseAll();  // the tree's Collapse all: a folded branch's arrow  // view bar: look at the selected face

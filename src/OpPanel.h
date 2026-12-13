@@ -205,6 +205,8 @@ public:
     QString mainFieldName() const;
     /// The fields shown but not changeable (greyed, none active): only the values and tabs change.
     void freezeFields();
+    /// A value clicked leaves the active field active (instant panels: the color is picked for the shapes).
+    void setValuesKeepField(bool keep) { myValuesKeepField = keep; }
     /// Every field emptied, the first one active (OK & Continue: the values stay).
     void clearInputs();
     /// Del: removes the items selected in the lists from them; false if none.
@@ -270,8 +272,10 @@ private:
     QFormLayout* valueForm(int tab, const QString& name);
     std::vector<Field*> visibleFields() const;
     bool myFieldsFrozen = false;
+    bool myValuesKeepField = false;
     Field* field(const QString& name) const;
     Field* mainField() const;
+    const Value* valueNamed(const QString& name) const;
     bool accepts(const Field* f, TopAbs_ShapeEnum type) const;
     void activate(Field* f);
     void activateFirstEmpty();

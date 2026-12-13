@@ -1212,9 +1212,9 @@ const StandardView kStandardViews[] = {
     {"Opposite iso", V3d_XposYposZneg, Qt::Key_0, Qt::Key_Insert, true, false},
 };
 
-const PrimKind kPrimitives[] = {PrimKind::Point, PrimKind::Vector,   PrimKind::Box,
-                                PrimKind::Cylinder, PrimKind::Sphere, PrimKind::Cone,
-                                PrimKind::Torus};
+// (A cone: New cylinder with another top radius.)
+const PrimKind kPrimitives[] = {PrimKind::Point, PrimKind::Vector, PrimKind::Box, PrimKind::Cylinder,
+                                PrimKind::Sphere, PrimKind::Torus};
 
 /// User preferences: ~/.config/cadeos/cadeos.ini (INI text file).
 std::unique_ptr<QSettings> openSettings() {
@@ -1590,7 +1590,6 @@ void MainWindow::createActions() {
                                             [this] { startOp(Op::Transparency); });
     myDeflectionAct = viewMenu->addAction(icons::deflection(), "Display precision", this,
                                           [this] { startOp(Op::Deflection); });
-    myMaterialAct = viewMenu->addAction(icons::material(), "Material", this, [this] { startOp(Op::Material); });
     QAction* moreTransparent = viewMenu->addAction("More transparent", this, [this] { changeTransparency(0.1); });
     moreTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Up));
     QAction* lessTransparent = viewMenu->addAction("Less transparent", this, [this] { changeTransparency(-0.1); });
@@ -1921,7 +1920,6 @@ void MainWindow::createActions() {
     displayBar->addAction(myChangeColorAct);
     displayBar->addAction(myRandomColorsAct);
     displayBar->addAction(myTransparencyAct);
-    displayBar->addAction(myMaterialAct);
     displayBar->addAction(myDeflectionAct);
     updateDisplayActions();
 
@@ -2112,7 +2110,6 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/View/Highlight under cursor", "Hover"},
     {"menu/View/Set random colors", "Random"},
     {"menu/View/Transparency", "Transp."},
-    {"menu/View/Material", "Mat."},
     {"menu/Measure/Closest points", "Closest"},
     {"menu/Measure/Normal", "Norm."},
     {"menu/Transform/Projection", "Proj."},
@@ -4885,18 +4882,57 @@ void MainWindow::updateInstantOp() {
         updateLookOp();
         return;
     }
-    const QString value = myOp == Op::ChangeColor ? p->color("color").name()
-                          : myOp == Op::Material ? QString("%1 %2 %3").arg(p->number("reflection")).arg(p->number("ambient")).arg(p->number("diffuse"))
+    // Change color: its color and its material, applied apart (each when it changes).
+    const QString material = myOp == Op::ChangeColor
+                                 ? QString("%1 %2 %3").arg(p->number("reflection")).arg(p->number("ambient")).arg(p->number("diffuse"))
+                                 : QString();
+    const QString value = myOp == Op::ChangeColor ? p->color("color").name() + "|" + material
                                                   : QString::number(p->number("value"), 'g', 17);
     if (myInstantValue.isNull()) myInstantValue = value;  // the opening: nothing applied
-    if (value == myInstantValue) {  // a new selection, the same value: shown, not applied
-        p->setStatus(p->shapes("shapes").empty() ? "Click objects or sub-shapes." : QString("A new value applies to them."), false);
+    if (value == myInstantValue) {  // a new selection, the same value: the first one's values shown, not applied
+        const auto shapes = p->shapes("shapes");
+        if (!shapes.empty()) {
+            QJsonObject shown;
+            QString key;
+            if (myOp == Op::ChangeColor) {
+                int index = 0;
+                Part* whole = wholePartOf(shapes.front());
+                Part* owner = whole ? whole : subShapeOwner(shapes.front(), index);
+                if (owner) {
+                    const Part::SubKey sub{shapes.front().ShapeType(), index};
+                    const QColor color = toQColor(!whole && owner->subColors.count(sub) ? fromRgb(owner->subColors.at(sub)) : owner->color);
+                    for (int i = 0; i < 3; ++i)
+                        shown[QStringList{"reflection", "ambient", "diffuse"}[i]] = materialValue(*owner, i);
+                    key = color.name() + "|" + QString("%1 %2 %3").arg(materialValue(*owner, 0)).arg(materialValue(*owner, 1)).arg(materialValue(*owner, 2));
+                    if (key != myInstantValue) {
+                        myInstantValue = key;  // (set first: the values set below change nothing)
+                        p->setColor("color", color);
+                        QString ignored;
+                        p->setValues(shown, &ignored);
+                    }
+                }
+            } else {
+                const double look = selectedLook(myOp == Op::Deflection);
+                const double v = myOp == Op::Deflection ? std::round(-std::log10(look > 0 ? look : gDefaultDeflection) * 2) / 2 : look * 100;
+                key = QString::number(v, 'g', 17);
+                if (key != myInstantValue) {
+                    myInstantValue = key;
+                    QString ignored;
+                    p->setValues(QJsonObject{{"value", v}}, &ignored);
+                }
+            }
+        }
+        p->setStatus(shapes.empty() ? "Click objects or sub-shapes." : QString("A new value applies to them."), false);
         return;
     }
+    const QString before = myInstantValue;
     myInstantValue = value;
-    if (myOp == Op::ChangeColor) updateColorOp();
-    else if (myOp == Op::Material) updateMaterialOp();
-    else updateLookOp();
+    if (myOp == Op::ChangeColor) {
+        if (before.section('|', 0, 0) != value.section('|', 0, 0)) updateColorOp();
+        if (before.section('|', 1) != value.section('|', 1)) updateMaterialOp();
+    } else {
+        updateLookOp();
+    }
     // Kept: what was changed is not put back afterwards.
     for (const auto& [part, saved] : myColorOriginals) myInstantChanged.insert(part->id);
     for (const auto& [part, saved] : myLookOriginals) myInstantChanged.insert(part->id);
@@ -4904,7 +4940,7 @@ void MainWindow::updateInstantOp() {
     myLookOriginals.clear();
 }
 
-/// Material: the values given to the objects of the field (sub-shapes: their objects).
+/// Change color, its material: the values given to the objects of the field (sub-shapes: their objects).
 void MainWindow::updateMaterialOp() {
     DLOG_SLOW("MainWindow::updateMaterialOp");
     OpPanel* p = myOpPanel;
@@ -5750,7 +5786,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
-        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Material, "Material"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
+        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
         {Op::Ellipse, "New ellipse"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
         {Op::Helix, "Helical extrusion"}};
     return titles;
@@ -7841,9 +7877,9 @@ void MainWindow::startOp(Op op) {
                            op == Op::Mirror;
         const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                              op == Op::ReverseEdges ||
-                             op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor || op == Op::Material;
-        const bool copies = (gOptions.copy || parametricMode()) && op != Op::Detach && op != Op::ChangeColor &&
-                            op != Op::Material;  // "Make a copy" checked at start
+                             op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
+        const bool copies = (gOptions.copy || parametricMode()) && op != Op::Detach &&
+                            op != Op::ChangeColor;  // "Make a copy" checked at start
         if ((moves || changes) && !copies) {
             std::vector<Part*> touched = selectedObjects();
             if (changes)
@@ -8122,37 +8158,98 @@ void MainWindow::startOp(Op op) {
             break;
         }
         case Op::Primitive: {
+            // Tabs: one way each of placing it (typed coordinates, clicked points or an edge), its sizes
+            // below them (common to the tabs); the clicked points secondary (O / OZ by default).
             const double b = prim::baseSize();
+            const auto defs = prim::params(myPrimKind == PrimKind::Cone ? PrimKind::Cylinder : myPrimKind);
+            auto point = [&](int tab, const QString& name, const QString& label, bool secondary) {
+                OpPanel::FieldSpec f{name, label, "click a point", K::Single, {TopAbs_VERTEX}, TopAbs_VERTEX};
+                f.secondary = secondary;
+                p->addField(tab, f);
+            };
+            auto axisField = [&](int tab) {
+                OpPanel::FieldSpec f{"axis", "Axis", "click a straight edge", K::Single, {TopAbs_EDGE}, TopAbs_EDGE};
+                f.secondary = true;
+                p->addField(tab, f);
+            };
+            auto coordinates = [&](int tab, const QString& what) {
+                p->addNumber(tab, "x", what + " X", 0, -1e9, 1e9, 4, b / 10);
+                p->addNumber(tab, "y", what + " Y", 0, -1e9, 1e9, 4, b / 10);
+                p->addNumber(tab, "z", what + " Z", 0, -1e9, 1e9, 4, b / 10);
+            };
+            auto direction = [&](int tab) {
+                p->addNumber(tab, "dirX", "Axis DX", 0, -1e9, 1e9, 4, 1);
+                p->addNumber(tab, "dirY", "Axis DY", 0, -1e9, 1e9, 4, 1);
+                p->addNumber(tab, "dirZ", "Axis DZ", 1, -1e9, 1e9, 4, 1);
+            };
+            auto param = [&](int tab, size_t i) {
+                p->addNumber(tab, QString("p%1").arg(i), defs[i].label, defs[i].defaultValue, defs[i].minValue, 1e9, 4, b / 10);
+            };
             if (myPrimKind == PrimKind::Box) {
-                // Position and size typed; or two opposite corners (like Salome).
-                const int typed = p->addTab("Dimensions");
-                p->addNumber(typed, "x", "X", 0, -1e9, 1e9, 4, b / 10);
-                p->addNumber(typed, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
-                p->addNumber(typed, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
-                const auto defs = prim::params(myPrimKind);
-                for (size_t i = 0; i < defs.size(); ++i)
-                    p->addNumber(typed, QString("p%1").arg(i), defs[i].label, defs[i].defaultValue,
-                                 defs[i].minValue, 1e9, 4, b / 10);
+                const int typed = p->addTab("Coordinates");
+                coordinates(typed, "Corner");
+                for (size_t i = 0; i < 3; ++i) param(typed, i);
+                const int at = p->addTab("Point");
+                point(at, "at", "Corner", true);
+                for (size_t i = 0; i < 3; ++i) param(at, i);
                 const int corners = p->addTab("Two points");
-                p->addField(corners, single("corner1", "Corner", "click a point", TopAbs_VERTEX));
-                p->addField(corners, single("corner2", "Opposite corner", "click a point", TopAbs_VERTEX));
+                point(corners, "corner1", "Corner", true);
+                point(corners, "corner2", "Opposite corner", false);
                 break;
             }
-            p->addField(-1, {"at", prim::baseLabel(myPrimKind), "click a point",
-                             K::Single, {TopAbs_VERTEX}, TopAbs_VERTEX});
-            p->addNumber(-1, "x", "X", 0, -1e9, 1e9, 4, b / 10);
-            p->addNumber(-1, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
-            p->addNumber(-1, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
-            const auto defs = prim::params(myPrimKind);
-            for (size_t i = 0; i < defs.size(); ++i)
-                p->addNumber(-1, QString("p%1").arg(i), defs[i].label, defs[i].defaultValue,
-                             defs[i].minValue, 1e9, 4, b / 10);
-            if (myPrimKind == PrimKind::Cylinder || myPrimKind == PrimKind::Cone || myPrimKind == PrimKind::Torus) {
-                // Its axis: a straight edge, or a direction (Z by default).
-                p->addField(-1, single("axis", "Axis", "Z", TopAbs_EDGE));
-                p->addNumber(-1, "dirX", "Axis DX", 0, -1e9, 1e9, 4, 1);
-                p->addNumber(-1, "dirY", "Axis DY", 0, -1e9, 1e9, 4, 1);
-                p->addNumber(-1, "dirZ", "Axis DZ", 1, -1e9, 1e9, 4, 1);
+            if (myPrimKind == PrimKind::Sphere) {
+                coordinates(p->addTab("Coordinates"), "Center");
+                point(p->addTab("Point"), "at", "Center", true);
+                param(-1, 0);
+                p->setPrimary({"p0"});
+                break;
+            }
+            if (myPrimKind == PrimKind::Torus) {
+                const int typed = p->addTab("Coordinates");
+                coordinates(typed, "Center");
+                direction(typed);
+                const int at = p->addTab("Point + axis");
+                point(at, "at", "Center", true);
+                axisField(at);
+                param(-1, 0);
+                param(-1, 1);
+                p->setPrimary({"p0", "p1"});
+                break;
+            }
+            // Cylinder (and cone: another top radius): the height in the tabs that do not give it.
+            const int typed = p->addTab("Coordinates");
+            coordinates(typed, "Base");
+            direction(typed);
+            param(typed, 1);
+            const int at = p->addTab("Point + axis");
+            point(at, "at", "Base center", true);
+            axisField(at);
+            param(at, 1);
+            const int two = p->addTab("Two points");
+            point(two, "from", "Base center", true);
+            point(two, "to", "Top center", false);
+            const int edge = p->addTab("Edge");
+            p->addField(edge, {"edge", "Edge", "click a straight edge (base to top)", K::Single, {TopAbs_EDGE}, TopAbs_EDGE});
+            param(-1, 0);
+            // The top radius: the radius's until typed (a cylinder), another one makes a cone.
+            p->addNumber(-1, "topRadius", "Top radius", defs[0].defaultValue, 0, 1e9, 4, b / 10);
+            p->setPrimary({"p0", "p1"});
+            {
+                auto* radius = p->findChild<NumberEdit*>("p0");
+                auto* top = p->findChild<NumberEdit*>("topRadius");
+                auto typedTop = std::make_shared<bool>(false);
+                if (radius && top) {
+                    connect(top, &NumberEdit::edited, this, [typedTop] { *typedTop = true; });
+                    connect(radius, &NumberEdit::textChanged, this, [radius, top, typedTop] {
+                        if (*typedTop) return;
+                        bool ok = false;
+                        const double r = radius->value(&ok);
+                        if (ok) {
+                            QSignalBlocker block(top);
+                            top->setValue(r);
+                        }
+                    });
+                }
             }
             break;
         }
@@ -8376,18 +8473,6 @@ void MainWindow::startOp(Op op) {
             myLookView = activeViewId();
             break;
         }
-        case Op::Material: {  // objects: reflection, ambient, diffuse (the first one's shown)
-            F shapes{"shapes", "Shapes", "click objects", K::Set, {}, TopAbs_SHAPE, true};
-            shapes.explode = false;
-            p->addField(-1, shapes);
-            const auto targets = lookTargets();
-            const Part* first = targets.empty() ? nullptr : targets.front();
-            auto initial = [first](int i) { return first ? materialValue(*first, i) : gDefaultMaterial[i]; };
-            p->addNumber(-1, "reflection", "Reflection (0 matte, 1 mirror)", initial(0), 0, 1, 2, 0.05);
-            p->addNumber(-1, "ambient", "Ambient (faces away from the light)", initial(1), 0, 1, 2, 0.05);
-            p->addNumber(-1, "diffuse", "Diffuse (added facing the light)", initial(2), 0, 1, 2, 0.05);
-            break;
-        }
         case Op::Triangulate: {
             F shapes{"shapes", "Shapes", "click objects", K::Set, {}, TopAbs_SHAPE, true};
             shapes.explode = false;
@@ -8427,6 +8512,13 @@ void MainWindow::startOp(Op op) {
                 start = toQColor(parts.front()->color);
             }
             p->addColor(-1, "color", "Color", start);
+            // The material (of the objects: their sub-shapes' objects), the first one's shown.
+            const auto targets = lookTargets();
+            const Part* first = targets.empty() ? nullptr : targets.front();
+            auto initial = [first](int i) { return first ? materialValue(*first, i) : gDefaultMaterial[i]; };
+            p->addNumber(-1, "reflection", "Reflection (0 matte, 1 mirror)", initial(0), 0, 1, 2, 0.05);
+            p->addNumber(-1, "ambient", "Ambient (faces away from the light)", initial(1), 0, 1, 2, 0.05);
+            p->addNumber(-1, "diffuse", "Diffuse (added facing the light)", initial(2), 0, 1, 2, 0.05);
             myColorOriginals.clear();
             break;
         }
@@ -8604,6 +8696,17 @@ void MainWindow::startOp(Op op) {
                 if (myGrabbing) endGrab();
                 mySnapRefs = QJsonArray();  // typed: no longer snapped
             });
+    if (isInstantOp(op)) p->setValuesKeepField(true);  // (the values picked for the shapes being clicked)
+    // A primitive's clicked points: O by default, its axis OZ (those of the Origin folder, if still there).
+    if (op == Op::Primitive)
+        for (QTreeWidgetItem* it : partItems()) {
+            const Part* o = partOf(it);
+            if (!o || !it->parent() || it->parent()->text(kColName) != "Origin") continue;
+            if (o->name == "O")
+                for (const char* field : {"at", "corner1", "from"})
+                    if (p->fieldTab(field) != -2) p->setFieldShape(field, o->shape, o->name);
+            if (o->name == "OZ" && p->fieldTab("axis") != -2) p->setFieldShape("axis", o->shape, o->name);
+        }
     // Parametric: always a copy; nothing deleting or changing the inputs.
     if (parametricMode()) {
         if (p->hasOption("copy")) {
@@ -9167,33 +9270,65 @@ void MainWindow::updateOp() {
         }
         case Op::Primitive: {
             custom = std::make_unique<Part>();
-            custom->kind = myPrimKind;
-            custom->color = defaultColor(myPrimKind);
-            gp_Pnt at(p->number("x"), p->number("y"), p->number("z"));
-            if (!p->shape("at").IsNull()) at = pointOf(p->shape("at"));
-            for (size_t i = 0; i < prim::params(myPrimKind).size(); ++i)
+            custom->kind = myPrimKind == PrimKind::Cone ? PrimKind::Cylinder : myPrimKind;
+            const QString tabName = p->currentTabLabel();
+            const bool typed = tabName == "Coordinates";
+            // Where it stands: typed, or the point clicked (O when left empty).
+            gp_Pnt at = typed ? gp_Pnt(p->number("x"), p->number("y"), p->number("z"))
+                              : p->shape("at").IsNull() ? gp::Origin() : pointOf(p->shape("at"));
+            for (size_t i = 0; i < prim::params(custom->kind).size(); ++i)
                 custom->params[i] = p->number(QString("p%1").arg(i));
-            if (myPrimKind == PrimKind::Box && tab == 1) {  // two opposite corners
-                if (p->shape("corner1").IsNull() || p->shape("corner2").IsNull()) {
+            gp_Vec d(0, 0, 1);  // its axis (cylinder, cone, torus)
+            if (typed) d = gp_Vec(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
+            else if (!p->shape("axis").IsNull()) {
+                gp_Pnt start;
+                if (!edgeVector(p->shape("axis"), start, d)) error = "The axis must be a straight edge.";
+            }
+            if (custom->kind == PrimKind::Box && tabName == "Two points") {  // two opposite corners
+                if (p->shape("corner2").IsNull()) {
                     custom.reset();
-                    need = "Click two opposite corners.";
+                    need = "Click the opposite corner.";
                     break;
                 }
-                const gp_Pnt a = pointOf(p->shape("corner1")), c = pointOf(p->shape("corner2"));
+                const gp_Pnt a = p->shape("corner1").IsNull() ? gp::Origin() : pointOf(p->shape("corner1"));
+                const gp_Pnt c = pointOf(p->shape("corner2"));
                 at = gp_Pnt(std::min(a.X(), c.X()), std::min(a.Y(), c.Y()), std::min(a.Z(), c.Z()));
                 custom->params[0] = std::abs(c.X() - a.X());
                 custom->params[1] = std::abs(c.Y() - a.Y());
                 custom->params[2] = std::abs(c.Z() - a.Z());
             }
-            custom->base = {at.X(), at.Y(), at.Z()};
-            // Cylinder, cone, torus: along their axis (an edge, or the direction typed),
-            // a rotation of their placement about the base point (their parameters stay).
-            if (p->fieldTab("axis") != -2) {
-                gp_Vec d(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
-                if (!p->shape("axis").IsNull()) {
-                    gp_Pnt start;
-                    if (!edgeVector(p->shape("axis"), start, d)) error = "The axis must be a straight edge.";
+            if (custom->kind == PrimKind::Cylinder) {
+                // Two points / an edge: the base, the axis and the height from them.
+                if (tabName == "Two points" || tabName == "Edge") {
+                    gp_Pnt from, to;
+                    if (tabName == "Two points") {
+                        if (p->shape("to").IsNull()) need = "Click the top center.";
+                        else {
+                            from = p->shape("from").IsNull() ? gp::Origin() : pointOf(p->shape("from"));
+                            to = pointOf(p->shape("to"));
+                        }
+                    } else if (p->shape("edge").IsNull()) need = "Click a straight edge (base to top).";
+                    else if (gp_Vec v; !edgeVector(p->shape("edge"), from, v)) error = "The edge must be straight.";
+                    else to = from.Translated(v);
+                    if (!need.isEmpty() || !error.isEmpty()) {
+                        custom.reset();
+                        break;
+                    }
+                    at = from;
+                    d = gp_Vec(from, to);
+                    custom->params[1] = d.Magnitude();
                 }
+                // Another top radius: a cone.
+                const double r = custom->params[0], top = p->number("topRadius"), h = custom->params[1];
+                if (std::abs(top - r) > 1e-9 * std::max(1.0, r)) {
+                    custom->kind = PrimKind::Cone;
+                    custom->params = {r, top, h};
+                }
+            }
+            custom->color = defaultColor(custom->kind);
+            custom->base = {at.X(), at.Y(), at.Z()};
+            // Cylinder, cone, torus: along their axis, a rotation of their placement about the base point.
+            if (custom->kind == PrimKind::Cylinder || custom->kind == PrimKind::Cone || custom->kind == PrimKind::Torus) {
                 if (error.isEmpty() && d.Magnitude() < 1e-12) error = "The axis direction is null.";
                 if (!error.isEmpty()) {
                     custom.reset();

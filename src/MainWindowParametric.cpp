@@ -92,7 +92,16 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
             finishOperation(false);
             return false;
         }
-    p->applyValues(r["values"].toArray());
+    QJsonArray values = r["values"].toArray();
+    if (r["prim"].toString() == "cone")  // a cone made before New cylinder took it: its values renamed
+        for (int i = 0; i < values.size(); ++i) {
+            QJsonObject v = values[i].toObject();
+            const QString name = v["name"].toString();
+            if (name == "p1") v["name"] = "topRadius";
+            else if (name == "p2") v["name"] = "p1";
+            values[i] = v;
+        }
+    p->applyValues(values);
     return true;
 }
 
