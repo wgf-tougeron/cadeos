@@ -944,6 +944,7 @@ QJsonObject toJson(const Sketch& s) {
     json["origin"] = xyz(s.plane.Location().XYZ());
     json["normal"] = xyz(s.plane.Direction().XYZ());
     json["xDirection"] = xyz(s.plane.XDirection().XYZ());
+    if (!s.planeSource.isEmpty()) json["planeSource"] = s.planeSource;
     QJsonArray elements;
     for (const Element& e : s.elements) {
         QJsonObject o;
@@ -1003,6 +1004,7 @@ QJsonObject toJson(const Sketch& s) {
             o["multiplicities"] = mults;
         }
         if (e.auxiliary) o["auxiliary"] = true;
+        if (!e.source.isEmpty()) o["source"] = e.source;
         elements.append(o);
     }
     json["elements"] = elements;
@@ -1016,6 +1018,7 @@ QJsonObject toJson(const Sketch& s) {
         if (isDimension(c.type)) o["value"] = c.value;
         if (c.measure) o["measure"] = true;
         if (!c.expression.isEmpty()) o["expression"] = c.expression;
+        if (!c.source.isEmpty()) o["source"] = c.source;
         if (c.reversed) o["reversed"] = true;
         if (c.type == Constraint::Type::Anchor) o["target"] = uv(c.target);
         if (c.hasText) o["text"] = uv(c.textAt);
@@ -1032,6 +1035,7 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
     } catch (const Standard_Failure&) {
         return false;
     }
+    s.planeSource = json["planeSource"].toObject();
     s.elements.clear();
     for (const QJsonValue& v : json["elements"].toArray()) {
         const QJsonObject o = v.toObject();
@@ -1098,6 +1102,7 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
             continue;
         }
         e.auxiliary = o["auxiliary"].toBool(false);
+        e.source = o["source"].toObject();
         s.elements.push_back(e);
     }
     s.constraints.clear();
@@ -1113,6 +1118,7 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
         c.value = o["value"].toDouble(0);
         c.measure = o["measure"].toBool(false);
         c.expression = o["expression"].toString();
+        c.source = o["source"].toObject();
         c.reversed = o["reversed"].toBool(false);
         if (o.contains("target")) c.target = uvOf(o["target"]);
         c.hasText = o.contains("text");

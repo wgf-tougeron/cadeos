@@ -1,9 +1,15 @@
 // Parametric objects (Part::remake): made again from their parents on demand (Update).
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRep_Tool.hxx>
+#include <TopoDS.hxx>
+#include "Expression.h"
 #include "Log.h"
 #include "MainWindow.h"
 
 #include "OpPanel.h"
 #include "Viewer.h"
+#include "Sketch.h"
 
 #include <QScopedValueRollback>
 #include <QVBoxLayout>
@@ -266,7 +272,14 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
 void MainWindow::updateParametric(Part* target) {
     DLOG_SLOW("MainWindow::updateParametric");
     if (!target || !target->hasRemake()) return;
+    const qint64 uid = target->uid;
     remakeInOrder({target});
+    // Hidden in the active view: shown (its update seen).
+    if (Part* p = partByUid(uid); p && !p->lookIn(activeViewId()).visible) {
+        setPartVisible(p, true);
+        updateVisibility();
+        setModified(true);
+    }
 }
 
 void MainWindow::updateAllParametric() {
@@ -303,6 +316,17 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
         QString error;
         Part primitive;  // (a primitive: its parameters too)
         primitive.kind = PrimKind::Compound;
+        if (p->remake["op"].toString() == "Sketch") {  // a sketch: from its sources, solved
+            if (!remakeSketch(p, error)) {
+                p->remakeError = error;
+                refreshGeometry(p, [] {});
+                failure = p->name + ": " + error;
+                break;
+            }
+            changed.append(journalRef(p));
+            markDescendantsStale({p->uid});
+            continue;
+        }
         if (!remakeShape(p, shape, error, &primitive)) {
             p->remakeError = error;
             refreshGeometry(p, [] {});  // in red
@@ -383,6 +407,11 @@ void MainWindow::makeSelectionParametric() {
     beginUndoGroup();
     for (Part* p : selectedObjects()) {
         if (p->hasRemake()) continue;
+        if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {  // a sketch: made again from its sources
+            refreshGeometry(p, [p] { p->remake = QJsonObject{{"op", "Sketch"}}; });
+            changed.append(journalRef(p));
+            continue;
+        }
         // The journal entry that made it (the last one), with its remake; not if an operation changed it since
         // (moved, filleted in place...: its remake would undo that).
         QJsonObject remake;
@@ -520,4 +549,119 @@ void MainWindow::showParametricMode() {
             area->setStyleSheet(on ? "QWidget#operationArea { border: 3px solid #e84a4a; }" : QString());
         if (myOperationLayout) myOperationLayout->setContentsMargins(on ? 3 : 0, on ? 3 : 0, on ? 3 : 0, on ? 3 : 0);
     }
+}
+
+// (MainWindow.cpp) an edge brought onto a sketch's plane.
+bool edgeToSketchElement(const sketch::Sketch& s, const TopoDS_Edge& edge, sketch::Element& e,
+                         std::vector<sketch::Ref::Part>& anchored, bool& radius, QString& error);
+
+TopoDS_Shape MainWindow::shapeOfRef(const QJsonObject& ref, QString& error) {
+    const qint64 uid = ref["uid"].toInteger();
+    const Part* owner = partByUid(uid);
+    if (!owner) {
+        TopoDS_Shape ignored;
+        if (!ghostShape(uid, ignored, error)) {
+            if (error.isEmpty()) error = "a source object is gone";
+            return {};
+        }
+        owner = &myGhosts[uid];
+    }
+    const int index = ref["index"].toInt(0);
+    if (index <= 0) return owner->shape;
+    const TopTools_IndexedMapOfShape& map = subShapeMap(owner, TopAbs_ShapeEnum(ref["type"].toInt()));
+    if (index > map.Extent()) {
+        error = QString("%1 has no longer a sub-shape %2 (numbering changed)").arg(owner->name).arg(index);
+        return {};
+    }
+    return map(index);
+}
+
+bool MainWindow::remakeSketch(Part* part, QString& error) {
+    DLOG_SLOW("MainWindow::remakeSketch");
+    sketch::Sketch s;
+    if (!sketch::fromJson(part->sketch, s)) {
+        error = "the sketch cannot be read";
+        return false;
+    }
+    if (part->placement.Form() != gp_Identity) s.plane.Transform(part->placement);  // (moved since)
+    // Its plane, from its face (origin, directions).
+    if (s.planeSource.contains("plane")) {
+        auto shapeOf = [&](const char* key) {
+            return s.planeSource.contains(key) ? shapeOfRef(s.planeSource[key].toObject(), error) : TopoDS_Shape();
+        };
+        const TopoDS_Shape face = shapeOf("plane"), origin = shapeOf("origin"), xdir = shapeOf("xdir"), ydir = shapeOf("ydir");
+        if (!error.isEmpty()) return false;
+        gp_Ax3 plane;
+        if (!sketchPlaneFrom(face, origin, xdir, ydir, plane, error)) return false;
+        s.plane = plane;
+    }
+    // Projected edges again (the same kind), their anchors and radius following.
+    using C = sketch::Constraint::Type;
+    for (size_t i = 0; i < s.elements.size(); ++i) {
+        sketch::Element& e = s.elements[i];
+        if (e.source.isEmpty()) continue;
+        const TopoDS_Shape edge = shapeOfRef(e.source, error);
+        if (edge.IsNull()) return false;
+        if (edge.ShapeType() != TopAbs_EDGE) {
+            error = "a projected source is no longer an edge";
+            return false;
+        }
+        sketch::Element again;
+        std::vector<sketch::Ref::Part> anchored;
+        bool radius = false;
+        if (!edgeToSketchElement(s, TopoDS::Edge(edge), again, anchored, radius, error)) {
+            error = "a projection: " + error;
+            return false;
+        }
+        if (again.type != e.type) {
+            error = "a projected edge changed kind (a line, an arc...): project it again";
+            return false;
+        }
+        again.auxiliary = e.auxiliary;
+        again.source = e.source;
+        e = again;
+        for (sketch::Constraint& c : s.constraints) {
+            if (c.first.element != int(i)) continue;
+            if (c.type == C::Anchor) c.target = sketch::pointOf(s, c.first);
+            if (c.type == C::Radius && radius && c.expression.isEmpty()) c.value = e.r;
+        }
+    }
+    // Anchors snapped onto other objects: their vertex again, or the nearest point of their edge / face.
+    for (sketch::Constraint& c : s.constraints) {
+        if (c.type != C::Anchor || c.source.isEmpty()) continue;
+        const TopoDS_Shape target = shapeOfRef(c.source, error);
+        if (target.IsNull()) return false;
+        if (target.ShapeType() == TopAbs_VERTEX) {
+            c.target = sketch::toPlane(s, BRep_Tool::Pnt(TopoDS::Vertex(target)));
+        } else {
+            BRepExtrema_DistShapeShape nearest(BRepBuilderAPI_MakeVertex(sketch::toSpace(s, c.target)).Vertex(), target);
+            if (nearest.IsDone() && nearest.NbSolution() > 0) c.target = sketch::toPlane(s, nearest.PointOnShape2(1));
+        }
+    }
+    // Dimensions given by parameters: their values now.
+    for (sketch::Constraint& c : s.constraints) {
+        if (c.expression.isEmpty() || c.measure) continue;
+        double v = 0;
+        if (expr::evaluate(c.expression, [this](const QString& n, double& out) { return parameterValue(n, out); }, v)) c.value = v;
+    }
+    if (!sketch::solve(s)) {
+        error = "it cannot be solved with its sources as they are now";
+        return false;
+    }
+    QString why;
+    std::vector<int> auxiliary;
+    const TopoDS_Shape shape = s.elements.empty() ? TopoDS_Shape() : sketch::build(s, &why, &auxiliary);
+    if (!s.elements.empty() && shape.IsNull()) {
+        error = "it makes no shape: " + why;
+        return false;
+    }
+    refreshGeometry(part, [part, s, shape, auxiliary] {
+        part->placement = gp_Trsf();
+        part->sketch = sketch::toJson(s);
+        if (!shape.IsNull()) part->setShape(shape);
+        part->dashedEdges = auxiliary;
+        part->stale = false;
+        part->remakeError.clear();
+    });
+    return true;
 }

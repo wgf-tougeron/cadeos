@@ -37,6 +37,7 @@ struct Element {
     gp_Vec2d startTangent, endTangent;
     Handle(Geom2d_BSplineCurve) curve;  // Curve: in plane coordinates (never changed)
     bool auxiliary = false;  // a reference: drawn "---- - ----"
+    QJsonObject source;      // projected: the edge it comes from ({uid, type, index}), made again on Update
 };
 
 /// A point or a curve of the sketch: an element's start (a), end (b) or center
@@ -78,6 +79,7 @@ struct Constraint {
     double sign = 1;
     double value = 0;      // dimensions (length, degrees)
     QString expression;    // a dimension given by the study's parameters ("h", "l / 2"); empty: its value
+    QJsonObject source;    // an anchor snapped onto another object: that vertex / edge ({uid, type, index})
     bool measure = false;  // a dimension that measures only
     // Angle: the second segment taken backwards, so that the angle is the one
     // between the two far ends as seen from where the lines cross.
@@ -89,6 +91,8 @@ struct Constraint {
 
 struct Sketch {
     gp_Ax3 plane;  // its origin and axes (u = X direction, v = Y direction)
+    // Where the plane comes from (New sketch: {plane, origin, xdir, ydir} references), made again on Update.
+    QJsonObject planeSource;
     std::vector<Element> elements;
     std::vector<Constraint> constraints;
 };

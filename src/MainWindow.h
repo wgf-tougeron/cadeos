@@ -430,7 +430,7 @@ private:
     void showParametricMode();
     /// These objects changed: their parametric descendants (through parametric links only) are stale.
     void markDescendantsStale(const std::set<qint64>& changedUids);
-    /// The tree's look of parametric objects: stale in gray italics, a failed Update in red.
+    /// The tree's look of parametric objects: stale in red, a failed Update in red and underlined.
     void updateRemakeStyles();
     /// `primitive` (optional): a primitive made again gives its kind, parameters, base and placement there.
     bool remakeShape(const Part* part, TopoDS_Shape& result, QString& error, Part* primitive = nullptr);
@@ -1198,6 +1198,13 @@ private:
     /// Sketch dimensions given by parameters: their values again, the sketches solved and rebuilt (their
     /// parametric children out of date).
     void updateSketchesFromParameters();
+    bool sketchPlaneFrom(const TopoDS_Shape& face, const TopoDS_Shape& origin, const TopoDS_Shape& xEdge,
+                         const TopoDS_Shape& yEdge, gp_Ax3& plane, QString& error);
+    QJsonObject myPendingPlaneSource;  // New sketch: where its plane comes from (given to the sketch drawn)
+    /// A reference {uid, type, index} made again into its shape (an object or a ghost); null with the reason.
+    TopoDS_Shape shapeOfRef(const QJsonObject& ref, QString& error);
+    /// A parametric sketch made again: its plane, projected edges and anchors from their sources, solved.
+    bool remakeSketch(Part* part, QString& error);
     bool myKeepReferences = false;  // number fields keep references whatever the mode (sketch dimensions)
     void editSketchConstraint(int index);
     Handle(PrsDim_Dimension) sketchDimension(const sketch::Constraint& constraint, const Quantity_Color& color);
@@ -1228,6 +1235,7 @@ private:
     std::vector<gp_Pnt2d> mySketchClicks;      // the points of the element being drawn
     std::vector<std::optional<sketch::Ref>> mySketchClickRefs;  // ...and what each was snapped to
     std::vector<bool> mySketchClickExternal;  // ...or snapped outside the sketch (an anchor)
+    std::vector<QJsonObject> mySketchClickSources;  // ...what it was snapped to (the anchor's source)
     std::optional<gp_Pnt2d> mySketchChainStart;  // the first point of the current line
     std::optional<gp_Pnt2d> mySketchCursor;     // the cursor on the plane (snapped)
     std::optional<SketchPick> mySketchHover;    // under the cursor (no tool, constraint tools)

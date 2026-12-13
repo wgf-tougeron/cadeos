@@ -5843,6 +5843,14 @@ void MainWindow::finishOperation(bool accept) {
     if (myOp == Op::Sketch) {
         if (accept && mySketchPlaneChoice) {
             mySketchInputs = recordOperation().entry["inputs"].toArray();  // journaled with the sketch
+            // Where its plane comes from (a parametric sketch makes it again).
+            myPendingPlaneSource = QJsonObject();
+            for (const char* field : {"plane", "origin", "xdir", "ydir"}) {
+                int index = 0;
+                const TopoDS_Shape shape = myOpPanel ? myOpPanel->shape(field) : TopoDS_Shape();
+                if (const Part* owner = shape.IsNull() ? nullptr : ownerOf(shape, index))
+                    myPendingPlaneSource[field] = QJsonObject{{"uid", owner->uid}, {"type", int(shape.ShapeType())}, {"index", index}};
+            }
             const gp_Ax3 plane = *mySketchPlaneChoice;
             QTimer::singleShot(0, this, [this, plane] { enterSketch(plane, nullptr); });
         }
@@ -9243,33 +9251,10 @@ void MainWindow::updateOp() {
             if (face.IsNull()) need = "Click a planar face.";
             else if (origin.IsNull()) need = "Click the origin.";
             else {
-                BRepAdaptor_Surface surface(TopoDS::Face(face));
-                if (surface.GetType() != GeomAbs_Plane) {
-                    error = "The face is not planar.";
-                } else {
-                    const gp_Ax3 position = surface.Plane().Position();
-                    const gp_Dir normal = face.Orientation() == TopAbs_REVERSED ? -position.Direction() : position.Direction();
-                    const gp_Pln pln(position.Location(), normal);
-                    const gp_Pnt o = pointOf(origin);
-                    const gp_Pnt onPlane = o.Translated(gp_Vec(normal) * -gp_Vec(position.Location(), o).Dot(gp_Vec(normal)));
-                    // Its X / Y directions: the face's, or straight edges in the
-                    // plane (one: the other follows; both: perpendicular, their
-                    // order sets the side the sketch faces).
-                    gp_Vec xdir, ydir;
-                    gp_Pnt start;
-                    const bool hasX = !p->shape("xdir").IsNull(), hasY = !p->shape("ydir").IsNull();
-                    if (hasX && !edgeVector(p->shape("xdir"), start, xdir)) error = "The X direction must be a straight edge.";
-                    else if (hasY && !edgeVector(p->shape("ydir"), start, ydir)) error = "The Y direction must be a straight edge.";
-                    auto inPlane = [&](const gp_Vec& v) { return std::abs(v.Normalized().Dot(gp_Vec(normal))) < 1e-6; };
-                    if (error.isEmpty() && hasX && !inPlane(xdir)) error = "The X direction is not in the plane.";
-                    if (error.isEmpty() && hasY && !inPlane(ydir)) error = "The Y direction is not in the plane.";
-                    if (error.isEmpty() && hasX && hasY && std::abs(xdir.Normalized().Dot(ydir.Normalized())) > 1e-6)
-                        error = "The X and Y directions are not perpendicular.";
-                    if (!error.isEmpty()) break;
-                    gp_Ax3 plane = sketch::uprightPlane(onPlane, normal);
-                    if (hasX && hasY) plane = gp_Ax3(onPlane, gp_Dir(xdir.Crossed(ydir)), gp_Dir(xdir));
-                    else if (hasX) plane = gp_Ax3(onPlane, normal, gp_Dir(xdir));
-                    else if (hasY) plane = gp_Ax3(onPlane, normal, gp_Dir(ydir.Crossed(gp_Vec(normal))));
+                gp_Ax3 plane;
+                if (!sketchPlaneFrom(face, origin, p->shape("xdir"), p->shape("ydir"), plane, error)) break;
+                const gp_Pnt onPlane = plane.Location();
+                {
                     mySketchPlaneChoice = plane;
                     const double length = prim::baseSize() * 0.4;
                     TopoDS_Compound axes;
@@ -14508,12 +14493,15 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     clearSelectionNow();
     mySketch = sketch::Sketch();
     mySketch.plane = plane;
+    if (!edited) mySketch.planeSource = myPendingPlaneSource;  // (New sketch: where its plane comes from)
+    myPendingPlaneSource = QJsonObject();
     mySketchUndo.clear();
     mySketchSelection.clear();
     mySketchSelectedConstraints.clear();
     mySketchClicks.clear();
     mySketchClickRefs.clear();
     mySketchClickExternal.clear();
+    mySketchClickSources.clear();
     mySketchCursor.reset();
     mySketching = true;
     if (!mySketchBar) createSketchBar();
@@ -14570,6 +14558,7 @@ void MainWindow::setSketchTool(SketchTool tool) {
     mySketchClicks.clear();
     mySketchClickRefs.clear();
     mySketchClickExternal.clear();
+    mySketchClickSources.clear();
     mySketchChainStart.reset();
     for (const auto& [t, a] : mySketchToolActs) a->setChecked(t == tool);
     // Auxiliary and the constraint tools take what is selected first.
@@ -15019,7 +15008,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     using P = sketch::Ref::Part;
     // A new element, coincident with the points it was snapped to.
     auto add = [this](const E& e, const std::vector<std::pair<P, std::optional<sketch::Ref>>>& joins,
-                      const std::vector<std::pair<P, gp_Pnt2d>>& anchors = {}) {
+                      const std::vector<std::tuple<P, gp_Pnt2d, QJsonObject>>& anchors = {}) {
         if (e.type != E::Type::Point && sketch::edgeOf(mySketch, e).IsNull()) {
             statusBar()->showMessage("Not drawn: degenerate (zero length, aligned points...).", 4000);
             return false;
@@ -15044,11 +15033,12 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             }
         }
         // Points snapped outside the sketch: anchored where they are.
-        for (const auto& [part, at] : anchors) {
+        for (const auto& [part, at, source] : anchors) {
             sketch::Constraint c;
             c.type = sketch::Constraint::Type::Anchor;
             c.first = sketch::Ref{index, part};
             c.target = at;
+            c.source = source;  // (made again from it on Update: a parametric sketch)
             if (sketch::fits(mySketch, c)) mySketch.constraints.push_back(c);
         }
         sketch::solve(mySketch);
@@ -15058,16 +15048,18 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     mySketchClicks.push_back(p);
     mySketchClickRefs.push_back(snapped);
     mySketchClickExternal.push_back(external);
-    if (external) {  // snapped to another object: journaled with the sketch, a parent of it
+    mySketchClickSources.push_back(QJsonObject());
+    if (external) {  // snapped to another object: journaled with the sketch, a parent of it; its anchor's source
         const QJsonObject ref = snapRef(myViewer);
         if (!ref.isEmpty() && !mySketchSnapRefs.contains(ref)) mySketchSnapRefs.append(ref);
+        if (!ref.isEmpty()) mySketchClickSources.back() = QJsonObject{{"uid", ref["uid"]}, {"type", ref["type"]}, {"index", ref["index"]}};
     }
     // The anchors of the element's points that were snapped outside the sketch.
     auto anchorsOf = [this](const std::vector<std::pair<P, int>>& points) {
-        std::vector<std::pair<P, gp_Pnt2d>> anchors;
+        std::vector<std::tuple<P, gp_Pnt2d, QJsonObject>> anchors;
         for (const auto& [part, click] : points)
             if (click < int(mySketchClickExternal.size()) && mySketchClickExternal[click])
-                anchors.push_back({part, mySketchClicks[click]});
+                anchors.push_back({part, mySketchClicks[click], click < int(mySketchClickSources.size()) ? mySketchClickSources[click] : QJsonObject()});
         return anchors;
     };
     switch (mySketchTool) {
@@ -15086,6 +15078,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 mySketchClicks.pop_back();
                 mySketchClickRefs.pop_back();
                 mySketchClickExternal.pop_back();
+                mySketchClickSources.pop_back();
                 break;
             }
             // The line goes on from the new end, unless it came back to its start.
@@ -15093,13 +15086,16 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 mySketchClicks.clear();
                 mySketchClickRefs.clear();
     mySketchClickExternal.clear();
+    mySketchClickSources.clear();
                 mySketchClickExternal.clear();
+    mySketchClickSources.clear();
                 mySketchChainStart.reset();
             } else {
                 const int index = int(mySketch.elements.size()) - 1;
                 mySketchClicks = {mySketch.elements[index].b};
                 mySketchClickRefs = {sketch::Ref{index, P::End}};
                 mySketchClickExternal = {false};
+                mySketchClickSources = {QJsonObject()};
             }
             break;
         }
@@ -15116,6 +15112,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 mySketchClicks.clear();
                 mySketchClickRefs.clear();
     mySketchClickExternal.clear();
+    mySketchClickSources.clear();
             }
             break;
         case SketchTool::Circle:
@@ -15142,6 +15139,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 mySketchClicks.clear();
                 mySketchClickRefs.clear();
     mySketchClickExternal.clear();
+    mySketchClickSources.clear();
             }
             break;
         case SketchTool::Point: {
@@ -15152,6 +15150,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             mySketchClicks.clear();
             mySketchClickRefs.clear();
             mySketchClickExternal.clear();
+    mySketchClickSources.clear();
             break;
         }
         case SketchTool::Rectangle: {
@@ -15166,6 +15165,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             mySketchClicks.clear();
             mySketchClickRefs.clear();
             mySketchClickExternal.clear();
+    mySketchClickSources.clear();
             if (std::abs(p2.X() - p0.X()) < 1e-12 || std::abs(p2.Y() - p0.Y()) < 1e-12) {
                 statusBar()->showMessage("Not drawn: the two corners must differ in both directions.", 4000);
                 break;
@@ -15197,11 +15197,12 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             const sketch::Ref clicked[2] = {sketch::Ref{first, P::Start}, sketch::Ref{first + 1, P::End}};
             for (int k = 0; k < 2; ++k)
                 if (refs[k]) constrain(C::Coincident, clicked[k], *refs[k]);
-            for (const auto& [part, at] : anchors) {
+            for (const auto& [part, at, source] : anchors) {
                 sketch::Constraint c;
                 c.type = C::Anchor;
                 c.first = part == P::Start ? clicked[0] : clicked[1];
                 c.target = at;
+                c.source = source;
                 mySketch.constraints.push_back(c);
             }
             sketch::solve(mySketch);
@@ -15223,6 +15224,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 mySketchClicks.clear();
                 mySketchClickRefs.clear();
                 mySketchClickExternal.clear();
+    mySketchClickSources.clear();
             }
             break;
         case SketchTool::Spline:
@@ -15232,6 +15234,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                 mySketchClicks.pop_back();  // the same point again (a double click)
                 mySketchClickRefs.pop_back();
                 mySketchClickExternal.pop_back();
+                mySketchClickSources.pop_back();
             }
             break;
         default: break;
@@ -15270,6 +15273,7 @@ void MainWindow::finishSketchSpline() {
             c.type = sketch::Constraint::Type::Anchor;
             c.first = here;
             c.target = e.points[k];
+            if (k < int(mySketchClickSources.size())) c.source = mySketchClickSources[k];
             mySketch.constraints.push_back(c);
         }
     }
@@ -15628,6 +15632,7 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         mySketchClicks.clear();
         mySketchClickRefs.clear();
     mySketchClickExternal.clear();
+    mySketchClickSources.clear();
         mySketchChainStart.reset();
         mySketchPicks.clear();
         mySketchSelection.clear();
@@ -15661,6 +15666,7 @@ void MainWindow::sketchEndChain() {
     mySketchClicks.clear();
     mySketchClickRefs.clear();
     mySketchClickExternal.clear();
+    mySketchClickSources.clear();
     mySketchChainStart.reset();
     mySketchPicks.clear();
     updateSketchDisplay();
@@ -15902,6 +15908,7 @@ void MainWindow::finishSketch(bool accept) {
     mySketchClicks.clear();
     mySketchClickRefs.clear();
     mySketchClickExternal.clear();
+    mySketchClickSources.clear();
     mySketchChainStart.reset();
     mySketchCursor.reset();
     mySketchHover.reset();
@@ -15984,6 +15991,7 @@ Part* MainWindow::makeSketchObject(const sketch::Sketch& s, const TopoDS_Shape& 
     part->sketch = sketch::toJson(s);
     part->setShape(shape);
     part->dashedEdges = auxiliary;
+    if (parametricMode()) part->remake = QJsonObject{{"op", "Sketch"}};  // made again from its sources
     addPart(std::move(part));
     return myParts.back().get();
 }
@@ -16037,18 +16045,18 @@ void MainWindow::updateRemakeStyles() {
     updateDisplayActions();  // (Update, Update all: something stale or not)
 }
 
-/// A parametric object's row: stale in gray italics, a failed Update in red (its tooltip says why).
+/// A parametric object's row: stale in red, a failed Update in red and underlined (its tooltip says why).
 void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
+    // Out of date: the name in red; a failed Update: in red, underlined (bold is the target's).
     QFont f = it->font(kColName);
     const bool failed = p->hasRemake() && !p->remakeError.isEmpty();
     const bool stale = p->hasRemake() && p->stale;
-    if (f.italic() != stale) {
-        f.setItalic(stale);
+    if (f.underline() != failed || f.italic()) {
+        f.setUnderline(failed);
+        f.setItalic(false);
         it->setFont(kColName, f);
     }
-    const QBrush brush = failed  ? QBrush(QColor(0xc0, 0x20, 0x20))
-                         : stale ? QBrush(QColor(0x80, 0x80, 0x80))
-                                 : QBrush();
+    const QBrush brush = failed || stale ? QBrush(QColor(0xd0, 0x10, 0x10)) : QBrush();
     if (it->foreground(kColName) != brush && !it->data(0, Qt::UserRole + 40).toBool())  // (marked: white on #ff0055)
         it->setForeground(kColName, brush);
     it->setToolTip(kColName, failed  ? "Update failed: " + p->remakeError
@@ -16249,32 +16257,52 @@ Handle(PrsDim_Dimension) MainWindow::sketchDimension(const sketch::Constraint& c
 /// onto the sketch's plane, becomes an element, its points anchored (its
 /// radius fixed for a circle). Straight edges, and circles / arcs parallel to
 /// the plane.
-void MainWindow::projectIntoSketch(const QPoint& pixel) {
-    DLOG_SLOW("MainWindow::projectIntoSketch");
-    const auto& ctx = myViewer->context();
-    ctx->MoveTo(pixel.x(), pixel.y(), myViewer->view(), Standard_False);
-    TopoDS_Shape picked;
-    if (ctx->HasDetected())
-        if (const auto brep = Handle(StdSelect_BRepOwner)::DownCast(ctx->DetectedOwner()); !brep.IsNull() && brep->HasShape())
-            picked = brep->Shape();
-    dlog::write("sketch", QString("project at %1,%2: %3").arg(pixel.x()).arg(pixel.y())
-                              .arg(picked.IsNull() ? QString("nothing") : QString("shape type %1").arg(int(picked.ShapeType()))));
-    if (picked.IsNull() || picked.ShapeType() != TopAbs_EDGE) {
-        statusBar()->showMessage("Project an edge: click an edge of another object.", 4000);
-        return;
+/// A sketch's plane: the planar face's (upright: Y up, X to the right), through the origin brought onto it; X /
+/// Y given by straight edges in the plane (one: the other follows; both: perpendicular, their order sets the side).
+bool MainWindow::sketchPlaneFrom(const TopoDS_Shape& face, const TopoDS_Shape& origin, const TopoDS_Shape& xEdge,
+                                 const TopoDS_Shape& yEdge, gp_Ax3& plane, QString& error) {
+    if (face.IsNull() || face.ShapeType() != TopAbs_FACE) {
+        error = "Click a planar face.";
+        return false;
     }
-    {  // the projected edge: journaled with the sketch, its object a parent of it
-        const QJsonObject ref = shapeRef(partOf(itemOf(ctx->DetectedInteractive())), picked);
-        if (!ref.isEmpty() && !mySketchSnapRefs.contains(ref)) mySketchSnapRefs.append(ref);
+    BRepAdaptor_Surface surface(TopoDS::Face(face));
+    if (surface.GetType() != GeomAbs_Plane) {
+        error = "The face is not planar.";
+        return false;
     }
+    const gp_Ax3 position = surface.Plane().Position();
+    const gp_Dir normal = face.Orientation() == TopAbs_REVERSED ? -position.Direction() : position.Direction();
+    const gp_Pnt o = origin.IsNull() ? position.Location() : pointOf(origin);
+    const gp_Pnt onPlane = o.Translated(gp_Vec(normal) * -gp_Vec(position.Location(), o).Dot(gp_Vec(normal)));
+    gp_Vec xdir, ydir;
+    gp_Pnt start;
+    const bool hasX = !xEdge.IsNull(), hasY = !yEdge.IsNull();
+    if (hasX && !edgeVector(xEdge, start, xdir)) error = "The X direction must be a straight edge.";
+    else if (hasY && !edgeVector(yEdge, start, ydir)) error = "The Y direction must be a straight edge.";
+    auto inPlane = [&](const gp_Vec& v) { return std::abs(v.Normalized().Dot(gp_Vec(normal))) < 1e-6; };
+    if (error.isEmpty() && hasX && !inPlane(xdir)) error = "The X direction is not in the plane.";
+    if (error.isEmpty() && hasY && !inPlane(ydir)) error = "The Y direction is not in the plane.";
+    if (error.isEmpty() && hasX && hasY && std::abs(xdir.Normalized().Dot(ydir.Normalized())) > 1e-6)
+        error = "The X and Y directions are not perpendicular.";
+    if (!error.isEmpty()) return false;
+    plane = sketch::uprightPlane(onPlane, normal);
+    if (hasX && hasY) plane = gp_Ax3(onPlane, gp_Dir(xdir.Crossed(ydir)), gp_Dir(xdir));
+    else if (hasX) plane = gp_Ax3(onPlane, normal, gp_Dir(xdir));
+    else if (hasY) plane = gp_Ax3(onPlane, normal, gp_Dir(ydir.Crossed(gp_Vec(normal))));
+    return true;
+}
+
+/// An edge brought onto a sketch's plane: a segment, a circle / arc parallel to the plane, else its exact projection
+/// (a fixed curve); the parts to anchor where they are, and whether its radius is to be held.
+bool edgeToSketchElement(const sketch::Sketch& s, const TopoDS_Edge& edge, sketch::Element& e,
+                         std::vector<sketch::Ref::Part>& anchored, bool& radius, QString& error) {
     using E = sketch::Element;
     using P = sketch::Ref::Part;
-    BRepAdaptor_Curve curve(TopoDS::Edge(picked));
-    const gp_Dir normal = mySketch.plane.Direction();
-    auto flat = [this](const gp_Pnt& p) { return sketch::toPlane(mySketch, p); };
-    E e;
-    std::vector<P> anchored;
-    bool radius = false;
+    BRepAdaptor_Curve curve(edge);
+    const gp_Dir normal = s.plane.Direction();
+    auto flat = [&s](const gp_Pnt& p) { return sketch::toPlane(s, p); };
+    anchored.clear();
+    radius = false;
     // What the curve really is: a B-spline (often so in STEP files) may be a
     // straight line or a circle; recognized from points along it.
     GeomAbs_CurveType type = curve.GetType();
@@ -16345,9 +16373,9 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
         // a fixed curve of the sketch.
         try {
             double first = 0, last = 0;
-            const Handle(Geom_Curve) c3d = BRep_Tool::Curve(TopoDS::Edge(picked), first, last);
+            const Handle(Geom_Curve) c3d = BRep_Tool::Curve(edge, first, last);
             if (c3d.IsNull()) throw Standard_Failure("no 3D curve");
-            const gp_Pln pln(mySketch.plane);
+            const gp_Pln pln(s.plane);
             const Handle(Geom_Curve) projected = GeomProjLib::ProjectOnPlane(new Geom_TrimmedCurve(c3d, first, last),
                                                                              new Geom_Plane(pln), normal, Standard_True);
             const Handle(Geom2d_Curve) flat2d = GeomAPI::To2d(projected, pln);
@@ -16356,15 +16384,49 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
             e = sketch::curveElement(spline);
         } catch (const Standard_Failure& failure) {
             dlog::write("sketch", QString("project: failed (%1)").arg(failure.GetMessageString()));
-            statusBar()->showMessage("Project an edge: its projection could not be made.", 5000);
-            return;
+            error = "its projection could not be made";
+            return false;
         }
         anchored.clear();  // a fixed curve: nothing to anchor
     }
-    if (sketch::edgeOf(mySketch, e).IsNull()) {
-        statusBar()->showMessage("Project an edge: its projection is a point.", 4000);
+    if (sketch::edgeOf(s, e).IsNull()) {
+        error = "its projection is a point";
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::projectIntoSketch(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::projectIntoSketch");
+    const auto& ctx = myViewer->context();
+    ctx->MoveTo(pixel.x(), pixel.y(), myViewer->view(), Standard_False);
+    TopoDS_Shape picked;
+    if (ctx->HasDetected())
+        if (const auto brep = Handle(StdSelect_BRepOwner)::DownCast(ctx->DetectedOwner()); !brep.IsNull() && brep->HasShape())
+            picked = brep->Shape();
+    dlog::write("sketch", QString("project at %1,%2: %3").arg(pixel.x()).arg(pixel.y())
+                              .arg(picked.IsNull() ? QString("nothing") : QString("shape type %1").arg(int(picked.ShapeType()))));
+    if (picked.IsNull() || picked.ShapeType() != TopAbs_EDGE) {
+        statusBar()->showMessage("Project an edge: click an edge of another object.", 4000);
         return;
     }
+    {  // the projected edge: journaled with the sketch, its object a parent of it
+        const QJsonObject ref = shapeRef(partOf(itemOf(ctx->DetectedInteractive())), picked);
+        if (!ref.isEmpty() && !mySketchSnapRefs.contains(ref)) mySketchSnapRefs.append(ref);
+    }
+    using E = sketch::Element;
+    using P = sketch::Ref::Part;
+    E e;
+    std::vector<P> anchored;
+    bool radius = false;
+    QString why;
+    if (!edgeToSketchElement(mySketch, TopoDS::Edge(picked), e, anchored, radius, why)) {
+        statusBar()->showMessage("Project an edge: " + why + ".", 5000);
+        return;
+    }
+    // Where it comes from: made again from it on Update (a parametric sketch).
+    if (const QJsonObject ref = shapeRef(partOf(itemOf(ctx->DetectedInteractive())), picked); !ref.isEmpty())
+        e.source = QJsonObject{{"uid", ref["uid"]}, {"type", ref["type"]}, {"index", ref["index"]}};
     pushSketchUndo();
     mySketch.elements.push_back(e);
     const int index = int(mySketch.elements.size()) - 1;
