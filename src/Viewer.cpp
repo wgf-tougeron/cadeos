@@ -727,7 +727,7 @@ void Viewer::turnView(bool clockwise) {
     myView->Redraw();
 }
 
-void Viewer::lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups) {
+void Viewer::lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups, bool exactUp) {
     DLOG_SLOW("Viewer::lookAt");
     const Handle(Graphic3d_Camera)& cam = myView->Camera();
     const gp_Dir dir0 = cam->Direction(), up0 = cam->Up();
@@ -738,8 +738,16 @@ void Viewer::lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups) {
     gp_Dir up1 = gp::DZ();
     double best = -2;
     const std::vector<gp_Dir> axes = ups.empty() ? std::vector<gp_Dir>{gp::DX(), gp::DY(), gp::DZ()} : ups;
+    if (exactUp && !ups.empty()) {  // that one, no choice
+        const gp_Vec v = gp_Vec(ups.front()) - gp_Vec(dir1) * gp_Vec(ups.front()).Dot(gp_Vec(dir1));
+        if (v.Magnitude() > 1e-6) {
+            up1 = gp_Dir(v);
+            best = 2;
+        }
+    }
     for (const gp_Dir& axis : axes)
         for (double sign : {1.0, -1.0}) {
+            if (best >= 2) break;
             const gp_Vec v = gp_Vec(axis) * sign - gp_Vec(dir1) * (gp_Vec(axis) * sign).Dot(gp_Vec(dir1));
             if (v.Magnitude() < 1e-6) continue;  // along the viewing direction
             const double dot = upNow.Magnitude() < 1e-9 ? 0 : gp_Dir(v).Dot(gp_Dir(upNow));

@@ -373,6 +373,7 @@ void MainWindow::dissociateSelection() {
     }
     addJournal({{"kind", "edit"}, {"title", "Dissociate"}, {"changed", changed}});
     pruneGhosts();
+    updateDisplayActions();
     updateRemakeStyles();
     updateVisibility();
     myTree->viewport()->update();  // the lineage arrows' colors
@@ -410,6 +411,7 @@ void MainWindow::makeSelectionParametric() {
     }
     if (!changed.isEmpty()) addJournal({{"kind", "edit"}, {"title", "Make parametric"}, {"changed", changed}});
     updateRemakeStyles();
+    updateDisplayActions();
     updateVisibility();
     myTree->viewport()->update();  // the lineage arrows' colors
     if (!changed.isEmpty()) setModified(true);

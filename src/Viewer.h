@@ -144,7 +144,8 @@ public:
     /// pan, no zoom), smoothly, to look against the normal; the screen's up becomes the world axis (X, Y or
     /// Z, projected on the face's plane, either way) nearest to the present up: the least turning.
     /// `ups`: the directions the up may take (either way); none: the world's X, Y, Z.
-    void lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups = {});
+    /// `exactUp`: the first of `ups` is the up, as it is (a sketch: its Y up, its X to the right).
+    void lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups = {}, bool exactUp = false);
     /// A camera change (a standard view, a fit) made smoothly: the camera goes from where it is to where
     /// `change` puts it in 0.3 s.
     void smoothly(const std::function<void()>& change);

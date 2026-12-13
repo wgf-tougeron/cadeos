@@ -2915,7 +2915,6 @@ void MainWindow::createSidePanel() {
                               [this] { return parametricMode() || myRemakeEdited != 0 || myKeepReferences; });
     tabifyDockWidget(myInfoDock, myParametersDock);
     myOperationDock->raise();
-    myOperationDock->raise();
     connect(myInfoDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
         if (visible) updateInfo();
     });
@@ -4240,7 +4239,7 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     if (auto* op = qobject_cast<OpPanel*>(panel)) connect(op, &OpPanel::channelChosen, this, &MainWindow::panelChannelChosen);
     myPanelFieldKey.clear();
     connect(panel, &OperationPanel::inputsChanged, this, &MainWindow::updateInputMarker);
-    myOperationDock->raise();  // in front of Info
+    if (!myQuietRemake) myOperationDock->raise();  // in front of Info (not for an Update: the tab stays)
     myPropsScroll->hide();
     myPanelBox = new QWidget;
     auto* boxLayout = new QVBoxLayout(myPanelBox);
@@ -4276,7 +4275,7 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
         boxLayout->addLayout(buttons);
     }
     myOperationLayout->addWidget(myPanelBox);
-    myOperationDock->show();  // the panel must be visible (it may have been closed)
+    if (!myQuietRemake) myOperationDock->show();  // the panel must be visible (it may have been closed)
     beginUndoGroup();
     mySubShapeTypesBefore = mySubShapeTypes;
     if (myAgentStart) {  // opened by an agent: it gives the inputs itself
@@ -10482,6 +10481,17 @@ void MainWindow::updateDisplayActions() {
     const bool anything = !parts.empty() || !selectedSubShapes().empty();
     for (QAction* a : mySelectionActions) a->setEnabled(a == myExportAct ? !parts.empty() : anything);
     if (myDetachAct) myDetachAct->setEnabled(!parametricMode());  // it changes its input
+    // Edit: exactly one parametric object (or sketch) selected, no sub-shape; Make parametric: an ordinary one.
+    if (myEditAct)
+        myEditAct->setEnabled(parts.size() == 1 && selectedSubShapes().empty() &&
+                              (parts.front()->hasRemake() || (parts.front()->kind == PrimKind::Sketch && !parts.front()->sketch.isEmpty())));
+    if (myMakeParametricAct)
+        myMakeParametricAct->setEnabled(std::any_of(parts.begin(), parts.end(), [](const Part* p) { return !p->hasRemake(); }));
+    // Update: a stale parametric object selected; Update all: one in the study.
+    auto stale = [](const Part* p) { return p->hasRemake() && p->stale; };
+    if (myUpdateAct) myUpdateAct->setEnabled(std::any_of(parts.begin(), parts.end(), stale));
+    if (myUpdateAllAct)
+        myUpdateAllAct->setEnabled(std::any_of(myParts.begin(), myParts.end(), [&](const auto& up) { return stale(up.get()); }));
     if (myEditSketchAct) myEditSketchAct->setEnabled(!mySketching && selectedSketch());
     if (myFitSelectionAct)  // objects or sub-shapes (edges, faces...)
         myFitSelectionAct->setEnabled(!parts.empty() || !selectedSubShapes().empty());
@@ -14562,9 +14572,9 @@ void MainWindow::setSketchTool(SketchTool tool) {
 void MainWindow::faceSketchPlane() {
     DLOG_SLOW("MainWindow::faceSketchPlane");
     if (!mySketching) return;
-    // Like Look at face: a smooth turn about the rotation center, the sketch's X or Y up (the nearest), no
-    // pan, no zoom.
-    myViewer->lookAt(mySketch.plane.Direction(), {mySketch.plane.XDirection(), mySketch.plane.YDirection()});
+    // Like Look at face: a smooth turn about the rotation center, no pan, no zoom; the sketch's Y up and its X to
+    // the right, so that Horizontal / Vertical (along X / Y) look so.
+    myViewer->lookAt(mySketch.plane.Direction(), {mySketch.plane.YDirection()}, true);
     updateSketchDisplay();
 }
 
@@ -15994,9 +16004,12 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
 
 void MainWindow::updateRemakeStyles() {
     DLOG_SLOW("MainWindow::updateRemakeStyles");
-    QSignalBlocker block(myTree);
-    for (QTreeWidgetItem* it : partItems())
-        if (const Part* p = partOf(it)) applyRemakeStyle(it, p);
+    {
+        QSignalBlocker block(myTree);
+        for (QTreeWidgetItem* it : partItems())
+            if (const Part* p = partOf(it)) applyRemakeStyle(it, p);
+    }
+    updateDisplayActions();  // (Update, Update all: something stale or not)
 }
 
 /// A parametric object's row: stale in gray italics, a failed Update in red (its tooltip says why).
