@@ -5879,6 +5879,17 @@ void MainWindow::finishOperation(bool accept) {
     if ((myOp == Op::Transparency || myOp == Op::Deflection) && !accept) restoreLooks();
     myLookOriginals.clear();
     if (!accept) previewTransform(gp_Trsf());  // the objects go back to the start
+    // Parametric, in place: what each object was before (a ghost, its remake's input); moved objects first.
+    std::map<int, Part> ghostsBefore;
+    const bool parametricInPlace = accept && parametricMode() && !myRemakeEdited;
+    if (parametricInPlace && transformInProgress())
+        for (const auto& [part, start] : myTransformed) {
+            Part g = *part;
+            g.nullifyPresentations();
+            g.placement = start;
+            g.updatePlacedShape();
+            ghostsBefore[part->id] = g;
+        }
     bakeTransform();
     if (!accept) myInPlaceDeleted.clear();
     // The preview was off: the result computed now.
@@ -5901,6 +5912,13 @@ void MainWindow::finishOperation(bool accept) {
     }
     // The journal: the operation as it is about to be applied (its panel still open).
     const OpRecord record = accept ? recordOperation() : OpRecord();
+    if (parametricInPlace && !copy)
+        for (const auto& [part, shape] : myInPlace)
+            if (!ghostsBefore.count(part->id)) {
+                Part g = *part;  // (not changed yet: applyInPlace comes below)
+                g.nullifyPresentations();
+                ghostsBefore[part->id] = g;
+            }
     QJsonArray deletedRefs;
     if (accept)
         for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
@@ -5971,6 +5989,38 @@ void MainWindow::finishOperation(bool accept) {
     setSubShapeTypes({});  // back to "no filter": whole objects
     logSelectionModes("end of the operation");
     if (accept && !myRemakeEdited) journalOperation(record, before, changed, deletedRefs);  // (parents of new objects too)
+    // Parametric in place: each object changed takes the remake, made from its state before (a ghost).
+    for (auto& [id, g] : ghostsBefore) {
+        if (!reshaped.count(id) || record.remake.isEmpty()) continue;
+        Part* part = nullptr;
+        for (const auto& up : myParts)
+            if (up->id == id) part = up.get();
+        if (!part) continue;
+        const qint64 old = part->uid;
+        g.uid = newUid();
+        g.name = part->name + " (before)";
+        g.stale = false;
+        g.remakeError.clear();
+        myGhosts[g.uid] = g;
+        QJsonObject r = record.remake;
+        QJsonObject inputs = r["inputs"].toObject();
+        for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+            QJsonArray refs = it.value().toArray();
+            for (int k = 0; k < refs.size(); ++k) {
+                QJsonObject ref = refs[k].toObject();
+                if (ref["uid"].toInteger() == old) ref["uid"] = g.uid;  // itself before: the ghost
+                refs[k] = ref;
+            }
+            it.value() = refs;
+        }
+        r["inputs"] = inputs;
+        r["inPlace"] = true;
+        refreshGeometry(part, [part, r] {
+            part->remake = r;
+            part->stale = false;
+            part->remakeError.clear();
+        });
+    }
     if (myRemakeEdited) {
         myRemakeEdited = 0;
         showParametricMode();  // (the red frame of an edit goes)
