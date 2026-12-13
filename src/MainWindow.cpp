@@ -1341,17 +1341,24 @@ void MainWindow::createActions() {
         for (qint64 uid : uids) updateParametric(partByUid(uid));
     });
     myUpdateAct = updateAct;
-    // Parameters: the selected parametric object's operation again, its inputs and values to change.
     myUpdateAllAct = editMenu->addAction(icons::updateAllParametric(), "Update all", this, [this] { updateAllParametric(); });
     myDissociateAct = editMenu->addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
-    myParametersAct = editMenu->addAction(icons::parameters(), "Parameters", this, [this] {
-        for (Part* p : selectedObjects())
+    // Edit: the selected parametric object's operation again, its inputs and values to change (a sketch:
+    // Edit sketch).
+    myParametersAct = editMenu->addAction(icons::editParametric(), "Edit", this, [this] {
+        for (Part* p : selectedObjects()) {
+            if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {
+                editSelectedSketch();
+                return;
+            }
             if (p->hasRemake()) {
                 editParameters(p);
                 return;
             }
-        statusBar()->showMessage("Parameters: select a parametric object.", 3000);
+        }
+        statusBar()->showMessage("Edit: select a parametric object or a sketch.", 3000);
     });
+    editMenu->insertAction(myUpdateAct, myParametersAct);  // second, after Parametric (as in its toolbar)
     editMenu->addSeparator();
     editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
@@ -1924,9 +1931,9 @@ void MainWindow::createActions() {
     parametricBar->setObjectName("ParametricToolbar");
     parametricBar->setIconSize(iconSize);
     parametricBar->addAction(myParametricAct);
+    parametricBar->addAction(myParametersAct);  // Edit
     parametricBar->addAction(myUpdateAct);
     parametricBar->addAction(myUpdateAllAct);
-    parametricBar->addAction(myParametersAct);
     parametricBar->addAction(myDissociateAct);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
@@ -1989,7 +1996,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     static const std::map<QString, QString> labels{
     {"menu/New/New arc", "Arc"},
     {"menu/Edit/Parametric", "Param."},
-    {"menu/Edit/Parameters", "Params"},
+    {"menu/Edit/Edit", "Edit"},
     {"menu/Edit/Dissociate", "Dissoc."},
     {"menu/Edit/Update all", "All"},
     {"menu/Generate/Block", "Block"},
@@ -2428,7 +2435,7 @@ void MainWindow::createSidePanel() {
         if (const Part* p = partOf(it); p && p->hasRemake()) {
             const qint64 uid = p->uid;
             menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
-            menu.addAction(icons::parameters(), "Parameters", this, [this, uid] { editParameters(partByUid(uid)); });
+            menu.addAction(icons::editParametric(), "Edit", this, [this, uid] { editParameters(partByUid(uid)); });
             menu.addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
             menu.addSeparator();
         }

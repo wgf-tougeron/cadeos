@@ -378,6 +378,29 @@ QIcon updateAllParametric() {
     }, true);
 }
 
+QIcon editParametric() {
+    // A big red pencil, slanted (its tip at the bottom left), as Edit sketch's.
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QColor ink(30, 36, 48);
+        p.translate(32, 32);
+        p.rotate(-45);
+        // Along x: the tip at -28, the end at +26; 16 wide.
+        const QPointF body[] = {{-14, -8}, {20, -8}, {20, 8}, {-14, 8}};
+        const QPointF tip[] = {{-14, -8}, {-28, 0}, {-14, 8}};
+        p.setPen(QPen(ink, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(0xd0, 0x30, 0x30));
+        p.drawPolygon(body, 4);
+        p.setBrush(QColor(0xf0, 0xd8, 0xa8));  // the wood
+        p.drawPolygon(tip, 3);
+        p.setBrush(ink);  // the lead
+        const QPointF lead[] = {{-23, -2.9}, {-28, 0}, {-23, 2.9}};
+        p.drawPolygon(lead, 3);
+        p.setBrush(QColor(0xe8, 0x9a, 0xa0));  // the eraser
+        p.drawRect(QRectF(20, -8, 7, 16));
+    }, true);
+}
+
 QIcon lookAt() {
     // A blue face seen straight on, an arrow coming at it from the viewer (a circle with a dot).
     return render([](QPainter& p) {
