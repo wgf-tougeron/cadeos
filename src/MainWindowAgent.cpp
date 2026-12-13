@@ -3,6 +3,8 @@
 // lineage, its history (the journal), the measures, an image of the view, the
 // operations and what their panels ask.
 #include "AgentServer.h"
+#include "NumberEdit.h"
+#include "Expression.h"
 #include "Log.h"
 #include "MainWindow.h"
 #include "OpPanel.h"
@@ -691,6 +693,10 @@ Hints:
   default). An object moved or turned keeps its parameters as made and gets a placement: get_object shows the
   placement, the placed base and the axis.
 - Measures are objects too (get_measures); a measure's parents are what it measures.
+- Parameters: set_parameters {"L": 4, "W": "L / 2"} fills the study's Parameters table; run_operation values may
+  then be expressions ("L / 2 + 0.1"). With "parametric": true in run_operation the object keeps its operation
+  (inputs and expressions): changing a parameter makes it out of date and Update all makes it again, its parametric
+  children after it. Make a whole chain parametric (every step "parametric": true).
 - A sub-shape name is only valid while its object is unchanged: read it again after a change.
 )GUIDE"))};
         }});
@@ -741,13 +747,46 @@ Hints:
                 {"inputs", QJsonObject{{"type", "object"}, {"description", "field name -> reference or list of references"}}},
                 {"values", QJsonObject{{"type", "object"}, {"description", "value name -> value"}}},
                 {"name", QJsonObject{{"type", "string"}}},
-                {"folder", QJsonObject{{"type", "string"}, {"description", "folder path for the new objects (made if missing)"}}}},
+                {"folder", QJsonObject{{"type", "string"}, {"description", "folder path for the new objects (made if missing)"}}},
+                {"parametric", QJsonObject{{"type", "boolean"}, {"description", "made as with the Parametric button down: "
+                                           "remade by Update when its inputs or the parameters it uses change"}}}},
                {"op"}),
         [this, refusal](const QJsonObject& args, QString& error) {
             if (refusal(error)) return QJsonArray();
+            // Parametric: as if the button were down for this operation only.
+            const bool wasParametric = parametricMode();
+            const bool parametric = args.contains("parametric") ? args["parametric"].toBool() : wasParametric;
+            if (myParametricAct) myParametricAct->setChecked(parametric);
             const QJsonObject result = runAgentOperation(args, error);
+            if (myParametricAct) myParametricAct->setChecked(wasParametric);
             if (!error.isEmpty()) return QJsonArray();
             return QJsonArray{AgentServer::json(result)};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "set_parameters",
+        "Sets the study's parameters (the Parameters table): name -> expression (a number, or arithmetic on other "
+        "parameters: \"L / 2\", \"max(D, 2)\"). Values of run_operation may then be expressions (\"L / 2\"); with "
+        "\"parametric\": true the objects keep them and follow the parameters on Update. Answers every parameter.",
+        schema({{"parameters", QJsonObject{{"type", "object"}, {"description", "name -> expression or number"}}}}, {}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            const QJsonObject given = args["parameters"].toObject();
+            for (auto it = given.begin(); it != given.end(); ++it) {
+                if (!expr::isName(it.key())) {
+                    error = "Not a parameter name: " + it.key() + ".";
+                    return QJsonArray();
+                }
+                const QString expression = it.value().isDouble() ? NumberEdit::format(it.value().toDouble()) : it.value().toString();
+                setParameter(it.key(), expression);
+            }
+            QJsonArray all;
+            for (const Parameter& p : myParameters) {
+                QJsonObject o{{"name", p.name}, {"expression", p.expression}, {"value", p.value}};
+                if (!p.error.isEmpty()) o["error"] = p.error;
+                all.append(o);
+            }
+            return QJsonArray{AgentServer::json(QJsonObject{{"parameters", all}})};
         }});
 
     myAgentServer->addTool(Tool{
