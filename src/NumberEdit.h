@@ -29,6 +29,7 @@ public:
     bool integerOnly() const { return myIntegerOnly; }
     /// A main value of its panel: a blue background (red still wins when not a number).
     void setPrimary(bool primary);
+    bool isPrimary() const { return myPrimary; }
     /// Red with the reason if the text is not a number; otherwise its usual look.
     void showValidity();
 

@@ -17,6 +17,7 @@
 #include <QGridLayout>
 #include <QMouseEvent>
 #include <QHBoxLayout>
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -992,6 +993,34 @@ TopoDS_Shape OpPanel::markedShape(bool main, bool withActive) const {
     return any ? TopoDS_Shape(compound) : TopoDS_Shape();
 }
 
+void OpPanel::updateTabOrder() {
+    static const QStringList optional = {"optional", "geometric center", "origin", "Z", "X"};
+    static const QStringList general = {"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools",
+                                        "hideTools", "hideSources"};
+    std::vector<QWidget*> primary, common, secondary;
+    for (const auto& f : myFields) {
+        QWidget* w = f->line ? static_cast<QWidget*>(f->line) : static_cast<QWidget*>(f->list);
+        if (!w) continue;
+        if (f->list) f->list->installEventFilter(this);  // (focus by Tab: the field active)
+        const bool required = !f->spec.secondary && !optional.contains(f->spec.placeholder);
+        (required ? primary : secondary).push_back(w);
+    }
+    if (myName) common.push_back(myName);
+    if (myFolder) common.push_back(myFolder);
+    for (const Value& v : myValues) {
+        if (!v.widget) continue;
+        auto* number = qobject_cast<NumberEdit*>(v.widget);
+        if (!number) number = v.widget->findChild<NumberEdit*>();
+        if (general.contains(v.name)) common.push_back(v.widget);
+        else if (number && number->isPrimary()) primary.push_back(v.widget);
+        else secondary.push_back(v.widget);
+    }
+    std::vector<QWidget*> chain = primary;
+    chain.insert(chain.end(), common.begin(), common.end());
+    chain.insert(chain.end(), secondary.begin(), secondary.end());
+    for (size_t i = 1; i < chain.size(); ++i) QWidget::setTabOrder(chain[i - 1], chain[i]);
+}
+
 void OpPanel::freezeFields() {
     myFieldsFrozen = true;
     for (auto& f : myFields) {
@@ -1147,6 +1176,16 @@ bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
                 if (f.get() != myActive) activate(f.get());
                 break;
             }
+    // Reached by Tab: the field becomes the active one (as a click).
+    if (event->type() == QEvent::FocusIn) {
+        const auto reason = static_cast<QFocusEvent*>(event)->reason();
+        if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason)
+            for (const auto& f : myFields)
+                if ((watched == f->line || watched == f->list) && f.get() != myActive) {
+                    activate(f.get());
+                    break;
+                }
+    }
     if (event->type() == QEvent::KeyPress) {
         const int key = static_cast<QKeyEvent*>(event)->key();
         if (key == Qt::Key_Delete || key == Qt::Key_Backspace)

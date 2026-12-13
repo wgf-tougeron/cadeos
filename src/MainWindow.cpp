@@ -8765,6 +8765,7 @@ void MainWindow::startOp(Op op) {
     }
     myMouseModeDone = false;
     mySnapRefs = QJsonArray();
+    p->updateTabOrder();  // primary fields and values, then the general ones, the secondary last
     openOperationPanel(p, tabType);
     updateOp();  // status (what to click), preview
     tryStartMouseMode();

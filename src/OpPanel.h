@@ -205,6 +205,9 @@ public:
     QString mainFieldName() const;
     /// The fields shown but not changeable (greyed, none active): only the values and tabs change.
     void freezeFields();
+    /// Tab: the primary fields and values first (required fields, main values), then the general ones (name,
+    /// target, options), the secondary ones last.
+    void updateTabOrder();
     /// A value clicked leaves the active field active (instant panels: the color is picked for the shapes).
     void setValuesKeepField(bool keep) { myValuesKeepField = keep; }
     /// Every field emptied, the first one active (OK & Continue: the values stay).
