@@ -14088,7 +14088,8 @@ void MainWindow::updateInfo() {
         QString title;
         std::vector<std::pair<QString, QString>> rows;
     };
-    Section measures{"Measures", {}}, points{"Points", {}}, vectors{"Vectors", {}}, meshes{"Meshes", {}};
+    Section measures{"Measures", {}}, points{"Points", {}}, vectors{"Vectors", {}}, meshes{"Meshes", {}},
+        files{"Imported from", {}};
     // Volume of the solids, area of the faces, length of the edges (each counted once; issue 127).
     if (any) {
         auto total = [&](TopAbs_ShapeEnum type, const QString& label, auto measure) {
@@ -14121,6 +14122,8 @@ void MainWindow::updateInfo() {
         } else if (p->shape.ShapeType() == TopAbs_VERTEX) {
             points.rows.emplace_back(p->name.toHtmlEscaped(), lines3(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ(), ""));
         }
+        // Imported: the file it came from.
+        if (!p->sourceFile.isEmpty()) files.rows.emplace_back(p->name.toHtmlEscaped(), p->sourceFile.toHtmlEscaped());
         // Its mesh (Mesh menu): size, the largest deviation from the faces, faces without triangles.
         if (MeshState* m = freshMesh(const_cast<Part*>(p))) {
             QString value = QString("%1 nodes, %2 triangles").arg(m->mesh->nodes).arg(m->mesh->triangles);
@@ -14137,7 +14140,7 @@ void MainWindow::updateInfo() {
     QString html = "<style>td.k{color:#2f5f9e; font-weight:bold; padding-right:8px; vertical-align:top} "
                    "td.t{font-weight:bold; padding-top:6px} span.g{color:#808080}</style><table cellspacing='0' cellpadding='1'>";
     bool anyRow = false;
-    for (const Section* section : {&measures, &points, &vectors, &meshes}) {
+    for (const Section* section : {&measures, &points, &vectors, &meshes, &files}) {
         if (section->rows.empty()) continue;
         anyRow = true;
         html += QString("<tr><td class='t' colspan='2'>%1</td></tr>").arg(section->title);
