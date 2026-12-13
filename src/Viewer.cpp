@@ -1,4 +1,6 @@
 #include "Viewer.h"
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_DataMapOfShapeInteger.hxx>
 #include <memory>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -254,10 +256,13 @@ void PartPresentation::Compute(const Handle(PrsMgr_PresentationManager)& manager
 }
 
 namespace {
-/// The owner of an auxiliary edge: its highlight dashed like its display.
+/// The owner of a dashed edge (auxiliary; shared by faces with Connections on): its highlight dashed like its
+/// display.
 class DashedEdgeOwner : public StdSelect_BRepOwner {
 public:
-    using StdSelect_BRepOwner::StdSelect_BRepOwner;
+    DashedEdgeOwner(const TopoDS_Shape& shape, const Handle(SelectMgr_SelectableObject)& object, Standard_Integer priority,
+                    Standard_Boolean decomposition, uint16_t pattern)
+        : StdSelect_BRepOwner(shape, object, priority, decomposition), myPattern(pattern) {}
     void HilightWithColor(const Handle(PrsMgr_PresentationManager)& manager, const Handle(Prs3d_Drawer)& style,
                           const Standard_Integer mode) override {
         Handle(Prs3d_Drawer) dashed = new Prs3d_Drawer();
@@ -271,32 +276,43 @@ public:
         for (auto set : {&Prs3d_Drawer::SetWireAspect, &Prs3d_Drawer::SetLineAspect, &Prs3d_Drawer::SetFreeBoundaryAspect,
                          &Prs3d_Drawer::SetUnFreeBoundaryAspect}) {
             Handle(Prs3d_LineAspect) line = new Prs3d_LineAspect(style->Color(), Aspect_TOL_DASH, width);
-            line->Aspect()->SetLinePattern(PartPresentation::kAuxiliaryPattern);
+            line->Aspect()->SetLinePattern(myPattern);
             (dashed.get()->*set)(line);
         }
         StdSelect_BRepOwner::HilightWithColor(manager, dashed, mode);
     }
+
+private:
+    uint16_t myPattern;
 };
 }  // namespace
 
 void PartPresentation::ComputeSelection(const Handle(SelectMgr_Selection)& selection, const Standard_Integer mode) {
     AIS_ColoredShape::ComputeSelection(selection, mode);
     if (mode != SelectionMode(TopAbs_EDGE)) return;
-    // The auxiliary edges: those with a dashed wire aspect of their own.
-    TopTools_MapOfShape dashed;
+    // The dashed edges: auxiliary ones (a dashed wire aspect of their own), and with Connections on (the shared
+    // edges' aspect dashed) those shared by several faces.
+    TopTools_DataMapOfShapeInteger dashed;
+    if (myDrawer->UnFreeBoundaryAspect()->Aspect()->LinePattern() == kSharedEdgePattern) {
+        TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+        TopExp::MapShapesAndUniqueAncestors(Shape(), TopAbs_EDGE, TopAbs_FACE, facesOf);
+        for (int i = 1; i <= facesOf.Extent(); ++i)
+            if (facesOf(i).Extent() >= 2) dashed.Bind(facesOf.FindKey(i), kSharedEdgePattern);
+    }
     for (AIS_DataMapOfShapeDrawer::Iterator it(myShapeColors); it.More(); it.Next())
         if (it.Key().ShapeType() == TopAbs_EDGE && it.Value()->HasOwnWireAspect() &&
             it.Value()->WireAspect()->Aspect()->LinePattern() == kAuxiliaryPattern)
-            dashed.Add(it.Key());
+            dashed.Bind(it.Key(), kAuxiliaryPattern);
     if (dashed.IsEmpty()) return;
     std::map<const SelectMgr_EntityOwner*, Handle(SelectMgr_EntityOwner)> replaced;
     for (const Handle(SelectMgr_SensitiveEntity)& entity : selection->Entities()) {
         const Handle(Select3D_SensitiveEntity)& sensitive = entity->BaseSensitive();
         const auto owner = Handle(StdSelect_BRepOwner)::DownCast(sensitive->OwnerId());
-        if (owner.IsNull() || !owner->HasShape() || !dashed.Contains(owner->Shape())) continue;
+        if (owner.IsNull() || !owner->HasShape() || !dashed.IsBound(owner->Shape())) continue;
         auto it = replaced.find(owner.get());
         if (it == replaced.end()) {
-            Handle(DashedEdgeOwner) mine = new DashedEdgeOwner(owner->Shape(), this, owner->Priority(), owner->ComesFromDecomposition());
+            Handle(DashedEdgeOwner) mine = new DashedEdgeOwner(owner->Shape(), this, owner->Priority(),
+                                                               owner->ComesFromDecomposition(), uint16_t(dashed(owner->Shape())));
             if (owner->HasLocation()) mine->SetLocation(owner->Location());
             it = replaced.emplace(owner.get(), mine).first;
         }

@@ -30,6 +30,7 @@ public:
     /// Auxiliary edges (a sketch's references): 8 on, 3 off, 2 on, 3 off; an edge
     /// whose own wire aspect has this pattern stays dashed when highlighted.
     static constexpr uint16_t kAuxiliaryPattern = 0xFF18;
+    static constexpr uint16_t kSharedEdgePattern = 0xFFF6;  // Connections: edges shared by several faces
     static constexpr int kHighlightMode = 3;
     static constexpr int kEmptyMode = 4;
     using AIS_ColoredShape::AIS_ColoredShape;

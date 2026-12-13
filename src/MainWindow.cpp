@@ -610,7 +610,7 @@ void applySubAppearance(Part& part) {
 
 /// Edges shared by faces of a shell (connectivity check): "---- - ----", a
 /// long dash and a dot (16 pixels: 12 on, 1 off, 2 on, 1 off).
-constexpr uint16_t kSharedEdgePattern = 0xFFF6;
+constexpr uint16_t kSharedEdgePattern = PartPresentation::kSharedEdgePattern;
 
 /// Deviation angle following the coefficient (20° at the default 0.001), so
 /// that a coarse precision is coarse on curved faces too.
