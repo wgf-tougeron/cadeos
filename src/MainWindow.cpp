@@ -5301,7 +5301,7 @@ Handle(AIS_Shape) MainWindow::addOpMark(const TopoDS_Shape& shape, const Quantit
     DLOG_SLOW("MainWindow::addOpMark");
     const auto& ctx = myViewer->context();
     Handle(AIS_Shape) m = new AIS_Shape(shape);
-    if (myQuietRemake) return m;  // Update: not drawn
+    if (unseenOperation()) return m;  // Update, agents: not drawn
     m->SetColor(color);
     m->SetWidth(width);
     ctx->Display(m, mode, -1, Standard_False);  // (-1: not selectable)
@@ -6107,7 +6107,7 @@ bool MainWindow::operationInProgress() const {
 /// stays visible even when the object it belongs to moves.
 void MainWindow::updateInputMarker() {
     DLOG_SLOW("MainWindow::updateInputMarker");
-    if (myQuietRemake) return;  // Update: nothing drawn
+    if (unseenOperation()) return;  // Update, agents: nothing drawn
     const auto& ctx = myViewer->context();
     if (!myInputMarker.IsNull()) {
         ctx->Remove(myInputMarker, Standard_False);
@@ -6247,7 +6247,7 @@ void MainWindow::onUserSelectionChanged() {
 
 void MainWindow::tryStartMouseMode() {
     DLOG_SLOW("MainWindow::tryStartMouseMode");
-    if (!myOpPanel || myGrabbing || myMouseModeDone) return;
+    if (!myOpPanel || myGrabbing || myMouseModeDone || unseenOperation()) return;  // (never for agents)
     const Op op = myOp;
     if (op != Op::Translation && op != Op::Rotation && op != Op::Extrusion && op != Op::Revolution && op != Op::Scale)
         return;
@@ -7565,7 +7565,7 @@ void MainWindow::setOpResult(PrimKind kind, const QString& baseName, const TopoD
 void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName) {
     DLOG_SLOW("MainWindow::setOpResult");
     const auto& ctx = myViewer->context();
-    if (myQuietRemake) {  // Update: the result only, not drawn
+    if (unseenOperation()) {  // Update, agents: the result only, not drawn
         clearOpResult();
         myOpResult = std::move(part);
         myOpBaseName = baseName;

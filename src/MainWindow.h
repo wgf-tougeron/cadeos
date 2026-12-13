@@ -425,6 +425,8 @@ private:
     QAction* myUpdateAct = nullptr;
     QAction* myEditAct = nullptr;
     QAction* myUpdateAllAct = nullptr;
+    /// An operation nobody watches being filled (Update, an agent's): no preview, marks or mouse mode.
+    bool unseenOperation() const { return myQuietRemake || myAgentActing || myAgentWorking; }
     bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
     /// Parametric down (or a parametric object edited): the Operation panel framed in red.
     void showParametricMode();
