@@ -420,7 +420,7 @@ private:
     QAction* myParametricAct = nullptr;
     QAction* myDetachAct = nullptr;
     QAction* myUpdateAct = nullptr;
-    QAction* myParametersAct = nullptr;
+    QAction* myEditAct = nullptr;
     QAction* myUpdateAllAct = nullptr;
     bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
     /// These objects changed: their parametric descendants (through parametric links only) are stale.
@@ -429,9 +429,9 @@ private:
     void updateRemakeStyles();
     bool remakeShape(const Part* part, TopoDS_Shape& result, QString& error);
     bool openRemakePanel(const Part* part, QString& error);
-    /// Parameters: the panel of a parametric object's operation, opened with its inputs and values; OK
+    /// Edit (parametric): the panel of a parametric object's operation, opened with its inputs and values; OK
     /// changes that object (no new one) and makes its parametric children stale.
-    void editParameters(Part* part);
+    void editOperation(Part* part);
     qint64 myRemakeEdited = 0;  // the object whose parameters the panel shows (0: none)
     bool myQuietRemake = false;
     // Change color, Transparency, Precision: instant. A new value is applied at once to what the field
@@ -843,7 +843,7 @@ private:
     QDockWidget* myDock = nullptr;
     QWidget* myProps = nullptr;
     QVBoxLayout* myPropsLayout = nullptr;
-    QDockWidget* myParamsDock = nullptr;  // properties, or the open operation's panel
+    QDockWidget* myOperationDock = nullptr;  // properties, or the open operation's panel
     QDockWidget* myInfoDock = nullptr;
     // 3D views (docks in myViewArea); myViewer: the active one.
     QMainWindow* myViewArea = nullptr;
@@ -922,7 +922,7 @@ private:
     void updateStatusCounts();
     QLabel* myStatusCounts = nullptr;
     QTimer* myStatusTimer = nullptr;
-    QVBoxLayout* myParamsLayout = nullptr;
+    QVBoxLayout* myOperationLayout = nullptr;
     QScrollArea* myPropsScroll = nullptr;
     OperationPanel* myPanel = nullptr;                     // open operation panel (any)
     QAction* myExportAct = nullptr;

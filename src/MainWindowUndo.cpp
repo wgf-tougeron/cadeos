@@ -333,7 +333,7 @@ void MainWindow::undo() {
         if (operationInProgress()) {
             clearOpResult();  // the previewed result goes away
             // back to the start of the operation (the shapes it processes are kept)
-            if (myOpPanel) myOpPanel->resetParameters();
+            if (myOpPanel) myOpPanel->resetOperation();
             statusBar()->showMessage("Operation undone (still in progress).", 3000);
             return;
         }

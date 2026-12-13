@@ -46,7 +46,7 @@ public:
     /// Called once what was selected before the operation has been taken (the main field stays active).
     virtual void initialSelectionTaken() {}
     /// Back to the start of the operation (values reset, inputs kept).
-    virtual void resetParameters() = 0;
+    virtual void resetOperation() = 0;
     /// Shows the tab using that kind of input, if any (called at opening with
     /// the type of what is selected).
     virtual void selectTabFor(TopAbs_ShapeEnum type) = 0;

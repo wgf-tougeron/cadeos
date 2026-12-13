@@ -1351,7 +1351,7 @@ TopoDS_Shape OpPanel::highlightedShape() const {
 
 /// Ctrl+Z in the operation: back to its start (values and inputs), except the
 /// shapes it processes.
-void OpPanel::resetParameters() {
+void OpPanel::resetOperation() {
     for (const auto& f : myFields)
         if (!f->spec.keepOnReset) {
             f->shapes.clear();

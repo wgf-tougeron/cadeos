@@ -219,7 +219,7 @@ public:
     Pick takeSelection() override;
     TopoDS_Shape inputsShape() const override;
     TopoDS_Shape highlightedShape() const override;
-    void resetParameters() override;
+    void resetOperation() override;
     void selectTabFor(TopAbs_ShapeEnum type) override;
     bool consumesSelection() const override { return !(myActive && myActive->spec.manual); }
     void setReplacing(bool on) override { myReplacing = on; }

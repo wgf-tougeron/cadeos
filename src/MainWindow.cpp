@@ -1391,20 +1391,20 @@ void MainWindow::createActions() {
     myMakeParametricAct = editMenu->addAction(icons::makeParametric(), "Make parametric", this, [this] { makeSelectionParametric(); });
     // Edit: the selected parametric object's operation again, its inputs and values to change (a sketch:
     // Edit sketch).
-    myParametersAct = editMenu->addAction(icons::editParametric(), "Edit", this, [this] {
+    myEditAct = editMenu->addAction(icons::editParametric(), "Edit", this, [this] {
         for (Part* p : selectedObjects()) {
             if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {
                 editSelectedSketch();
                 return;
             }
             if (p->hasRemake()) {
-                editParameters(p);
+                editOperation(p);
                 return;
             }
         }
         statusBar()->showMessage("Edit: select a parametric object or a sketch.", 3000);
     });
-    editMenu->insertAction(myUpdateAct, myParametersAct);  // second, after Parametric (as in its toolbar)
+    editMenu->insertAction(myUpdateAct, myEditAct);  // second, after Parametric (as in its toolbar)
     editMenu->addSeparator();
     editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
@@ -1610,7 +1610,7 @@ void MainWindow::createActions() {
         a->setShortcutContext(Qt::ApplicationShortcut);
     }
     viewMenu->addAction(myDock->toggleViewAction());
-    viewMenu->addAction(myParamsDock->toggleViewAction());
+    viewMenu->addAction(myOperationDock->toggleViewAction());
     viewMenu->addAction(myInfoDock->toggleViewAction());
     viewMenu->addAction(myJournalDock->toggleViewAction());
 
@@ -1977,7 +1977,7 @@ void MainWindow::createActions() {
     parametricBar->setObjectName("ParametricToolbar");
     parametricBar->setIconSize(iconSize);
     parametricBar->addAction(myParametricAct);
-    parametricBar->addAction(myParametersAct);  // Edit
+    parametricBar->addAction(myEditAct);  // Edit
     parametricBar->addAction(myUpdateAct);
     parametricBar->addAction(myUpdateAllAct);
     parametricBar->addAction(myMakeParametricAct);
@@ -2483,7 +2483,7 @@ void MainWindow::createSidePanel() {
         if (const Part* p = partOf(it); p && p->hasRemake()) {
             const qint64 uid = p->uid;
             menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
-            menu.addAction(icons::editParametric(), "Edit", this, [this, uid] { editParameters(partByUid(uid)); });
+            menu.addAction(icons::editParametric(), "Edit", this, [this, uid] { editOperation(partByUid(uid)); });
             menu.addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
             menu.addSeparator();
         }
@@ -2846,20 +2846,20 @@ void MainWindow::createSidePanel() {
     myDock->setFeatures(features);
     myDock->setWidget(treeBox);
     myDock->setMinimumWidth(120);  // narrow: the buttons above show their icon only
-    addDockWidget(Qt::RightDockWidgetArea, myDock);  // the tree on the right, Parameters / Info on the left
+    addDockWidget(Qt::RightDockWidgetArea, myDock);  // the tree on the right, Operation / Info on the left
 
     auto* params = new QWidget;
-    myParamsLayout = new QVBoxLayout(params);
-    myParamsLayout->setContentsMargins(0, 0, 0, 0);
-    myParamsLayout->addWidget(scroll);
-    myParamsDock = new QDockWidget("Parameters", this);
-    myParamsDock->setObjectName("ParametersDock");
-    myParamsDock->setFeatures(features);
-    myParamsDock->setWidget(params);
-    myParamsDock->setMinimumWidth(280);
-    addDockWidget(Qt::LeftDockWidgetArea, myParamsDock);
+    myOperationLayout = new QVBoxLayout(params);
+    myOperationLayout->setContentsMargins(0, 0, 0, 0);
+    myOperationLayout->addWidget(scroll);
+    myOperationDock = new QDockWidget("Operation", this);  // the operation panels
+    myOperationDock->setObjectName("OperationDock");
+    myOperationDock->setFeatures(features);
+    myOperationDock->setWidget(params);
+    myOperationDock->setMinimumWidth(280);
+    addDockWidget(Qt::LeftDockWidgetArea, myOperationDock);
 
-    // Info: counts of the selection's sub-shapes, a tab next to Parameters.
+    // Info: counts of the selection's sub-shapes, a tab next to Operation.
     auto* info = new QWidget;
     auto* infoForm = new QFormLayout(info);
     // Objects, then aggregates, then basic elements.
@@ -2894,14 +2894,14 @@ void MainWindow::createSidePanel() {
     myInfoDock->setWidget(info);
     myInfoDock->setMinimumWidth(280);
     addDockWidget(Qt::LeftDockWidgetArea, myInfoDock);
-    tabifyDockWidget(myParamsDock, myInfoDock);
-    myParamsDock->raise();
+    tabifyDockWidget(myOperationDock, myInfoDock);
+    myOperationDock->raise();
     connect(myInfoDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
         if (visible) updateInfo();
     });
     createJournalDock();  // a third tab: every operation, with its inputs and values
     tabifyDockWidget(myInfoDock, myJournalDock);
-    myParamsDock->raise();
+    myOperationDock->raise();
 
     refreshProperties();
 }
@@ -4227,7 +4227,7 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     if (auto* op = qobject_cast<OpPanel*>(panel)) connect(op, &OpPanel::channelChosen, this, &MainWindow::panelChannelChosen);
     myPanelFieldKey.clear();
     connect(panel, &OperationPanel::inputsChanged, this, &MainWindow::updateInputMarker);
-    myParamsDock->raise();  // in front of Info
+    myOperationDock->raise();  // in front of Info
     myPropsScroll->hide();
     myPanelBox = new QWidget;
     auto* boxLayout = new QVBoxLayout(myPanelBox);
@@ -4262,8 +4262,8 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
         buttons->addWidget(ok);
         boxLayout->addLayout(buttons);
     }
-    myParamsLayout->addWidget(myPanelBox);
-    myParamsDock->show();  // the panel must be visible (it may have been closed)
+    myOperationLayout->addWidget(myPanelBox);
+    myOperationDock->show();  // the panel must be visible (it may have been closed)
     beginUndoGroup();
     mySubShapeTypesBefore = mySubShapeTypes;
     if (myAgentStart) {  // opened by an agent: it gives the inputs itself
@@ -5804,7 +5804,7 @@ void MainWindow::finishOperation(bool accept) {
     QJsonArray deletedRefs;
     if (accept)
         for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
-    if (accept && myRemakeEdited) {  // Parameters: the object itself changes
+    if (accept && myRemakeEdited) {  // Edit (parametric): the object itself changes
         applyRemakeEdit(record);
         changed.insert(partByUid(myRemakeEdited) ? partByUid(myRemakeEdited)->id : -1);
         if (const Part* edited = partByUid(myRemakeEdited)) reshaped.insert(edited->id);
@@ -8615,7 +8615,7 @@ void MainWindow::updateOp() {
     // preview: Hide sources unchecked, it is drawn at its start too.
     {
         std::set<int> hidden, ghosts;
-        if (const Part* edited = partByUid(myRemakeEdited)) hidden.insert(edited->id);  // Parameters: the preview instead
+        if (const Part* edited = partByUid(myRemakeEdited)) hidden.insert(edited->id);  // Edit: the preview instead
         const bool quiet = myQuietRemake;  // Update: nothing hidden or shown
         const bool movesThemselves = (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) &&
                                      !(p->hasOption("copy") && p->option("copy"));
@@ -10789,7 +10789,7 @@ void MainWindow::restoreLayout() {
     if (!s->value("window/journalPlaced", false).toBool()) {
         tabifyDockWidget(myInfoDock, myJournalDock);
         myJournalDock->show();
-        myParamsDock->raise();
+        myOperationDock->raise();
         s->setValue("window/journalPlaced", true);
     }
     myHoverAct->setChecked(s->value("view/hoverHighlight", true).toBool());
@@ -11513,7 +11513,7 @@ void MainWindow::watchLayoutChanges() {
         bar->installEventFilter(this);
         connect(bar, &QToolBar::topLevelChanged, this, &MainWindow::scheduleLayoutSave);
     }
-    for (QDockWidget* dock : {myDock, myParamsDock}) {
+    for (QDockWidget* dock : {myDock, myOperationDock}) {
         dock->installEventFilter(this);
         connect(dock, &QDockWidget::dockLocationChanged, this, &MainWindow::scheduleLayoutSave);
         connect(dock, &QDockWidget::topLevelChanged, this, &MainWindow::scheduleLayoutSave);
@@ -12082,7 +12082,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     // Layout changes: only the toolbars and the scene panel are watched (the
     // filter is installed on the application and sees every widget).
     const bool layoutWidget =
-        watched == myDock || watched == myParamsDock || (qobject_cast<QToolBar*>(watched) &&
+        watched == myDock || watched == myOperationDock || (qobject_cast<QToolBar*>(watched) &&
                               static_cast<QWidget*>(watched)->parentWidget() == this);
     if (!layoutWidget) return QMainWindow::eventFilter(watched, event);
     switch (event->type()) {

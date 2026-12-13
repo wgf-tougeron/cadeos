@@ -115,17 +115,17 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
     return done(true);
 }
 
-void MainWindow::editParameters(Part* part) {
-    DLOG_SLOW("MainWindow::editParameters");
+void MainWindow::editOperation(Part* part) {
+    DLOG_SLOW("MainWindow::editOperation");
     if (!part || !part->hasRemake()) return;
     QString error;
     if (!openRemakePanel(part, error)) {
-        statusBar()->showMessage("Parameters: " + error, 6000);
+        statusBar()->showMessage("Edit: " + error, 6000);
         return;
     }
     myRemakeEdited = part->uid;  // OK: this object takes the result (no new object)
     updateOp();
-    statusBar()->showMessage("Parameters of " + part->name + ": OK changes it (its parametric children become stale).");
+    statusBar()->showMessage("Edit " + part->name + ": OK changes it (its parametric children become stale).");
 }
 
 /// OK on an object's parameters: its new shape and remake (its parents: the inputs now).
@@ -149,7 +149,7 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
         if (uid != part->uid) part->parents.push_back(uid);
     QJsonObject e = record.entry;
     e.remove("inPlace");
-    e["title"] = "Parameters (" + e["title"].toString() + ")";
+    e["title"] = "Edit (" + e["title"].toString() + ")";
     e["changed"] = QJsonArray{journalRef(part)};
     addJournal(e);
     updateRemakeStyles();
