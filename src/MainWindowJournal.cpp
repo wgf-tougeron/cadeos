@@ -409,8 +409,15 @@ void MainWindow::refreshJournal(bool keepScroll) {
     };
     // A row: the name, a button copying the value (as text), the value.
     bool byAgent = false;  // the entry being written: an agent's (its names in orange)
-    auto row = [this, &byAgent](const QString& key, const QString& value, const QJsonArray& group = {}) {
-        myJournalCopies.push_back(QTextDocumentFragment::fromHtml(value).toPlainText());
+    bool editable = false;  // ...a parametric operation (Edit opens it again): every value in red, links too
+    auto row = [this, &byAgent, &editable](const QString& key, const QString& given, const QJsonArray& group = {}) {
+        myJournalCopies.push_back(QTextDocumentFragment::fromHtml(given).toPlainText());
+        QString value = given;
+        if (editable) {
+            value.replace("<a href=", "<a style='color:#d00000' href=");
+            value.replace("<span class='gone'>", "<span class='gone' style='color:#d00000'>");
+            value = "<span style='color:#d00000'>" + value + "</span>";
+        }
         // A field of several shapes: its name selects them all (in the names' color, not the links' one).
         QString name = key.toHtmlEscaped();
         if (group.size() > 1) {
@@ -436,6 +443,21 @@ void MainWindow::refreshJournal(bool keepScroll) {
                             .arg(folded ? "journal-folded" : "journal-open")
                             .arg(e["title"].toString().toHtmlEscaped());
         if (e.contains("made")) title += " <span class='gone'>&rarr;</span> " + refs(e["made"].toArray());
+        // A parametric operation (Edit can open it again): what it made, or changed in place, is parametric.
+        editable = false;
+        if (e["kind"].toString() == "operation") {
+            auto parametric = [this](qint64 uid) {
+                const Part* p = partByUid(uid);
+                if (!p && myGhosts.count(uid)) p = &myGhosts[uid];
+                return p && p->hasRemake() ? p : nullptr;
+            };
+            for (const QJsonValue& m : e["made"].toArray())
+                if (parametric(m.toObject()["uid"].toInteger())) editable = true;
+            for (const QJsonValue& m : e["changed"].toArray())
+                if (const Part* p = parametric(m.toObject()["uid"].toInteger());
+                    p && p->remake["inPlace"].toBool() && p->remake["op"] == e["op"])
+                    editable = true;
+        }
         QString rows;
         if (e.contains("tab")) rows += row("Mode", e["tab"].toString().toHtmlEscaped());
         if (e.contains("file")) rows += row("File", e["file"].toString().toHtmlEscaped());
@@ -447,20 +469,12 @@ void MainWindow::refreshJournal(bool keepScroll) {
             const QJsonObject field = f.toObject();
             rows += row(field["label"].toString(), refs(field["items"].toArray()), field["items"].toArray());
         }
-        // A parametric operation (Edit can open it again): its values in red.
-        bool editable = false;
-        if (e["kind"].toString() == "operation")
-            for (const QJsonValue& m : e["made"].toArray()) {
-                const qint64 uid = m.toObject()["uid"].toInteger();
-                const Part* made = partByUid(uid);
-                if ((made && made->hasRemake()) || (!made && myGhosts.count(uid) && myGhosts[uid].hasRemake())) editable = true;
-            }
         for (const QJsonValue& v : e["values"].toArray()) {
             const QJsonObject o = v.toObject();
             if (o["default"].toBool()) continue;  // only what was set
             const QJsonValue value = o["value"];
             const QString text = (value.isBool() ? QString(value.toBool() ? "yes" : "no") : value.toString()).toHtmlEscaped();
-            rows += row(o["label"].toString(), editable ? "<span style='color:#d00000'>" + text + "</span>" : text);
+            rows += row(o["label"].toString(), text);
         }
         if (e.contains("deleted")) rows += row("Deleted", refs(e["deleted"].toArray()));
         html += QString("<p style='margin-top:6px; margin-bottom:2px'>%1</p>").arg(title);
