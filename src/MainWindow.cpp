@@ -669,9 +669,36 @@ void meshForDisplay(Part& part) {
 
 void tintWith(Part& part, const Quantity_Color& c);
 
+/// The material of every object (the same for all, set again at each drawing: a tint never stays): its
+/// color does the rest; a little reflection (not white when facing the light, not flat black either).
+constexpr double kReflection = 0.06;  // (linear: about 70 / 255 on screen, at most)
+Graphic3d_MaterialAspect objectMaterial() {
+    Graphic3d_MaterialAspect m(Graphic3d_NameOfMaterial_Plastified);
+    m.SetSpecularColor(Quantity_Color(kReflection, kReflection, kReflection, Quantity_TOC_RGB));
+    m.SetShininess(0.4);
+    return m;
+}
+
+/// The same material on the faces colored apart (sub-shape colors, transparencies): their color kept.
+void setMaterialOfCustomAspects(const Handle(AIS_Shape)& shape) {
+    auto colored = Handle(AIS_ColoredShape)::DownCast(shape);
+    if (colored.IsNull()) return;
+    for (AIS_DataMapOfShapeDrawer::Iterator it(colored->CustomAspectsMap()); it.More(); it.Next()) {
+        const Handle(AIS_ColoredDrawer)& d = it.Value();
+        if (!d->HasOwnShadingAspect()) continue;
+        Graphic3d_MaterialAspect m = objectMaterial();
+        const Quantity_Color color = d->ShadingAspect()->Color();
+        const double transparency = d->ShadingAspect()->Transparency();
+        d->ShadingAspect()->SetMaterial(m);
+        d->ShadingAspect()->SetColor(color);
+        d->ShadingAspect()->SetTransparency(transparency);
+    }
+}
+
 /// Color, line width, isolines and point marker of a part.
 void applyAppearance(Part& part) {
     DLOG_SLOW("applyAppearance");
+    part.ais->SetMaterial(objectMaterial());
     part.ais->SetColor(part.color);
     part.ais->SetWidth(gEdgeWidth);  // wireframe mode and edge highlighting
     const Handle(Prs3d_Drawer)& drawer = part.ais->Attributes();
@@ -699,6 +726,7 @@ void applyAppearance(Part& part) {
     if (part.transparency > 0) part.ais->SetTransparency(part.transparency);
     else part.ais->UnsetTransparency();
     applySubAppearance(part);  // after: faces with a transparency of their own
+    setMaterialOfCustomAspects(part.ais);
     for (const Handle(AIS_Shape)& o : {part.ais, part.edges, part.subEdges, part.subShaded}) {
         if (o.IsNull()) continue;
         // Its own precision, or the preferences' default. The angle tolerance follows
@@ -1105,6 +1133,7 @@ void updatePresentation(Part& part) {
     part.vertices->Attributes()->SetPointAspect(pointAspect(occColor(gTheme.edges)));
     part.subEdges->SetColor(occColor(gTheme.edges));
     part.subEdges->SetWidth(gEdgeWidth);
+    part.subShaded->SetMaterial(objectMaterial());
     part.subShaded->SetColor(part.color);
     part.subShaded->SetPolygonOffsets(Aspect_POM_Fill, 3.0f, 6.0f);
     // Colors of edges and vertices on the overlays; of faces on the shaded ones.
@@ -1125,6 +1154,7 @@ void updatePresentation(Part& part) {
         for (TopExp_Explorer ex(wantShading, TopAbs_FACE); ex.More(); ex.Next())
             Handle(AIS_ColoredShape)::DownCast(part.subShaded)
                 ->SetCustomColor(ex.Current(), part.faceColor(faceMap.FindIndex(ex.Current())));
+        setMaterialOfCustomAspects(part.subShaded);
     }
     // Connections: the edges drawn over the shading are dashed where faces
     // meet, like in wireframe.
@@ -4208,27 +4238,30 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidget(panel);
     boxLayout->addWidget(scroll, 1);
-    // Cancel, OK & Continue (Alt+C), OK (Alt+O).
-    auto* buttons = new QHBoxLayout;
-    buttons->addStretch();
-    auto* cancel = new QPushButton(style()->standardIcon(QStyle::SP_DialogCancelButton), "Cancel");
-    cancel->setObjectName("cancel");
-    cancel->setToolTip("Cancel (Esc)");
-    connect(cancel, &QPushButton::clicked, this, [this] { finishOperation(false); });
-    buttons->addWidget(cancel);
-    if (qobject_cast<OpPanel*>(panel)) {
-        auto* again = new QPushButton(style()->standardIcon(QStyle::SP_BrowserReload), "OK && &Continue");
-        again->setObjectName("okContinue");
-        again->setToolTip(QString("OK & Continue (%1, Alt+C)").arg(myPanelAgainKey.toString(QKeySequence::NativeText)));
-        connect(again, &QPushButton::clicked, this, &MainWindow::okAndContinue);
-        buttons->addWidget(again);
+    // Cancel, OK & Continue (Alt+C), OK (Alt+O); none for the instant ones (color, transparency, precision:
+    // applied at once, kept when the panel closes).
+    if (!(qobject_cast<OpPanel*>(panel) && isInstantOp(myOp))) {
+        auto* buttons = new QHBoxLayout;
+        buttons->addStretch();
+        auto* cancel = new QPushButton(style()->standardIcon(QStyle::SP_DialogCancelButton), "Cancel");
+        cancel->setObjectName("cancel");
+        cancel->setToolTip("Cancel (Esc)");
+        connect(cancel, &QPushButton::clicked, this, [this] { finishOperation(false); });
+        buttons->addWidget(cancel);
+        if (qobject_cast<OpPanel*>(panel)) {
+            auto* again = new QPushButton(style()->standardIcon(QStyle::SP_BrowserReload), "OK && &Continue");
+            again->setObjectName("okContinue");
+            again->setToolTip(QString("OK & Continue (%1, Alt+C)").arg(myPanelAgainKey.toString(QKeySequence::NativeText)));
+            connect(again, &QPushButton::clicked, this, &MainWindow::okAndContinue);
+            buttons->addWidget(again);
+        }
+        auto* ok = new QPushButton(style()->standardIcon(QStyle::SP_DialogOkButton), "&OK");
+        ok->setObjectName("ok");
+        ok->setToolTip(QString("OK (%1, Alt+O)").arg(myPanelOkKey.toString(QKeySequence::NativeText)));
+        connect(ok, &QPushButton::clicked, this, [this] { finishOperation(true); });
+        buttons->addWidget(ok);
+        boxLayout->addLayout(buttons);
     }
-    auto* ok = new QPushButton(style()->standardIcon(QStyle::SP_DialogOkButton), "&OK");
-    ok->setObjectName("ok");
-    ok->setToolTip(QString("OK (%1, Alt+O)").arg(myPanelOkKey.toString(QKeySequence::NativeText)));
-    connect(ok, &QPushButton::clicked, this, [this] { finishOperation(true); });
-    buttons->addWidget(ok);
-    boxLayout->addLayout(buttons);
     myParamsLayout->addWidget(myPanelBox);
     myParamsDock->show();  // the panel must be visible (it may have been closed)
     beginUndoGroup();
@@ -4843,6 +4876,30 @@ void MainWindow::updateColorOp() {
     updateVisibility();
     p->setStatus(p->shapes("shapes").empty() ? "Click objects or sub-shapes." : QString(), false);
     if (!changed.empty()) setModified(true);
+}
+
+void MainWindow::updateInstantOp() {
+    DLOG_SLOW("MainWindow::updateInstantOp");
+    OpPanel* p = myOpPanel;
+    QString invalid;
+    if (myOp != Op::ChangeColor && p->invalidNumber(&invalid)) {  // said, nothing applied
+        updateLookOp();
+        return;
+    }
+    const QString value = myOp == Op::ChangeColor ? p->color("color").name() : QString::number(p->number("value"), 'g', 17);
+    if (myInstantValue.isNull()) myInstantValue = value;  // the opening: nothing applied
+    if (value == myInstantValue) {  // a new selection, the same value: shown, not applied
+        p->setStatus(p->shapes("shapes").empty() ? "Click objects or sub-shapes." : QString("A new value applies to them."), false);
+        return;
+    }
+    myInstantValue = value;
+    if (myOp == Op::ChangeColor) updateColorOp();
+    else updateLookOp();
+    // Kept: what was changed is not put back afterwards.
+    for (const auto& [part, saved] : myColorOriginals) myInstantChanged.insert(part->id);
+    for (const auto& [part, saved] : myLookOriginals) myInstantChanged.insert(part->id);
+    myColorOriginals.clear();
+    myLookOriginals.clear();
 }
 
 /// The objects of the selection, and those owning its sub-shapes.
@@ -5681,7 +5738,9 @@ void MainWindow::finishOperation(bool accept) {
     myFilletTables = nullptr;  // deleted with the panel
     myChamferSides[0] = myChamferSides[1] = myChamferSides[2] = nullptr;
     if (!myPanel) return;
-    if (accept && !refuseLocked()) return;
+    // Instant (color, transparency, precision): closed, what was applied is kept (no Cancel).
+    if (isInstantOp(myOp)) accept = !myInstantChanged.empty();
+    if (accept && !isInstantOp(myOp) && !refuseLocked()) return;
     // On completion, the channel active at the start and every channel clicked during the operation
     // are emptied (the active one then takes the result).
     if (accept)
@@ -5708,6 +5767,7 @@ void MainWindow::finishOperation(bool accept) {
         for (const auto& up : myParts) before.insert(up->id);
         for (const auto& [part, saved] : myColorOriginals) changed.insert(part->id);
         for (const auto& [part, saved] : myLookOriginals) changed.insert(part->id);
+        changed.insert(myInstantChanged.begin(), myInstantChanged.end());
         if (transformInProgress())  // (a movement of nothing changes nothing)
             for (const auto& [part, start] : myTransformed) reshaped.insert(part->id);
         for (const auto& [part, shape] : myInPlace) reshaped.insert(part->id);
@@ -5810,6 +5870,8 @@ void MainWindow::finishOperation(bool accept) {
     logSelectionModes("end of the operation");
     if (accept && !myRemakeEdited) journalOperation(record, before, changed, deletedRefs);  // (parents of new objects too)
     myRemakeEdited = 0;
+    myInstantValue = QString();
+    myInstantChanged.clear();
     if (accept) {  // changed in place or moved: their parametric descendants are stale
         std::set<qint64> moved;
         for (const auto& up : myParts)
@@ -8615,12 +8677,8 @@ void MainWindow::updateOp() {
         updateTransformOp();
         return;
     }
-    if (myOp == Op::ChangeColor) {
-        updateColorOp();
-        return;
-    }
-    if (myOp == Op::Transparency || myOp == Op::Deflection) {
-        updateLookOp();
+    if (isInstantOp(myOp)) {
+        updateInstantOp();
         return;
     }
     if (myOp == Op::Triangulate) {  // nothing to preview: OK meshes

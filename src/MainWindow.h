@@ -433,7 +433,14 @@ private:
     /// changes that object (no new one) and makes its parametric children stale.
     void editParameters(Part* part);
     qint64 myRemakeEdited = 0;  // the object whose parameters the panel shows (0: none)
-    bool myQuietRemake = false;  // Update: operations computed unseen (no preview, marks, hidden sources)
+    bool myQuietRemake = false;
+    // Change color, Transparency, Precision: instant. A new value is applied at once to what the field
+    // holds and kept (nothing put back when the field changes or the panel closes; no OK / Cancel); a new
+    // selection alone changes nothing. One undo step per panel.
+    static bool isInstantOp(Op op) { return op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection; }
+    QString myInstantValue;            // the value last applied (or found at the opening)
+    std::set<int> myInstantChanged;    // the objects changed since the panel opened (journal, selection)
+    void updateInstantOp();  // Update: operations computed unseen (no preview, marks, hidden sources)
     void applyRemakeEdit(const OpRecord& record);
     /// Of these objects about to be deleted, those a parametric object not deleted is made from ("A (for
     /// B, C)"): they are not deleted (Dissociate first).

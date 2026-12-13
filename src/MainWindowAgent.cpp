@@ -1716,6 +1716,7 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     }
     QString why;
     if (!p->setValues(args["values"].toObject(), &why)) return fail(why);
+    if (isInstantOp(*op)) myInstantValue = QStringLiteral("\x01");  // (instant: applied even if the value is the panel's)
     if (args.contains("name")) p->setResultName(args["name"].toString());
     if (!args["folder"].toString().isEmpty()) {  // the new objects go there (made if missing)
         QString why;
