@@ -1,6 +1,6 @@
 // The lineage of the selected object, drawn inside the scene tree on its right side:
 // arrows from its parents to it (blue) and from it to its children (green), parametric links
-// in their own colors (red from the parents, brown to the children), on two
+// in their own colors (light red from the parents, amber brown to the children), on two
 // vertical lines (parents nearer to the names, children further right), the shortest
 // arrows over the longer ones. Each arrow ends at the other object's row with a filled
 // circle; all the circles are on one vertical (the children's branches are longer).

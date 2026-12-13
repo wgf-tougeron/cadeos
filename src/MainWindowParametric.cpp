@@ -5,6 +5,7 @@
 #include "OpPanel.h"
 #include "Viewer.h"
 
+#include <QScopedValueRollback>
 #include <QStatusBar>
 #include <TopoDS_Iterator.hxx>
 
@@ -96,6 +97,7 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
         restoreSelection(before);
         return ok;
     };
+    const QScopedValueRollback quiet(myQuietRemake, true);  // nothing of the operation drawn
     if (!openRemakePanel(part, error)) return done(false);
     OpPanel* p = myOpPanel;
     myComputeOnOk = p->hasOption("preview") && !p->option("preview");
@@ -184,6 +186,7 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     for (Part* t : targets) visit(t);
     finishOperation(false);
     beginUndoGroup();
+    setUpdatesEnabled(false);  // the panels opened and closed meanwhile: not drawn
     QJsonArray changed;
     QString failure;
     for (Part* p : order) {
@@ -206,8 +209,10 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
         markDescendantsStale({p->uid});
     }
     if (!changed.isEmpty()) addJournal({{"kind", "edit"}, {"title", "Update"}, {"changed", changed}});
+    setUpdatesEnabled(true);
     updateRemakeStyles();
     updateVisibility();
+    myViewer->context()->UpdateCurrentViewer();
     setModified(true);
     endUndoGroup();
     statusBar()->showMessage(failure.isEmpty() ? QString("Updated: %1 object(s).").arg(changed.size())
@@ -263,4 +268,42 @@ void MainWindow::dissociateSelection() {
     setModified(true);
     endUndoGroup();
     statusBar()->showMessage(QString("Dissociated: %1 object(s), now ordinary.").arg(changed.size()), 3000);
+}
+
+void MainWindow::makeSelectionParametric() {
+    DLOG_SLOW("MainWindow::makeSelectionParametric");
+    finishOperation(false);
+    QJsonArray changed;
+    QStringList refused;
+    beginUndoGroup();
+    for (Part* p : selectedObjects()) {
+        if (p->hasRemake()) continue;
+        // The journal entry that made it (the last one), with its remake.
+        QJsonObject remake;
+        for (int i = int(myJournal.size()) - 1; i >= 0 && remake.isEmpty(); --i) {
+            const QJsonObject e = myJournal[i].toObject();
+            const QJsonArray made = e["made"].toArray();
+            for (int k = 0; k < made.size(); ++k)
+                if (made[k].toObject()["uid"].toInteger() == p->uid) {
+                    remake = e["remake"].toObject();
+                    if (!remake.isEmpty() && made.size() > 1) remake["piece"] = k;  // its own piece
+                    break;
+                }
+        }
+        if (remake.isEmpty()) {
+            refused << p->name;
+            continue;
+        }
+        refreshGeometry(p, [p, remake] { p->remake = remake; });
+        changed.append(journalRef(p));
+    }
+    if (!changed.isEmpty()) addJournal({{"kind", "edit"}, {"title", "Make parametric"}, {"changed", changed}});
+    updateRemakeStyles();
+    updateVisibility();
+    myTree->viewport()->update();  // the lineage arrows' colors
+    if (!changed.isEmpty()) setModified(true);
+    endUndoGroup();
+    statusBar()->showMessage(refused.isEmpty() ? QString("Parametric now: %1 object(s).").arg(changed.size())
+                                               : "Not made by an operation (or before Cadeos kept it): " + refused.join(", "),
+                             refused.isEmpty() ? 3000 : 8000);
 }

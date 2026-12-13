@@ -190,12 +190,13 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     const QJsonArray values = p->values();
     if (!values.isEmpty()) e["values"] = values;
     if (!myInPlace.empty()) e["inPlace"] = true;
+    // The remake (the operation again, by field and uid): always in the journal (Make parametric takes it
+    // later), on the objects made only when parametric.
+    QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"inputs", remakeInputs}, {"values", values}};
+    if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
+    e["remake"] = r;
     record.entry = e;
-    if (parametricMode() || myRemakeEdited) {
-        QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"inputs", remakeInputs}, {"values", values}};
-        if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
-        record.remake = r;
-    }
+    if (parametricMode() || myRemakeEdited) record.remake = r;
     return record;
 }
 

@@ -352,6 +352,8 @@ QIcon iconVariant(const QIcon& icon, int variant) {
                     out = QColor(g, g, g);
                 } else if (variant == 4) {  // dark red (ink) to light red (fills)
                     out = QColor(120 + l * (250 - 120) / 255, 20 + l * (205 - 20) / 255, 20 + l * (205 - 20) / 255);
+                } else if (variant == 5) {  // dark orange (ink) to light orange (fills): parametric
+                    out = QColor(150 + l * (255 - 150) / 255, 70 + l * (225 - 70) / 255, 0 + l * (180 - 0) / 255);
                 }
                 out.setAlpha(c.alpha());
                 im.setPixelColor(x, y, out);
@@ -370,8 +372,8 @@ bool isEmptyShape(const TopoDS_Shape& shape) {
     return shape.IsNull() || !TopExp_Explorer(shape, TopAbs_VERTEX).More();
 }
 
-/// state: 0 shown, inactive; 1 shown and active (blue); 2 hidden (grayed); an
-/// empty object (no vertex) is grayed too.
+/// state: 0 shown, inactive; 1 shown and active (blue; parametric: orange); 2 hidden (grayed); an
+/// empty object (no vertex) is grayed too; a stale parametric one shown: red.
 QIcon treeIcon(const Part& part, int state = 0) {
     static std::map<std::pair<PrimKind, bool>, QIcon> cache;
     PrimKind kind = part.kind;
@@ -393,7 +395,8 @@ QIcon treeIcon(const Part& part, int state = 0) {
     if (it == cache.end()) it = cache.emplace(std::make_pair(kind, false), icons::shapeType(kind)).first;
     // Parametric, out of date (or its Update failed): red while shown.
     const bool stale = part.hasRemake() && (part.stale || !part.remakeError.isEmpty());
-    return iconVariant(it->second, empty || state == 2 ? 3 : stale ? 4 : state == 1 ? 1 : 0);
+    // Parametric (up to date): orange instead of the active objects' blue.
+    return iconVariant(it->second, empty || state == 2 ? 3 : stale ? 4 : state == 1 ? (part.hasRemake() ? 5 : 1) : 0);
 }
 
 Quantity_Color occColor(const QColor& c) {
@@ -1355,6 +1358,7 @@ void MainWindow::createActions() {
     myUpdateAct = updateAct;
     myUpdateAllAct = editMenu->addAction(icons::updateAllParametric(), "Update all", this, [this] { updateAllParametric(); });
     myDissociateAct = editMenu->addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
+    myMakeParametricAct = editMenu->addAction(icons::makeParametric(), "Make parametric", this, [this] { makeSelectionParametric(); });
     // Edit: the selected parametric object's operation again, its inputs and values to change (a sketch:
     // Edit sketch).
     myParametersAct = editMenu->addAction(icons::editParametric(), "Edit", this, [this] {
@@ -1946,6 +1950,7 @@ void MainWindow::createActions() {
     parametricBar->addAction(myParametersAct);  // Edit
     parametricBar->addAction(myUpdateAct);
     parametricBar->addAction(myUpdateAllAct);
+    parametricBar->addAction(myMakeParametricAct);
     parametricBar->addAction(myDissociateAct);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
@@ -2010,6 +2015,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/Edit/Parametric", "Param."},
     {"menu/Edit/Edit", "Edit"},
     {"menu/Edit/Dissociate", "Dissoc."},
+    {"menu/Edit/Make parametric", "Make"},
     {"menu/Edit/Update all", "All"},
     {"menu/Generate/Block", "Block"},
     {"menu/New/New circle", "Circle"},
@@ -5146,6 +5152,7 @@ Handle(AIS_Shape) MainWindow::addOpMark(const TopoDS_Shape& shape, const Quantit
     DLOG_SLOW("MainWindow::addOpMark");
     const auto& ctx = myViewer->context();
     Handle(AIS_Shape) m = new AIS_Shape(shape);
+    if (myQuietRemake) return m;  // Update: not drawn
     m->SetColor(color);
     m->SetWidth(width);
     ctx->Display(m, mode, -1, Standard_False);  // (-1: not selectable)
@@ -5724,7 +5731,10 @@ void MainWindow::finishOperation(bool accept) {
     // Make a copy: the objects stay as they are, the result is a new object.
     const bool copy = accept && myOpPanel && myOpPanel->hasOption("copy") && myOpPanel->option("copy");
     if (copy) {
-        for (const auto& [part, shape] : myInPlace) changed.erase(part->id);
+        for (const auto& [part, shape] : myInPlace) {
+            changed.erase(part->id);
+            reshaped.erase(part->id);  // (not changed: its parametric children stay up to date)
+        }
         myInPlace.clear();
         myInPlaceDeleted.clear();
         myInPlaceCopies.Nullify();
@@ -5879,6 +5889,7 @@ bool MainWindow::operationInProgress() const {
 /// stays visible even when the object it belongs to moves.
 void MainWindow::updateInputMarker() {
     DLOG_SLOW("MainWindow::updateInputMarker");
+    if (myQuietRemake) return;  // Update: nothing drawn
     const auto& ctx = myViewer->context();
     if (!myInputMarker.IsNull()) {
         ctx->Remove(myInputMarker, Standard_False);
@@ -7332,6 +7343,12 @@ void MainWindow::setOpResult(PrimKind kind, const QString& baseName, const TopoD
 void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName) {
     DLOG_SLOW("MainWindow::setOpResult");
     const auto& ctx = myViewer->context();
+    if (myQuietRemake) {  // Update: the result only, not drawn
+        clearOpResult();
+        myOpResult = std::move(part);
+        myOpBaseName = baseName;
+        return;
+    }
     if (myOpResult) {  // reuse the presentations: no flicker
         part->restorePresentations(myOpResult->savePresentations());
         part->dimension = myOpResult->dimension;
@@ -8537,15 +8554,16 @@ void MainWindow::updateOp() {
     {
         std::set<int> hidden, ghosts;
         if (const Part* edited = partByUid(myRemakeEdited)) hidden.insert(edited->id);  // Parameters: the preview instead
+        const bool quiet = myQuietRemake;  // Update: nothing hidden or shown
         const bool movesThemselves = (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) &&
                                      !(p->hasOption("copy") && p->option("copy"));
-        if (movesThemselves && p->hasOption("hideSources") && !p->option("hideSources"))
+        if (!quiet && movesThemselves && p->hasOption("hideSources") && !p->option("hideSources"))
             for (const TopoDS_Shape& t : p->shapes("shapes"))
                 if (const Part* whole = wholePartOf(t)) ghosts.insert(whole->id);
         showStartGhosts(ghosts);
         const QString sourceField = p->mainFieldName().isEmpty() ? QString("shapes") : p->mainFieldName();
         for (const auto& [option, field] : {std::pair<QString, QString>{"hideTools", "tools"}, {"hideSources", sourceField}})
-            if (p->hasOption(option) && p->option(option))
+            if (!quiet && p->hasOption(option) && p->option(option))
                 for (const TopoDS_Shape& t : p->shapes(field)) {
                     int index = 0;
                     Part* whole = wholePartOf(t);

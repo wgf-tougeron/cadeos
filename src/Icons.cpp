@@ -349,6 +349,21 @@ QIcon parameters() {
     }, true);
 }
 
+QIcon makeParametric() {
+    // The two chain links joined, a plus (linked now).
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0xe8, 0x4a, 0x4a), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRoundedRect(QRectF(4, 28, 26, 16), 8, 8);
+        p.setPen(QPen(QColor(0xc8, 0x8a, 0x10), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawRoundedRect(QRectF(20, 36, 26, 16), 8, 8);
+        p.setPen(QPen(QColor(30, 36, 48), 5, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(48, 6), QPointF(48, 26));
+        p.drawLine(QPointF(38, 16), QPointF(58, 16));
+    }, true);
+}
+
 QIcon dissociate() {
     // The two chain links apart, a gap between them.
     return render([](QPainter& p) {
