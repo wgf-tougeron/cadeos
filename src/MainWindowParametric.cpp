@@ -311,7 +311,12 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     setUpdatesEnabled(false);  // the panels opened and closed meanwhile: not drawn
     QJsonArray changed;
     QString failure;
+    std::set<qint64> failed;  // what could not be made: its descendants wait, the others go on
     for (Part* p : order) {
+        if (std::any_of(p->parents.begin(), p->parents.end(), [&](qint64 u) { return failed.count(u) > 0; })) {
+            failed.insert(p->uid);  // (stays out of date: made again once its parent is)
+            continue;
+        }
         TopoDS_Shape shape;
         QString error;
         Part primitive;  // (a primitive: its parameters too)
@@ -320,8 +325,9 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
             if (!remakeSketch(p, error)) {
                 p->remakeError = error;
                 refreshGeometry(p, [] {});
-                failure = p->name + ": " + error;
-                break;
+                if (failure.isEmpty()) failure = p->name + ": " + error;
+                failed.insert(p->uid);
+                continue;
             }
             changed.append(journalRef(p));
             markDescendantsStale({p->uid});
@@ -330,8 +336,9 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
         if (!remakeShape(p, shape, error, &primitive)) {
             p->remakeError = error;
             refreshGeometry(p, [] {});  // in red
-            failure = p->name + ": " + error;
-            break;  // the chain stops here
+            if (failure.isEmpty()) failure = p->name + ": " + error;
+            failed.insert(p->uid);
+            continue;  // its descendants wait; the others are made
         }
         const bool isPrimitive = !primitive.geometry.IsNull();
         refreshGeometry(p, [p, shape, primitive, isPrimitive] {  // (up to date before it is drawn: its own colors)
@@ -360,7 +367,7 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     setModified(true);
     endUndoGroup();
     statusBar()->showMessage(failure.isEmpty() ? QString("Updated: %1 object(s).").arg(changed.size())
-                                               : "Update stopped: " + failure,
+                                               : QString("Updated: %1 object(s); not made: %2 (first: %3).").arg(changed.size()).arg(failed.size()).arg(failure),
                              failure.isEmpty() ? 3000 : 8000);
 }
 
