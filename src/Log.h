@@ -12,7 +12,7 @@ namespace dlog {
 void open(const QString& path);
 void write(const QString& category, const QString& message);
 
-/// Times a call: logged ("slow") when it lasts 50 ms or more, indented by how
+/// Times a call: logged ("speed") when it lasts 50 ms or more, indented by how
 /// deep it is in other timed calls, so that what makes the interface slow shows.
 class SlowCall {
 public:
