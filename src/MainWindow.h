@@ -426,6 +426,8 @@ private:
     QAction* myEditAct = nullptr;
     QAction* myUpdateAllAct = nullptr;
     bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
+    /// Parametric down: the Operation panel framed in red and its title says so.
+    void showParametricMode();
     /// These objects changed: their parametric descendants (through parametric links only) are stale.
     void markDescendantsStale(const std::set<qint64>& changedUids);
     /// The tree's look of parametric objects: stale in gray italics, a failed Update in red.

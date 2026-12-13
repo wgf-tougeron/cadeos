@@ -1378,7 +1378,10 @@ void MainWindow::createActions() {
     myParametricAct->setCheckable(true);
     myParametricAct->setToolTip("Parametric: the objects made stay linked to their parents (always a copy; "
                                 "Detach and the options deleting inputs off)");
-    connect(myParametricAct, &QAction::toggled, this, [this] { updateDisplayActions(); });
+    connect(myParametricAct, &QAction::toggled, this, [this] {
+        updateDisplayActions();
+        showParametricMode();
+    });
     // Update: the selected parametric objects made again (their stale ancestors first).
     QAction* updateAct = editMenu->addAction(icons::updateParametric(), "Update", this, [this] {
         std::vector<qint64> uids;
@@ -2855,6 +2858,8 @@ void MainWindow::createSidePanel() {
     addDockWidget(Qt::RightDockWidgetArea, myDock);  // the tree on the right, Operation / Info on the left
 
     auto* params = new QWidget;
+    params->setObjectName("operationArea");  // framed in red while Parametric is down
+    params->setAttribute(Qt::WA_StyledBackground);
     myOperationLayout = new QVBoxLayout(params);
     myOperationLayout->setContentsMargins(0, 0, 0, 0);
     myOperationLayout->addWidget(scroll);

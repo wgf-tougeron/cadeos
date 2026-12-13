@@ -6,6 +6,7 @@
 #include "Viewer.h"
 
 #include <QScopedValueRollback>
+#include <QVBoxLayout>
 #include <QStatusBar>
 #include <TopExp.hxx>
 #include <TopoDS_Iterator.hxx>
@@ -502,4 +503,15 @@ void MainWindow::readGhosts(const QJsonArray& ghosts) {
         BRepTools::Read(g.shape, brep, builder);
         if (g.uid != 0) myGhosts[g.uid] = g;
     }
+}
+
+void MainWindow::showParametricMode() {
+    const bool on = parametricMode();
+    if (myOperationDock) {
+        myOperationDock->setWindowTitle(on ? "Operation (parametric)" : "Operation");
+        if (QWidget* area = myOperationDock->widget())
+            area->setStyleSheet(on ? "QWidget#operationArea { border: 3px solid #e84a4a; }" : QString());
+        if (myOperationLayout) myOperationLayout->setContentsMargins(on ? 3 : 0, on ? 3 : 0, on ? 3 : 0, on ? 3 : 0);
+    }
+    statusBar()->showMessage(on ? "Parametric: the objects made stay linked to their parents." : QString(), on ? 4000 : 1);
 }
