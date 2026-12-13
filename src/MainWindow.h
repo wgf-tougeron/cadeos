@@ -342,11 +342,11 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Material };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
-               op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary;  // (Triangulate: offered, issue 157)
+               op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary || op == Op::Material;  // (Triangulate: offered, issue 157)
     }
     static const std::map<Op, QString>& opTitles();
     // --- Agents (MainWindowAgent.cpp): the MCP server's tools ---
@@ -439,7 +439,11 @@ private:
     // Change color, Transparency, Precision: instant. A new value is applied at once to what the field
     // holds and kept (nothing put back when the field changes or the panel closes; no OK / Cancel); a new
     // selection alone changes nothing. One undo step per panel.
-    static bool isInstantOp(Op op) { return op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection; }
+    static bool isInstantOp(Op op) {
+        return op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Material;
+    }
+    void updateMaterialOp();
+    QAction* myMaterialAct = nullptr;
     QString myInstantValue;            // the value last applied (or found at the opening)
     std::set<int> myInstantChanged;    // the objects changed since the panel opened (journal, selection)
     void updateInstantOp();  // Update: operations computed unseen (no preview, marks, hidden sources)

@@ -122,6 +122,8 @@ QJsonObject recipeOf(const Part& p) {
     }
     if (p.hasRemake()) r["remake"] = p.remake;  // parametric
     if (p.stale) r["stale"] = true;
+    if (p.material[0] >= 0 || p.material[1] >= 0 || p.material[2] >= 0)
+        r["material"] = QJsonArray{p.material[0], p.material[1], p.material[2]};
     if (!p.remakeError.isEmpty()) r["remakeError"] = p.remakeError;
     if (p.transparency != 0) r["transparency"] = p.transparency;
     if (p.front) r["front"] = true;
@@ -203,6 +205,10 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     for (const QJsonValue& v : r["parents"].toArray()) p.parents.push_back(v.toInteger());
     p.remake = r["remake"].toObject();
     p.stale = r["stale"].toBool(false);
+    {
+        const QJsonArray m = r["material"].toArray();
+        for (int i = 0; i < 3; ++i) p.material[i] = i < m.size() ? m[i].toDouble(-1) : -1;
+    }
     p.remakeError = r["remakeError"].toString();
     p.transparency = r["transparency"].toDouble(0);
     p.front = r["front"].toBool(false);

@@ -669,24 +669,29 @@ void meshForDisplay(Part& part) {
 
 void tintWith(Part& part, const Quantity_Color& c);
 
-/// The material of every object (the same for all, set again at each drawing: a tint never stays): its
-/// color does the rest; a little reflection (not white when facing the light, not flat black either).
-constexpr double kReflection = 0.06;  // (linear: about 70 / 255 on screen, at most)
-Graphic3d_MaterialAspect objectMaterial() {
+/// The material of an object (set again at each drawing: a tint never stays), its color doing the rest:
+/// drawn color x (ambient + diffuse x lighting) + reflection. By default a little reflection (not white
+/// when facing the light, not flat black either).
+constexpr double kDefaultMaterial[3] = {0.06, 0.3, 0.7};  // reflection, ambient, diffuse
+double materialValue(const Part& part, int i) { return part.material[i] >= 0 ? part.material[i] : kDefaultMaterial[i]; }
+Graphic3d_MaterialAspect objectMaterial(const Part& part) {
     Graphic3d_MaterialAspect m(Graphic3d_NameOfMaterial_Plastified);
-    m.SetSpecularColor(Quantity_Color(kReflection, kReflection, kReflection, Quantity_TOC_RGB));
-    m.SetShininess(0.4);
+    const double r = materialValue(part, 0), a = materialValue(part, 1), d = materialValue(part, 2);
+    m.SetSpecularColor(Quantity_Color(r, r, r, Quantity_TOC_RGB));
+    m.SetShininess(0.3 + 0.6 * r);  // a stronger reflection, sharper too (1: a mirror's point)
+    m.SetAmbientColor(Quantity_Color(a, a, a, Quantity_TOC_RGB));
+    m.SetDiffuseColor(Quantity_Color(d, d, d, Quantity_TOC_RGB));
     return m;
 }
 
 /// The same material on the faces colored apart (sub-shape colors, transparencies): their color kept.
-void setMaterialOfCustomAspects(const Handle(AIS_Shape)& shape) {
+void setMaterialOfCustomAspects(const Handle(AIS_Shape)& shape, const Part& part) {
     auto colored = Handle(AIS_ColoredShape)::DownCast(shape);
     if (colored.IsNull()) return;
     for (AIS_DataMapOfShapeDrawer::Iterator it(colored->CustomAspectsMap()); it.More(); it.Next()) {
         const Handle(AIS_ColoredDrawer)& d = it.Value();
         if (!d->HasOwnShadingAspect()) continue;
-        Graphic3d_MaterialAspect m = objectMaterial();
+        Graphic3d_MaterialAspect m = objectMaterial(part);
         const Quantity_Color color = d->ShadingAspect()->Color();
         const double transparency = d->ShadingAspect()->Transparency();
         d->ShadingAspect()->SetMaterial(m);
@@ -698,7 +703,7 @@ void setMaterialOfCustomAspects(const Handle(AIS_Shape)& shape) {
 /// Color, line width, isolines and point marker of a part.
 void applyAppearance(Part& part) {
     DLOG_SLOW("applyAppearance");
-    part.ais->SetMaterial(objectMaterial());
+    part.ais->SetMaterial(objectMaterial(part));
     part.ais->SetColor(part.color);
     part.ais->SetWidth(gEdgeWidth);  // wireframe mode and edge highlighting
     const Handle(Prs3d_Drawer)& drawer = part.ais->Attributes();
@@ -726,7 +731,7 @@ void applyAppearance(Part& part) {
     if (part.transparency > 0) part.ais->SetTransparency(part.transparency);
     else part.ais->UnsetTransparency();
     applySubAppearance(part);  // after: faces with a transparency of their own
-    setMaterialOfCustomAspects(part.ais);
+    setMaterialOfCustomAspects(part.ais, part);
     for (const Handle(AIS_Shape)& o : {part.ais, part.edges, part.subEdges, part.subShaded}) {
         if (o.IsNull()) continue;
         // Its own precision, or the preferences' default. The angle tolerance follows
@@ -1133,7 +1138,7 @@ void updatePresentation(Part& part) {
     part.vertices->Attributes()->SetPointAspect(pointAspect(occColor(gTheme.edges)));
     part.subEdges->SetColor(occColor(gTheme.edges));
     part.subEdges->SetWidth(gEdgeWidth);
-    part.subShaded->SetMaterial(objectMaterial());
+    part.subShaded->SetMaterial(objectMaterial(part));
     part.subShaded->SetColor(part.color);
     part.subShaded->SetPolygonOffsets(Aspect_POM_Fill, 3.0f, 6.0f);
     // Colors of edges and vertices on the overlays; of faces on the shaded ones.
@@ -1154,7 +1159,7 @@ void updatePresentation(Part& part) {
         for (TopExp_Explorer ex(wantShading, TopAbs_FACE); ex.More(); ex.Next())
             Handle(AIS_ColoredShape)::DownCast(part.subShaded)
                 ->SetCustomColor(ex.Current(), part.faceColor(faceMap.FindIndex(ex.Current())));
-        setMaterialOfCustomAspects(part.subShaded);
+        setMaterialOfCustomAspects(part.subShaded, part);
     }
     // Connections: the edges drawn over the shading are dashed where faces
     // meet, like in wireframe.
@@ -1585,6 +1590,7 @@ void MainWindow::createActions() {
                                             [this] { startOp(Op::Transparency); });
     myDeflectionAct = viewMenu->addAction(icons::deflection(), "Display precision", this,
                                           [this] { startOp(Op::Deflection); });
+    myMaterialAct = viewMenu->addAction(icons::material(), "Material", this, [this] { startOp(Op::Material); });
     QAction* moreTransparent = viewMenu->addAction("More transparent", this, [this] { changeTransparency(0.1); });
     moreTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Up));
     QAction* lessTransparent = viewMenu->addAction("Less transparent", this, [this] { changeTransparency(-0.1); });
@@ -1915,6 +1921,7 @@ void MainWindow::createActions() {
     displayBar->addAction(myChangeColorAct);
     displayBar->addAction(myRandomColorsAct);
     displayBar->addAction(myTransparencyAct);
+    displayBar->addAction(myMaterialAct);
     displayBar->addAction(myDeflectionAct);
     updateDisplayActions();
 
@@ -2105,6 +2112,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/View/Highlight under cursor", "Hover"},
     {"menu/View/Set random colors", "Random"},
     {"menu/View/Transparency", "Transp."},
+    {"menu/View/Material", "Mat."},
     {"menu/Measure/Closest points", "Closest"},
     {"menu/Measure/Normal", "Norm."},
     {"menu/Transform/Projection", "Proj."},
@@ -4877,7 +4885,9 @@ void MainWindow::updateInstantOp() {
         updateLookOp();
         return;
     }
-    const QString value = myOp == Op::ChangeColor ? p->color("color").name() : QString::number(p->number("value"), 'g', 17);
+    const QString value = myOp == Op::ChangeColor ? p->color("color").name()
+                          : myOp == Op::Material ? QString("%1 %2 %3").arg(p->number("reflection")).arg(p->number("ambient")).arg(p->number("diffuse"))
+                                                  : QString::number(p->number("value"), 'g', 17);
     if (myInstantValue.isNull()) myInstantValue = value;  // the opening: nothing applied
     if (value == myInstantValue) {  // a new selection, the same value: shown, not applied
         p->setStatus(p->shapes("shapes").empty() ? "Click objects or sub-shapes." : QString("A new value applies to them."), false);
@@ -4885,12 +4895,36 @@ void MainWindow::updateInstantOp() {
     }
     myInstantValue = value;
     if (myOp == Op::ChangeColor) updateColorOp();
+    else if (myOp == Op::Material) updateMaterialOp();
     else updateLookOp();
     // Kept: what was changed is not put back afterwards.
     for (const auto& [part, saved] : myColorOriginals) myInstantChanged.insert(part->id);
     for (const auto& [part, saved] : myLookOriginals) myInstantChanged.insert(part->id);
     myColorOriginals.clear();
     myLookOriginals.clear();
+}
+
+/// Material: the values given to the objects of the field (sub-shapes: their objects).
+void MainWindow::updateMaterialOp() {
+    DLOG_SLOW("MainWindow::updateMaterialOp");
+    OpPanel* p = myOpPanel;
+    const std::array<double, 3> m{std::clamp(p->number("reflection"), 0.0, 1.0), std::clamp(p->number("ambient"), 0.0, 1.0),
+                                  std::clamp(p->number("diffuse"), 0.0, 1.0)};
+    std::set<Part*> parts;
+    for (const TopoDS_Shape& s : p->shapes("shapes")) {
+        int index = 0;
+        Part* part = wholePartOf(s);
+        if (!part) part = subShapeOwner(s, index);
+        if (part) parts.insert(part);
+    }
+    for (Part* part : parts) {
+        if (part->material == m) continue;
+        refreshGeometry(part, [part, m] { part->material = m; }, false);
+        myInstantChanged.insert(part->id);
+    }
+    updateVisibility();
+    p->setStatus(parts.empty() ? "Click objects." : QString(), false);
+    if (!parts.empty()) setModified(true);
 }
 
 /// The objects of the selection, and those owning its sub-shapes.
@@ -5716,7 +5750,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
-        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
+        {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Material, "Material"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
         {Op::Ellipse, "New ellipse"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
         {Op::Helix, "Helical extrusion"}};
     return titles;
@@ -7807,9 +7841,9 @@ void MainWindow::startOp(Op op) {
                            op == Op::Mirror;
         const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                              op == Op::ReverseEdges ||
-                             op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
-        const bool copies = (gOptions.copy || parametricMode()) && op != Op::Detach &&
-                            op != Op::ChangeColor;  // "Make a copy" checked at start
+                             op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor || op == Op::Material;
+        const bool copies = (gOptions.copy || parametricMode()) && op != Op::Detach && op != Op::ChangeColor &&
+                            op != Op::Material;  // "Make a copy" checked at start
         if ((moves || changes) && !copies) {
             std::vector<Part*> touched = selectedObjects();
             if (changes)
@@ -8340,6 +8374,18 @@ void MainWindow::startOp(Op op) {
             }
             myLookOriginals.clear();
             myLookView = activeViewId();
+            break;
+        }
+        case Op::Material: {  // objects: reflection, ambient, diffuse (the first one's shown)
+            F shapes{"shapes", "Shapes", "click objects", K::Set, {}, TopAbs_SHAPE, true};
+            shapes.explode = false;
+            p->addField(-1, shapes);
+            const auto targets = lookTargets();
+            const Part* first = targets.empty() ? nullptr : targets.front();
+            auto initial = [first](int i) { return first ? materialValue(*first, i) : kDefaultMaterial[i]; };
+            p->addNumber(-1, "reflection", "Reflection (0 matte, 1 mirror)", initial(0), 0, 1, 2, 0.05);
+            p->addNumber(-1, "ambient", "Ambient (faces away from the light)", initial(1), 0, 1, 2, 0.05);
+            p->addNumber(-1, "diffuse", "Diffuse (added facing the light)", initial(2), 0, 1, 2, 0.05);
             break;
         }
         case Op::Triangulate: {

@@ -52,7 +52,8 @@ bool samePart(const Part& a, const Part& b) {
            a.viewLooks == b.viewLooks &&
            a.transparency == b.transparency && a.deflection == b.deflection && a.hasTextPosition == b.hasTextPosition &&
            (!a.hasTextPosition || a.textPosition.IsEqual(b.textPosition, 1e-12)) && a.display == b.display && a.inputs == b.inputs &&
-           a.sourceFile == b.sourceFile && a.meshSettings == b.meshSettings;
+           a.sourceFile == b.sourceFile && a.meshSettings == b.meshSettings && a.material == b.material &&
+           a.remake == b.remake && a.stale == b.stale && a.remakeError == b.remakeError;
 }
 
 /// Copy of an object's data without its presentations (they are not needed in
@@ -182,7 +183,7 @@ void MainWindow::restoreScene(const SceneState& state) {
                                          p->transparency != saved.transparency || p->deflection != saved.deflection ||
                                          p->hasTextPosition != saved.hasTextPosition ||
                                          !p->textPosition.IsEqual(saved.textPosition, 1e-12);
-            const bool colorChanged = !p->color.IsEqual(saved.color) || p->stale != saved.stale ||
+            const bool colorChanged = !p->color.IsEqual(saved.color) || p->material != saved.material || p->stale != saved.stale ||
                                       p->remakeError != saved.remakeError;  // (out of date: drawn in red)
             auto apply = [p, &saved] {
                 const Part::Presentations own = p->savePresentations();

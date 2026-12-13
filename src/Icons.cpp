@@ -416,6 +416,20 @@ QIcon editParametric() {
     }, true);
 }
 
+QIcon material() {
+    // A shaded ball with its highlight (how a surface takes the light).
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QRadialGradient g(QPointF(24, 22), 34, QPointF(22, 20));
+        g.setColorAt(0.0, QColor(255, 255, 255));
+        g.setColorAt(0.15, QColor(0x9a, 0xb6, 0xe8));
+        g.setColorAt(1.0, QColor(0x2a, 0x40, 0x78));
+        p.setPen(QPen(QColor(30, 36, 48), 2.5));
+        p.setBrush(g);
+        p.drawEllipse(QPointF(32, 32), 25, 25);
+    }, true);
+}
+
 QIcon lookAt() {
     // A blue face seen straight on, an arrow coming at it from the viewer (a circle with a dot).
     return render([](QPainter& p) {

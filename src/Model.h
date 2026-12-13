@@ -72,6 +72,9 @@ struct Part {
     /// `remakeError`: why its last Update failed (it kept its geometry).
     bool stale = false;
     QString remakeError;
+    /// Its material (Material): reflection (0 matte .. 1 mirror), ambient (the faces turned away from the
+    /// light), diffuse (added on the faces facing it); -1: the default.
+    std::array<double, 3> material{-1, -1, -1};
     QString name;
     PrimKind kind = PrimKind::Box;
     std::array<double, 3> base{0, 0, 0};  // base point, see prim::baseLabel()
