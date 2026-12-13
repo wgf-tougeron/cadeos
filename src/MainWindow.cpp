@@ -5119,7 +5119,7 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
             for (int r = 0; r < table->rowCount(); ++r) {
                 Row row{table->item(r, 0) ? table->item(r, 0)->text() : QString(),
                         table->item(r, 1) ? table->item(r, 1)->text() : QString(), 0, false};
-                row.ok = NumberEdit::parse(row.position, row.p);
+                row.ok = NumberEdit::evaluate(row.position, row.p);
                 rows.push_back(row);
             }
             std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
@@ -5149,8 +5149,8 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
             std::vector<std::pair<double, double>> points;  // position, radius (the numbers only)
             for (int r = 0; r < table->rowCount(); ++r) {
                 double p = 0, radius = 0;
-                if (table->item(r, 0) && table->item(r, 1) && NumberEdit::parse(table->item(r, 0)->text(), p) &&
-                    NumberEdit::parse(table->item(r, 1)->text(), radius))
+                if (table->item(r, 0) && table->item(r, 1) && NumberEdit::evaluate(table->item(r, 0)->text(), p) &&
+                    NumberEdit::evaluate(table->item(r, 1)->text(), radius))
                     points.push_back({p, radius});
             }
             double p = 0.5, radius = points.empty() ? 1.0 : points.back().second;
@@ -9690,7 +9690,7 @@ void MainWindow::updateOp() {
                 const QString ta = tab == 0 ? v.distance : tab == 1 ? v.distance1 : v.distanceA;
                 const QString tb = tab == 1 ? v.distance2 : tab == 2 ? v.angle : QString("0");
                 double a = 0, b = 0;
-                if (!NumberEdit::parse(ta, a) || !NumberEdit::parse(tb, b))
+                if (!NumberEdit::evaluate(ta, a) || !NumberEdit::evaluate(tb, b))
                     error = QString("Contour %1: not a number.").arg(i + 1);
                 values.push_back({a, b});
             }
@@ -9751,7 +9751,7 @@ void MainWindow::updateOp() {
                     std::vector<std::pair<double, double>> law;
                     for (const auto& [ptext, rtext] : myFilletRows[keys[i]]) {
                         double pos = 0, radius = 0;
-                        if (!NumberEdit::parse(ptext, pos) || !NumberEdit::parse(rtext, radius)) {
+                        if (!NumberEdit::evaluate(ptext, pos) || !NumberEdit::evaluate(rtext, radius)) {
                             error = QString("Contour %1: \"%2\" / \"%3\" is not a number.").arg(i + 1).arg(ptext, rtext);
                             break;
                         }

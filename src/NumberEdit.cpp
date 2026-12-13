@@ -35,14 +35,18 @@ NumberEdit::NumberEdit(double value, QWidget* parent) : QLineEdit(parent) {
 }
 
 bool NumberEdit::read(double& value, QString* error) const {
+    return evaluate(text(), value, error);
+}
+
+bool NumberEdit::evaluate(const QString& text, double& value, QString* error) {
     QString why;
-    if (parse(text(), value, &why)) return true;
+    if (parse(text, value, &why)) return true;
     if (!gLookup) {
         if (error) *error = why;
         return false;
     }
     QString name, expression;
-    const QString right = expr::isAssignment(text(), name, expression) ? expression : text();
+    const QString right = expr::isAssignment(text, name, expression) ? expression : text;
     QString exprError;
     if (expr::evaluate(right, gLookup, value, &exprError)) return true;
     if (error) *error = exprError;

@@ -43,6 +43,8 @@ public:
     using Lookup = std::function<bool(const QString& name, double& value)>;
     using Assign = std::function<void(const QString& name, const QString& expression)>;
     static void setParameters(Lookup lookup, Assign assign, std::function<bool()> keepReferences);
+    /// A number, or an expression of the parameters (tables: fillet radii...); false with the reason.
+    static bool evaluate(const QString& text, double& value, QString* error = nullptr);
     /// The parameter a text refers to ("h" or "h = ...": h); empty otherwise.
     static QString referenceIn(const QString& text);
 
