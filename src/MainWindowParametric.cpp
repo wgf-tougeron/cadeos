@@ -36,41 +36,35 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
         return false;
     }
     std::map<QString, std::vector<std::pair<TopoDS_Shape, QString>>> inputs;
-    myGhostRefs.clear();
+    std::vector<const Part*> ghostOwners;  // the ghosts it works on (owners first, below)
     const QJsonObject given = r["inputs"].toObject();
     for (auto it = given.begin(); it != given.end(); ++it)
         for (const QJsonValue& v : it.value().toArray()) {
             const QJsonObject ref = v.toObject();
-            // An object, or a ghost (deleted, kept unseen): its shape as it is now.
+            // An object, or a ghost (deleted, kept unseen; made again first when parametric).
             const qint64 uid = ref["uid"].toInteger();
             const Part* owner = partByUid(uid);
-            TopoDS_Shape whole;
-            QString name;
-            if (owner) {
-                whole = owner->shape;
-                name = owner->name;
-            } else if (ghostShape(uid, whole, error)) {
-                name = myGhosts[uid].name;
-            } else {
-                if (error.isEmpty()) error = "An input object is gone.";
-                return false;
+            if (!owner) {
+                TopoDS_Shape ignored;
+                if (!ghostShape(uid, ignored, error)) {
+                    if (error.isEmpty()) error = "An input object is gone.";
+                    return false;
+                }
+                owner = &myGhosts[uid];
+                if (std::find(ghostOwners.begin(), ghostOwners.end(), owner) == ghostOwners.end()) ghostOwners.push_back(owner);
             }
             const int index = ref["index"].toInt(0);
             if (index <= 0) {
-                inputs[it.key()].push_back({whole, name});
-                if (!owner) myGhostRefs.push_back({whole, ref});
+                inputs[it.key()].push_back({owner->shape, owner->name});
                 continue;
             }
             const auto type = TopAbs_ShapeEnum(ref["type"].toInt());
-            TopTools_IndexedMapOfShape ghostMap;
-            if (!owner) TopExp::MapShapes(whole, type, ghostMap);
-            const TopTools_IndexedMapOfShape& map = owner ? subShapeMap(owner, type) : ghostMap;
+            const TopTools_IndexedMapOfShape& map = subShapeMap(owner, type);
             if (index > map.Extent()) {
-                error = QString("%1 has no longer a sub-shape %2 of this type (numbering changed).").arg(name).arg(index);
+                error = QString("%1 has no longer a sub-shape %2 of this type (numbering changed).").arg(owner->name).arg(index);
                 return false;
             }
-            inputs[it.key()].push_back({map(index), QString("%1:%2_%3").arg(name, typeName(type)).arg(index)});
-            if (!owner) myGhostRefs.push_back({map(index), ref});
+            inputs[it.key()].push_back({map(index), QString("%1:%2_%3").arg(owner->name, typeName(type)).arg(index)});
         }
     clearSelectionNow();  // the panel takes these inputs only
     const PrimKind keptPrim = myPrimKind;
@@ -78,6 +72,7 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
     myAgentStart = true;
     startOp(*op);
     myAgentStart = false;
+    myRemakeOwners = ghostOwners;  // (after startOp: it ends the operation open, which empties them)
     myPrimKind = keptPrim;
     OpPanel* p = myOpPanel;
     if (!p) {
@@ -167,14 +162,11 @@ void MainWindow::editOperation(Part* part) {
 void MainWindow::editGhost(qint64 uid) {
     DLOG_SLOW("MainWindow::editGhost");
     const auto it = myGhosts.find(uid);
-    if (it == myGhosts.end() || it->second.remake.isEmpty()) return;
-    Part temp;  // (what openRemakePanel reads)
-    temp.uid = uid;
-    temp.name = it->second.name;
-    temp.remake = it->second.remake;
+    if (it == myGhosts.end() || !it->second.hasRemake()) return;
+    const QString name = it->second.name;
     myGhostsFresh.clear();
     QString error;
-    if (!openRemakePanel(&temp, error)) {
+    if (!openRemakePanel(&it->second, error)) {
         statusBar()->showMessage("Edit: " + error, 6000);
         return;
     }
@@ -182,16 +174,20 @@ void MainWindow::editGhost(qint64 uid) {
     myRemakeEdited = uid;
     showParametricMode();
     updateOp();
-    statusBar()->showMessage("Edit " + temp.name + " (deleted): its values; OK makes what depends on it stale.");
+    statusBar()->showMessage("Edit " + name + " (deleted): its values; OK makes what depends on it stale.");
 }
 
 /// OK on an object's parameters: its new shape and remake (its parents: the inputs now).
 void MainWindow::applyRemakeEdit(const OpRecord& record) {
     if (!partByUid(myRemakeEdited) && myGhosts.count(myRemakeEdited)) {  // a ghost: its values and tab
-        Ghost& g = myGhosts[myRemakeEdited];
+        Part& g = myGhosts[myRemakeEdited];
         g.remake["values"] = record.remake["values"];
         g.remake["tab"] = record.remake["tab"];
-        if (myOpResult && !myOpResult->shape.IsNull()) g.shape = ownPiece(g.remake, myOpResult->shape);
+        if (myOpResult && !myOpResult->shape.IsNull())
+            if (const TopoDS_Shape made = ownPiece(g.remake, myOpResult->shape); !made.IsNull()) {
+                g.placement = gp_Trsf();
+                g.setShape(made);
+            }
         clearOpResult();
         QJsonObject e = record.entry;
         e.remove("inPlace");
@@ -444,15 +440,15 @@ bool MainWindow::isRemakeInput(qint64 uid) const {
 bool MainWindow::ghostShape(qint64 uid, TopoDS_Shape& shape, QString& error) {
     const auto it = myGhosts.find(uid);
     if (it == myGhosts.end()) return false;
-    if (!it->second.remake.isEmpty() && !myGhostsFresh.count(uid)) {  // made again on its own inputs
+    if (it->second.hasRemake() && !myGhostsFresh.count(uid)) {  // made again on its own inputs
         myGhostsFresh.insert(uid);
-        Part temp;  // (only what remakeShape reads)
-        temp.uid = uid;
-        temp.name = it->second.name;
-        temp.remake = it->second.remake;
         TopoDS_Shape made;
         QString why;
-        if (remakeShape(&temp, made, why)) myGhosts[uid].shape = made;  // else: its last shape
+        if (remakeShape(&it->second, made, why)) {  // else: its last shape
+            Part& g = myGhosts[uid];
+            g.placement = gp_Trsf();
+            g.setShape(made);
+        }
     }
     shape = myGhosts[uid].shape;
     error.clear();
@@ -502,14 +498,17 @@ void MainWindow::readGhosts(const QJsonArray& ghosts) {
     myGhosts.clear();
     for (const QJsonValue& v : ghosts) {
         const QJsonObject o = v.toObject();
-        Ghost g;
+        Part g;
+        g.kind = PrimKind::Imported;  // (a plain shape)
         g.uid = o["uid"].toInteger();
         g.name = o["name"].toString();
         for (const QJsonValue& p : o["parents"].toArray()) g.parents.push_back(p.toInteger());
         g.remake = o["remake"].toObject();
         std::istringstream brep(QByteArray::fromBase64(o["brep"].toString().toLatin1()).toStdString());
         BRep_Builder builder;
-        BRepTools::Read(g.shape, brep, builder);
+        TopoDS_Shape shape;
+        BRepTools::Read(shape, brep, builder);
+        g.setShape(shape);
         if (g.uid != 0) myGhosts[g.uid] = g;
     }
 }

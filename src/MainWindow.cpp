@@ -3868,7 +3868,11 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     if (!p) return;
     while (it->childCount() > 0) removePartItem(it->child(0));  // its groups
     // Parametric objects are made from it: kept unseen (a ghost), to make them again on Update.
-    if (isRemakeInput(p->uid)) myGhosts[p->uid] = Ghost{p->uid, p->name, p->parents, p->remake, p->shape};
+    if (isRemakeInput(p->uid)) {
+        Part ghost = *p;  // its data, not its presentations
+        ghost.nullifyPresentations();
+        myGhosts[p->uid] = ghost;
+    }
     inheritParents(p);  // its children take its parents
     const auto& ctx = myViewer->context();
     for (const Handle(AIS_Shape)& o : p->presentations())
@@ -4846,6 +4850,11 @@ Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
     DLOG_SLOW("MainWindow::subShapeOwner");
     index = 0;
     if (sub.IsNull()) return nullptr;
+    for (const Part* g : myRemakeOwners)  // a remake on ghosts: theirs first
+        if (const int i = subShapeMap(g, sub.ShapeType()).FindIndex(sub)) {
+            index = i;
+            return const_cast<Part*>(g);
+        }
     for (const auto& up : myParts) {
         if (up->kind == PrimKind::Measure || up->shape.IsNull()) continue;
         if (const int i = subShapeMap(up.get(), sub.ShapeType()).FindIndex(sub)) {
@@ -4853,6 +4862,12 @@ Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
             return up.get();
         }
     }
+    for (const auto& [uid, g] : myGhosts)  // (only a ghost's own shapes can be found there)
+        if (!g.shape.IsNull())
+            if (const int i = subShapeMap(&g, sub.ShapeType()).FindIndex(sub)) {
+                index = i;
+                return const_cast<Part*>(&g);
+            }
     return nullptr;
 }
 
@@ -5952,6 +5967,7 @@ void MainWindow::finishOperation(bool accept) {
         myRemakeEdited = 0;
         showParametricMode();  // (the red frame of an edit goes)
     }
+    myRemakeOwners.clear();
     myInstantValue = QString();
     myInstantChanged.clear();
     if (accept) {  // changed in place or moved: their parametric descendants are stale
@@ -7423,8 +7439,12 @@ void MainWindow::moveMeasureLabel(const Handle(AIS_InteractiveObject)& dimension
 
 Part* MainWindow::wholePartOf(const TopoDS_Shape& shape) const {
     DLOG_SLOW("MainWindow::wholePartOf");
+    for (const Part* g : myRemakeOwners)  // a remake on ghosts: theirs first
+        if (g->shape.IsSame(shape)) return const_cast<Part*>(g);
     for (const auto& up : myParts)
         if (up->shape.IsSame(shape)) return up.get();
+    for (const auto& [uid, g] : myGhosts)
+        if (g.shape.IsSame(shape)) return const_cast<Part*>(&g);
     return nullptr;
 }
 

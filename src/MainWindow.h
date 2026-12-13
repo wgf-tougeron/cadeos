@@ -745,20 +745,14 @@ private:
 
     // Undo / redo (MainWindowUndo.cpp). Every committed change of the scene is
     // a step; operation sessions (transformation panel, T) are one step.
-    // Ghosts: objects deleted while parametric objects are made from them, kept unseen (saved, undone):
-    // their remake (parametric: made again on Update) and their last shape (frozen: an ordinary one, or
-    // when its remake fails). Forgotten when nothing depends on them any more.
-    struct Ghost {
-        qint64 uid = 0;
-        QString name;
-        std::vector<qint64> parents;
-        QJsonObject remake;
-        TopoDS_Shape shape;
-    };
-    std::map<qint64, Ghost> myGhosts;
+    // Ghosts: objects deleted while parametric objects are made from them, kept unseen (out of the tree,
+    // never drawn; saved, undone) as whole objects: their remake (parametric: made again on Update) and
+    // their last shape (frozen: an ordinary one, or when its remake fails). The operations find them as the
+    // owners of their sub-shapes (Fillet, Split...), first during a remake (`myRemakeOwners`). Forgotten
+    // when nothing depends on them any more.
+    std::map<qint64, Part> myGhosts;
+    std::vector<const Part*> myRemakeOwners;  // the ghosts a remake works on: owners before the others
     std::set<qint64> myGhostsFresh;  // made again during the present Update
-    /// The ghosts' shapes put in the panel by openRemakePanel, with their references (Edit: kept as inputs).
-    std::vector<std::pair<TopoDS_Shape, QJsonObject>> myGhostRefs;
     /// Whether a parametric object (or a ghost needed by one) is made from this uid.
     bool isRemakeInput(qint64 uid) const;
     /// A ghost's shape (made again once per Update when parametric). False: no such ghost.
@@ -811,7 +805,7 @@ private:
         int activeChannel = 0;
         QString label;  // what made this state (shown as "Undo <label>")
         QJsonArray journal;  // the journal follows undo / redo
-        std::map<qint64, Ghost> ghosts;  // ... and so do the ghosts
+        std::map<qint64, Part> ghosts;   // ... and so do the ghosts
         QJsonArray parameters;           // ... and the parameters (name, expression)
     };
     static QString describeChange(const SceneState& before, const SceneState& after);

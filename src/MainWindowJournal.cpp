@@ -172,13 +172,6 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
                 refs.append(ref);
                 addUnique(record.inputs, owner->uid);
                 if (!first) addUnique(record.tools, owner->uid);
-            } else {  // a ghost's (Edit of a parametric object made from a deleted one): its reference again
-                for (const auto& [shape, ref] : myGhostRefs)
-                    if (shape.IsSame(f.shapes[i])) {
-                        refs.append(ref);
-                        item["uid"] = ref["uid"];
-                        break;
-                    }
             }
             items.append(item);
         }
@@ -554,7 +547,7 @@ void MainWindow::journalContextMenu(const QPoint& pos) {
         for (const QJsonValue& v : e["made"].toArray()) {
             const qint64 uid = v.toObject()["uid"].toInteger();
             const Part* p = partByUid(uid);
-            if ((p && p->hasRemake()) || (!p && myGhosts.count(uid) && !myGhosts[uid].remake.isEmpty())) {
+            if ((p && p->hasRemake()) || (!p && myGhosts.count(uid) && myGhosts[uid].hasRemake())) {
                 editable = uid;
                 break;
             }
