@@ -43,7 +43,7 @@ public:
     virtual TopoDS_Shape inputsShape() const = 0;
     /// Inputs selected in the panel's lists, drawn in magenta. Null if none.
     virtual TopoDS_Shape highlightedShape() const { return TopoDS_Shape(); }
-    /// Called once what was selected before the operation has been taken.
+    /// Called once what was selected before the operation has been taken (the main field stays active).
     virtual void initialSelectionTaken() {}
     /// Back to the start of the operation (values reset, inputs kept).
     virtual void resetParameters() = 0;

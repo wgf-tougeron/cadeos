@@ -4263,7 +4263,7 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     }
     // An input may already be selected (several, in order, for a list of inputs).
     const OperationPanel::Pick initial = panel->takeSelection();
-    if (initial != OperationPanel::Pick::None) panel->initialSelectionTaken();  // on to the next field (axis...)
+    if (initial != OperationPanel::Pick::None) panel->initialSelectionTaken();  // the main field stays active
     mySyncingPanel = false;
     if (myOpPanel) syncPanelField(true);  // the selection: what the active field holds
     else if (initial != OperationPanel::Pick::None && panel->consumesSelection()) clearSelectionQuietly();
@@ -14123,6 +14123,8 @@ void MainWindow::startSketch() {
         if (part->name == "O" && myOpPanel->shape("origin").IsNull())
             myOpPanel->setFieldShape("origin", part->shape, part->name);
     }
+    myOpPanel->activateField("plane");  // the plane first, even given (not the optional directions)
+    applyPanelSelectionMode();
     updateOp();
     updateInputMarker();
 }

@@ -626,6 +626,10 @@ void OpPanel::applyValues(const QJsonArray& values) {
     }
 }
 
+void OpPanel::activateField(const QString& name) {
+    if (Field* f = field(name)) activate(f);
+}
+
 OpPanel::Field* OpPanel::field(const QString& name) const {
     for (const auto& f : myFields)
         if (f->spec.name == name) return f.get();
@@ -1121,12 +1125,10 @@ bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
 // ---------------------------------------------------------------------------
 
 void OpPanel::initialSelectionTaken() {
-    if (!myActive || myActive->spec.kind == FieldKind::Single) return;
-    for (Field* f : visibleFields())
-        if (f->shapes.empty()) {
-            activate(f);
-            return;
-        }
+    // At the opening, the main field (the first) is the active one, filled or not: never a secondary one
+    // (axis, tools, directions...).
+    const auto fields = visibleFields();
+    if (!fields.empty()) activate(fields.front());
 }
 
 TopAbs_ShapeEnum OpPanel::expectedInput() const {

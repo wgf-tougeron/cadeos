@@ -196,6 +196,8 @@ public:
     /// Fills a Single field (e.g. the center of an interactive rotation); no
     /// changed() signal.
     void setFieldShape(const QString& field, const TopoDS_Shape& shape, const QString& name);
+    /// This field becomes the active one (the next clicks fill it), filled or not.
+    void activateField(const QString& name);
     /// Every field emptied, the first one active (OK & Continue: the values stay).
     void clearInputs();
     /// Del: removes the items selected in the lists from them; false if none.
