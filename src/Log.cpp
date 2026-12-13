@@ -41,7 +41,7 @@ SlowCall::SlowCall(const char* what) : myWhat(what), myDepth(gSlowDepth++) {
 SlowCall::~SlowCall() {
     --gSlowDepth;
     const qint64 ms = myTimer.elapsed();
-    if (ms >= 50) write("speed", QString(myDepth * 2, ' ') + QString("%1: %2 ms").arg(myWhat).arg(ms));
+    if (ms >= 50) write("time", QString(myDepth * 2, ' ') + QString("%1: %2 ms").arg(myWhat).arg(ms));
 }
 
 }  // namespace dlog
