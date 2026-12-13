@@ -672,8 +672,8 @@ void tintWith(Part& part, const Quantity_Color& c);
 /// The material of an object (set again at each drawing: a tint never stays), its color doing the rest:
 /// drawn color x (ambient + diffuse x lighting) + reflection. By default a little reflection (not white
 /// when facing the light, not flat black either).
-constexpr double kDefaultMaterial[3] = {0.06, 0.3, 0.7};  // reflection, ambient, diffuse
-double materialValue(const Part& part, int i) { return part.material[i] >= 0 ? part.material[i] : kDefaultMaterial[i]; }
+double gDefaultMaterial[3] = {0.06, 0.3, 0.7};  // reflection, ambient, diffuse (preferences)
+double materialValue(const Part& part, int i) { return part.material[i] >= 0 ? part.material[i] : gDefaultMaterial[i]; }
 Graphic3d_MaterialAspect objectMaterial(const Part& part) {
     Graphic3d_MaterialAspect m(Graphic3d_NameOfMaterial_Plastified);
     const double r = materialValue(part, 0), a = materialValue(part, 1), d = materialValue(part, 2);
@@ -8382,7 +8382,7 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, shapes);
             const auto targets = lookTargets();
             const Part* first = targets.empty() ? nullptr : targets.front();
-            auto initial = [first](int i) { return first ? materialValue(*first, i) : kDefaultMaterial[i]; };
+            auto initial = [first](int i) { return first ? materialValue(*first, i) : gDefaultMaterial[i]; };
             p->addNumber(-1, "reflection", "Reflection (0 matte, 1 mirror)", initial(0), 0, 1, 2, 0.05);
             p->addNumber(-1, "ambient", "Ambient (faces away from the light)", initial(1), 0, 1, 2, 0.05);
             p->addNumber(-1, "diffuse", "Diffuse (added facing the light)", initial(2), 0, 1, 2, 0.05);
@@ -10844,6 +10844,10 @@ void MainWindow::restoreLayout() {
                                    ? Viewer::RotationStyle::SceneCenter
                                    : Viewer::RotationStyle::GravityPoint);
     setIsoLines(s->value("view/isoLines", 1).toInt());
+    {  // the material of objects without their own (Material): reflection, ambient, diffuse
+        const QStringList m = s->value("view/material").toString().split(' ', Qt::SkipEmptyParts);
+        for (int i = 0; i < 3 && i < m.size(); ++i) gDefaultMaterial[i] = std::clamp(m[i].toDouble(), 0.0, 1.0);
+    }
     gSnapPixels = s->value("view/snapPixels", 10.0).toDouble();
     gPreviewLimit = s->value("view/previewLimit", 20000.0).toDouble();
     gOptions.copy = s->value("operations/copy", false).toBool();
@@ -11064,6 +11068,12 @@ void MainWindow::setDefaultPrecision(double coefficient) {
 void MainWindow::setIsoLines(int count) {
     DLOG_SLOW("MainWindow::setIsoLines");
     gIsoLines = std::clamp(count, 0, 20);
+    reapplyAppearances();
+}
+
+/// Every object drawn again with the appearance preferences (isolines, default material).
+void MainWindow::reapplyAppearances() {
+    DLOG_SLOW("MainWindow::reapplyAppearances");
     const auto& ctx = myViewer->context();
     for (const auto& up : myParts) {
         applyAppearance(*up);
@@ -11225,6 +11235,24 @@ void MainWindow::showPreferences(const QString& openTab) {
         scheduleLayoutSave();
     });
     form->addRow("Isolines (wireframe)", isos);
+    // The material of objects without their own (Material): reflection, ambient, diffuse, 0 to 1.
+    const char* materialLabels[3] = {"Reflection (0 matte, 1 mirror)", "Ambient (faces away from the light)",
+                                     "Diffuse (added facing the light)"};
+    for (int i = 0; i < 3; ++i) {
+        auto* edit = new NumberEdit(gDefaultMaterial[i]);
+        edit->setStep(0.05);
+        onCommit(edit, [this, edit, refuse, i] {
+            bool ok = false;
+            const double v = edit->value(&ok);
+            if (!ok) return;
+            if (v < 0 || v > 1) return refuse(edit, "From 0 to 1");
+            edit->setStyleSheet(QString());
+            gDefaultMaterial[i] = v;
+            openSettings()->setValue("view/material", QString("%1 %2 %3").arg(gDefaultMaterial[0]).arg(gDefaultMaterial[1]).arg(gDefaultMaterial[2]));
+            reapplyAppearances();
+        });
+        form->addRow(QString("Default %1").arg(QString(materialLabels[i]).left(1).toLower() + QString(materialLabels[i]).mid(1)), edit);
+    }
     // The display precision of objects without their own: level n = coefficient 10^-n.
     auto* precision = new NumberEdit(-std::log10(gDefaultDeflection));
     precision->setStep(0.5);

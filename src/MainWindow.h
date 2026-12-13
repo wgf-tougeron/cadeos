@@ -217,6 +217,7 @@ private:
     void showPreferences(const QString& tab = QString());
     void setIconSize(int pixels);
     void setIsoLines(int count);
+    void reapplyAppearances();
     /// The display precision of the objects without their own (coefficient), applied.
     void setDefaultPrecision(double coefficient);  // preference: isolines per direction in wireframe
     void setUnitMeters(bool meters);  // preference: model length unit (base size 1 m / 1000 mm)
