@@ -537,7 +537,8 @@ QJsonArray OpPanel::values() const {
             o["value"] = reference.isEmpty() ? edit->text().trimmed() : reference;
             bool ok = false;
             const double value = edit->value(&ok);
-            isDefault = ok && value == v.defaultValue;
+            double plain = 0;  // (an expression is never the default: it is shown, it follows its parameters)
+            isDefault = ok && value == v.defaultValue && NumberEdit::parse(edit->text(), plain);
         } else if (auto* combo = qobject_cast<QComboBox*>(v.widget)) {
             o["value"] = combo->currentText();
             o["index"] = combo->currentIndex();
