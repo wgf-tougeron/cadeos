@@ -765,15 +765,6 @@ Hints:
                 }
                 if (std::find(parts.begin(), parts.end(), p) == parts.end()) parts.push_back(p);
             }
-            {  // parents of parametric objects that stay: refused
-                std::set<qint64> doomed;
-                for (const Part* p : parts) doomed.insert(p->uid);
-                const QStringList parents = parametricParentsAmong(doomed);
-                if (!parents.isEmpty()) {
-                    error = "Parents of parametric objects (the user dissociates them first): " + parents.join("; ") + ".";
-                    return QJsonArray();
-                }
-            }
             QJsonArray refs;
             for (Part* p : parts) refs.append(journalRef(p));
             for (Part* p : parts) removePartItem(itemFor(p));

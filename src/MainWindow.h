@@ -442,9 +442,6 @@ private:
     std::set<int> myInstantChanged;    // the objects changed since the panel opened (journal, selection)
     void updateInstantOp();  // Update: operations computed unseen (no preview, marks, hidden sources)
     void applyRemakeEdit(const OpRecord& record);
-    /// Of these objects about to be deleted, those a parametric object not deleted is made from ("A (for
-    /// B, C)"): they are not deleted (Dissociate first).
-    QStringList parametricParentsAmong(const std::set<qint64>& doomed) const;
     /// Dissociate: the selected parametric objects whose parent is selected too become ordinary (if there is
     /// no such pair: the selected parametric objects); they keep their shape.
     void dissociateSelection();
@@ -737,6 +734,27 @@ private:
 
     // Undo / redo (MainWindowUndo.cpp). Every committed change of the scene is
     // a step; operation sessions (transformation panel, T) are one step.
+    // Ghosts: objects deleted while parametric objects are made from them, kept unseen (saved, undone):
+    // their remake (parametric: made again on Update) and their last shape (frozen: an ordinary one, or
+    // when its remake fails). Forgotten when nothing depends on them any more.
+    struct Ghost {
+        qint64 uid = 0;
+        QString name;
+        std::vector<qint64> parents;
+        QJsonObject remake;
+        TopoDS_Shape shape;
+    };
+    std::map<qint64, Ghost> myGhosts;
+    std::set<qint64> myGhostsFresh;  // made again during the present Update
+    /// The ghosts' shapes put in the panel by openRemakePanel, with their references (Edit: kept as inputs).
+    std::vector<std::pair<TopoDS_Shape, QJsonObject>> myGhostRefs;
+    /// Whether a parametric object (or a ghost needed by one) is made from this uid.
+    bool isRemakeInput(qint64 uid) const;
+    /// A ghost's shape (made again once per Update when parametric). False: no such ghost.
+    bool ghostShape(qint64 uid, TopoDS_Shape& shape, QString& error);
+    void pruneGhosts();
+    QJsonArray ghostsJson() const;
+    void readGhosts(const QJsonArray& ghosts);
     struct SceneState {
         struct Entry {
             bool isCollection = false;
@@ -758,6 +776,7 @@ private:
         int activeChannel = 0;
         QString label;  // what made this state (shown as "Undo <label>")
         QJsonArray journal;  // the journal follows undo / redo
+        std::map<qint64, Ghost> ghosts;  // ... and so do the ghosts
     };
     static QString describeChange(const SceneState& before, const SceneState& after);
     QString myNextUndoLabel;  // the next step's name (an operation's), else worked out

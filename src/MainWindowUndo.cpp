@@ -99,6 +99,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
     state.channels[myActiveChannel] = captureSelection();
     state.activeChannel = myActiveChannel;
     state.journal = myJournal;
+    state.ghosts = myGhosts;
     return state;
 }
 
@@ -228,6 +229,7 @@ void MainWindow::restoreScene(const SceneState& state) {
     myChannels[myActiveChannel] = Channel();
     myLoading = false;
     myJournal = state.journal;  // the journal follows undo / redo
+    myGhosts = state.ghosts;
     scheduleJournal();
     updateCutMarks();  // items may have been recreated
     refreshProperties();

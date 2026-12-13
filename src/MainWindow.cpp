@@ -3616,19 +3616,6 @@ void MainWindow::deleteSelection() {
         }
     }
     if (!locked.isEmpty()) statusBar()->showMessage("Locked, not deleted: " + locked.join(", "), 6000);
-    // Parents of parametric objects that stay: not deleted (Dissociate first).
-    {
-        std::set<qint64> doomed;
-        for (QTreeWidgetItem* it : myTree->selectedItems())
-            walk(it, [&](QTreeWidgetItem* inside) {
-                if (const Part* p = partOf(inside)) doomed.insert(p->uid);
-            });
-        const QStringList parents = parametricParentsAmong(doomed);
-        if (!parents.isEmpty()) {
-            statusBar()->showMessage("Parametric parents, not deleted (Dissociate first): " + parents.join("; "), 8000);
-            return;
-        }
-    }
     const auto selectedItems = myTree->selectedItems();
     if (selectedItems.isEmpty()) return;
     // No confirmation (issue 168): Ctrl+Z gives them back.
@@ -3861,6 +3848,8 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     Part* p = partOf(it);
     if (!p) return;
     while (it->childCount() > 0) removePartItem(it->child(0));  // its groups
+    // Parametric objects are made from it: kept unseen (a ghost), to make them again on Update.
+    if (isRemakeInput(p->uid)) myGhosts[p->uid] = Ghost{p->uid, p->name, p->parents, p->remake, p->shape};
     inheritParents(p);  // its children take its parents
     const auto& ctx = myViewer->context();
     for (const Handle(AIS_Shape)& o : p->presentations())
@@ -3875,6 +3864,7 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     myParts.erase(std::remove_if(myParts.begin(), myParts.end(),
                                  [p](const auto& up) { return up.get() == p; }),
                   myParts.end());
+    pruneGhosts();  // (it may have been the last one needing some)
 }
 
 /// New collection holding the selected objects (moved into it); an empty one
@@ -4120,6 +4110,7 @@ void MainWindow::collectionToCompound() {
 void MainWindow::clearScene() {
     DLOG_SLOW("MainWindow::clearScene");
     finishOperation();
+    myGhosts.clear();
     mySubShapeMaps.clear();
     const auto& ctx = myViewer->context();
     for (const auto& p : myParts) {
@@ -10500,6 +10491,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     content.app["nextUid"] = myNextUid;
     if (!myExportFolder.isEmpty()) content.app["exportFolder"] = myExportFolder;
     content.app["journal"] = myJournal;
+    if (!myGhosts.empty()) content.app["ghosts"] = ghostsJson();  // deleted, still needed by parametric objects
     for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
         content.app[it.key()] = it.value();
 
@@ -10563,6 +10555,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     myExportFolder = content.app["exportFolder"].toString();
     giveUids();
     myJournal = content.app["journal"].toArray();
+    readGhosts(content.app["ghosts"].toArray());
     for (int i = 0; i < myJournal.size(); ++i) {  // (no times kept: older journals had them)
         QJsonObject e = myJournal[i].toObject();
         if (e.remove("time"), true) myJournal[i] = e;
