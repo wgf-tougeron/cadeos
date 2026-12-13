@@ -780,6 +780,13 @@ private:
     /// Where a parameter is used: other parameters, parametric objects (their remakes' values).
     QStringList parameterUsers(const QString& name, std::vector<Part*>* objects = nullptr) const;
     void markParameterUsersStale(const QString& name);
+    /// Tree rows marked (#ff0055) without selecting them: a parameter's users, the journal's links.
+    void markInTree(const std::vector<Part*>& parts);
+    /// A journal link clicked: its shapes marked in the tree and the active view (#ff0055), the selection kept
+    /// (the same link again: unmarked).
+    void showJournalMarks(const std::vector<Part*>& parts, const std::vector<TopoDS_Shape>& shapes, const QString& link);
+    Handle(AIS_Shape) myJournalMarker;
+    QString myJournalMarked;
     /// A field's "h = expression": h made or changed (its users out of date).
     void setParameter(const QString& name, const QString& expression);
     QJsonArray parametersJson() const;

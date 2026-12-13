@@ -341,6 +341,8 @@ std::vector<int> MainWindow::historyIn(const QJsonArray& journal, std::set<qint6
 
 /// The history of the selected objects (historyOf), with its folds and links.
 void MainWindow::refreshJournal(bool keepScroll) {
+    // Another selection: the marks of a link clicked go.
+    if (!keepScroll && !myJournalMarked.isEmpty()) showJournalMarks({}, {}, QString());
     if (myTree) myTree->viewport()->update();  // the lineage arrows (parents may have changed)
     if (!myJournalView || !myJournalDock->isVisible() || myJournalDock->visibleRegion().isEmpty()) return;
     DLOG_SLOW("MainWindow::refreshJournal");
@@ -445,12 +447,20 @@ void MainWindow::refreshJournal(bool keepScroll) {
             const QJsonObject field = f.toObject();
             rows += row(field["label"].toString(), refs(field["items"].toArray()), field["items"].toArray());
         }
+        // A parametric operation (Edit can open it again): its values in red.
+        bool editable = false;
+        if (e["kind"].toString() == "operation")
+            for (const QJsonValue& m : e["made"].toArray()) {
+                const qint64 uid = m.toObject()["uid"].toInteger();
+                const Part* made = partByUid(uid);
+                if ((made && made->hasRemake()) || (!made && myGhosts.count(uid) && myGhosts[uid].hasRemake())) editable = true;
+            }
         for (const QJsonValue& v : e["values"].toArray()) {
             const QJsonObject o = v.toObject();
             if (o["default"].toBool()) continue;  // only what was set
             const QJsonValue value = o["value"];
-            rows += row(o["label"].toString(),
-                        (value.isBool() ? QString(value.toBool() ? "yes" : "no") : value.toString()).toHtmlEscaped());
+            const QString text = (value.isBool() ? QString(value.toBool() ? "yes" : "no") : value.toString()).toHtmlEscaped();
+            rows += row(o["label"].toString(), editable ? "<span style='color:#d00000'>" + text + "</span>" : text);
         }
         if (e.contains("deleted")) rows += row("Deleted", refs(e["deleted"].toArray()));
         html += QString("<p style='margin-top:6px; margin-bottom:2px'>%1</p>").arg(title);
@@ -483,50 +493,35 @@ void MainWindow::journalLinkClicked(const QUrl& url) {
         }
         return;
     }
-    if (parts[0] == "all") {  // every shape of a field (those still existing)
+    // A shape, or every shape of a field (those still existing): marked in the tree and the view (#ff0055),
+    // the selection (so the journal shown) kept; the same link again: unmarked.
+    std::vector<Part*> marked;
+    std::vector<TopoDS_Shape> shapes;
+    auto take = [&](const QJsonObject& r) {
+        Part* p = partByUid(r["uid"].toInteger());
+        if (!p) return;
+        if (std::find(marked.begin(), marked.end(), p) == marked.end()) marked.push_back(p);
+        if (r.contains("index")) {
+            if (r["geom"].toString() != p->geomKey) return;  // its object changed since
+            const TopTools_IndexedMapOfShape& map = subShapeMap(p, TopAbs_ShapeEnum(r["type"].toInt()));
+            const int index = r["index"].toInt();
+            if (index >= 1 && index <= map.Extent()) shapes.push_back(map(index));
+        } else {
+            shapes.push_back(p->shape);
+        }
+    };
+    if (parts[0] == "all") {
         const size_t g = parts[1].toUInt();
         if (g >= myJournalGroups.size()) return;
-        Channel c;
-        for (const QJsonValue& v : myJournalGroups[g]) {
-            const QJsonObject r = v.toObject();
-            Part* p = partByUid(r["uid"].toInteger());
-            if (!p) continue;
-            if (QTreeWidgetItem* it = itemFor(p))
-                for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) up->setExpanded(true);
-            if (r.contains("index")) {
-                if (r["geom"].toString() != p->geomKey) continue;  // its object changed since
-                const TopTools_IndexedMapOfShape& map = subShapeMap(p, TopAbs_ShapeEnum(r["type"].toInt()));
-                const int index = r["index"].toInt();
-                if (index >= 1 && index <= map.Extent()) c.subShapes.push_back({p->id, map(index), r["name"].toString()});
-            } else if (std::find(c.parts.begin(), c.parts.end(), p->id) == c.parts.end()) {
-                c.parts.push_back(p->id);
-            }
-        }
-        clearSelectionNow();
-        restoreSelection(c);
+        for (const QJsonValue& v : myJournalGroups[g]) take(v.toObject());
+    } else if (parts[0] == "sub" && parts.size() >= 5) {
+        take(QJsonObject{{"uid", parts[1].toLongLong()}, {"type", parts[2].toInt()}, {"index", parts[3].toInt()}, {"geom", parts[4]}});
+    } else if (parts[0] == "obj") {
+        take(QJsonObject{{"uid", parts[1].toLongLong()}});
+    } else {
         return;
     }
-    Part* part = partByUid(parts[1].toLongLong());
-    QTreeWidgetItem* item = itemFor(part);
-    if (!item) return;
-    for (QTreeWidgetItem* up = item->parent(); up; up = up->parent()) up->setExpanded(true);
-    // A sub-shape: selected itself while its object is still the one it was taken from.
-    if (parts[0] == "sub" && parts.size() >= 5 && parts[4] == part->geomKey) {
-        const auto type = TopAbs_ShapeEnum(parts[2].toInt());
-        const int index = parts[3].toInt();
-        const TopTools_IndexedMapOfShape& map = subShapeMap(part, type);
-        if (index >= 1 && index <= map.Extent()) {
-            Channel c;
-            c.subShapes.push_back({part->id, map(index), url.toString()});
-            restoreSelection(c);
-            myTree->scrollToItem(item);
-            return;
-        }
-    }
-    myTree->clearSelection();
-    item->setSelected(true);
-    myTree->setCurrentItem(item);
-    myTree->scrollToItem(item);
+    showJournalMarks(marked, shapes, url.toString());
 }
 
 void MainWindow::journalContextMenu(const QPoint& pos) {

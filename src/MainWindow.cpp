@@ -16049,7 +16049,8 @@ void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
     const QBrush brush = failed  ? QBrush(QColor(0xc0, 0x20, 0x20))
                          : stale ? QBrush(QColor(0x80, 0x80, 0x80))
                                  : QBrush();
-    if (it->foreground(kColName) != brush) it->setForeground(kColName, brush);
+    if (it->foreground(kColName) != brush && !it->data(0, Qt::UserRole + 40).toBool())  // (marked: white on #ff0055)
+        it->setForeground(kColName, brush);
     it->setToolTip(kColName, failed  ? "Update failed: " + p->remakeError
                              : stale ? "Out of date: what it is made from changed (Update)"
                                      : QString());

@@ -4,6 +4,12 @@
 #include "MainWindow.h"
 #include "Icons.h"
 #include "Sketch.h"
+#include "Viewer.h"
+
+#include <AIS_InteractiveContext.hxx>
+#include <AIS_Shape.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
 
 #include <QDialog>
 #include <QHBoxLayout>
@@ -99,16 +105,7 @@ void MainWindow::createParametersPanel(QDockWidget::DockWidgetFeatures features)
         std::vector<Part*> users;
         for (const QModelIndex& i : myParametersTable->selectionModel()->selectedRows())
             if (i.row() < int(myParameters.size())) parameterUsers(myParameters[size_t(i.row())].name, &users);
-        const QBrush magenta(QColor(0xf0, 0xb0, 0xf0));
-        QSignalBlocker block(myTree);
-        for (QTreeWidgetItem* it : partItems()) {
-            const bool used = std::find(users.begin(), users.end(), partOf(it)) != users.end();
-            const bool marked = it->data(0, Qt::UserRole + 40).toBool();
-            if (used == marked) continue;
-            it->setData(0, Qt::UserRole + 40, used);
-            for (int c = 0; c < myTree->columnCount(); ++c) it->setBackground(c, used ? magenta : QBrush());
-            if (used) myTree->scrollToItem(it);
-        }
+        markInTree(users);
     });
 }
 
@@ -319,4 +316,48 @@ void MainWindow::updateSketchesFromParameters() {
         updateSketchObject(part, s, shape, auxiliary);  // (its parametric children out of date)
     }
     if (!failed.isEmpty()) statusBar()->showMessage("Not solved with the new values (unchanged): " + failed.join(", "), 8000);
+}
+
+void MainWindow::markInTree(const std::vector<Part*>& parts) {
+    const QBrush mark(QColor(0xff, 0x00, 0x55)), text(Qt::white);
+    QSignalBlocker block(myTree);
+    bool first = true;
+    for (QTreeWidgetItem* it : partItems()) {
+        const bool marked = std::find(parts.begin(), parts.end(), partOf(it)) != parts.end();
+        if (marked == it->data(0, Qt::UserRole + 40).toBool()) continue;
+        it->setData(0, Qt::UserRole + 40, marked);
+        for (int c = 0; c < myTree->columnCount(); ++c) {
+            it->setBackground(c, marked ? mark : QBrush());
+            it->setForeground(c, marked ? text : QBrush());
+        }
+        if (marked && first) {
+            for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) up->setExpanded(true);
+            myTree->scrollToItem(it);
+            first = false;
+        }
+    }
+    updateRemakeStyles();  // (unmarked: a stale object's own look again)
+}
+
+void MainWindow::showJournalMarks(const std::vector<Part*>& parts, const std::vector<TopoDS_Shape>& shapes, const QString& link) {
+    const auto& ctx = myViewer->context();
+    if (!myJournalMarker.IsNull()) ctx->Remove(myJournalMarker, Standard_False);
+    myJournalMarker.Nullify();
+    const bool again = link == myJournalMarked;
+    myJournalMarked = again ? QString() : link;
+    markInTree(again ? std::vector<Part*>{} : parts);
+    if (!again && !shapes.empty()) {
+        TopoDS_Compound all;
+        BRep_Builder b;
+        b.MakeCompound(all);
+        for (const TopoDS_Shape& s : shapes) b.Add(all, s);
+        myJournalMarker = new AIS_Shape(all);
+        const Quantity_Color color(1.0, 0.0, 0x55 / 255.0, Quantity_TOC_sRGB);
+        myJournalMarker->SetColor(color);
+        myJournalMarker->SetWidth(3.0);
+        ctx->Display(myJournalMarker, AIS_WireFrame, -1, Standard_False);  // not selectable
+        ctx->SetZLayer(myJournalMarker, Graphic3d_ZLayerId_Topmost);
+        myViewer->showOnlyHere(myJournalMarker);
+    }
+    ctx->UpdateCurrentViewer();
 }
