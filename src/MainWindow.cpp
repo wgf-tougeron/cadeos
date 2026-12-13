@@ -1377,8 +1377,8 @@ void MainWindow::createActions() {
     // Parametric (down until released): the objects made stay linked to what they are made from.
     myParametricAct = editMenu->addAction(icons::parametric(), "Parametric");
     myParametricAct->setCheckable(true);
-    myParametricAct->setToolTip("Parametric: the objects made stay linked to their parents (always a copy; "
-                                "Detach and the options deleting inputs off)");
+    myParametricAct->setToolTip("Parametric: the objects made stay linked to their parents (Detach and the "
+                                "options deleting inputs off)");
     connect(myParametricAct, &QAction::toggled, this, [this](bool on) {
         updateDisplayActions();
         showParametricMode();
@@ -7897,7 +7897,7 @@ void MainWindow::startOp(Op op) {
         const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                              op == Op::ReverseEdges ||
                              op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
-        const bool copies = (gOptions.copy || parametricMode()) && op != Op::Detach &&
+        const bool copies = gOptions.copy && op != Op::Detach &&
                             op != Op::ChangeColor;  // "Make a copy" checked at start
         if ((moves || changes) && !copies) {
             std::vector<Part*> touched = selectedObjects();
@@ -8726,12 +8726,9 @@ void MainWindow::startOp(Op op) {
                     if (p->fieldTab(field) != -2) p->setFieldShape(field, o->shape, o->name);
             if (o->name == "OZ" && p->fieldTab("axis") != -2) p->setFieldShape("axis", o->shape, o->name);
         }
-    // Parametric: always a copy; nothing deleting or changing the inputs.
+    // Parametric: nothing deleting the inputs (Make a copy free: in place, the object changes, its parametric
+    // children become out of date; only new objects are parametric).
     if (parametricMode()) {
-        if (p->hasOption("copy")) {
-            p->setOption("copy", true);
-            p->setOptionEnabled("copy", false);
-        }
         for (const char* option : {"deleteSources", "deleteTools", "removeOriginals"})
             if (p->hasOption(option)) {
                 p->setOption(option, false);
@@ -10490,6 +10487,14 @@ void MainWindow::updateDisplayActions() {
     // Update: a stale parametric object selected; Update all: one in the study.
     auto stale = [](const Part* p) { return p->hasRemake() && p->stale; };
     if (myUpdateAct) myUpdateAct->setEnabled(std::any_of(parts.begin(), parts.end(), stale));
+    // Dissociate: a parametric object and one of its parents selected.
+    if (myDissociateAct) {
+        std::set<qint64> uids;
+        for (const Part* p : parts) uids.insert(p->uid);
+        myDissociateAct->setEnabled(std::any_of(parts.begin(), parts.end(), [&](const Part* p) {
+            return p->hasRemake() && std::any_of(p->parents.begin(), p->parents.end(), [&](qint64 u) { return uids.count(u) > 0; });
+        }));
+    }
     if (myUpdateAllAct)
         myUpdateAllAct->setEnabled(std::any_of(myParts.begin(), myParts.end(), [&](const auto& up) { return stale(up.get()); }));
     if (myEditSketchAct) myEditSketchAct->setEnabled(!mySketching && selectedSketch());

@@ -353,11 +353,8 @@ void MainWindow::dissociateSelection() {
     for (Part* p : selected)
         if (p->hasRemake() && std::any_of(p->parents.begin(), p->parents.end(), [&](qint64 u) { return uids.count(u) > 0; }))
             targets.push_back(p);
-    if (targets.empty())  // no pair: the parametric objects selected
-        for (Part* p : selected)
-            if (p->hasRemake()) targets.push_back(p);
     if (targets.empty()) {
-        statusBar()->showMessage("Dissociate: select parametric objects (or one with its parent).", 3000);
+        statusBar()->showMessage("Dissociate: select a parametric object and its parent.", 3000);
         return;
     }
     finishOperation(false);
@@ -390,10 +387,17 @@ void MainWindow::makeSelectionParametric() {
     beginUndoGroup();
     for (Part* p : selectedObjects()) {
         if (p->hasRemake()) continue;
-        // The journal entry that made it (the last one), with its remake.
+        // The journal entry that made it (the last one), with its remake; not if an operation changed it since
+        // (moved, filleted in place...: its remake would undo that).
         QJsonObject remake;
-        for (int i = int(myJournal.size()) - 1; i >= 0 && remake.isEmpty(); --i) {
+        bool changedSince = false;
+        static const QStringList looks = {"Change color", "Transparency", "Display precision", "Triangulate"};
+        for (int i = int(myJournal.size()) - 1; i >= 0 && remake.isEmpty() && !changedSince; --i) {
             const QJsonObject e = myJournal[i].toObject();
+            if (e["kind"].toString() == "operation" && !looks.contains(e["op"].toString()))
+                for (const QJsonValue& c : e["changed"].toArray())
+                    if (c.toObject()["uid"].toInteger() == p->uid) changedSince = true;
+            if (changedSince) break;
             const QJsonArray made = e["made"].toArray();
             for (int k = 0; k < made.size(); ++k)
                 if (made[k].toObject()["uid"].toInteger() == p->uid) {
@@ -403,7 +407,7 @@ void MainWindow::makeSelectionParametric() {
                 }
         }
         if (remake.isEmpty()) {
-            refused << p->name;
+            refused << p->name + (changedSince ? " (changed in place since it was made)" : "");
             continue;
         }
         refreshGeometry(p, [p, remake] { p->remake = remake; });
@@ -417,7 +421,8 @@ void MainWindow::makeSelectionParametric() {
     if (!changed.isEmpty()) setModified(true);
     endUndoGroup();
     statusBar()->showMessage(refused.isEmpty() ? QString("Parametric now: %1 object(s).").arg(changed.size())
-                                               : "Not made by an operation (or before Cadeos kept it): " + refused.join(", "),
+                                               : "Not made parametric (not made by an operation, or before Cadeos kept it): " +
+                                                     refused.join(", "),
                              refused.isEmpty() ? 3000 : 8000);
 }
 

@@ -418,8 +418,8 @@ private:
         QJsonObject remake;          // the operation again, for parametric objects (Part::remake)
         bool valid = false;
     };
-    // Parametric (a button staying down): the objects made get their remake; Make a copy forced, what
-    // changes or deletes inputs (Detach, Delete the sources / tools, Remove originals) off.
+    // Parametric (a button staying down): the objects made get their remake; what deletes inputs (Detach,
+    // Delete the sources / tools, Remove originals) off.
     QAction* myParametricAct = nullptr;
     QAction* myDetachAct = nullptr;
     QAction* myUpdateAct = nullptr;
@@ -453,8 +453,8 @@ private:
     std::set<int> myInstantChanged;    // the objects changed since the panel opened (journal, selection)
     void updateInstantOp();  // Update: operations computed unseen (no preview, marks, hidden sources)
     void applyRemakeEdit(const OpRecord& record);
-    /// Dissociate: the selected parametric objects whose parent is selected too become ordinary (if there is
-    /// no such pair: the selected parametric objects); they keep their shape.
+    /// Dissociate: the selected parametric objects whose parent is selected too become ordinary; they keep their
+    /// shape.
     void dissociateSelection();
     /// Make parametric: the selected ordinary objects made by an operation take its remake (from the
     /// journal): they become parametric, children of what they were made from.
