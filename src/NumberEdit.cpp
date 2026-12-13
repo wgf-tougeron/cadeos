@@ -62,10 +62,10 @@ void NumberEdit::commitParameters() {
     const bool assigns = expr::isAssignment(text(), name, expression);
     if (assigns && gAssign) gAssign(name, expression);
     if (!read(v, nullptr)) return;  // (red: the reason in its tooltip)
+    // Parametric: what was typed ("h = 12" shows h, "D + cos(rad(a)) / 2" stays); otherwise its value.
     const bool keep = gKeepReferences && gKeepReferences();
-    const QString reference = referenceIn(text());
     QString shown = format(v);
-    if (keep) shown = reference.isEmpty() ? text().trimmed() : reference + "=" + format(v);
+    if (keep) shown = assigns ? name : text().trimmed();
     if (shown != text()) setText(shown);
 }
 
