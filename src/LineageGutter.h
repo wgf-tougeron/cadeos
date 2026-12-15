@@ -21,8 +21,8 @@ namespace lineage {
 struct Links {
     QTreeWidgetItem* selected = nullptr;
     std::vector<QTreeWidgetItem*> parents, children;
-    bool parametricParents = false;          // the selected object is made again from its parents
-    std::vector<bool> parametricChildren;    // each child: made again from the selected object
+    bool parametricParents = false;          // the selected object is out of date (its links dashed)
+    std::vector<bool> parametricChildren;    // each child: out of date (its link dashed)
 };
 
 struct Arrow {

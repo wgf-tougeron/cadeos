@@ -11,8 +11,6 @@ namespace {
 
 const QColor kParentColor(0x2f, 0x6f, 0xd0);  // from a parent to the selected object
 const QColor kChildColor(0x2e, 0x9a, 0x4a);   // from the selected object to a child
-const QColor kParametricParentColor(0xe8, 0x4a, 0x4a);  // the same, parametric links: a light red,
-const QColor kParametricChildColor(0xc8, 0x8a, 0x10);   // an amber brown
 
 // x of the circles and of the two vertical lines, from the viewport's right edge.
 // The right edge: the end of the names column (columns may follow it: the mesh icons).
@@ -75,12 +73,14 @@ void paint(QPainter& painter, const QTreeWidget* tree, const std::vector<Arrow>&
     painter.setRenderHint(QPainter::Antialiasing);
     const double bx = bulletX(tree);
     auto draw = [&](const Arrow& a, bool thick) {
-        const QColor color = a.parent ? (a.parametric ? kParametricParentColor : kParentColor)
-                                      : (a.parametric ? kParametricChildColor : kChildColor);
+        // Blue / green; dashed when the link is out of date (the child made before its parent changed).
+        const QColor color = a.parent ? kParentColor : kChildColor;
         const double lane = laneX(tree, a.parent);
         double self, far;
         ends(a, self, far);
-        painter.setPen(QPen(color, thick ? 3.0 : 1.5));
+        QPen pen(color, thick ? 3.0 : 1.5);
+        if (a.parametric) pen.setDashPattern({3.0, 2.0});
+        painter.setPen(pen);
         painter.setBrush(Qt::NoBrush);
         QPolygonF line;
         line << QPointF(bx, far) << QPointF(lane, far) << QPointF(lane, self) << QPointF(bx, self);

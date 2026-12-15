@@ -394,10 +394,9 @@ QIcon treeIcon(const Part& part, int state = 0) {
     const bool empty = kind != PrimKind::Measure && isEmptyShape(part.shape);
     auto it = cache.find({kind, false});
     if (it == cache.end()) it = cache.emplace(std::make_pair(kind, false), icons::shapeType(kind)).first;
-    // Parametric, out of date (or its Update failed): red while shown.
+    // Out of date (or its Update failed): orange while shown and active; otherwise the usual blue.
     const bool stale = part.hasRemake() && (part.stale || !part.remakeError.isEmpty());
-    // Parametric (up to date): orange instead of the active objects' blue.
-    return iconVariant(it->second, empty || state == 2 ? 3 : stale ? 4 : state == 1 ? (part.hasRemake() ? 5 : 1) : 0);
+    return iconVariant(it->second, empty || state == 2 ? 3 : state == 1 ? (stale ? 5 : 1) : 0);
 }
 
 Quantity_Color occColor(const QColor& c) {
@@ -753,8 +752,7 @@ void applyAppearance(Part& part) {
     // meshed" for shells and it would mesh them again, on one core).
     for (const Handle(AIS_Shape)& o : {part.ais, part.subShaded})
         if (!o.IsNull()) o->Attributes()->SetAutoTriangulation(Standard_False);
-    // Parametric, out of date (or its Update failed): drawn in red until made again.
-    if (part.hasRemake() && (part.stale || !part.remakeError.isEmpty())) tintWith(part, Quantity_Color(0.85, 0.15, 0.15, Quantity_TOC_sRGB));
+    // (out of date: drawn as usual; the tree's orange icon says it)
 }
 
 /// Color of what an operation is making (preview, moved objects) and of the
@@ -2783,14 +2781,14 @@ void MainWindow::createSidePanel() {
         const Part* part = partOf(current);
         if (!part) return links;
         links.selected = current;
-        links.parametricParents = part->hasRemake();
+        links.parametricParents = part->hasRemake() && part->stale;  // dashed: out of date
         for (qint64 uid : part->parents)
             if (QTreeWidgetItem* it = itemFor(partByUid(uid))) links.parents.push_back(it);
         for (const auto& up : myParts)
             if (std::find(up->parents.begin(), up->parents.end(), part->uid) != up->parents.end())
                 if (QTreeWidgetItem* it = itemFor(up.get())) {
                     links.children.push_back(it);
-                    links.parametricChildren.push_back(up->hasRemake());
+                    links.parametricChildren.push_back(up->hasRemake() && up->stale);
                 }
         return links;
     }, [this](const std::vector<QTreeWidgetItem*>& items) {  // a click on the arrows: all their objects
