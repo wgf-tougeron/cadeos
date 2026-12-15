@@ -347,11 +347,9 @@ void MainWindow::refreshJournal(bool keepScroll) {
     if (myTree) myTree->viewport()->update();  // the lineage arrows (parents may have changed)
     if (!myJournalView || !myJournalDock->isVisible() || myJournalDock->visibleRegion().isEmpty()) return;
     DLOG_SLOW("MainWindow::refreshJournal");
-    std::set<qint64> wanted;
-    for (const Part* p : selectedObjects()) wanted.insert(p->uid);
-    for (const SubShape& s : selectedSubShapes())
-        if (s.part) wanted.insert(s.part->uid);
-    const std::vector<int> history = historyOf(wanted);
+    // Global: everything done, in order (the lineage is in the tree's arrows).
+    std::vector<int> history;
+    for (int i = 0; i < myJournal.size(); ++i) history.push_back(i);
 
     const QString text = palette().color(QPalette::Text).name();
     myJournalView->document()->setDefaultStyleSheet(
@@ -459,7 +457,8 @@ void MainWindow::refreshJournal(bool keepScroll) {
                             .arg(folded ? "journal-folded" : "journal-open")
                             .arg(e["title"].toString().toHtmlEscaped());
         if (e.contains("made")) title += " <span class='gone'>&rarr;</span> " + refs(e["made"].toArray());
-        if (editable) {  // parametric: its name and what it made in red too
+        editable = false;  // (no red any more: everything is editable)
+        if (editable) {
             title.replace("<a name=", "<a style='color:#d00000' name=");
             title.replace("<a href='obj:", "<a style='color:#d00000' href='obj:");
             title.replace("<span class='gone'>", "<span class='gone' style='color:#d00000'>");

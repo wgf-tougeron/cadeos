@@ -404,14 +404,14 @@ QIcon editParametric() {
         const QPointF body[] = {{-14, -8}, {20, -8}, {20, 8}, {-14, 8}};
         const QPointF tip[] = {{-14, -8}, {-28, 0}, {-14, 8}};
         p.setPen(QPen(ink, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(QColor(0xd0, 0x30, 0x30));
+        p.setBrush(QColor(0x3a, 0x7b, 0xd5));  // blue
         p.drawPolygon(body, 4);
         p.setBrush(QColor(0xf0, 0xd8, 0xa8));  // the wood
         p.drawPolygon(tip, 3);
         p.setBrush(ink);  // the lead
         const QPointF lead[] = {{-23, -2.9}, {-28, 0}, {-23, 2.9}};
         p.drawPolygon(lead, 3);
-        p.setBrush(QColor(0xe8, 0x9a, 0xa0));  // the eraser
+        p.setBrush(QColor(0xa8, 0xc8, 0xf0));  // the eraser
         p.drawRect(QRectF(20, -8, 7, 16));
     }, true);
 }

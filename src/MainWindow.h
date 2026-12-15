@@ -427,7 +427,7 @@ private:
     QAction* myUpdateAllAct = nullptr;
     /// An operation nobody watches being filled (Update, an agent's): no preview, marks or mouse mode.
     bool unseenOperation() const { return myQuietRemake || myAgentActing || myAgentWorking; }
-    bool parametricMode() const { return myParametricAct && myParametricAct->isChecked(); }
+    bool parametricMode() const { return true; }  // every operation keeps its recipe (Edit, Update)
     /// Parametric down (or a parametric object edited): the Operation panel framed in red.
     void showParametricMode();
     /// These objects changed: their parametric descendants (through parametric links only) are stale.

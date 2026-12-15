@@ -132,6 +132,27 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
     myComputeOnOk = p->hasOption("preview") && !p->option("preview");
     updateOp();
     myComputeOnOk = false;
+    // In place: the result is what the operation does to the object's state before (moved, or changed).
+    if (part->remake["inPlace"].toBool() && !p->statusIsError()) {
+        const qint64 self = part->remake["self"].toInteger();
+        for (const auto& [input, shape] : myInPlace)
+            if (input->uid == self && !shape.IsNull()) {
+                result = shape;
+                return done(true);
+            }
+        for (const auto& [input, start] : myTransformed)
+            if (input->uid == self) {
+                result = input->geometry.Moved(TopLoc_Location(myTransformDelta * start));
+                return done(true);
+            }
+        // (a ghost is not an object of the scene: a transformation copies it, the copy is the result)
+        if (myOpResult && !myOpResult->shape.IsNull() && myOp != Op::Detach) {
+            result = myOpResult->shape;
+            return done(true);
+        }
+        error = "In place: nothing done to it.";
+        return done(false);
+    }
     if (p->statusIsError() || !myOpResult || myOpResult->shape.IsNull()) {
         error = p->statusText().isEmpty() ? "No result." : p->statusText();
         return done(false);
@@ -550,7 +571,7 @@ void MainWindow::readGhosts(const QJsonArray& ghosts) {
 }
 
 void MainWindow::showParametricMode() {
-    const bool on = parametricMode() || myRemakeEdited != 0;  // (also while a parametric object is edited)
+    const bool on = false;  // (no frame any more: everything is parametric)
     if (myOperationDock) {
         if (QWidget* area = myOperationDock->widget())
             area->setStyleSheet(on ? "QWidget#operationArea { border: 3px solid #e84a4a; }" : QString());

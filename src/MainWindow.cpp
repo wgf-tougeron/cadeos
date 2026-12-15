@@ -1399,6 +1399,10 @@ void MainWindow::createActions() {
     myUpdateAllAct = editMenu->addAction(icons::updateAllParametric(), "Update all", this, [this] { updateAllParametric(); });
     myDissociateAct = editMenu->addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
     myMakeParametricAct = editMenu->addAction(icons::makeParametric(), "Make parametric", this, [this] { makeSelectionParametric(); });
+    // Everything keeps its recipe now: no Parametric mode, nothing to make parametric or dissociate.
+    myParametricAct->setVisible(false);
+    myMakeParametricAct->setVisible(false);
+    myDissociateAct->setVisible(false);
     // Edit: the selected parametric object's operation again, its inputs and values to change (a sketch:
     // Edit sketch).
     myEditAct = editMenu->addAction(icons::editParametric(), "Edit", this, [this] {
@@ -1687,6 +1691,7 @@ void MainWindow::createActions() {
     // Edit sketch: enabled while one sketch is selected (updateDisplayActions).
     myEditSketchAct = addNew(icons::editSketch(), "Edit sketch", [this] { editSelectedSketch(); });
     myEditSketchAct->setEnabled(false);
+    myEditSketchAct->setVisible(false);  // (Edit does it)
 
     // Duplicate: in the Edit menu, and in Modify next to Detach (below).
     QAction* duplicateAct = new QAction(icons::duplicate(), "Duplicate", this);
@@ -1987,12 +1992,9 @@ void MainWindow::createActions() {
     QToolBar* parametricBar = addToolBar("Parametric");
     parametricBar->setObjectName("ParametricToolbar");
     parametricBar->setIconSize(iconSize);
-    parametricBar->addAction(myParametricAct);
     parametricBar->addAction(myEditAct);  // Edit
     parametricBar->addAction(myUpdateAct);
     parametricBar->addAction(myUpdateAllAct);
-    parametricBar->addAction(myMakeParametricAct);
-    parametricBar->addAction(myDissociateAct);
 
     QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
     for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, newBar, generateBar,
@@ -2481,12 +2483,12 @@ void MainWindow::createSidePanel() {
         // The right-clicked item framed while its menu is open.
         static_cast<SceneTree*>(myTree)->setMenuItem(it);
         connect(&menu, &QMenu::aboutToHide, this, [this] { static_cast<SceneTree*>(myTree)->setMenuItem(nullptr); });
-        // On a sketch: edit it (it becomes the selection), first.
-        if (const Part* p = partOf(it); p && p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {
-            menu.addAction(icons::editSketch(), "Edit sketch", this, [this, it] {
+        // Edit (its operation, a sketch's lines): it becomes the selection; first.
+        if (const Part* p = partOf(it); p && (p->hasRemake() || (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()))) {
+            menu.addAction(icons::editParametric(), "Edit", this, [this, it] {
                 myTree->clearSelection();
                 it->setSelected(true);
-                editSelectedSketch();
+                myEditAct->trigger();
             });
             menu.addSeparator();
         }
@@ -4774,8 +4776,8 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     for (Part* p : parts)
         if (p->hasHiddenSubShapes()) ownerHasHidden = true;
     using ES = icons::EyeState;
-    if (selectedSketch()) {
-        menu.addAction(icons::editSketch(), "Edit sketch", this, &MainWindow::editSelectedSketch);
+    if (myEditAct && myEditAct->isEnabled()) {
+        menu.addAction(myEditAct);
         menu.addSeparator();
     }
     if (!parts.empty() || facesOrSolids)
@@ -6015,6 +6017,7 @@ void MainWindow::finishOperation(bool accept) {
         }
         r["inputs"] = inputs;
         r["inPlace"] = true;
+        r["self"] = g.uid;  // the input that is itself before: its new state is the result
         refreshGeometry(part, [part, r] {
             part->remake = r;
             part->stale = false;
@@ -7964,10 +7967,6 @@ void MainWindow::startOp(Op op) {
     DLOG_SLOW("MainWindow::startOp");
     dlog::write("operation", QString("start %1").arg(int(op)));
     finishOperation(false);  // another operation starts: the one open is cancelled (starting never validates)
-    if (op == Op::Detach && parametricMode()) {  // it changes its input: not parametric
-        statusBar()->showMessage("Detach: not while Parametric is down.", 4000);
-        return;
-    }
     // An operation that would change locked objects of the selection does not start.
     {
         const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale ||
@@ -8806,13 +8805,6 @@ void MainWindow::startOp(Op op) {
         }
     // Parametric: nothing deleting the inputs (Make a copy free: in place, the object changes, its parametric
     // children become out of date; only new objects are parametric).
-    if (parametricMode()) {
-        for (const char* option : {"deleteSources", "deleteTools", "removeOriginals"})
-            if (p->hasOption(option)) {
-                p->setOption(option, false);
-                p->setOptionEnabled(option, false);
-            }
-    }
     myMouseModeDone = false;
     mySnapRefs = QJsonArray();
     p->updateTabOrder();  // primary fields and values, then the general ones, the secondary last
@@ -9659,12 +9651,8 @@ void MainWindow::updateOp() {
             }
             std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byPart;
             for (const TopoDS_Shape& sub : removed) {
-                Part* owner = nullptr;
-                for (const auto& up : myParts) {
-                    TopTools_IndexedMapOfShape subs;
-                    TopExp::MapShapes(up->shape, sub.ShapeType(), subs);
-                    if (subs.Contains(sub)) owner = up.get();
-                }
+                int ignoredIndex = 0;
+                Part* owner = subShapeOwner(sub, ignoredIndex);  // (an Update: a ghost too)
                 if (!owner) continue;
                 auto it = std::find_if(byPart.begin(), byPart.end(),
                                        [owner](const auto& e) { return e.first == owner; });
@@ -10533,7 +10521,7 @@ void MainWindow::updateDisplayActions() {
     // T / R / E also take selected sub-shapes (they go into the Shapes field).
     const bool anything = !parts.empty() || !selectedSubShapes().empty();
     for (QAction* a : mySelectionActions) a->setEnabled(a == myExportAct ? !parts.empty() : anything);
-    if (myDetachAct) myDetachAct->setEnabled(!parametricMode());  // it changes its input
+
     // Edit: exactly one parametric object (or sketch) selected, no sub-shape; Make parametric: an ordinary one.
     if (myEditAct)
         myEditAct->setEnabled(parts.size() == 1 && selectedSubShapes().empty() &&
@@ -16064,13 +16052,28 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
     std::set<qint64> reached = changedUids;
     std::vector<qint64> todo(changedUids.begin(), changedUids.end());
     bool any = false;
+    // Made from it: a parent, or an input of its recipe (an object changed in place is made from its ghost).
+    auto madeFrom = [](const Part* child, qint64 uid) {
+        if (std::find(child->parents.begin(), child->parents.end(), uid) != child->parents.end()) return true;
+        const QJsonObject inputs = child->remake["inputs"].toObject();
+        for (auto it = inputs.begin(); it != inputs.end(); ++it)
+            for (const QJsonValue& v : it.value().toArray())
+                if (v.toObject()["uid"].toInteger() == uid) return true;
+        return false;
+    };
     while (!todo.empty()) {
         const qint64 uid = todo.back();
         todo.pop_back();
+        for (auto& [guid, ghost] : myGhosts)  // ghosts in between: made again when next needed
+            if (!reached.count(guid) && ghost.hasRemake() && madeFrom(&ghost, uid)) {
+                reached.insert(guid);
+                todo.push_back(guid);
+                myGhostsFresh.erase(guid);
+            }
         for (const auto& up : myParts) {
             Part* child = up.get();
             if (!child->hasRemake() || reached.count(child->uid)) continue;
-            if (std::find(child->parents.begin(), child->parents.end(), uid) == child->parents.end()) continue;
+            if (!madeFrom(child, uid)) continue;
             reached.insert(child->uid);
             todo.push_back(child->uid);
             if (!child->stale) {
@@ -16102,12 +16105,12 @@ void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
     QFont f = it->font(kColName);
     const bool failed = p->hasRemake() && !p->remakeError.isEmpty();
     const bool stale = p->hasRemake() && p->stale;
-    if (f.underline() != failed || f.italic()) {
-        f.setUnderline(failed);
+    if (f.underline() || f.italic()) {
+        f.setUnderline(false);
         f.setItalic(false);
         it->setFont(kColName, f);
     }
-    const QBrush brush = failed || stale ? QBrush(QColor(0xd0, 0x10, 0x10)) : QBrush();
+    const QBrush brush;  // (no color: out of date is normal; links in dashes later)
     if (it->foreground(kColName) != brush && !it->data(0, Qt::UserRole + 40).toBool())  // (marked: white on #ff0055)
         it->setForeground(kColName, brush);
     it->setToolTip(kColName, failed  ? "Update failed: " + p->remakeError
