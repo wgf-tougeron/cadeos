@@ -468,6 +468,8 @@ private:
     void updateParametric(Part* target);
     /// Update all: every stale parametric object made again (parents first). One undo step.
     void updateAllParametric();
+    /// What is made from this object (objects and ghosts, through parents and recipe inputs).
+    std::set<qint64> descendantsOf(qint64 uid) const;
     void remakeInOrder(const std::vector<Part*>& targets);
     OpRecord recordOperation() const;
     /// After OK / OK & Continue: the new objects get their parents, everything is journaled.
@@ -756,6 +758,7 @@ private:
     // when nothing depends on them any more.
     std::map<qint64, Part> myGhosts;
     std::vector<const Part*> myRemakeOwners;  // the ghosts a remake works on: owners before the others
+    QJsonObject myRemakeResolved;  // the last remake's inputs as found (numbers and looks now)
     std::set<qint64> myGhostsFresh;  // made again during the present Update
     /// Whether a parametric object (or a ghost needed by one) is made from this uid.
     bool isRemakeInput(qint64 uid) const;

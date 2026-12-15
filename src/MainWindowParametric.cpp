@@ -5,6 +5,7 @@
 #include <TopoDS.hxx>
 #include "Expression.h"
 #include "Log.h"
+#include <QTimer>
 #include "MainWindow.h"
 
 #include "OpPanel.h"
@@ -23,9 +24,96 @@
 #include <algorithm>
 #include <functional>
 #include <optional>
+#include <cmath>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <BRepGProp_Face.hxx>
+#include <BRepTools.hxx>
+#include <Bnd_Box.hxx>
+#include <BRepBndLib.hxx>
 
 /// The panel of the object's remake, opened and filled with its parents as they are now (inputs by uid,
 /// sub-shapes by type and index in their object), its tab and values. False with `error` (no panel).
+/// What a sub-shape looks like (to find it again when the numbering changes): its center, its size (length,
+/// area or volume) and, for a face, its normal at the middle of its parameters.
+QJsonObject subShapeSignature(const TopoDS_Shape& s) {
+    if (s.IsNull()) return {};
+    GProp_GProps props;
+    gp_Pnt center;
+    double size = 0;
+    switch (s.ShapeType()) {
+        case TopAbs_VERTEX: center = BRep_Tool::Pnt(TopoDS::Vertex(s)); break;
+        case TopAbs_EDGE: case TopAbs_WIRE: BRepGProp::LinearProperties(s, props); break;
+        case TopAbs_FACE: case TopAbs_SHELL: BRepGProp::SurfaceProperties(s, props); break;
+        default: BRepGProp::VolumeProperties(s, props); break;
+    }
+    if (s.ShapeType() != TopAbs_VERTEX) {
+        center = props.CentreOfMass();
+        size = std::abs(props.Mass());
+    }
+    QJsonObject o{{"c", QJsonArray{center.X(), center.Y(), center.Z()}}, {"s", size}};
+    if (s.ShapeType() == TopAbs_FACE) {
+        try {
+            BRepGProp_Face face(TopoDS::Face(s));
+            double u0, u1, v0, v1;
+            face.Bounds(u0, u1, v0, v1);
+            gp_Pnt p;
+            gp_Vec n;
+            face.Normal((u0 + u1) / 2, (v0 + v1) / 2, p, n);
+            if (n.Magnitude() > 1e-12) {
+                n.Normalize();
+                o["n"] = QJsonArray{n.X(), n.Y(), n.Z()};
+            }
+        } catch (const Standard_Failure&) {
+        }
+    }
+    return o;
+}
+
+/// How unlike two signatures are (0: the same): center distance over the object's size, size ratio, normals.
+static double unlikeness(const QJsonObject& a, const QJsonObject& b, double scale) {
+    const QJsonArray ca = a["c"].toArray(), cb = b["c"].toArray();
+    if (ca.size() < 3 || cb.size() < 3) return 1e9;
+    const gp_Pnt pa(ca[0].toDouble(), ca[1].toDouble(), ca[2].toDouble());
+    const gp_Pnt pb(cb[0].toDouble(), cb[1].toDouble(), cb[2].toDouble());
+    double d = pa.Distance(pb) / std::max(scale, 1e-12);
+    const double sa = a["s"].toDouble(), sb = b["s"].toDouble();
+    if (sa > 0 || sb > 0) d += std::abs(std::log(std::max(sa, 1e-300) / std::max(sb, 1e-300)));
+    const QJsonArray na = a["n"].toArray(), nb = b["n"].toArray();
+    if (na.size() == 3 && nb.size() == 3)
+        d += 1 - (na[0].toDouble() * nb[0].toDouble() + na[1].toDouble() * nb[1].toDouble() + na[2].toDouble() * nb[2].toDouble());
+    return d;
+}
+
+/// A sub-shape found again: the same one at its number when it still looks the same, else the one that looks
+/// the same elsewhere (renumbered), else the most alike when clearly so, else its number as before. 0: none.
+static int findSubShape(const TopTools_IndexedMapOfShape& map, int index, const QJsonObject& signature,
+                        const TopoDS_Shape& owner, QString& why) {
+    if (signature.isEmpty()) return index <= map.Extent() ? index : 0;  // (recorded before signatures)
+    Bnd_Box box;
+    BRepBndLib::Add(owner, box);
+    const double scale = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+    const double same = 1e-6;
+    if (index >= 1 && index <= map.Extent() && unlikeness(subShapeSignature(map(index)), signature, scale) < same) return index;
+    int best = 0, second = 0;
+    double bestScore = 1e18, secondScore = 1e18;
+    for (int i = 1; i <= map.Extent(); ++i) {
+        const double score = unlikeness(subShapeSignature(map(i)), signature, scale);
+        if (score < bestScore) {
+            second = best, secondScore = bestScore;
+            best = i, bestScore = score;
+        } else if (score < secondScore) {
+            second = i, secondScore = score;
+        }
+    }
+    if (best && bestScore < same) return best;  // renumbered
+    const bool clear = best && bestScore < 1.0 && (!second || secondScore > bestScore * 1.5 + same);
+    if (clear) return best;
+    if (index >= 1 && index <= map.Extent()) return index;  // (changed: its number as before)
+    why = best ? "several sub-shapes look like it" : "no sub-shape left";
+    return 0;
+}
+
 bool MainWindow::openRemakePanel(const Part* part, QString& error) {
     const QJsonObject r = part->remake;
     const QString name = r["op"].toString();
@@ -44,8 +132,12 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
     std::map<QString, std::vector<std::pair<TopoDS_Shape, QString>>> inputs;
     std::vector<const Part*> ghostOwners;  // the ghosts it works on (owners first, below)
     const QJsonObject given = r["inputs"].toObject();
-    for (auto it = given.begin(); it != given.end(); ++it)
+    myRemakeResolved = given;
+    for (auto it = given.begin(); it != given.end(); ++it) {
+        QJsonArray resolved = it.value().toArray();
+        int k = -1;
         for (const QJsonValue& v : it.value().toArray()) {
+            ++k;
             const QJsonObject ref = v.toObject();
             // An object, or a ghost (deleted, kept unseen; made again first when parametric).
             const qint64 uid = ref["uid"].toInteger();
@@ -66,12 +158,21 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
             }
             const auto type = TopAbs_ShapeEnum(ref["type"].toInt());
             const TopTools_IndexedMapOfShape& map = subShapeMap(owner, type);
-            if (index > map.Extent()) {
-                error = QString("%1 has no longer a sub-shape %2 of this type (numbering changed).").arg(owner->name).arg(index);
+            // Found again by its number, or by what it looks like (its number changed).
+            QString why;
+            const int found = findSubShape(map, index, ref["sig"].toObject(), owner->shape, why);
+            if (!found) {
+                error = QString("%1: its %2 %3 cannot be found again (%4).").arg(owner->name, typeName(type)).arg(index).arg(why);
                 return false;
             }
-            inputs[it.key()].push_back({map(index), QString("%1:%2_%3").arg(owner->name, typeName(type)).arg(index)});
+            inputs[it.key()].push_back({map(found), QString("%1:%2_%3").arg(owner->name, typeName(type)).arg(found)});
+            QJsonObject now = ref;  // (its number and looks as found: the next Update compares with them)
+            now["index"] = found;
+            now["sig"] = subShapeSignature(map(found));
+            resolved[k] = now;
         }
+        myRemakeResolved[it.key()] = resolved;
+    }
     clearSelectionNow();  // the panel takes these inputs only
     const PrimKind keptPrim = myPrimKind;
     myPrimKind = prim;
@@ -183,7 +284,7 @@ void MainWindow::editOperation(Part* part) {
     myRemakeEdited = part->uid;  // OK: this object takes the result (no new object)
     showParametricMode();
     updateOp();
-    statusBar()->showMessage("Edit " + part->name + ": OK changes it (its parametric children become stale).");
+    statusBar()->showMessage("Edit " + part->name + ": its sources and values; OK changes it (what is made from it becomes out of date).");
 }
 
 void MainWindow::editGhost(qint64 uid) {
@@ -197,11 +298,10 @@ void MainWindow::editGhost(qint64 uid) {
         statusBar()->showMessage("Edit: " + error, 6000);
         return;
     }
-    myOpPanel->freezeFields();  // its inputs are deleted objects: not changeable
     myRemakeEdited = uid;
     showParametricMode();
     updateOp();
-    statusBar()->showMessage("Edit " + name + " (deleted): its values; OK makes what depends on it stale.");
+    statusBar()->showMessage("Edit " + name + " (deleted): OK makes what depends on it out of date.");
 }
 
 /// OK on an object's parameters: its new shape and remake (its parents: the inputs now).
@@ -210,6 +310,8 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
         Part& g = myGhosts[myRemakeEdited];
         g.remake["values"] = record.remake["values"];
         g.remake["tab"] = record.remake["tab"];
+        g.remake["inputs"] = record.remake["inputs"];  // (its sources may have changed)
+        g.parents = liveParents(record.inputs);
         if (myOpResult && !myOpResult->shape.IsNull())
             if (const TopoDS_Shape made = ownPiece(g.remake, myOpResult->shape); !made.IsNull()) {
                 g.placement = gp_Trsf();
@@ -248,6 +350,26 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
         return;
     }
     Part* part = partByUid(myRemakeEdited);
+    // Changed in place: its recipe takes the new sources and values (still in place: made from its state
+    // before); its shape is made again by an Update, just after.
+    if (part && part->remake["inPlace"].toBool()) {
+        QJsonObject r = record.remake;
+        r["inPlace"] = true;
+        r["self"] = part->remake["self"];
+        part->remake = r;
+        part->parents.clear();
+        for (qint64 uid : liveParents(record.inputs))
+            if (uid != part->uid) part->parents.push_back(uid);
+        part->stale = true;
+        clearOpResult();
+        QJsonObject e = record.entry;
+        e["title"] = "Edit (" + e["title"].toString() + ")";
+        e["changed"] = QJsonArray{journalRef(part)};
+        addJournal(e);
+        const qint64 uid = part->uid;
+        QTimer::singleShot(0, this, [this, uid] { updateParametric(partByUid(uid)); });
+        return;
+    }
     if (!part || !myOpResult || myOpResult->shape.IsNull()) return;
     const TopoDS_Shape shape = ownPiece(part->remake, myOpResult->shape);
     if (shape.IsNull()) return;
@@ -362,6 +484,7 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
             continue;  // its descendants wait; the others are made
         }
         const bool isPrimitive = !primitive.geometry.IsNull();
+        p->remake["inputs"] = myRemakeResolved;  // its sources as found this time
         refreshGeometry(p, [p, shape, primitive, isPrimitive] {  // (up to date before it is drawn: its own colors)
             if (isPrimitive) {  // its parameters follow (Info, the journal)
                 p->kind = primitive.kind;

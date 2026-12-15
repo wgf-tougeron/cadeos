@@ -3,6 +3,7 @@
 #include "LineageGutter.h"
 #include "Log.h"
 #include "MainWindow.h"
+QJsonObject subShapeSignature(const TopoDS_Shape& s);
 #include "OpPanel.h"
 #include "Viewer.h"
 
@@ -168,6 +169,7 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
                     item["geom"] = owner->geomKey;
                     ref["type"] = int(f.shapes[i].ShapeType());
                     ref["index"] = index;
+                    ref["sig"] = subShapeSignature(f.shapes[i]);  // (found again if renumbered)
                 }
                 refs.append(ref);
                 addUnique(record.inputs, owner->uid);

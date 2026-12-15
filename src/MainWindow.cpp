@@ -5859,6 +5859,17 @@ void MainWindow::finishOperation(bool accept) {
     }
     dlog::write("operation", QString("finish (%1)").arg(accept ? "OK" : "Cancel"));
     for (Viewer* v : myViews) v->setPointProbe(false);
+    // Edit: a source made from the object itself would be a loop: refused (the panel stays open).
+    if (accept && myRemakeEdited && myOpPanel) {
+        const std::set<qint64> below = descendantsOf(myRemakeEdited);
+        for (qint64 uid : recordOperation().inputs)
+            if (uid == myRemakeEdited || below.count(uid)) {
+                const Part* p = partByUid(uid);
+                statusBar()->showMessage(QString("Edit: %1 is made from this object: it cannot be one of its sources.")
+                                             .arg(p ? p->name : QString("a source")), 6000);
+                return;
+            }
+    }
     // On OK, what the operation made or changed becomes the selection (below).
     std::set<int> before;
     std::set<int> changed;
@@ -16043,6 +16054,34 @@ void MainWindow::updateSketchObject(Part* part, const sketch::Sketch& s, const T
     });
     markDescendantsStale({part->uid});
     updateVisibility();
+}
+
+std::set<qint64> MainWindow::descendantsOf(qint64 uid) const {
+    auto madeFrom = [](const Part& child, qint64 from) {
+        if (std::find(child.parents.begin(), child.parents.end(), from) != child.parents.end()) return true;
+        const QJsonObject inputs = child.remake["inputs"].toObject();
+        for (auto it = inputs.begin(); it != inputs.end(); ++it)
+            for (const QJsonValue& v : it.value().toArray())
+                if (v.toObject()["uid"].toInteger() == from) return true;
+        return false;
+    };
+    std::set<qint64> found;
+    std::vector<qint64> todo{uid};
+    while (!todo.empty()) {
+        const qint64 u = todo.back();
+        todo.pop_back();
+        for (const auto& up : myParts)
+            if (up->uid != uid && !found.count(up->uid) && madeFrom(*up, u)) {
+                found.insert(up->uid);
+                todo.push_back(up->uid);
+            }
+        for (const auto& [g, ghost] : myGhosts)
+            if (g != uid && !found.count(g) && madeFrom(ghost, u)) {
+                found.insert(g);
+                todo.push_back(g);
+            }
+    }
+    return found;
 }
 
 void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
