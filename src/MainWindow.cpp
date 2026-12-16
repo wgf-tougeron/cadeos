@@ -6040,6 +6040,52 @@ void MainWindow::finishOperation(bool accept) {
         g.stale = false;
         g.remakeError.clear();
         myGhosts[g.uid] = g;
+        // Tools made from the object itself (an edge through its corners splitting it): they, and what lies
+        // between it and them, were made from its state before: they follow the ghost (no loop).
+        {
+            const std::set<qint64> below = descendantsOf(old);
+            auto upstream = [](const Part& p) {
+                std::vector<qint64> uids(p.parents.begin(), p.parents.end());
+                const QJsonObject in = p.remake["inputs"].toObject();
+                for (auto f = in.begin(); f != in.end(); ++f)
+                    for (const QJsonValue& v : f.value().toArray()) uids.push_back(v.toObject()["uid"].toInteger());
+                return uids;
+            };
+            auto objectOf = [this](qint64 u) -> Part* {
+                if (Part* p = partByUid(u)) return p;
+                const auto it = myGhosts.find(u);
+                return it == myGhosts.end() ? nullptr : &it->second;
+            };
+            std::set<qint64> chain;
+            std::vector<qint64> todo;
+            for (qint64 t : record.inputs)
+                if (t != old && below.count(t)) todo.push_back(t);
+            while (!todo.empty()) {
+                const qint64 u = todo.back();
+                todo.pop_back();
+                if (!chain.insert(u).second) continue;
+                if (const Part* p = objectOf(u))
+                    for (qint64 w : upstream(*p))
+                        if (below.count(w)) todo.push_back(w);
+            }
+            const qint64 ghost = g.uid;
+            for (qint64 u : chain) {
+                Part* p = objectOf(u);
+                if (!p) continue;
+                std::replace(p->parents.begin(), p->parents.end(), old, ghost);
+                QJsonObject in = p->remake["inputs"].toObject();
+                for (auto f = in.begin(); f != in.end(); ++f) {
+                    QJsonArray refs = f.value().toArray();
+                    for (int k = 0; k < refs.size(); ++k) {
+                        QJsonObject ref = refs[k].toObject();
+                        if (ref["uid"].toInteger() == old) ref["uid"] = ghost;
+                        refs[k] = ref;
+                    }
+                    f.value() = refs;
+                }
+                if (p->hasRemake()) p->remake["inputs"] = in;
+            }
+        }
         QJsonObject r = record.remake;
         QJsonObject inputs = r["inputs"].toObject();
         for (auto it = inputs.begin(); it != inputs.end(); ++it) {
@@ -16182,7 +16228,13 @@ void MainWindow::refreshGhostTree() {
         if (!parent) continue;  // (nothing uses it any more)
         auto* it = new QTreeWidgetItem;
         parent->insertChild(0, it);
-        it->setText(kColName, g.name);
+        // Named after its operation (New box, Split...): what it is in the history.
+        QString title = g.name;
+        if (g.hasRemake()) {
+            title = g.remake["op"].toString();
+            if (title == "New primitive") title = "New " + g.remake["prim"].toString();
+        }
+        it->setText(kColName, title);
         it->setIcon(kColName, grayedIcon(treeIcon(g)));
         it->setData(kColName, kRoleGhost, g.uid);
         it->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
