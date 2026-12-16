@@ -1407,7 +1407,7 @@ bool MainWindow::startAgentServer(int port) {
     for (; port < first + 10 && port <= 65535; ++port)
         if (myAgentServer->start(quint16(port), &error)) break;
     if (!myAgentServer->running()) {
-        statusBar()->showMessage(QString("Agents: no free port from %1 (%2)").arg(first).arg(error), 8000);
+        showError(QString("Agents: no free port from %1 (%2)").arg(first).arg(error));
         updateAgentLabel();
         return false;
     }

@@ -324,12 +324,12 @@ void MainWindow::editOperation(Part* part) {
         for (auto it = inputs.begin(); it != inputs.end(); ++it)
             for (const QJsonValue& v : it.value().toArray())
                 if (Part* q = partByUid(v.toObject()["uid"].toInteger()); q && q != part && !ensureShape(q, error)) {
-                    statusBar()->showMessage("Edit: " + error, 6000);
+                    showError("Edit: " + error);
                     return;
                 }
     }
     if (!openRemakePanel(part, error)) {
-        statusBar()->showMessage("Edit: " + error, 6000);
+        showError("Edit: " + error);
         return;
     }
     myRemakeEdited = part->uid;  // OK: this object takes the result (no new object)
@@ -504,9 +504,8 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     myViewer->context()->UpdateCurrentViewer();
     setModified(true);
     endUndoGroup();
-    statusBar()->showMessage(failure.isEmpty() ? QString("Updated: %1 object(s).").arg(changed.size())
-                                               : QString("Updated: %1 object(s); not made: %2 (first: %3).").arg(changed.size()).arg(failed.size()).arg(failure),
-                             failure.isEmpty() ? 3000 : 8000);
+    if (failure.isEmpty()) statusBar()->showMessage(QString("Updated: %1 object(s).").arg(changed.size()), 3000);
+    else showError(QString("Updated: %1 object(s); not made: %2 (first: %3).").arg(changed.size()).arg(failed.size()).arg(failure));
 }
 
 void MainWindow::dissociateSelection() {
@@ -519,7 +518,7 @@ void MainWindow::dissociateSelection() {
         if (p->hasRemake() && std::any_of(p->parents.begin(), p->parents.end(), [&](qint64 u) { return uids.count(u) > 0; }))
             targets.push_back(p);
     if (targets.empty()) {
-        statusBar()->showMessage("Dissociate: select a parametric object and its parent.", 3000);
+        showError("Dissociate: select a parametric object and its parent.");
         return;
     }
     finishOperation(false);
@@ -590,10 +589,8 @@ void MainWindow::makeSelectionParametric() {
     myTree->viewport()->update();  // the lineage arrows' colors
     if (!changed.isEmpty()) setModified(true);
     endUndoGroup();
-    statusBar()->showMessage(refused.isEmpty() ? QString("Parametric now: %1 object(s).").arg(changed.size())
-                                               : "Not made parametric (not made by an operation, or before Cadeos kept it): " +
-                                                     refused.join(", "),
-                             refused.isEmpty() ? 3000 : 8000);
+    if (refused.isEmpty()) statusBar()->showMessage(QString("Parametric now: %1 object(s).").arg(changed.size()), 3000);
+    else showError("Not made parametric (not made by an operation, or before Cadeos kept it): " + refused.join(", "));
 }
 
 bool MainWindow::isRemakeInput(qint64 uid) const {

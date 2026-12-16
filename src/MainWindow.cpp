@@ -1388,7 +1388,7 @@ void MainWindow::createActions() {
         for (const Part* p : selectedObjects())
             if (p->hasRemake()) uids.push_back(p->uid);
         if (uids.empty()) {
-            statusBar()->showMessage("Update: select parametric objects.", 3000);
+            showError("Update: select parametric objects.");
             return;
         }
         for (qint64 uid : uids) updateParametric(partByUid(uid));
@@ -1414,7 +1414,7 @@ void MainWindow::createActions() {
                 return;
             }
         }
-        statusBar()->showMessage("Edit: select a parametric object or a sketch.", 3000);
+        showError("Edit: select a parametric object or a sketch.");
     });
     editMenu->insertAction(myUpdateAct, myEditAct);  // second, after Parametric (as in its toolbar)
     editMenu->addSeparator();
@@ -2503,7 +2503,7 @@ void MainWindow::createSidePanel() {
                 if (!p || !p->ghost) return;
                 QString why;
                 if (!ensureShape(p, why)) {
-                    statusBar()->showMessage("Restore: " + why, 6000);
+                    showError("Restore: " + why);
                     return;
                 }
                 p->ghost = false;
@@ -2707,7 +2707,26 @@ void MainWindow::createSidePanel() {
     // an in-place change), listed under the tree while pressed.
     myGhostsButton = new QPushButton(grayedIcon(icons::folder()), "Show ghosts");
     myGhostsButton->setCheckable(true);
-    connect(myGhostsButton, &QPushButton::toggled, this, [this] { refreshGhostTree(); });
+    connect(myGhostsButton, &QPushButton::toggled, this, [this](bool on) {
+        // Released: the ghosts shown in the views meanwhile are hidden again.
+        bool any = false;
+        if (!on)
+            for (const auto& up : myParts) {
+                if (!up->ghost) continue;
+                for (int view : viewIds()) {
+                    Part::ViewLook look = up->lookIn(view);
+                    if (!look.visible) continue;
+                    look.visible = false;
+                    up->setLookIn(view, look, viewIds());
+                    any = true;
+                }
+            }
+        refreshGhostTree();
+        if (any) {
+            updateVisibility();
+            setModified(true);
+        }
+    });
     treeButtons->addWidget(myGhostsButton);
     treeLayout->addWidget(myTreeButtons);
     // A narrow tree: the buttons show their icon only (their name stays the tooltip).
@@ -2728,7 +2747,7 @@ void MainWindow::createSidePanel() {
             b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
             b->setMinimumWidth(30);
         }
-        narrow->fit = [this, buttons] {
+        myFitTreeButtons = [this, buttons] {
             int needed = 0;
             for (QPushButton* b : buttons) {
                 QPushButton probe(b->icon(), b->property("fullText").toString());
@@ -2741,6 +2760,7 @@ void MainWindow::createSidePanel() {
                 b->setToolTip(iconsOnly ? full : QString());
             }
         };
+        narrow->fit = [this] { myFitTreeButtons(); };
         myTreeButtons->installEventFilter(narrow);
     }
     // Saved cameras: a folder of their own above the tree (double click: applied to the
@@ -3633,14 +3653,14 @@ bool MainWindow::removeSelectedSubShapes() {
         if (it == byPart.end()) byPart.push_back({sub.part, {sub.shape}});
         else it->second.push_back(sub.shape);
     }
-    if (!locked.isEmpty()) statusBar()->showMessage("Locked, left as it is: " + locked.join(", "), 6000);
+    if (!locked.isEmpty()) showError("Locked, left as it is: " + locked.join(", "));
     if (byPart.empty()) return true;
     std::vector<std::pair<Part*, TopoDS_Shape>> results;
     for (const auto& [part, subs] : byPart) {
         QString error;
         const TopoDS_Shape r = build::removeSubShapes(part->shape, subs, &error);
         if (r.IsNull()) {
-            statusBar()->showMessage("Remove sub-shapes: " + (error.isEmpty() ? QString("failed.") : error), 8000);
+            showError("Remove sub-shapes: " + (error.isEmpty() ? QString("failed.") : error));
             return true;
         }
         results.emplace_back(part, build::simplest(r));
@@ -3687,7 +3707,7 @@ void MainWindow::deleteSelection() {
             it->setSelected(false);
         }
     }
-    if (!locked.isEmpty()) statusBar()->showMessage("Locked, not deleted: " + locked.join(", "), 6000);
+    if (!locked.isEmpty()) showError("Locked, not deleted: " + locked.join(", "));
     const auto selectedItems = myTree->selectedItems();
     if (selectedItems.isEmpty()) return;
     // No confirmation (issue 168): Ctrl+Z gives them back.
@@ -4010,7 +4030,7 @@ bool MainWindow::refuseLocked() {
     const QStringList locked = lockedTouched();
     if (locked.isEmpty()) return true;
     finishOperation(false);
-    statusBar()->showMessage("Locked, nothing done: " + locked.join(", "), 8000);
+    showError("Locked, nothing done: " + locked.join(", "));
     return false;
 }
 
@@ -4077,7 +4097,7 @@ void MainWindow::compoundToCollection() {
     for (QTreeWidgetItem* it : myTree->selectedItems())
         if (Part* p = partOf(it); p && isAggregate(p->shape)) compounds.push_back(it);
     if (compounds.empty()) {
-        statusBar()->showMessage("Select compounds, compsolids, shells or wires.", 4000);
+        showError("Select compounds, compsolids, shells or wires.");
         return;
     }
     for (QTreeWidgetItem* it : compounds) {
@@ -4135,7 +4155,7 @@ void MainWindow::collectionToCompound() {
         if (isCollection(it) && it->childCount() > 0 && !ancestorSelected(it))
             collections.push_back(it);
     if (collections.empty()) {
-        statusBar()->showMessage("Select one or more non-empty folders.", 4000);
+        showError("Select one or more non-empty folders.");
         return;
     }
     // A sub-collection becomes a sub-compound (any depth).
@@ -5375,7 +5395,7 @@ void MainWindow::selectInContact() {
             seeds[part][o->Shape().ShapeType()].push_back(o->Shape());
     }
     if (seeds.empty()) {
-        statusBar()->showMessage("Select sub-shapes first (vertices, edges, faces or solids).", 3000);
+        showError("Select sub-shapes first (vertices, edges, faces or solids).");
         return;
     }
     std::vector<Handle(SelectMgr_EntityOwner)> owners;
@@ -5910,8 +5930,8 @@ void MainWindow::finishOperation(bool accept) {
         for (qint64 uid : recordOperation().inputs)
             if (uid == myRemakeEdited || below.count(uid)) {
                 const Part* p = partByUid(uid);
-                statusBar()->showMessage(QString("Edit: %1 is made from this object: it cannot be one of its sources.")
-                                             .arg(p ? p->name : QString("a source")), 6000);
+                showError(QString("Edit: %1 is made from this object: it cannot be one of its sources.")
+                                             .arg(p ? p->name : QString("a source")));
                 return;
             }
     }
@@ -6348,7 +6368,7 @@ void MainWindow::onUserSelectionChanged() {
             std::reverse(picks.begin(), picks.end());
             const QString key = myOpPanel->activeFieldKey();
             if (!myOpPanel->fillActive(picks))
-                statusBar()->showMessage("This cannot go into the active field of the operation.", 4000);
+                showError("This cannot go into the active field of the operation.");
             if (myOpPanel->activeFieldKey() == key) syncPanelField(true);  // the selection: the field's shape
             tryStartMouseMode();
             return;
@@ -6372,8 +6392,7 @@ void MainWindow::onUserSelectionChanged() {
     // a display decoration such as an arrow head) it says so.
     const bool hitSomething = myViewer->context()->NbSelected() > 0 || !myTree->selectedItems().isEmpty();
     if (!hitSomething) return;
-    statusBar()->showMessage("This cannot go into the active field of the operation.",
-                             4000);
+    showError("This cannot go into the active field of the operation.");
     if (myPanel->consumesSelection()) clearSelectionQuietly();
 }
 
@@ -7164,7 +7183,7 @@ void MainWindow::lookAtSelectedFace(Viewer* view) {
         return;
     }
     if (myLookAtActs.count(view)) myLookAtActs[view]->setChecked(false);
-    if (!lookAtFace(view, face)) statusBar()->showMessage("Look at face: this face has no normal at its center.", 3000);
+    if (!lookAtFace(view, face)) showError("Look at face: this face has no normal at its center.");
 }
 
 /// The view turned to face the face (its normal at its UV center).
@@ -7254,7 +7273,7 @@ bool MainWindow::lookAtPickEvent(QEvent* event) {
     }
     Viewer* view = myLookAtView;
     setLookAtPicking(view, false);  // one face: the button up again
-    if (!lookAtFace(view, face)) statusBar()->showMessage("Look at face: this face has no normal at its center.", 3000);
+    if (!lookAtFace(view, face)) showError("Look at face: this face has no normal at its center.");
     return true;
 }
 
@@ -8150,7 +8169,7 @@ void MainWindow::startOp(Op op) {
                     if (sub.part) touched.push_back(sub.part);
             const QStringList locked = lockedAmong(touched);
             if (!locked.isEmpty()) {
-                statusBar()->showMessage("Locked: " + locked.join(", "), 6000);
+                showError("Locked: " + locked.join(", "));
                 return;
             }
         }
@@ -10744,7 +10763,7 @@ void MainWindow::onItemChanged(QTreeWidgetItem* item, int column) {
             if (isLocked(p) && item->text(kColName) != p->name) {  // locked: the name stays
                 QSignalBlocker block(myTree);
                 item->setText(kColName, p->name);
-                statusBar()->showMessage(p->name + " is locked.", 4000);
+                showError(p->name + " is locked.");
                 return;
             }
             if (p->name != item->text(kColName))
@@ -13309,7 +13328,7 @@ void MainWindow::batchExport() {
     // The selected objects (a folder alone exports nothing: Export makes one file of a folder).
     std::vector<ExportItem> items = batchExportItems("_");
     if (items.empty()) {
-        statusBar()->showMessage("Batch export: select objects (their selected folders name the files).", 5000);
+        showError("Batch export: select objects (their selected folders name the files).");
         return;
     }
     ExportChoices choices;
@@ -13998,7 +14017,10 @@ void MainWindow::connectViewer(Viewer* view) {
         myProbePoint = point;
         fill(point);
     });
-    connect(view, &Viewer::message, this, [this](const QString& text) { statusBar()->showMessage(text, 3000); });
+    connect(view, &Viewer::message, this, [this](const QString& text, bool error) {
+        if (error) showError(text);
+        else statusBar()->showMessage(text, 3000);
+    });
     connect(view, &Viewer::rotationCenterChanged, this, [this] { updateCenterActions(); });
     connect(view, &Viewer::circleSelectionChanged, this, [this](bool on) {
         if (myCircleAct && myCircleAct->isChecked() != on) myCircleAct->setChecked(on);
@@ -14675,7 +14697,7 @@ void MainWindow::editSelectedSketch() {
     finishOperation(false);  // like starting an operation: the one open is cancelled
     sketch::Sketch loaded;
     if (!sketch::fromJson(part->sketch, loaded)) {
-        statusBar()->showMessage("This sketch cannot be read.", 4000);
+        showError("This sketch cannot be read.");
         return;
     }
     // Placed (moved) since: its plane moves with it.
@@ -15033,7 +15055,7 @@ void MainWindow::tryConstraint() {
     }
     mySketchPicks.clear();
     if (!sketch::fits(mySketch, c)) {
-        statusBar()->showMessage(QString("%1: %2.").arg(constraintName(c.type), constraintHint(c.type)), 5000);
+        showError(QString("%1: %2.").arg(constraintName(c.type), constraintHint(c.type)));
         return;
     }
     // Its value: asked (the current one proposed), unless it only measures.
@@ -15060,7 +15082,7 @@ void MainWindow::tryConstraint() {
         }
         const gp_Pnt target(values[0].second, values[1].second, values[2].second);
         if (gp_Pln(mySketch.plane).Distance(target) > 1e-7 * std::max(1.0, target.Distance(gp::Origin()))) {
-            statusBar()->showMessage("Anchor: this position is not on the sketch's plane.", 5000);
+            showError("Anchor: this position is not on the sketch's plane.");
             updateSketchDisplay();
             return;
         }
@@ -15070,8 +15092,7 @@ void MainWindow::tryConstraint() {
     mySketch.constraints.push_back(c);
     if (!sketch::solve(mySketch)) {
         mySketch = before;
-        statusBar()->showMessage(QString("%1: not added, it conflicts with the other constraints.").arg(constraintName(c.type)),
-                                 5000);
+        showError(QString("%1: not added, it conflicts with the other constraints.").arg(constraintName(c.type)));
         return;
     }
     mySketchUndo.push_back(before);
@@ -15215,7 +15236,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     auto add = [this](const E& e, const std::vector<std::pair<P, std::optional<sketch::Ref>>>& joins,
                       const std::vector<std::tuple<P, gp_Pnt2d, QJsonObject>>& anchors = {}) {
         if (e.type != E::Type::Point && sketch::edgeOf(mySketch, e).IsNull()) {
-            statusBar()->showMessage("Not drawn: degenerate (zero length, aligned points...).", 4000);
+            showError("Not drawn: degenerate (zero length, aligned points...).");
             return false;
         }
         pushSketchUndo();
@@ -15312,7 +15333,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
                     add(e, {{same ? P::Start : P::End, mySketchClickRefs[0]}, {same ? P::End : P::Start, mySketchClickRefs[1]}},
                         anchorsOf({{same ? P::Start : P::End, 0}, {same ? P::End : P::Start, 1}}));
                 } else {
-                    statusBar()->showMessage("Not drawn: the three points are aligned.", 4000);
+                    showError("Not drawn: the three points are aligned.");
                 }
                 mySketchClicks.clear();
                 mySketchClickRefs.clear();
@@ -15372,7 +15393,7 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             mySketchClickExternal.clear();
     mySketchClickSources.clear();
             if (std::abs(p2.X() - p0.X()) < 1e-12 || std::abs(p2.Y() - p0.Y()) < 1e-12) {
-                statusBar()->showMessage("Not drawn: the two corners must differ in both directions.", 4000);
+                showError("Not drawn: the two corners must differ in both directions.");
                 break;
             }
             pushSketchUndo();
@@ -15458,7 +15479,7 @@ void MainWindow::finishSketchSpline() {
     e.interpolate = mySketchTool == SketchTool::Spline;
     e.points = mySketchClicks;
     if (sketch::curve2dOf(e).IsNull()) {
-        statusBar()->showMessage("Not drawn: the spline cannot be made through these points.", 4000);
+        showError("Not drawn: the spline cannot be made through these points.");
         return;
     }
     pushSketchUndo();
@@ -16272,6 +16293,26 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
     }
 }
 
+/// A refusal or an error: in a window, non-modal (it may come from a click: the mouse is never held by it), one at a
+/// time (a new one replaces its text). While an agent works: the status bar (the agent gets its own answer).
+void MainWindow::showError(const QString& text) {
+    dlog::write("error", text);
+    if (unseenOperation()) {
+        statusBar()->showMessage(text, 8000);
+        return;
+    }
+    if (!myErrorBox) {
+        myErrorBox = new QMessageBox(QMessageBox::Warning, "Cadeos", text, QMessageBox::Ok, this);
+        myErrorBox->setWindowModality(Qt::NonModal);
+    }
+    myErrorBox->setText(text);
+    QTimer::singleShot(0, myErrorBox, [box = myErrorBox] {
+        box->show();
+        box->raise();
+        box->activateWindow();
+    });
+}
+
 /// A ghost: hidden in every view, its row hidden unless Show ghosts is down, out of the selection.
 void MainWindow::makeGhost(Part* p) {
     p->ghost = true;
@@ -16295,7 +16336,13 @@ void MainWindow::refreshGhostTree() {
     int count = 0;
     for (const auto& up : myParts)
         if (up->ghost) ++count;
-    if (myGhostsButton) myGhostsButton->setText(count ? QString("Show ghosts (%1)").arg(count) : "Show ghosts");
+    if (myGhostsButton) {  // (its full text: shown only when the buttons have room)
+        const QString text = count ? QString("Show ghosts (%1)").arg(count) : QString("Show ghosts");
+        if (myGhostsButton->property("fullText").toString() != text) {
+            myGhostsButton->setProperty("fullText", text);
+            if (myFitTreeButtons) myFitTreeButtons();
+        }
+    }
     if (!myTree) return;
     const bool show = myGhostsButton && myGhostsButton->isChecked();
     QSignalBlocker block(myTree);
@@ -16406,7 +16453,7 @@ bool MainWindow::askSketchValues(const QString& title, std::vector<std::pair<QSt
         }
         if (measure) *measure = measureBox->isChecked();
         if (ok || (measure && *measure)) return true;
-        statusBar()->showMessage(title + ": not a number.", 4000);
+        showError(title + ": not a number.");
     }
 }
 
@@ -16435,7 +16482,7 @@ void MainWindow::editSketchConstraint(int index) {
         if (!askSketchValues(constraintName(c.type), values, nullptr)) return;
         const gp_Pnt target(values[0].second, values[1].second, values[2].second);
         if (gp_Pln(mySketch.plane).Distance(target) > 1e-7 * std::max(1.0, target.Distance(gp::Origin()))) {
-            statusBar()->showMessage("Anchor: this position is not on the sketch's plane.", 5000);
+            showError("Anchor: this position is not on the sketch's plane.");
             return;
         }
         c.target = sketch::toPlane(mySketch, target);
@@ -16445,8 +16492,7 @@ void MainWindow::editSketchConstraint(int index) {
     const C type = c.type;
     if (!sketch::solve(mySketch)) {
         mySketch = before;
-        statusBar()->showMessage(QString("%1: not changed, it conflicts with the other constraints.").arg(constraintName(type)),
-                                 5000);
+        showError(QString("%1: not changed, it conflicts with the other constraints.").arg(constraintName(type)));
         updateSketchDisplay();
         return;
     }
@@ -16691,7 +16737,7 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
     dlog::write("sketch", QString("project at %1,%2: %3").arg(pixel.x()).arg(pixel.y())
                               .arg(picked.IsNull() ? QString("nothing") : QString("shape type %1").arg(int(picked.ShapeType()))));
     if (picked.IsNull() || picked.ShapeType() != TopAbs_EDGE) {
-        statusBar()->showMessage("Project an edge: click an edge of another object.", 4000);
+        showError("Project an edge: click an edge of another object.");
         return;
     }
     {  // the projected edge: journaled with the sketch, its object a parent of it
@@ -16705,7 +16751,7 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
     bool radius = false;
     QString why;
     if (!edgeToSketchElement(mySketch, TopoDS::Edge(picked), e, anchored, radius, why)) {
-        statusBar()->showMessage("Project an edge: " + why + ".", 5000);
+        showError("Project an edge: " + why + ".");
         return;
     }
     // Where it comes from: made again from it on Update (a parametric sketch).
@@ -16810,7 +16856,7 @@ void MainWindow::toggleMesh(Part* part) {
     } else {  // meshed before (another session, another geometry): made again
         QString error;
         if (!computeMesh(part, &error)) {
-            statusBar()->showMessage(part->name + ": " + error, 5000);
+            showError(part->name + ": " + error);
             return;
         }
         myMeshes[part->id].views.insert(view);
@@ -16854,7 +16900,7 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
     setModified(true);
     updateVisibility();
     updateInfo();
-    if (!failed.isEmpty()) statusBar()->showMessage(failed.join("  "), 8000);
+    if (!failed.isEmpty()) showError(failed.join("\n"));
     // Faces left unmeshed (new mesh or not): said in a window, which can publish them.
     std::vector<qint64> troubled;
     for (Part* part : parts)
@@ -16900,7 +16946,7 @@ void MainWindow::showMeshingProblems(const std::vector<qint64>& uids) {
 void MainWindow::publishUnmeshedFaces(const std::vector<qint64>& uids) {
     DLOG_SLOW("MainWindow::publishUnmeshedFaces");
     if (myPanel) {  // (never OK an operation behind the user's back)
-        statusBar()->showMessage("Finish the operation first, then publish the faces.", 5000);
+        showError("Finish the operation first, then publish the faces.");
         return;
     }
     const std::set<int> before = partIds();
@@ -16925,7 +16971,7 @@ void MainWindow::publishUnmeshedFaces(const std::vector<qint64>& uids) {
         placeAtTarget(insertPart(std::move(made), targetCollection()));
     }
     if (parents.empty()) {
-        statusBar()->showMessage("Nothing to publish (the objects or their meshes changed).", 5000);
+        showError("Nothing to publish (the objects or their meshes changed).");
         return;
     }
     journalAction({{"kind", "edit"}, {"title", "Unmeshed faces"}}, before, parents);
@@ -17114,7 +17160,7 @@ void MainWindow::setMeshesShown(const std::vector<Part*>& parts, bool shown) {
     QStringList message;
     if (!never.isEmpty()) message << "Never meshed (Triangulate first): " + never.join(", ");
     if (!failed.isEmpty()) message << failed.join("  ");
-    if (!message.isEmpty()) statusBar()->showMessage(message.join("  "), 8000);
+    if (!message.isEmpty()) showError(message.join("\n"));
 }
 
 /// A 3D view's title (its window or tab), saved in the study.

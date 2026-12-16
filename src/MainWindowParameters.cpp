@@ -85,7 +85,7 @@ void MainWindow::createParametersPanel(QDockWidget::DockWidgetFeatures features)
             }
             myParameters.erase(myParameters.begin() + *it);
         }
-        if (!refused.isEmpty()) statusBar()->showMessage("Used, not deleted: " + refused.join("; "), 8000);
+        if (!refused.isEmpty()) showError("Used, not deleted: " + refused.join("; "));
         recomputeParameters();
         setModified(true);
     });
@@ -187,14 +187,14 @@ void MainWindow::parameterCellChanged(int row, int column) {
         if (text == p.name) return;
         const bool taken = std::any_of(myParameters.begin(), myParameters.end(), [&](const Parameter& q) { return q.name == text; });
         if (!expr::isName(text) || taken) {
-            statusBar()->showMessage(taken ? text + ": another parameter has this name."
+            showError(taken ? text + ": another parameter has this name."
                                            : text + ": a name starts with a letter or _, then letters, digits or _ "
-                                                    "(not a function or a constant).", 6000);
+                                                    "(not a function or a constant).");
             refreshParametersTable();
             return;
         }
         if (!parameterUsers(old).isEmpty()) {
-            statusBar()->showMessage(old + " is used (" + parameterUsers(old).join(", ") + "): not renamed.", 6000);
+            showError(old + " is used (" + parameterUsers(old).join(", ") + "): not renamed.");
             refreshParametersTable();
             return;
         }
@@ -315,7 +315,7 @@ void MainWindow::updateSketchesFromParameters() {
         }
         updateSketchObject(part, s, shape, auxiliary);  // (its parametric children out of date)
     }
-    if (!failed.isEmpty()) statusBar()->showMessage("Not solved with the new values (unchanged): " + failed.join(", "), 8000);
+    if (!failed.isEmpty()) showError("Not solved with the new values (unchanged): " + failed.join(", "));
 }
 
 void MainWindow::markInTree(const std::vector<Part*>& parts) {

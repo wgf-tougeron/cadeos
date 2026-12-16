@@ -1008,7 +1008,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
                 showCenterMarker();
                 emit message("Rotation center set.");
             } else {
-                emit message("Nothing there: the rotation center is unchanged.");
+                emit message("Nothing there: the rotation center is unchanged.", true);
             }
         }
         emit rotationCenterChanged();
@@ -2150,7 +2150,7 @@ void Viewer::finishPolygonSelection() {
         if (isSimplePolygon(withCursor)) polygon = withCursor;
     }
     if (!isSimplePolygon(polygon)) {
-        if (polygon.size() >= 3) emit message("The selection polygon crosses itself: nothing selected.");
+        if (polygon.size() >= 3) emit message("The selection polygon crosses itself: nothing selected.", true);
         myView->Redraw();
         return;
     }

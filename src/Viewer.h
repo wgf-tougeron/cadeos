@@ -254,7 +254,7 @@ signals:
     /// the 3D view.
     void selectionChanged();
     /// A short message for the status bar.
-    void message(const QString& text);
+    void message(const QString& text, bool error = false);  // error: said in a window
     /// Ctrl + left click without drag on something (Ctrl + left drag zooms):
     /// what was under the cursor (shortest path selection, see MainWindow).
     void pathClicked(const Handle(SelectMgr_EntityOwner)& owner);

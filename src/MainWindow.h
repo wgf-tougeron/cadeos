@@ -759,6 +759,10 @@ private:
     bool myForgettingGhosts = false;  // pruneGhosts: a ghost really deleted (not made a ghost again)
     std::vector<const Part*> myRemakeOwners;  // the ghosts a remake works on: owners before the others
     class QPushButton* myGhostsButton = nullptr;
+    std::function<void()> myFitTreeButtons;  // the tree's buttons: full text or icon only, by the room they have
+    /// A refusal or an error, said in a window (never only in the status bar, easily missed).
+    void showError(const QString& text);
+    class QMessageBox* myErrorBox = nullptr;
     void refreshGhostTree();
     void makeGhost(Part* p);
     /// A ghost read without its shape (not saved): made again from its recipe (its inputs first).
