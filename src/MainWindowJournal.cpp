@@ -170,6 +170,7 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
                     ref["type"] = int(f.shapes[i].ShapeType());
                     ref["index"] = index;
                     ref["sig"] = subShapeSignature(f.shapes[i]);  // (found again if renumbered)
+                    ref["n"] = subShapeMap(owner, f.shapes[i].ShapeType()).Extent();  // (looks compared when it changes)
                 }
                 refs.append(ref);
                 addUnique(record.inputs, owner->uid);

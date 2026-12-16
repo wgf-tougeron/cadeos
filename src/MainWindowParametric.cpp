@@ -88,8 +88,10 @@ static double unlikeness(const QJsonObject& a, const QJsonObject& b, double scal
 /// A sub-shape found again: the same one at its number when it still looks the same, else the one that looks
 /// the same elsewhere (renumbered), else the most alike when clearly so, else its number as before. 0: none.
 static int findSubShape(const TopTools_IndexedMapOfShape& map, int index, const QJsonObject& signature,
-                        const TopoDS_Shape& owner, QString& why) {
-    if (signature.isEmpty()) return index <= map.Extent() ? index : 0;  // (recorded before signatures)
+                        int count, const TopoDS_Shape& owner, QString& why) {
+    // As many sub-shapes of its type as when it was taken: its number (the shape may have changed a lot, a
+    // resized box: its faces keep their numbers). Looks are compared only when that count changed.
+    if (signature.isEmpty() || (count > 0 && count == map.Extent())) return index <= map.Extent() ? index : 0;
     Bnd_Box box;
     BRepBndLib::Add(owner, box);
     const double scale = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
@@ -160,7 +162,7 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
             const TopTools_IndexedMapOfShape& map = subShapeMap(owner, type);
             // Found again by its number, or by what it looks like (its number changed).
             QString why;
-            const int found = findSubShape(map, index, ref["sig"].toObject(), owner->shape, why);
+            const int found = findSubShape(map, index, ref["sig"].toObject(), ref["n"].toInt(0), owner->shape, why);
             if (!found) {
                 error = QString("%1: its %2 %3 cannot be found again (%4).").arg(owner->name, typeName(type)).arg(index).arg(why);
                 return false;
@@ -169,6 +171,7 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
             QJsonObject now = ref;  // (its number and looks as found: the next Update compares with them)
             now["index"] = found;
             now["sig"] = subShapeSignature(map(found));
+            now["n"] = map.Extent();
             resolved[k] = now;
         }
         myRemakeResolved[it.key()] = resolved;
