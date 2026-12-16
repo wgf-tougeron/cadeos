@@ -861,6 +861,14 @@ void OpPanel::setStatus(const QString& text, bool error) {
     myStatus->setText(text);
 }
 
+/// A measured value (Closest points' distance, measures): in the text color, bold, selectable (issue 188).
+void OpPanel::setResult(const QString& text) {
+    myStatusError = false;
+    myStatus->setStyleSheet("color: palette(text); font-weight: bold");
+    myStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    myStatus->setText(text);
+}
+
 void OpPanel::setWarning(const QString& text) {
     myStatusError = false;
     myStatus->setStyleSheet("color: #d00000; font-weight: bold");

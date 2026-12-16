@@ -117,6 +117,8 @@
 #include <QTextEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QBuffer>
+#include <QClipboard>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
@@ -3003,8 +3005,18 @@ void MainWindow::createSidePanel() {
     infoForm->addRow(line);
     myInfoDetails = new QLabel;
     myInfoDetails->setTextFormat(Qt::RichText);
-    myInfoDetails->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    myInfoDetails->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
     myInfoDetails->setWordWrap(true);
+    // Links: "measure" computes the measures of the selection (issue 192), "copy:<value>" copies a value (issue 189).
+    connect(myInfoDetails, &QLabel::linkActivated, this, [this](const QString& link) {
+        if (link == "measure") {
+            myInfoMeasureKey = infoSelectionKey();
+            updateInfo();
+        } else if (link.startsWith("copy:")) {
+            QGuiApplication::clipboard()->setText(link.mid(5));
+            statusBar()->showMessage("Copied: " + link.mid(5), 2000);
+        }
+    });
     infoForm->addRow(myInfoDetails);
     myInfoDock = new QDockWidget("Info", this);
     myInfoDock->setObjectName("InfoDock");
@@ -10414,7 +10426,8 @@ void MainWindow::updateOp() {
     if (custom) {
         const bool report = myOp == Op::MeasureDistance || myOp == Op::MeasureAngle ||
                             myOp == Op::MeasureRadius;
-        p->setStatus(report ? need : QString(), false);
+        if (report) p->setResult(need);
+        else p->setStatus(QString(), false);
         custom->inputs = p->inputNames() + extra;
         if (custom->kind == PrimKind::Measure) custom->inputs << need;  // with its value
         setOpResult(std::move(custom), baseName);
@@ -10426,7 +10439,8 @@ void MainWindow::updateOp() {
         return;
     }
     if (myOp != Op::ClosestPoints && !myOpWarning.isEmpty()) p->setWarning("Warning: " + myOpWarning);  // in the trouble color
-    else p->setStatus(myOp == Op::ClosestPoints ? need : QString(), false);
+    else if (myOp == Op::ClosestPoints) p->setResult(need);
+    else p->setStatus(QString(), false);
     if (myOp != Op::Compound && myOp != Op::ClosestPoints) {  // the simplest type (an explicit New compound stays one)
         const TopoDS_Shape simple = build::simplest(shape);
         if (!simple.IsSame(shape)) kind = kindFor(simple);
@@ -14486,7 +14500,8 @@ void MainWindow::onViewerSelectionChanged() {
 void MainWindow::updateInfo() {
     DLOG_SLOW("MainWindow::updateInfo");
     if (!myInfoDock || !myInfoDock->isVisible() || myInfoDock->visibleRegion().isEmpty()) return;
-    const auto parts = selectedObjects();
+    // The objects selected themselves: a selected folder says nothing about its content (issue 193).
+    const auto parts = selectedParts();
     TopoDS_Compound all;
     BRep_Builder builder;
     builder.MakeCompound(all);
@@ -14522,8 +14537,30 @@ void MainWindow::updateInfo() {
     };
     Section measures{"Measures", {}}, points{"Points", {}}, vectors{"Vectors", {}}, meshes{"Meshes", {}},
         files{"Imported from", {}};
-    // Volume of the solids, area of the faces, length of the edges (each counted once; issue 127).
-    if (any) {
+    // Volume of the solids, area of the faces, length of the edges (each counted once; issue 127), only when asked
+    // (issue 192: the link computes them for this selection), each with a copy button (issue 189).
+    static const QString copyIcon = [] {
+        QImage icon(QSize(12, 12), QImage::Format_ARGB32_Premultiplied);
+        icon.fill(Qt::transparent);
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(0x80, 0x88, 0x96), 1));
+        painter.setBrush(Qt::white);
+        painter.drawRoundedRect(QRectF(0.5, 0.5, 7, 8), 1, 1);
+        painter.drawRoundedRect(QRectF(3.5, 3.5, 7, 8), 1, 1);
+        painter.end();
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        icon.save(&buffer, "PNG");
+        return QString("<img src='data:image/png;base64,%1'>").arg(QString::fromLatin1(png.toBase64()));
+    }();
+    auto copyable = [](const QString& value) {
+        return QString("%1 <a href='copy:%1'>%2</a>").arg(value, copyIcon);
+    };
+    const bool measured = any && myInfoMeasureKey == infoSelectionKey();
+    if (any && !measured) measures.rows.emplace_back("<a href='measure'>Compute</a>", "<span class='g'>volume, area, length</span>");
+    if (measured) {
         auto total = [&](TopAbs_ShapeEnum type, const QString& label, auto measure) {
             TopTools_IndexedMapOfShape map;
             TopExp::MapShapes(all, type, map);
@@ -14534,7 +14571,7 @@ void MainWindow::updateInfo() {
                 measure(map(i), props);
                 sum += std::abs(props.Mass());
             }
-            measures.rows.emplace_back(label, num(sum));
+            measures.rows.emplace_back(label, copyable(num(sum)));
         };
         total(TopAbs_SOLID, "Volume", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::VolumeProperties(s, g); });
         total(TopAbs_FACE, "Area", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::SurfaceProperties(s, g); });
@@ -14569,6 +14606,16 @@ void MainWindow::updateInfo() {
     for (const SubShape& s : selectedSubShapes())
         if (s.shape.ShapeType() == TopAbs_VERTEX)
             points.rows.emplace_back(s.name.toHtmlEscaped(), lines3(BRep_Tool::Pnt(TopoDS::Vertex(s.shape)).XYZ(), ""));
+    // A selected folder: only the file it was imported from (all its objects come from that one file).
+    for (QTreeWidgetItem* folder : selectedFolders()) {
+        if (isLabel(folder)) continue;
+        QSet<QString> sources;
+        walk(folder, [&](QTreeWidgetItem* it) {
+            if (const Part* p = partOf(it)) sources.insert(p->sourceFile);
+        });
+        if (sources.size() == 1 && !sources.begin()->isEmpty())
+            files.rows.emplace_back(folder->text(kColName).toHtmlEscaped(), sources.begin()->toHtmlEscaped());
+    }
     QString html = "<style>td.k{color:#2f5f9e; font-weight:bold; padding-right:8px; vertical-align:top} "
                    "td.t{font-weight:bold; padding-top:6px} span.g{color:#808080}</style><table cellspacing='0' cellpadding='1'>";
     bool anyRow = false;
@@ -14584,6 +14631,14 @@ void MainWindow::updateInfo() {
     }
     html += "</table>";
     myInfoDetails->setText(anyRow ? html : QString());
+}
+
+/// What Info's measures were computed for (issue 192): the selected objects and sub-shapes.
+QString MainWindow::infoSelectionKey() {
+    QStringList key;
+    for (const Part* p : selectedParts()) key << QString("%1:%2").arg(p->id).arg(p->geomKey);
+    for (const SubShape& s : selectedSubShapes()) key << s.name;
+    return key.join("|");
 }
 
 void MainWindow::scheduleKeyHints() {

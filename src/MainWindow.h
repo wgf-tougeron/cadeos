@@ -1008,6 +1008,8 @@ private:
     QAction* myCircleAct = nullptr;    // counts of the selection's sub-shapes
     std::vector<QLabel*> myInfoValues;
     QLabel* myInfoDetails = nullptr;  // points / vectors: coordinates
+    QString myInfoMeasureKey;  // the selection whose measures were asked for (issue 192)
+    QString infoSelectionKey();
     void updateInfo();
     void scheduleStatusCounts();  // updateStatusCounts soon (once for many changes)
     void updateStatusCounts();
