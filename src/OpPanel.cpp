@@ -1204,11 +1204,28 @@ bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
 // ---------------------------------------------------------------------------
 
 void OpPanel::initialSelectionTaken() {
-    // At the opening, the main field (the first) is the active one, filled or not: never a secondary one
-    // (axis, tools, directions...).
+    // The selection went into the main field: the next input to give becomes active, the first empty field
+    // after it (tools, axis, point...), required ones first, then optional ones; none: the main field stays
+    // active. (Never a primitive's placing field, never one filled by buttons.)
     Field* f = mainField();
-    if (f) activate(f);
-    else if (myActive && myActive->spec.secondary) activate(nullptr);
+    if (!f) {
+        if (myActive && myActive->spec.secondary) activate(nullptr);
+        return;
+    }
+    if (!f->shapes.empty()) {
+        static const QStringList optional = {"optional", "geometric center", "origin", "Z", "X"};
+        const std::vector<Field*> fields = visibleFields();
+        auto after = std::find(fields.begin(), fields.end(), f);
+        for (bool wantOptional : {false, true})
+            for (auto it = after == fields.end() ? fields.end() : after + 1; it != fields.end(); ++it) {
+                Field* next = *it;
+                if (next->spec.secondary || next->spec.manual || !next->shapes.empty()) continue;
+                if (optional.contains(next->spec.placeholder) != wantOptional) continue;
+                activate(next);
+                return;
+            }
+    }
+    activate(f);
 }
 
 TopAbs_ShapeEnum OpPanel::expectedInput() const {
