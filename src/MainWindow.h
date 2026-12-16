@@ -758,7 +758,6 @@ private:
     // when nothing depends on them any more.
     std::map<qint64, Part> myGhosts;
     std::vector<const Part*> myRemakeOwners;  // the ghosts a remake works on: owners before the others
-    QTreeWidget* myGhostTree = nullptr;  // the ghosts, under the tree (Ghosts button)
     class QPushButton* myGhostsButton = nullptr;
     void refreshGhostTree();
     QJsonObject myRemakeResolved;  // the last remake's inputs as found (numbers and looks now)

@@ -79,7 +79,9 @@ MainWindow::SceneState MainWindow::captureScene() const {
         }
         if (const Part* p = partOf(it)) {
             entry.parts.push_back(dataOf(*p));
-            for (int j = 0; j < it->childCount(); ++j) entry.children.push_back(entryOf(it->child(j)));  // groups
+            for (int j = 0; j < it->childCount(); ++j)
+                if (!it->child(j)->data(kColName, Qt::UserRole + 42).isValid())  // (a ghost shown: not kept)
+                    entry.children.push_back(entryOf(it->child(j)));  // groups
             return entry;
         }
         entry.isCollection = true;
