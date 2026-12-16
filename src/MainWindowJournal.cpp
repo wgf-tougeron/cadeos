@@ -443,7 +443,6 @@ void MainWindow::refreshJournal(bool keepScroll) {
         if (e["kind"].toString() == "operation") {
             auto parametric = [this](qint64 uid) {
                 const Part* p = partByUid(uid);
-                if (!p && myGhosts.count(uid)) p = &myGhosts[uid];
                 return p && p->hasRemake() ? p : nullptr;
             };
             for (const QJsonValue& m : e["made"].toArray())
@@ -607,7 +606,7 @@ void MainWindow::journalContextMenu(const QPoint& pos) {
         for (const QJsonValue& v : e["made"].toArray()) {
             const qint64 uid = v.toObject()["uid"].toInteger();
             const Part* p = partByUid(uid);
-            if ((p && p->hasRemake()) || (!p && myGhosts.count(uid) && myGhosts[uid].hasRemake())) {
+            if (p && p->hasRemake()) {
                 editable = uid;
                 break;
             }
@@ -618,7 +617,7 @@ void MainWindow::journalContextMenu(const QPoint& pos) {
     if (chosen == again) redoJournalEntry(index);
     if (chosen == editAct) {
         if (Part* p = partByUid(editable)) editOperation(p);
-        else editGhost(editable);
+        else editGhost(editable);  // (unreachable: ghosts are objects)
     }
 }
 

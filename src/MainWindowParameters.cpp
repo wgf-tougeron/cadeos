@@ -257,16 +257,6 @@ void MainWindow::markParameterUsersStale(const QString& name) {
                 users.insert(o->uid);
             }
     }
-    // Ghosts using it (an object changed in place since): what is made from them is out of date.
-    for (auto& [uid, ghost] : myGhosts) {
-        if (!ghost.hasRemake()) continue;
-        for (const QJsonValue& v : ghost.remake["values"].toArray())
-            for (const QString& n : expr::namesIn(v.toObject()["value"].toString()))
-                if (names.count(n)) {
-                    users.insert(uid);
-                    myGhostsFresh.erase(uid);
-                }
-    }
     if (users.empty()) return;
     markDescendantsStale(users);
     updateRemakeStyles();

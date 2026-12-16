@@ -216,6 +216,7 @@ QJsonObject MainWindow::objectInfo(const Part* p, const QString& subShapes, int 
     o["visibleIn"] = views;
     o["selectable"] = p->selectable;
     if (isLocked(p)) o["locked"] = true;  // (by the user: an agent can neither change nor unlock it)
+    if (p->ghost) o["ghost"] = true;  // (hidden: what other objects are made from)
     QJsonArray parents, children;
     for (qint64 uid : p->parents)
         if (const Part* q = partByUid(uid)) parents.append(journalRef(q));

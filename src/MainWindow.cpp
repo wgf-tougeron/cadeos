@@ -141,7 +141,6 @@
 
 namespace {
 constexpr int kRolePart = Qt::UserRole;        // pointer to the Part (objects)
-constexpr int kRoleGhost = Qt::UserRole + 42;  // a ghost's uid (shown under what is made from it; never saved)
 constexpr int kRoleIsColl = Qt::UserRole + 1;  // true for a collection
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // collection: its own visibility
 constexpr int kRoleCollSelectable = Qt::UserRole + 3;  // collection: its own selectability
@@ -2447,16 +2446,15 @@ void MainWindow::createSidePanel() {
     connect(myTree, &QTreeWidget::itemSelectionChanged, this, [this] {
         std::vector<TopoDS_Shape> shapes;
         for (QTreeWidgetItem* it : myTree->selectedItems())
-            if (const auto g = myGhosts.find(it->data(kColName, kRoleGhost).toLongLong()); g != myGhosts.end())
-                if (!g->second.shape.IsNull()) shapes.push_back(g->second.shape);
+            if (const Part* g = partOf(it); g && g->ghost && !g->shape.IsNull()) shapes.push_back(g->shape);
         if (shapes.empty() && myJournalMarked != "ghosts") return;
         myJournalMarked.clear();
         showJournalMarks({}, shapes, shapes.empty() ? QString() : "ghosts");
     });
     connect(myTree, &QTreeWidget::itemDoubleClicked, this,
             [this](QTreeWidgetItem* item, int) {
-                if (const qint64 ghost = item ? item->data(kColName, kRoleGhost).toLongLong() : 0) {  // a ghost: Edit
-                    editGhost(ghost);
+                if (const Part* g = partOf(item); g && g->ghost) {  // a ghost: Edit (never the target)
+                    editGhost(g->uid);
                     return;
                 }
                 // Any item: the target (again: no target); renaming is F2 (issue 143).
@@ -2496,9 +2494,20 @@ void MainWindow::createSidePanel() {
         // The right-clicked item framed while its menu is open.
         static_cast<SceneTree*>(myTree)->setMenuItem(it);
         connect(&menu, &QMenu::aboutToHide, this, [this] { static_cast<SceneTree*>(myTree)->setMenuItem(nullptr); });
-        if (const qint64 ghost = it ? it->data(kColName, kRoleGhost).toLongLong() : 0) {  // a ghost: Edit only
-            QAction* edit = menu.addAction(icons::editParametric(), "Edit", this, [this, ghost] { editGhost(ghost); });
-            edit->setEnabled(myGhosts.count(ghost) && myGhosts[ghost].hasRemake() && !myPanel);
+        if (Part* g = partOf(it); g && g->ghost) {  // a ghost: Edit, or back among the objects
+            const qint64 uid = g->uid;
+            QAction* edit = menu.addAction(icons::editParametric(), "Edit", this, [this, uid] { editGhost(uid); });
+            edit->setEnabled(g->hasRemake() && !myPanel);
+            menu.addAction("Restore", this, [this, uid] {
+                Part* p = partByUid(uid);
+                if (!p || !p->ghost) return;
+                p->ghost = false;
+                setPartVisible(p, true);
+                refreshGhostTree();
+                updateRemakeStyles();
+                updateVisibility();
+                setModified(true);
+            });
             menu.exec(myTree->viewport()->mapToGlobal(pos));
             return;
         }
@@ -2810,10 +2819,10 @@ void MainWindow::createSidePanel() {
         links.selected = current;
         links.parametricParents = part->hasRemake() && part->stale;  // dashed: out of date
         for (qint64 uid : part->parents)
-            if (QTreeWidgetItem* it = itemFor(partByUid(uid))) links.parents.push_back(it);
+            if (QTreeWidgetItem* it = itemFor(partByUid(uid)); it && !it->isHidden()) links.parents.push_back(it);
         for (const auto& up : myParts)
             if (std::find(up->parents.begin(), up->parents.end(), part->uid) != up->parents.end())
-                if (QTreeWidgetItem* it = itemFor(up.get())) {
+                if (QTreeWidgetItem* it = itemFor(up.get()); it && !it->isHidden()) {
                     links.children.push_back(it);
                     links.parametricChildren.push_back(up->hasRemake() && up->stale);
                 }
@@ -3142,7 +3151,7 @@ std::vector<Part*> MainWindow::partsBelow(QTreeWidgetItem* item) const {
     DLOG_SLOW("MainWindow::partsBelow");
     std::vector<Part*> parts;
     walk(item, [&](QTreeWidgetItem* it) {
-        if (Part* p = partOf(it)) parts.push_back(p);
+        if (Part* p = partOf(it); p && !p->ghost) parts.push_back(p);  // (a folder never stands for its ghosts)
     });
     return parts;
 }
@@ -3168,13 +3177,25 @@ bool MainWindow::ancestorSelected(QTreeWidgetItem* item) {
 
 void MainWindow::removeCollectionItem(QTreeWidgetItem* collection) {
     DLOG_SLOW("MainWindow::removeCollectionItem");
-    while (collection->childCount() > 0) {
-        QTreeWidgetItem* child = collection->child(0);
+    std::vector<QTreeWidgetItem*> children;
+    for (int i = 0; i < collection->childCount(); ++i) children.push_back(collection->child(i));
+    for (QTreeWidgetItem* child : children) {
         if (isCollection(child)) removeCollectionItem(child);
         else if (partOf(child)) removePartItem(child);
         else {  // a label
             if (child == myActiveCollection) myActiveCollection = nullptr;
             delete child;
+        }
+    }
+    // Ghosts left (objects still made from them): where the folder was.
+    {
+        QSignalBlocker block(myTree);
+        QTreeWidgetItem* up = collection->parent();
+        int at = up ? up->indexOfChild(collection) : myTree->indexOfTopLevelItem(collection);
+        while (collection->childCount() > 0) {
+            QTreeWidgetItem* ghost = collection->takeChild(0);
+            if (up) up->insertChild(at++, ghost);
+            else myTree->insertTopLevelItem(at++, ghost);
         }
     }
     if (collection == myActiveCollection) myActiveCollection = nullptr;
@@ -3893,13 +3914,12 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     DLOG_SLOW("MainWindow::removePartItem");
     Part* p = partOf(it);
     if (!p) return;
-    while (it->childCount() > 0) removePartItem(it->child(0));  // its groups
-    // Parametric objects are made from it: kept unseen (a ghost), to make them again on Update.
-    if (isRemakeInput(p->uid)) {
-        Part ghost = *p;  // its data, not its presentations
-        ghost.nullifyPresentations();
-        myGhosts[p->uid] = ghost;
+    // Something is made from it: it becomes a ghost (hidden, in the tree with Show ghosts) instead.
+    if (!myForgettingGhosts && !p->ghost && isRemakeInput(p->uid)) {
+        makeGhost(p);
+        return;
     }
+    while (it->childCount() > 0 && partOf(it->child(0))) removePartItem(it->child(0));  // its groups
     inheritParents(p);  // its children take its parents
     const auto& ctx = myViewer->context();
     for (const Handle(AIS_Shape)& o : p->presentations())
@@ -4160,7 +4180,6 @@ void MainWindow::collectionToCompound() {
 void MainWindow::clearScene() {
     DLOG_SLOW("MainWindow::clearScene");
     finishOperation();
-    myGhosts.clear();
     myParameters.clear();
     refreshParametersTable();
     mySubShapeMaps.clear();
@@ -4889,12 +4908,6 @@ Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
             return up.get();
         }
     }
-    for (const auto& [uid, g] : myGhosts)  // (only a ghost's own shapes can be found there)
-        if (!g.shape.IsNull())
-            if (const int i = subShapeMap(&g, sub.ShapeType()).FindIndex(sub)) {
-                index = i;
-                return const_cast<Part*>(&g);
-            }
     return nullptr;
 }
 
@@ -5928,6 +5941,7 @@ void MainWindow::finishOperation(bool accept) {
             g.updatePlacedShape();
             ghostsBefore[part->id] = g;
         }
+    if (myRemakeEdited) previewTransform(gp_Trsf());  // Edit: the sources stay where they are (the result moves)
     bakeTransform();
     if (!accept) myInPlaceDeleted.clear();
     // The preview was off: the result computed now.
@@ -6028,6 +6042,10 @@ void MainWindow::finishOperation(bool accept) {
     logSelectionModes("end of the operation");
     if (accept && !myRemakeEdited) journalOperation(record, before, changed, deletedRefs);  // (parents of new objects too)
     // Parametric in place: each object changed takes the remake, made from its state before (a ghost).
+    // In place = a new object taking the source's place (its name, folder, looks); the source becomes a ghost
+    // (keeps its uid, hidden). What was made from the source follows the new object, except the operation's
+    // own tools and what lies between them and the source (an edge through its corners splitting it): they
+    // stay on the ghost, as they were made from it (no loop).
     for (auto& [id, g] : ghostsBefore) {
         if (!reshaped.count(id) || record.remake.isEmpty()) continue;
         Part* part = nullptr;
@@ -6035,28 +6053,11 @@ void MainWindow::finishOperation(bool accept) {
             if (up->id == id) part = up.get();
         if (!part) continue;
         const qint64 old = part->uid;
-        g.uid = newUid();
-        g.name = part->name + " (before)";
-        g.stale = false;
-        g.remakeError.clear();
-        myGhosts[g.uid] = g;
-        // Tools made from the object itself (an edge through its corners splitting it): they, and what lies
-        // between it and them, were made from its state before: they follow the ghost (no loop).
+        const qint64 fresh = newUid();
+        // The tools' chain (made from the source, leading to a tool): stays on the ghost.
+        const std::set<qint64> below = descendantsOf(old);
+        std::set<qint64> chain;
         {
-            const std::set<qint64> below = descendantsOf(old);
-            auto upstream = [](const Part& p) {
-                std::vector<qint64> uids(p.parents.begin(), p.parents.end());
-                const QJsonObject in = p.remake["inputs"].toObject();
-                for (auto f = in.begin(); f != in.end(); ++f)
-                    for (const QJsonValue& v : f.value().toArray()) uids.push_back(v.toObject()["uid"].toInteger());
-                return uids;
-            };
-            auto objectOf = [this](qint64 u) -> Part* {
-                if (Part* p = partByUid(u)) return p;
-                const auto it = myGhosts.find(u);
-                return it == myGhosts.end() ? nullptr : &it->second;
-            };
-            std::set<qint64> chain;
             std::vector<qint64> todo;
             for (qint64 t : record.inputs)
                 if (t != old && below.count(t)) todo.push_back(t);
@@ -6064,47 +6065,92 @@ void MainWindow::finishOperation(bool accept) {
                 const qint64 u = todo.back();
                 todo.pop_back();
                 if (!chain.insert(u).second) continue;
-                if (const Part* p = objectOf(u))
-                    for (qint64 w : upstream(*p))
+                if (const Part* p = partByUid(u)) {
+                    std::vector<qint64> up(p->parents.begin(), p->parents.end());
+                    const QJsonObject in = p->remake["inputs"].toObject();
+                    for (auto f = in.begin(); f != in.end(); ++f)
+                        for (const QJsonValue& v : f.value().toArray()) up.push_back(v.toObject()["uid"].toInteger());
+                    for (qint64 w : up)
                         if (below.count(w)) todo.push_back(w);
-            }
-            const qint64 ghost = g.uid;
-            for (qint64 u : chain) {
-                Part* p = objectOf(u);
-                if (!p) continue;
-                std::replace(p->parents.begin(), p->parents.end(), old, ghost);
-                QJsonObject in = p->remake["inputs"].toObject();
-                for (auto f = in.begin(); f != in.end(); ++f) {
-                    QJsonArray refs = f.value().toArray();
-                    for (int k = 0; k < refs.size(); ++k) {
-                        QJsonObject ref = refs[k].toObject();
-                        if (ref["uid"].toInteger() == old) ref["uid"] = ghost;
-                        refs[k] = ref;
-                    }
-                    f.value() = refs;
                 }
-                if (p->hasRemake()) p->remake["inputs"] = in;
             }
         }
+        // The others made from the source: now made from the new object.
+        for (const auto& up : myParts) {
+            Part* c = up.get();
+            if (c == part || chain.count(c->uid)) continue;
+            bool touched = false;
+            for (qint64& u : c->parents)
+                if (u == old) u = fresh, touched = true;
+            QJsonObject in = c->remake["inputs"].toObject();
+            for (auto f = in.begin(); f != in.end(); ++f) {
+                QJsonArray refs = f.value().toArray();
+                for (int k = 0; k < refs.size(); ++k) {
+                    QJsonObject ref = refs[k].toObject();
+                    if (ref["uid"].toInteger() == old) ref["uid"] = fresh, touched = true;
+                    refs[k] = ref;
+                }
+                f.value() = refs;
+            }
+            if (touched && c->hasRemake()) c->remake["inputs"] = in;
+        }
+        // The new object (its recipe: the operation on the source, now the ghost).
         QJsonObject r = record.remake;
-        QJsonObject inputs = r["inputs"].toObject();
-        for (auto it = inputs.begin(); it != inputs.end(); ++it) {
-            QJsonArray refs = it.value().toArray();
-            for (int k = 0; k < refs.size(); ++k) {
-                QJsonObject ref = refs[k].toObject();
-                if (ref["uid"].toInteger() == old) ref["uid"] = g.uid;  // itself before: the ghost
-                refs[k] = ref;
-            }
-            it.value() = refs;
-        }
-        r["inputs"] = inputs;
         r["inPlace"] = true;
-        r["self"] = g.uid;  // the input that is itself before: its new state is the result
-        refreshGeometry(part, [part, r] {
+        r["self"] = old;  // the input that is its state before: what it does to it is the result
+        std::vector<qint64> parents;
+        for (qint64 u : liveParents(record.inputs))
+            if (u != fresh) parents.push_back(u);
+        refreshGeometry(part, [part, r, fresh, parents] {
+            part->uid = fresh;
             part->remake = r;
+            part->parents = parents;
             part->stale = false;
             part->remakeError.clear();
         });
+        // The ghost: the source as it was (its own copy of the geometry), just before it in the tree.
+        auto ghost = std::make_unique<Part>(g);
+        ghost->id = 0;
+        ghost->uid = old;
+        ghost->stale = false;
+        ghost->remakeError.clear();
+        try {
+            BRepBuilderAPI_Copy copy(g.geometry);
+            if (copy.IsDone()) {
+                const PrimKind kind = ghost->kind;
+                ghost->setShape(copy.Shape());
+                ghost->kind = kind;
+            }
+        } catch (const Standard_Failure&) {
+        }
+        QTreeWidgetItem* place = itemFor(part);
+        QTreeWidgetItem* folder = place ? place->parent() : nullptr;
+        Part* made = nullptr;
+        {
+            const QScopedValueRollback keep(myKeepLooks, true);
+            QTreeWidgetItem* it = insertPart(std::move(ghost), folder);
+            made = partOf(it);
+            if (place && it) {  // just before the object
+                QSignalBlocker block(myTree);
+                QTreeWidgetItem* host = it->parent();
+                if (host) host->removeChild(it); else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
+                if (folder) folder->insertChild(folder->indexOfChild(place), it);
+                else myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(place), it);
+            }
+        }
+        if (made) makeGhost(made);
+        // The journal: the object changed is the new one.
+        if (!myJournal.isEmpty()) {
+            QJsonObject last = myJournal.last().toObject();
+            QJsonArray changedRefs = last["changed"].toArray();
+            for (int k = 0; k < changedRefs.size(); ++k) {
+                QJsonObject ref = changedRefs[k].toObject();
+                if (ref["uid"].toInteger() == old) ref["uid"] = fresh;
+                changedRefs[k] = ref;
+            }
+            last["changed"] = changedRefs;
+            myJournal[myJournal.size() - 1] = last;
+        }
     }
     if (myRemakeEdited) {
         myRemakeEdited = 0;
@@ -7586,8 +7632,6 @@ Part* MainWindow::wholePartOf(const TopoDS_Shape& shape) const {
         if (g->shape.IsSame(shape)) return const_cast<Part*>(g);
     for (const auto& up : myParts)
         if (up->shape.IsSame(shape)) return up.get();
-    for (const auto& [uid, g] : myGhosts)
-        if (g.shape.IsSame(shape)) return const_cast<Part*>(&g);
     return nullptr;
 }
 
@@ -10837,8 +10881,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
         }
         if (const Part* p = partOf(it)) {
             e.part = p;
-            for (int j = 0; j < it->childCount(); ++j)
-                if (!it->child(j)->data(kColName, kRoleGhost).isValid()) e.children.push_back(entryOf(it->child(j)));  // groups
+            for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));  // groups
             return e;
         }
         e.collection = it->text(kColName);
@@ -10872,7 +10915,6 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     content.app["nextUid"] = myNextUid;
     if (!myExportFolder.isEmpty()) content.app["exportFolder"] = myExportFolder;
     content.app["journal"] = myJournal;
-    if (!myGhosts.empty()) content.app["ghosts"] = ghostsJson();  // deleted, still needed by parametric objects
     if (!myParameters.empty()) content.app["parameters"] = parametersJson();
     for (auto it = extraAppData.begin(); it != extraAppData.end(); ++it)
         content.app[it.key()] = it.value();
@@ -12129,7 +12171,7 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 /// (dark), none (light), some (half and half). Empty: the state of a new object (shown, active, free).
 MainWindow::FolderStates MainWindow::folderStates(QTreeWidgetItem* folder) {
     FolderStates f;
-    walk(folder, [&](QTreeWidgetItem* it) { if (Part* p = partOf(it)) f.parts.push_back(p); });
+    walk(folder, [&](QTreeWidgetItem* it) { if (Part* p = partOf(it); p && !p->ghost) f.parts.push_back(p); });
     const int view = activeViewId();
     auto sum = [&](auto full, auto none, icons::EyeState emptyState) {
         if (f.parts.empty()) return emptyState;
@@ -16185,11 +16227,6 @@ std::set<qint64> MainWindow::descendantsOf(qint64 uid) const {
                 found.insert(up->uid);
                 todo.push_back(up->uid);
             }
-        for (const auto& [g, ghost] : myGhosts)
-            if (g != uid && !found.count(g) && madeFrom(ghost, u)) {
-                found.insert(g);
-                todo.push_back(g);
-            }
     }
     return found;
 }
@@ -16211,12 +16248,6 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
     while (!todo.empty()) {
         const qint64 uid = todo.back();
         todo.pop_back();
-        for (auto& [guid, ghost] : myGhosts)  // ghosts in between: made again when next needed
-            if (!reached.count(guid) && ghost.hasRemake() && madeFrom(&ghost, uid)) {
-                reached.insert(guid);
-                todo.push_back(guid);
-                myGhostsFresh.erase(guid);
-            }
         for (const auto& up : myParts) {
             Part* child = up.get();
             if (!child->hasRemake() || reached.count(child->uid)) continue;
@@ -16236,50 +16267,38 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
     }
 }
 
-/// The ghosts in the tree (Show ghosts down): under the object made from them (an object's state before an
-/// in-place change under it; a deleted object under what uses it), gray and bold; never saved, never a target.
+/// A ghost: hidden in every view, its row hidden unless Show ghosts is down, out of the selection.
+void MainWindow::makeGhost(Part* p) {
+    p->ghost = true;
+    for (int view : viewIds()) {
+        Part::ViewLook look = p->lookIn(view);
+        look.visible = false;
+        p->setLookIn(view, look, viewIds());
+    }
+    if (QTreeWidgetItem* it = itemFor(p)) {
+        if (it == myActiveCollection) myActiveCollection = nullptr;
+        QSignalBlocker block(myTree);
+        it->setSelected(false);
+    }
+    refreshGhostTree();
+    updateRemakeStyles();
+    setModified(true);
+}
+
+/// The ghosts' rows: shown while Show ghosts is down (gray, bold, named after their operation), hidden otherwise.
 void MainWindow::refreshGhostTree() {
-    if (myGhostsButton) myGhostsButton->setText(myGhosts.empty() ? "Show ghosts" : QString("Show ghosts (%1)").arg(myGhosts.size()));
+    int count = 0;
+    for (const auto& up : myParts)
+        if (up->ghost) ++count;
+    if (myGhostsButton) myGhostsButton->setText(count ? QString("Show ghosts (%1)").arg(count) : "Show ghosts");
     if (!myTree) return;
+    const bool show = myGhostsButton && myGhostsButton->isChecked();
     QSignalBlocker block(myTree);
-    std::vector<QTreeWidgetItem*> old;
-    for (int i = 0; i < myTree->topLevelItemCount(); ++i)
-        walk(myTree->topLevelItem(i), [&](QTreeWidgetItem* it) {
-            if (it->data(kColName, kRoleGhost).isValid()) old.push_back(it);
-        });
-    for (QTreeWidgetItem* it : old) delete it;
-    if (!myGhostsButton || !myGhostsButton->isChecked()) return;
-    for (const auto& [uid, g] : myGhosts) {
-        // Where: the object it is the state before of, else the first object made from it.
-        const Part* host = nullptr;
-        for (const auto& up : myParts)
-            if (up->remake["self"].toInteger() == uid) host = up.get();
-        QStringList users;
-        for (qint64 u : descendantsOf(uid))
-            if (const Part* p = partByUid(u)) {
-                users << p->name;
-                if (!host) host = p;
-            }
-        QTreeWidgetItem* parent = host ? itemFor(host) : nullptr;
-        if (!parent) continue;  // (nothing uses it any more)
-        auto* it = new QTreeWidgetItem;
-        parent->insertChild(0, it);
-        // Named after its operation (New box, Split...): what it is in the history.
-        QString title = g.name;
-        if (g.hasRemake()) {
-            title = g.remake["op"].toString();
-            if (title == "New primitive") title = "New " + g.remake["prim"].toString();
-        }
-        it->setText(kColName, title);
-        it->setIcon(kColName, grayedIcon(treeIcon(g)));
-        it->setData(kColName, kRoleGhost, g.uid);
-        it->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
-        QFont f = it->font(kColName);
-        f.setBold(true);
-        it->setFont(kColName, f);
-        it->setForeground(kColName, QBrush(QColor(0x90, 0x90, 0x90)));
-        it->setToolTip(kColName, (g.hasRemake() ? "Ghost, made by " + g.remake["op"].toString() : QString("Ghost")) +
-                                     (users.isEmpty() ? QString() : "\nUsed by " + users.join(", ")));
+    for (const auto& up : myParts) {
+        QTreeWidgetItem* it = itemFor(up.get());
+        if (!it) continue;
+        if (it->isHidden() != (up->ghost && !show)) it->setHidden(up->ghost && !show);
+        applyRemakeStyle(it, up.get());
     }
 }
 
@@ -16305,7 +16324,18 @@ void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
         f.setItalic(false);
         it->setFont(kColName, f);
     }
-    const QBrush brush;  // (no color: out of date is normal; links in dashes later)
+    const QBrush brush = p->ghost ? QBrush(QColor(0x90, 0x90, 0x90)) : QBrush();  // (a ghost: gray)
+    if (f.bold() != p->ghost) {
+        f.setBold(p->ghost);
+        it->setFont(kColName, f);
+    }
+    // A ghost is named after its operation (New box, Split...): what it is in the history.
+    QString title = p->name;
+    if (p->ghost && p->hasRemake()) {
+        title = p->remake["op"].toString();
+        if (title == "New primitive") title = "New " + p->remake["prim"].toString();
+    }
+    if (it->text(kColName) != title) it->setText(kColName, title);
     if (it->foreground(kColName) != brush && !it->data(0, Qt::UserRole + 40).toBool())  // (marked: white on #ff0055)
         it->setForeground(kColName, brush);
     it->setToolTip(kColName, failed  ? "Update failed: " + p->remakeError

@@ -45,7 +45,7 @@ bool samePart(const Part& a, const Part& b) {
     return a.id == b.id && a.uid == b.uid && a.parents == b.parents && a.name == b.name && a.kind == b.kind && a.base == b.base &&
            a.params == b.params && a.geomKey == b.geomKey &&
            samePlacement(a.placement, b.placement) && a.color.IsEqual(b.color) &&
-           a.visible == b.visible && a.selectable == b.selectable && a.locked == b.locked &&
+           a.visible == b.visible && a.selectable == b.selectable && a.locked == b.locked && a.ghost == b.ghost &&
            a.hiddenFaces == b.hiddenFaces && a.hiddenSolids == b.hiddenSolids &&
            a.subColors == b.subColors && a.subDisplay == b.subDisplay &&
            a.subTransparency == b.subTransparency && a.subDeflection == b.subDeflection &&
@@ -80,8 +80,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
         if (const Part* p = partOf(it)) {
             entry.parts.push_back(dataOf(*p));
             for (int j = 0; j < it->childCount(); ++j)
-                if (!it->child(j)->data(kColName, Qt::UserRole + 42).isValid())  // (a ghost shown: not kept)
-                    entry.children.push_back(entryOf(it->child(j)));  // groups
+                entry.children.push_back(entryOf(it->child(j)));  // groups
             return entry;
         }
         entry.isCollection = true;
@@ -102,7 +101,6 @@ MainWindow::SceneState MainWindow::captureScene() const {
     state.channels[myActiveChannel] = captureSelection();
     state.activeChannel = myActiveChannel;
     state.journal = myJournal;
-    state.ghosts = myGhosts;
     state.parameters = parametersJson();
     return state;
 }
@@ -233,7 +231,6 @@ void MainWindow::restoreScene(const SceneState& state) {
     myChannels[myActiveChannel] = Channel();
     myLoading = false;
     myJournal = state.journal;  // the journal follows undo / redo
-    myGhosts = state.ghosts;
     refreshGhostTree();
     if (state.parameters != parametersJson()) readParameters(state.parameters);
     scheduleJournal();

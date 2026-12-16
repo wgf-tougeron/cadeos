@@ -90,6 +90,9 @@ struct Part {
     bool visible = true;
     bool selectable = true;  // interactive in the 3D view (clicks, sub-shapes)
     bool locked = false;     // can be neither changed nor deleted
+    // A ghost: what other objects are made from, out of the scene (deleted, or an object's state before an
+    // in-place change); hidden, in the tree only with Show ghosts; forgotten once nothing is made from it.
+    bool ghost = false;
     /// Faces not displayed (indices from 1 in the shape's face map); display
     /// only: operations and export see the whole shape. Cleared with the geometry.
     std::set<int> hiddenFaces;

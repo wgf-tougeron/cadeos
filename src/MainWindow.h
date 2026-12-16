@@ -756,21 +756,20 @@ private:
     // their last shape (frozen: an ordinary one, or when its remake fails). The operations find them as the
     // owners of their sub-shapes (Fillet, Split...), first during a remake (`myRemakeOwners`). Forgotten
     // when nothing depends on them any more.
-    std::map<qint64, Part> myGhosts;
+    bool myForgettingGhosts = false;  // pruneGhosts: a ghost really deleted (not made a ghost again)
     std::vector<const Part*> myRemakeOwners;  // the ghosts a remake works on: owners before the others
     class QPushButton* myGhostsButton = nullptr;
     void refreshGhostTree();
+    void makeGhost(Part* p);
     /// The shape itself, or a deep copy when it shares vertices / edges with an object (a shell of faces taken
     /// from a solid): two objects never share geometry (a sub-shape belongs to one object only).
     TopoDS_Shape ownGeometry(const TopoDS_Shape& shape, const Part* except = nullptr);
     QJsonObject myRemakeResolved;  // the last remake's inputs as found (numbers and looks now)
-    std::set<qint64> myGhostsFresh;  // made again during the present Update
     /// Whether a parametric object (or a ghost needed by one) is made from this uid.
     bool isRemakeInput(qint64 uid) const;
     /// A ghost's shape (made again once per Update when parametric). False: no such ghost.
     bool ghostShape(qint64 uid, TopoDS_Shape& shape, QString& error);
     void pruneGhosts();
-    QJsonArray ghostsJson() const;
     void readGhosts(const QJsonArray& ghosts);
     // The study's parameters (Parameters panel): a name and an expression (numbers, other parameters,
     // functions); its value computed (error: why not).
@@ -824,7 +823,7 @@ private:
         int activeChannel = 0;
         QString label;  // what made this state (shown as "Undo <label>")
         QJsonArray journal;  // the journal follows undo / redo
-        std::map<qint64, Part> ghosts;   // ... and so do the ghosts
+
         QJsonArray parameters;           // ... and the parameters (name, expression)
     };
     static QString describeChange(const SceneState& before, const SceneState& after);
