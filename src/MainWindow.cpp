@@ -8694,7 +8694,7 @@ void MainWindow::startOp(Op op) {
         // Checked by default where the result lies over its sources (the same place).
         p->addOption(-1, "hideSources", "Hide sources",
                      op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
-                         op == Op::Chamfer || op == Op::Duplicate || op == Op::Detach || op == Op::Fuse);
+                         op == Op::Chamfer || op == Op::Duplicate || op == Op::Detach || op == Op::Fuse || op == Op::Cut);
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
