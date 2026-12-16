@@ -2668,6 +2668,15 @@ void MainWindow::createSidePanel() {
     auto* saveCameraButton = new QPushButton(icons::saveView(), "Save camera");
     connect(saveCameraButton, &QPushButton::clicked, this, &MainWindow::saveCamera);
     treeButtons->addWidget(saveCameraButton);
+    // Ghosts: what objects are made from but is no longer in the tree (deleted, or an object's state before
+    // an in-place change), listed under the tree while pressed.
+    myGhostsButton = new QPushButton(grayedIcon(icons::folder()), "Ghosts");
+    myGhostsButton->setCheckable(true);
+    connect(myGhostsButton, &QPushButton::toggled, this, [this](bool on) {
+        myGhostTree->setVisible(on);
+        refreshGhostTree();
+    });
+    treeButtons->addWidget(myGhostsButton);
     treeLayout->addWidget(myTreeButtons);
     // A narrow tree: the buttons show their icon only (their name stays the tooltip).
     {
@@ -2680,7 +2689,7 @@ void MainWindow::createSidePanel() {
         };
         auto* narrow = new Narrow;
         narrow->setParent(myTreeButtons);
-        const std::vector<QPushButton*> buttons{newColl, newLabelButton, saveCameraButton};
+        const std::vector<QPushButton*> buttons{newColl, newLabelButton, saveCameraButton, myGhostsButton};
         for (QPushButton* b : buttons) {
             b->setProperty("fullText", b->text());
             // Their text never keeps the tree wide: only their icon's width is a minimum.
@@ -2807,6 +2816,35 @@ void MainWindow::createSidePanel() {
         myTree->viewport()->update();
     });
     treeLayout->addWidget(myTree);
+    myGhostTree = new QTreeWidget;
+    myGhostTree->setObjectName("ghostTree");
+    myGhostTree->setHeaderHidden(true);
+    myGhostTree->setMaximumHeight(180);
+    myGhostTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    myGhostTree->hide();
+    auto ghostOf = [](QTreeWidgetItem* it) { return it ? it->data(0, Qt::UserRole).toLongLong() : 0; };
+    // Selected: its shape marked in the view; double click or Edit: its operation (sources, values).
+    connect(myGhostTree, &QTreeWidget::itemSelectionChanged, this, [this, ghostOf] {
+        const auto items = myGhostTree->selectedItems();
+        std::vector<TopoDS_Shape> shapes;
+        for (QTreeWidgetItem* it : items)
+            if (const auto g = myGhosts.find(ghostOf(it)); g != myGhosts.end() && !g->second.shape.IsNull())
+                shapes.push_back(g->second.shape);
+        myJournalMarked.clear();
+        showJournalMarks({}, shapes, "ghosts");
+    });
+    connect(myGhostTree, &QTreeWidget::itemDoubleClicked, this, [this, ghostOf](QTreeWidgetItem* it) {
+        if (const qint64 uid = ghostOf(it)) editGhost(uid);
+    });
+    connect(myGhostTree, &QWidget::customContextMenuRequested, this, [this, ghostOf](const QPoint& pos) {
+        const qint64 uid = ghostOf(myGhostTree->itemAt(pos));
+        if (!uid || !myGhosts.count(uid)) return;
+        QMenu menu(myGhostTree);
+        QAction* edit = menu.addAction(icons::editParametric(), "Edit", this, [this, uid] { editGhost(uid); });
+        edit->setEnabled(myGhosts[uid].hasRemake() && !myPanel);
+        menu.exec(myGhostTree->viewport()->mapToGlobal(pos));
+    });
+    treeLayout->addWidget(myGhostTree);
     // While sketching, the sketch's own tree takes the place of the study's.
     auto* sketchTree = new SketchTreeWidget;
     mySketchTree = sketchTree;
@@ -16126,8 +16164,35 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
     }
 }
 
+/// The ghosts listed under the tree (while the Ghosts button is down): name, how they were made, what uses them.
+void MainWindow::refreshGhostTree() {
+    if (myGhostsButton) myGhostsButton->setText(myGhosts.empty() ? "Ghosts" : QString("Ghosts (%1)").arg(myGhosts.size()));
+    if (!myGhostTree || !myGhostTree->isVisible()) return;
+    QSignalBlocker block(myGhostTree);
+    myGhostTree->clear();
+    std::vector<const Part*> ghosts;
+    for (const auto& [uid, g] : myGhosts) ghosts.push_back(&g);
+    std::sort(ghosts.begin(), ghosts.end(), [](const Part* a, const Part* b) { return a->name.localeAwareCompare(b->name) < 0; });
+    for (const Part* g : ghosts) {
+        auto* it = new QTreeWidgetItem(myGhostTree);
+        it->setText(0, g->name);
+        it->setIcon(0, grayedIcon(treeIcon(*g)));
+        it->setData(0, Qt::UserRole, g->uid);
+        QFont f = it->font(0);
+        f.setItalic(true);
+        it->setFont(0, f);
+        it->setForeground(0, QBrush(QColor(0x80, 0x80, 0x80)));
+        QStringList users;
+        for (qint64 u : descendantsOf(g->uid))
+            if (const Part* p = partByUid(u)) users << p->name;
+        it->setToolTip(0, (g->hasRemake() ? "Made by " + g->remake["op"].toString() : QString("Made by nothing to replay")) +
+                              (users.isEmpty() ? QString() : "\nUsed by " + users.join(", ")));
+    }
+}
+
 void MainWindow::updateRemakeStyles() {
     DLOG_SLOW("MainWindow::updateRemakeStyles");
+    refreshGhostTree();
     {
         QSignalBlocker block(myTree);
         for (QTreeWidgetItem* it : partItems())

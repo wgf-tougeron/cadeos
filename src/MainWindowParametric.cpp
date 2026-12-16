@@ -656,6 +656,7 @@ void MainWindow::pruneGhosts() {
     }
     for (auto it = myGhosts.begin(); it != myGhosts.end();)
         it = needed.count(it->first) ? std::next(it) : myGhosts.erase(it);
+    refreshGhostTree();
 }
 
 QJsonArray MainWindow::ghostsJson() const {

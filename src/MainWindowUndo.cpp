@@ -232,6 +232,7 @@ void MainWindow::restoreScene(const SceneState& state) {
     myLoading = false;
     myJournal = state.journal;  // the journal follows undo / redo
     myGhosts = state.ghosts;
+    refreshGhostTree();
     if (state.parameters != parametersJson()) readParameters(state.parameters);
     scheduleJournal();
     updateCutMarks();  // items may have been recreated
