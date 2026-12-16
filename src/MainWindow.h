@@ -1061,13 +1061,18 @@ private:
     std::vector<ShortcutEntry> myShortcuts;
     // Saved cameras (study): a "Cameras" folder above the tree.
     QTreeWidget* myCameraTree = nullptr;
-    QTreeWidgetItem* myCamerasItem = nullptr;
+    QWidget* myCamerasBox = nullptr;  // the Cameras panel's content
+    QDockWidget* myCamerasDock = nullptr;
+    int cameraKind(const QTreeWidgetItem* item) const;
+    QTreeWidgetItem* addCameraItem(QTreeWidgetItem* parent, int kind, const QString& name, const QJsonObject& camera = {});
+    void placeCameraItem(QTreeWidgetItem* item);
+    void newCameraItem(int kind);  // 1 a folder, 2 a label
+    void placeCamerasDock();
     void saveCamera();  // the active view's camera, a new entry
     void applyCamera(QTreeWidgetItem* item);
     void deleteSelectedCameras();
     QJsonArray camerasState() const;
     void restoreCameras(const QJsonArray& cameras);
-    void fitCameraTree();  // its height: its rows
     void buildShortcutRegistry();
     /// Toolbar labels (preferences "toolbar/..."): none / under / beside the icons, their
     /// font, and each button's own text.

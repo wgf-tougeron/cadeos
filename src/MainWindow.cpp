@@ -1448,7 +1448,7 @@ void MainWindow::createActions() {
     QAction* renameAct = myRenameAct = editMenu->addAction("&Rename", this, [this] {
         if (myCameraTree && myCameraTree->hasFocus()) {  // a saved camera
             QTreeWidgetItem* camera = myCameraTree->currentItem();
-            if (camera && camera != myCamerasItem) myCameraTree->editItem(camera, 0);
+            if (camera) myCameraTree->editItem(camera, 0);
             return;
         }
         QTreeWidgetItem* item = myTree->currentItem();
@@ -1645,6 +1645,7 @@ void MainWindow::createActions() {
     viewMenu->addAction(myInfoDock->toggleViewAction());
     viewMenu->addAction(myParametersDock->toggleViewAction());
     viewMenu->addAction(myJournalDock->toggleViewAction());
+    viewMenu->addAction(myCamerasDock->toggleViewAction());
 
     // --- New: every shape made from others or from scratch, from the lesser dimensions to the greater,
     // each type followed by its aggregation (wire after edge...: a wire is a polyline too), the compound
@@ -2727,9 +2728,6 @@ void MainWindow::createSidePanel() {
     treeButtons->setContentsMargins(0, 0, 0, 0);
     treeButtons->addWidget(newColl);
     treeButtons->addWidget(newLabelButton);
-    auto* saveCameraButton = new QPushButton(icons::saveView(), "Save camera");
-    connect(saveCameraButton, &QPushButton::clicked, this, &MainWindow::saveCamera);
-    treeButtons->addWidget(saveCameraButton);
     // Ghosts: what objects are made from but is no longer in the tree (deleted, or an object's state before
     // an in-place change), listed under the tree while pressed.
     myGhostsButton = new QPushButton(grayedIcon(icons::folder()), "Show ghosts");
@@ -2767,7 +2765,7 @@ void MainWindow::createSidePanel() {
         };
         auto* narrow = new Narrow;
         narrow->setParent(myTreeButtons);
-        const std::vector<QPushButton*> buttons{newColl, newLabelButton, saveCameraButton, myGhostsButton};
+        const std::vector<QPushButton*> buttons{newColl, newLabelButton, myGhostsButton};
         for (QPushButton* b : buttons) {
             b->setProperty("fullText", b->text());
             // Their text never keeps the tree wide: only their icon's width is a minimum.
@@ -2790,9 +2788,29 @@ void MainWindow::createSidePanel() {
         narrow->fit = [this] { myFitTreeButtons(); };
         myTreeButtons->installEventFilter(narrow);
     }
-    // Saved cameras: a folder of their own above the tree (double click: applied to the
-    // active view; renamed, reordered by drag and drop, deleted).
-    myCameraTree = new QTreeWidget;
+    // Saved cameras: a panel of their own (issue 187), above the tree: Save camera, New folder, New label; the cameras
+    // (double click: applied to the active view), folders and labels renamed, reordered by drag and drop, deleted.
+    myCamerasBox = new QWidget;
+    {
+        auto* layout = new QVBoxLayout(myCamerasBox);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* buttons = new QHBoxLayout;
+        auto* save = new QPushButton(icons::saveView(), "Save camera");
+        connect(save, &QPushButton::clicked, this, &MainWindow::saveCamera);
+        auto* folderButton = new QPushButton(icons::newFolder(), "New folder");
+        connect(folderButton, &QPushButton::clicked, this, [this] { newCameraItem(1); });
+        auto* labelButton = new QPushButton(icons::newLabel(), "New label");
+        connect(labelButton, &QPushButton::clicked, this, [this] { newCameraItem(2); });
+        for (QPushButton* b : {save, folderButton, labelButton}) {
+            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // (narrow: their icon; the name in the tooltip)
+            b->setMinimumWidth(30);
+            b->setToolTip(b->text());
+            buttons->addWidget(b);
+        }
+        layout->addLayout(buttons);
+        myCameraTree = new QTreeWidget;
+        layout->addWidget(myCameraTree);
+    }
     myCameraTree->setObjectName("cameraTree");
     myCameraTree->setHeaderHidden(true);
     myCameraTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -2801,39 +2819,31 @@ void MainWindow::createSidePanel() {
     myCameraTree->setExpandsOnDoubleClick(false);
     myCameraTree->setContextMenuPolicy(Qt::CustomContextMenu);
     myCameraTree->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    myCameraTree->invisibleRootItem()->setFlags(Qt::ItemIsEnabled);  // cameras stay in their folder
-    myCamerasItem = new QTreeWidgetItem(myCameraTree, {"Cameras"});
-    myCamerasItem->setIcon(0, icons::saveView());
-    myCamerasItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsDropEnabled);
-    myCamerasItem->setExpanded(true);
     connect(myCameraTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
-        if (item == myCamerasItem) item->setExpanded(!item->isExpanded());
+        if (cameraKind(item) == 1) item->setExpanded(!item->isExpanded());
         else applyCamera(item);
     });
-    connect(myCameraTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item) {
-        if (item != myCamerasItem) setModified(true);  // renamed
-    });
+    connect(myCameraTree, &QTreeWidget::itemChanged, this, [this] { setModified(true); });  // renamed
     connect(myCameraTree->model(), &QAbstractItemModel::rowsMoved, this, [this] { setModified(true); });
-    connect(myCameraTree, &QTreeWidget::itemExpanded, this, [this] { fitCameraTree(); });
-    connect(myCameraTree, &QTreeWidget::itemCollapsed, this, [this] { fitCameraTree(); });
     connect(myCameraTree, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QTreeWidgetItem* it = myCameraTree->itemAt(pos);
         QMenu menu;
-        if (it && it != myCamerasItem) {
+        if (it) {
             if (!it->isSelected()) {
                 myCameraTree->clearSelection();
                 it->setSelected(true);
             }
-            menu.addAction("Apply", this, [this, it] { applyCamera(it); });
+            if (cameraKind(it) == 0) menu.addAction("Apply", this, [this, it] { applyCamera(it); });
             menu.addAction(style()->standardIcon(QStyle::SP_FileDialogDetailedView), "Rename", this,
                            [this, it] { myCameraTree->editItem(it, 0); });
             menu.addAction(style()->standardIcon(QStyle::SP_TrashIcon), "Delete", this, &MainWindow::deleteSelectedCameras);
-        } else {
-            menu.addAction(icons::saveView(), "Save camera", this, &MainWindow::saveCamera);
+            menu.addSeparator();
         }
+        menu.addAction(icons::saveView(), "Save camera", this, &MainWindow::saveCamera);
+        menu.addAction(icons::newFolder(), "New folder", this, [this] { newCameraItem(1); });
+        menu.addAction(icons::newLabel(), "New label", this, [this] { newCameraItem(2); });
         menu.exec(myCameraTree->viewport()->mapToGlobal(pos));
     });
-    treeLayout->addWidget(myCameraTree);
     myTreeFind = new QLineEdit;
     myTreeFind->setObjectName("treeFind");
     myTreeFind->setPlaceholderText("Find");
@@ -2857,7 +2867,6 @@ void MainWindow::createSidePanel() {
     });
     connect(myTreeFind, &QLineEdit::returnPressed, this, [this] { myTreeFind->hide(); });
     treeLayout->addWidget(myTreeFind);
-    fitCameraTree();
     // The lineage of the selected object: arrows inside the tree, on its right.
     static_cast<SceneTree*>(myTree)->setLineage([this] {
         lineage::Links links;
@@ -2946,6 +2955,14 @@ void MainWindow::createSidePanel() {
     myDock->setWidget(treeBox);
     myDock->setMinimumWidth(120);  // narrow: the buttons above show their icon only
     addDockWidget(Qt::RightDockWidgetArea, myDock);  // the tree on the right, Operation / Info on the left
+    // The saved cameras: their own panel, above the tree (issue 187).
+    myCamerasDock = new QDockWidget("Cameras", this);
+    myCamerasDock->setObjectName("CamerasDock");
+    myCamerasDock->setFeatures(features);
+    myCamerasDock->setWidget(myCamerasBox);
+    myCamerasDock->setMinimumWidth(120);
+    addDockWidget(Qt::RightDockWidgetArea, myCamerasDock);
+    placeCamerasDock();
 
     auto* params = new QWidget;
     params->setObjectName("operationArea");  // framed in red while Parametric is down
@@ -3397,90 +3414,118 @@ bool MainWindow::isSelectableInView(const Part* p) const {
 }
 
 namespace {
-/// A saved camera's icon: a bullet (the folder has the camera).
-QIcon cameraBullet() {
-    static QIcon icon;
-    if (icon.isNull()) {
-        const int size = 64;
-        QPixmap pixmap(size, size);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        QFont font = QApplication::font();
-        font.setPixelSize(size);
-        painter.setFont(font);
-        painter.setPen(QApplication::palette().color(QPalette::Text));
-        painter.drawText(pixmap.rect(), Qt::AlignCenter, QString::fromUtf8("\u2022"));
-        icon = QIcon(pixmap);
-    }
-    return icon;
-}
+constexpr int kRoleCameraKind = Qt::UserRole + 1;  // camera tree: 0 a camera, 1 a folder, 2 a label
 }  // namespace
 
-void MainWindow::fitCameraTree() {
-    if (!myCameraTree) return;
-    const int rows = 1 + (myCamerasItem->isExpanded() ? std::min(myCamerasItem->childCount(), 8) : 0);
-    const int row = std::max(myCameraTree->sizeHintForRow(0), myCameraTree->fontMetrics().height() + 4);
-    myCameraTree->setFixedHeight(rows * row + 2 * myCameraTree->frameWidth() + 2);
+int MainWindow::cameraKind(const QTreeWidgetItem* item) const { return item ? item->data(0, kRoleCameraKind).toInt() : -1; }
+
+/// A camera tree item: a camera (its state), a folder or a label, under `parent` (null: the root).
+QTreeWidgetItem* MainWindow::addCameraItem(QTreeWidgetItem* parent, int kind, const QString& name, const QJsonObject& camera) {
+    auto* item = parent ? new QTreeWidgetItem(parent, {name}) : new QTreeWidgetItem(myCameraTree, {name});
+    item->setData(0, kRoleCameraKind, kind);
+    Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled;
+    if (kind == 0) {
+        item->setIcon(0, icons::saveView());
+        item->setData(0, Qt::UserRole, QString::fromUtf8(QJsonDocument(camera).toJson(QJsonDocument::Compact)));
+    } else if (kind == 1) {
+        item->setIcon(0, icons::folder());
+        flags |= Qt::ItemIsDropEnabled;
+    } else {  // a label: bold, gray
+        QFont f = item->font(0);
+        f.setBold(true);
+        item->setFont(0, f);
+        item->setForeground(0, QColor(0x70, 0x70, 0x70));
+    }
+    item->setFlags(flags);
+    return item;
+}
+
+/// Where a new camera / folder / label goes: in the selected folder, after a selected camera or label, else at the end.
+void MainWindow::placeCameraItem(QTreeWidgetItem* item) {
+    QTreeWidgetItem* at = myCameraTree->currentItem();
+    if (at && !at->isSelected()) at = nullptr;
+    QTreeWidgetItem* parent = at && cameraKind(at) == 1 ? at : at ? at->parent() : nullptr;
+    QTreeWidgetItem* holder = item->parent() ? item->parent() : myCameraTree->invisibleRootItem();
+    holder->removeChild(item);
+    QTreeWidgetItem* into = parent ? parent : myCameraTree->invisibleRootItem();
+    const int index = at && cameraKind(at) != 1 ? into->indexOfChild(at) + 1 : into->childCount();
+    into->insertChild(index, item);
+    if (parent) parent->setExpanded(true);
+    myCameraTree->scrollToItem(item);
+    setModified(true);
+}
+
+void MainWindow::newCameraItem(int kind) {
+    auto* item = addCameraItem(nullptr, kind, kind == 1 ? "Folder" : "Label");
+    placeCameraItem(item);
+    myCameraTree->setCurrentItem(item);
+    myCameraTree->editItem(item, 0);
 }
 
 void MainWindow::saveCamera() {
     DLOG_SLOW("MainWindow::saveCamera");
     int n = 0;  // the next number after the cameras named so
-    for (int i = 0; i < myCamerasItem->childCount(); ++i) {
-        const QString name = myCamerasItem->child(i)->text(0);
-        if (name.startsWith("Camera_")) n = std::max(n, name.mid(7).toInt());
-    }
-    auto* item = new QTreeWidgetItem(myCamerasItem, {QString("Camera_%1").arg(n + 1)});
-    item->setIcon(0, cameraBullet());
-    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
-    item->setData(0, Qt::UserRole, QString::fromUtf8(QJsonDocument(myViewer->cameraState()).toJson(QJsonDocument::Compact)));
-    myCamerasItem->setExpanded(true);
-    fitCameraTree();
-    myCameraTree->scrollToItem(item);
-    setModified(true);
+    for (QTreeWidgetItemIterator it(myCameraTree); *it; ++it)
+        if (cameraKind(*it) == 0 && (*it)->text(0).startsWith("Camera_")) n = std::max(n, (*it)->text(0).mid(7).toInt());
+    auto* item = addCameraItem(nullptr, 0, QString("Camera_%1").arg(n + 1), myViewer->cameraState());
+    placeCameraItem(item);
 }
 
 void MainWindow::applyCamera(QTreeWidgetItem* item) {
     DLOG_SLOW("MainWindow::applyCamera");
-    if (!item || item == myCamerasItem) return;
+    if (cameraKind(item) != 0) return;
     const QJsonObject camera = QJsonDocument::fromJson(item->data(0, Qt::UserRole).toString().toUtf8()).object();
     if (!camera.isEmpty()) myViewer->setCameraState(camera);
 }
 
 void MainWindow::deleteSelectedCameras() {
     DLOG_SLOW("MainWindow::deleteSelectedCameras");
-    bool any = false;
-    for (QTreeWidgetItem* it : myCameraTree->selectedItems())
-        if (it != myCamerasItem) {
-            delete it;
-            any = true;
-        }
-    if (!any) return;
-    fitCameraTree();
+    std::vector<QTreeWidgetItem*> items;  // (not those inside a selected folder: deleted with it)
+    for (QTreeWidgetItem* it : myCameraTree->selectedItems()) {
+        bool inSelected = false;
+        for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) inSelected = inSelected || up->isSelected();
+        if (!inSelected) items.push_back(it);
+    }
+    if (items.empty()) return;
+    for (QTreeWidgetItem* it : items) delete it;
     setModified(true);
 }
 
+/// Saved in the study: [{name, camera}] for cameras, {name, folder: true, expanded, content: [...]}, {name, label: true}.
 QJsonArray MainWindow::camerasState() const {
-    QJsonArray cameras;
-    for (int i = 0; i < myCamerasItem->childCount(); ++i) {
-        const QTreeWidgetItem* it = myCamerasItem->child(i);
-        cameras.append(QJsonObject{{"name", it->text(0)},
-                                   {"camera", QJsonDocument::fromJson(it->data(0, Qt::UserRole).toString().toUtf8()).object()}});
-    }
-    return cameras;
+    std::function<QJsonArray(const QTreeWidgetItem*)> save = [&](const QTreeWidgetItem* parent) {
+        QJsonArray items;
+        for (int i = 0; i < parent->childCount(); ++i) {
+            const QTreeWidgetItem* it = parent->child(i);
+            const int kind = it->data(0, kRoleCameraKind).toInt();
+            if (kind == 1)
+                items.append(QJsonObject{{"name", it->text(0)}, {"folder", true}, {"expanded", it->isExpanded()}, {"content", save(it)}});
+            else if (kind == 2)
+                items.append(QJsonObject{{"name", it->text(0)}, {"label", true}});
+            else
+                items.append(QJsonObject{{"name", it->text(0)},
+                                         {"camera", QJsonDocument::fromJson(it->data(0, Qt::UserRole).toString().toUtf8()).object()}});
+        }
+        return items;
+    };
+    return save(myCameraTree->invisibleRootItem());
 }
 
 void MainWindow::restoreCameras(const QJsonArray& cameras) {
     QSignalBlocker block(myCameraTree);
-    qDeleteAll(myCamerasItem->takeChildren());
-    for (const QJsonValue& v : cameras) {
-        const QJsonObject o = v.toObject();
-        auto* item = new QTreeWidgetItem(myCamerasItem, {o["name"].toString()});
-        item->setIcon(0, cameraBullet());
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
-        item->setData(0, Qt::UserRole, QString::fromUtf8(QJsonDocument(o["camera"].toObject()).toJson(QJsonDocument::Compact)));
-    }
-    fitCameraTree();
+    myCameraTree->clear();
+    std::function<void(QTreeWidgetItem*, const QJsonArray&)> load = [&](QTreeWidgetItem* parent, const QJsonArray& items) {
+        for (const QJsonValue& v : items) {
+            const QJsonObject o = v.toObject();
+            const int kind = o["folder"].toBool() ? 1 : o["label"].toBool() ? 2 : 0;
+            QTreeWidgetItem* it = addCameraItem(parent, kind, o["name"].toString(), o["camera"].toObject());
+            if (kind == 1) {
+                load(it, o["content"].toArray());
+                it->setExpanded(o["expanded"].toBool());
+            }
+        }
+    };
+    load(nullptr, cameras);
 }
 
 bool MainWindow::inTree(const QTreeWidgetItem* item) const {
@@ -11262,6 +11307,13 @@ void MainWindow::restoreViews(const QJsonObject& state) {
     });
 }
 
+/// The Cameras panel above the tree, small.
+void MainWindow::placeCamerasDock() {
+    splitDockWidget(myCamerasDock, myDock, Qt::Vertical);
+    myCamerasDock->show();
+    resizeDocks({myCamerasDock, myDock}, {120, 600}, Qt::Vertical);
+}
+
 void MainWindow::restoreLayout() {
     DLOG_SLOW("MainWindow::restoreLayout");
     const auto s = openSettings();
@@ -11269,6 +11321,11 @@ void MainWindow::restoreLayout() {
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
     // (Restoring a dock gives it its content's minimum width: the tree can be narrow.)
     myDock->setMinimumWidth(120);
+    // A layout saved before the Cameras panel existed: above the tree.
+    if (!s->value("window/camerasPlaced", false).toBool()) {
+        placeCamerasDock();
+        s->setValue("window/camerasPlaced", true);
+    }
     // A layout saved before the Journal existed: the Journal as a tab next to Info.
     if (!s->value("window/journalPlaced", false).toBool()) {
         tabifyDockWidget(myInfoDock, myJournalDock);
