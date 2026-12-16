@@ -218,7 +218,49 @@ static TopoDS_Shape ownPiece(const QJsonObject& remake, const TopoDS_Shape& resu
 
 /// The object's remake played again on its parents as they are now: the shape it would get. False with
 /// `error` when it cannot be made.
+bool MainWindow::ensureShape(Part* p, QString& error) {
+    if (!p || !p->shape.IsNull()) return true;
+    if (!p->hasRemake()) {
+        error = p->name + " has no shape and no recipe";
+        return false;
+    }
+    static int depth = 0;
+    if (depth > 500) {
+        error = "too long a chain of ghosts";
+        return false;
+    }
+    ++depth;
+    TopoDS_Shape made;
+    Part primitive;
+    primitive.kind = PrimKind::Compound;
+    const bool ok = remakeShape(p, made, error, &primitive);  // (its inputs made first, inside)
+    --depth;
+    if (!ok) return false;
+    const bool isPrimitive = !primitive.geometry.IsNull();
+    refreshGeometry(p, [p, made, primitive, isPrimitive] {
+        if (isPrimitive) {
+            p->kind = primitive.kind;
+            p->params = primitive.params;
+            p->base = primitive.base;
+            p->placement = primitive.placement;
+            p->setShape(primitive.geometry);
+        } else {
+            p->placement = gp_Trsf();
+            p->setShape(made);
+        }
+    });
+    return true;
+}
+
 bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& error, Part* primitive) {
+    // Its inputs read without their shape (ghosts not saved): made again first.
+    {
+        const QJsonObject inputs = part->remake["inputs"].toObject();
+        for (auto it = inputs.begin(); it != inputs.end(); ++it)
+            for (const QJsonValue& v : it.value().toArray())
+                if (Part* q = partByUid(v.toObject()["uid"].toInteger()); q && q != part && q->shape.IsNull())
+                    if (!ensureShape(q, error)) return false;
+    }
     const Channel before = captureSelection();
     auto done = [&](bool ok) {
         if (myPanel) finishOperation(false);
@@ -276,6 +318,16 @@ void MainWindow::editOperation(Part* part) {
     DLOG_SLOW("MainWindow::editOperation");
     if (!part || !part->hasRemake()) return;
     QString error;
+    // Its sources read without their shape (ghosts): made again first.
+    {
+        const QJsonObject inputs = part->remake["inputs"].toObject();
+        for (auto it = inputs.begin(); it != inputs.end(); ++it)
+            for (const QJsonValue& v : it.value().toArray())
+                if (Part* q = partByUid(v.toObject()["uid"].toInteger()); q && q != part && !ensureShape(q, error)) {
+                    statusBar()->showMessage("Edit: " + error, 6000);
+                    return;
+                }
+    }
     if (!openRemakePanel(part, error)) {
         statusBar()->showMessage("Edit: " + error, 6000);
         return;

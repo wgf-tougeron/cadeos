@@ -2501,6 +2501,11 @@ void MainWindow::createSidePanel() {
             menu.addAction("Restore", this, [this, uid] {
                 Part* p = partByUid(uid);
                 if (!p || !p->ghost) return;
+                QString why;
+                if (!ensureShape(p, why)) {
+                    statusBar()->showMessage("Restore: " + why, 6000);
+                    return;
+                }
                 p->ghost = false;
                 setPartVisible(p, true);
                 refreshGhostTree();

@@ -397,7 +397,9 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
                            const QVariant& parentObject) -> qlonglong {
         // Written again when its mesh changed (the triangulation is saved with it).
         const bool remesh = p->meshChanged && !rewritten.contains(p->geomKey);
-        if (!p->geomKey.isEmpty() && (!storedShapes.contains(p->geomKey) || remesh) && !p->geometry.IsNull()) {
+        // A ghost with a recipe: its shape is not saved (made again when needed).
+        const bool recipeOnly = p->ghost && !p->remake.isEmpty();
+        if (!recipeOnly && !p->geomKey.isEmpty() && (!storedShapes.contains(p->geomKey) || remesh) && !p->geometry.IsNull()) {
             if (remesh) rewritten.insert(p->geomKey);
             QSqlQuery qs(db);
             qs.prepare("INSERT OR REPLACE INTO shapes (key, format, data) VALUES (?, ?, ?)");
@@ -530,13 +532,13 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         part->placement = placementFromJson(q.value(9).toString());
         part->selectable = q.value(10).isNull() || q.value(10).toInt() != 0;
         TopoDS_Shape geometry;
-        if (shapeFromBytes(q.value(6).toByteArray(), geometry)) {
+        if (!q.value(6).toByteArray().isEmpty() && shapeFromBytes(q.value(6).toByteArray(), geometry)) {
             part->geometry = geometry;
             part->updatePlacedShape();
         } else if (part->isParametric()) {
             part->setShape(part->buildShape());  // geometry missing: rebuild from the recipe
         }
-        if (part->shape.IsNull()) return nullptr;
+        if (part->shape.IsNull() && !(part->ghost && !part->remake.isEmpty())) return nullptr;  // (a ghost: made again)
         for (const QString& i : q.value(12).toString().split(',', Qt::SkipEmptyParts)) {
             // after the geometry (setShape clears them); "s3": solid 3
             if (i.startsWith('s')) part->hiddenSolids.insert(i.mid(1).toInt());

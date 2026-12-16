@@ -761,6 +761,8 @@ private:
     class QPushButton* myGhostsButton = nullptr;
     void refreshGhostTree();
     void makeGhost(Part* p);
+    /// A ghost read without its shape (not saved): made again from its recipe (its inputs first).
+    bool ensureShape(Part* p, QString& error);
     /// The shape itself, or a deep copy when it shares vertices / edges with an object (a shell of faces taken
     /// from a solid): two objects never share geometry (a sub-shape belongs to one object only).
     TopoDS_Shape ownGeometry(const TopoDS_Shape& shape, const Part* except = nullptr);
