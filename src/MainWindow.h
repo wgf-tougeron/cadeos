@@ -653,6 +653,21 @@ private:
         std::vector<QAction*> modes;  // the rotation modes: automatic, around the cursor, the view's center
     };
     std::map<Viewer*, ViewBar> myViewBars;
+    // Each view's last cameras (issue 186): Previous / Next camera on its bar.
+    struct CameraHistory {
+        std::vector<QJsonObject> states;
+        std::vector<std::array<double, 10>> keys;
+        int index = -1;  // the camera shown (-1: none yet)
+        std::array<double, 10> seen{};
+        qint64 changedAt = 0;
+        bool pending = false;  // moved: remembered once still for a second
+        QAction* back = nullptr;
+        QAction* next = nullptr;
+    };
+    std::map<Viewer*, CameraHistory> myCameraHistory;
+    QTimer* myCameraHistoryTimer = nullptr;
+    void recordCameras();
+    void stepCamera(Viewer* view, int step);
     QToolBar* createViewBar(Viewer* view, QWidget* parent);
     // Synchronized views (view numbers, smaller first): moved together.
     std::set<std::pair<int, int>> mySyncPairs;
@@ -707,6 +722,8 @@ private:
     /// value stops it; it follows the cursor only inside the view.
     void tryStartMouseMode();
     bool myMouseModeDone = false;  // validated / stopped: not again before OK & Continue
+    bool myMouseModeWanted = false;  // the operation was started by its key: its mouse mode may start (issue 184)
+    bool myShortcutFiring = false;   // a menu action's key is being handled
     bool myGrabStarted = false;    // the cursor moved in the view since the mode started
     bool myGrabRevolve = false;    // the revolution's angle
     bool myGrabViewTurn = false;   // a right drag turning the view during the mouse mode
@@ -763,6 +780,7 @@ private:
     /// A refusal or an error, said in a window (never only in the status bar, easily missed).
     void showError(const QString& text);
     class QMessageBox* myErrorBox = nullptr;
+    QString studyFolder() const;
     void refreshGhostTree();
     void makeGhost(Part* p);
     /// A ghost read without its shape (not saved): made again from its recipe (its inputs first).

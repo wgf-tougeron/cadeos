@@ -4525,6 +4525,13 @@ void MainWindow::okAndContinue() {
         updateOp();
         myComputeOnOk = false;
     }
+    // Triangulate (issue 176): the objects meshed with the panel's settings now; the panel stays as it is (other
+    // settings can be tried on the same objects).
+    if (myOp == Op::Triangulate) {
+        std::set<int> changed;
+        applyTriangulate(changed);
+        return;
+    }
     if (!myInPlace.empty() || !myInPlaceDeleted.empty()) {
         // The objects themselves change (Detach, Scale, Fillet...): OK, then the same
         // operation again, its tab and values kept, its fields empty.
@@ -4532,12 +4539,14 @@ void MainWindow::okAndContinue() {
         const PrimKind prim = myPrimKind;
         const int tab = p->currentTab();
         const QJsonArray values = p->values();
+        const bool mouseWanted = myMouseModeWanted;
         finishOperation(true);
         if (myOpPanel) return;
         clearSelectionNow();  // (OK selects the result: not an input of the next one)
         myPrimKind = prim;
         startOp(op);
         if (!myOpPanel) return;
+        myMouseModeWanted = mouseWanted;  // started by its key: the mouse mode again (issue 184)
         if (tab >= 0) myOpPanel->setCurrentTab(tab);
         myOpPanel->applyValues(values);
         keepUserMode();
@@ -5736,7 +5745,7 @@ void MainWindow::updateLookOp() {
         return;
     }
     // Precision level n: deviation coefficient 10^-n.
-    const double v = precision ? std::pow(10.0, -value) : value / 100.0;
+    const double v = precision ? std::pow(10.0, -value) : value;
     if (precision)  // 0.00001 rather than 1e-05
         p->setNote("coefficient",
                    QString("Deflection coefficient: %1")
@@ -6430,7 +6439,7 @@ void MainWindow::onUserSelectionChanged() {
 
 void MainWindow::tryStartMouseMode() {
     DLOG_SLOW("MainWindow::tryStartMouseMode");
-    if (!myOpPanel || myGrabbing || myMouseModeDone || unseenOperation()) return;  // (never for agents)
+    if (!myOpPanel || myGrabbing || myMouseModeDone || !myMouseModeWanted || unseenOperation()) return;  // (never for agents)
     const Op op = myOp;
     if (op != Op::Translation && op != Op::Rotation && op != Op::Extrusion && op != Op::Revolution && op != Op::Scale)
         return;
@@ -7762,9 +7771,10 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     // The preview shows what the panel's Preview buttons ask (its own display
     // comes back on OK, commitOpResult).
     myOpResultDisplay = myOpResult->display;
-    // Wire / shell / compsolid: their connections shown (junctions, shared edges / faces).
-    const bool connections = myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid;
-    myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0);
+    // Wire / shell / compsolid / sewing: their connections shown (shared edges / faces; a wire's vertices: its
+    // junctions and free ends; issue 182).
+    const bool connections = myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid || myOp == Op::Sew;
+    myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0) | (myOp == Op::Wire ? kShowPoints : 0);
     // Its level of detail (the panel's Detail; the object made gets the default).
     myOpResult->deflection = std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
@@ -8628,7 +8638,9 @@ void MainWindow::startOp(Op op) {
             // A square face: centered on a point, normal to a vector; or on a face
             // (its center, its normal).
             const int byNormal = p->addTab("Point + normal");
-            p->addField(byNormal, single("point", "Point", "origin", TopAbs_VERTEX));
+            F planePoint = single("point", "Point", "origin", TopAbs_VERTEX);
+            planePoint.primary = true;  // (issue 181)
+            p->addField(byNormal, planePoint);
             p->addField(byNormal, single("normal", "Normal", "click a straight edge", TopAbs_EDGE));
             const int onFace = p->addTab("On a face");
             p->addField(onFace, {"faces", "Faces", "click faces", K::Set, {TopAbs_FACE}, TopAbs_FACE});
@@ -8771,8 +8783,8 @@ void MainWindow::startOp(Op op) {
             shapes.explode = false;
             p->addField(-1, shapes);
             const bool any = !lookTargets().empty();
-            if (op == Op::Transparency) {  // in percent
-                p->addNumber(-1, "value", "Transparency (%)", any ? selectedLook(false) * 100 : 50, 0, 100, 1, 10);
+            if (op == Op::Transparency) {  // from 0 (opaque) to 1 (issue 179)
+                p->addNumber(-1, "value", "Transparency", any ? selectedLook(false) : 0.5, 0, 1, 2, 0.1);
             } else {  // precision level n = deviation coefficient 10^-n, by half levels
                 const double coef = selectedLook(true);
                 const double level = -std::log10(coef > 0 ? coef : gDefaultDeflection);
@@ -8859,7 +8871,7 @@ void MainWindow::startOp(Op op) {
         op == Op::AddSubShapes || op == Op::Cut || op == Op::ReverseEdges)
         // Add / Remove sub-shapes: never a copy by default (issue 104).
         p->addOption(-1, "copy", "Make a copy",
-                     op == Op::AddSubShapes || op == Op::RemoveSubShapes || op == Op::Split ? false
+                     op == Op::AddSubShapes || op == Op::RemoveSubShapes ? false  // (Split: the default, issue 203)
                      : op == Op::Cut                                                        ? true  // as before (issue 169)
                                                                                             : gOptions.copy);
     // Split / Cut: the tools can go too (they were only there to cut), or be hidden meanwhile (issue 162).
@@ -8872,7 +8884,7 @@ void MainWindow::startOp(Op op) {
         // Checked by default where the result lies over its sources (the same place).
         p->addOption(-1, "hideSources", "Hide sources",
                      op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
-                         op == Op::Chamfer || op == Op::Duplicate || op == Op::Detach || op == Op::Fuse || op == Op::Cut);
+                         op == Op::Chamfer || op == Op::Fuse || op == Op::Cut);  // (not Duplicate / Detach: issue 198)
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
@@ -8882,7 +8894,7 @@ void MainWindow::startOp(Op op) {
     const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate;
     // The inputs drawn in thick white (updateInputMarker): every operation but
     // Change color (its colors are the feedback); this box hides them.
-    if (op != Op::ChangeColor && op != Op::Triangulate)
+    if (!lookOnly)  // (not for the looks: color, transparency, precision, triangulation; issue 180)
         p->addOption(-1, "showOriginal", "Show original", gOptions.showOriginal);
     if (!lookOnly) {
         // Preview: off by itself when the inputs are big (Preferences: Preview limit);
@@ -9020,6 +9032,8 @@ void MainWindow::startOp(Op op) {
     // Parametric: nothing deleting the inputs (Make a copy free: in place, the object changes, its parametric
     // children become out of date; only new objects are parametric).
     myMouseModeDone = false;
+    // The mouse mode only for an operation started by its key (issue 184), not by its button or menu entry.
+    myMouseModeWanted = myShortcutFiring;
     mySnapRefs = QJsonArray();
     p->updateTabOrder();  // primary fields and values, then the general ones, the secondary last
     openOperationPanel(p, tabType);
@@ -12310,6 +12324,11 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     DLOG_SLOW("MainWindow::eventFilter");
     if (myAgentWorking && agentInputBlocked(watched, event)) return true;  // an agent at work
+    // A menu action triggered by its key (issue 184: only then an operation starts its mouse mode).
+    if (event->type() == QEvent::Shortcut && qobject_cast<QAction*>(watched)) {
+        myShortcutFiring = true;
+        QTimer::singleShot(0, this, [this] { myShortcutFiring = false; });
+    }
     if (myLookAtView && (watched == myLookAtView || event->type() == QEvent::KeyPress) && lookAtPickEvent(event))
         return true;
     // The wheel over the operation panel only scrolls it: a tab, a field or a list
@@ -12643,7 +12662,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::importShapes() {
     DLOG_SLOW("MainWindow::importShapes");
     const QStringList files =
-        QFileDialog::getOpenFileNames(this, "Import", QString(), shapeio::importFilter());
+        QFileDialog::getOpenFileNames(this, "Import", studyFolder(), shapeio::importFilter());
     if (files.isEmpty()) return;
     importFiles(files);
 }
@@ -12845,6 +12864,11 @@ std::vector<MainWindow::ExportItem> MainWindow::exportItems() const {
 /// The export options (remembered): for the batch export the folder and the
 /// format too; the mesh (STL, VTK): a level or a deflection and an angle, ASCII,
 /// units. `sample`: an item the level's values are shown for. False if cancelled.
+/// Where Import / Export dialogs start (issue 178): the study file's folder, else (not saved yet) the current directory.
+QString MainWindow::studyFolder() const {
+    return myStudyPath.isEmpty() ? QDir::currentPath() : QFileInfo(myStudyPath).absolutePath();
+}
+
 bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, ExportChoices& c, bool meshFormat) {
     QLineEdit* separatorEdit = nullptr;  // batch export only
     DLOG_SLOW("MainWindow::exportOptionsDialog");
@@ -13219,7 +13243,7 @@ void MainWindow::exportShapes() {
     const std::vector<ExportItem> items = exportItems();
     if (items.empty()) return;  // the action is disabled without a selection
     const auto settings = openSettings();
-    QString dir = settings->value("export/lastDir", QDir::homePath()).toString();
+    QString dir = studyFolder();  // (issue 178; then the folder chosen for the item before)
     QString suffix = settings->value("export/lastSuffix", "step").toString();
     ExportChoices choices;
     bool meshAsked = false;
@@ -13242,7 +13266,6 @@ void MainWindow::exportShapes() {
         }
         dir = QFileInfo(file).absolutePath();
         suffix = QFileInfo(file).suffix();
-        settings->setValue("export/lastDir", dir);
         settings->setValue("export/lastSuffix", suffix);
         const int before = int(report.paths.size());
         writeExportItem(file, format, item, choices, report);
@@ -13702,6 +13725,7 @@ Viewer* MainWindow::addView(int wantedId) {
             myViewDocks.erase(std::remove(myViewDocks.begin(), myViewDocks.end(), dock), myViewDocks.end());
             myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
             myViewBars.erase(view);
+            myCameraHistory.erase(view);
             myViewBackgrounds.erase(number);
             myViewSizes.erase(number);
             for (auto it = mySyncPairs.begin(); it != mySyncPairs.end();)
@@ -14116,6 +14140,21 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         });
         return a;
     };
+    // Previous / next camera of this view (issue 186): the last ones it stayed at.
+    {
+        CameraHistory& h = myCameraHistory[view];
+        h.back = add(icons::cameraStep(false), "Previous camera", [this, view] { stepCamera(view, -1); });
+        h.next = add(icons::cameraStep(true), "Next camera", [this, view] { stepCamera(view, 1); });
+        h.back->setEnabled(false);
+        h.next->setEnabled(false);
+        if (!myCameraHistoryTimer) {
+            myCameraHistoryTimer = new QTimer(this);
+            myCameraHistoryTimer->setInterval(250);
+            connect(myCameraHistoryTimer, &QTimer::timeout, this, &MainWindow::recordCameras);
+            myCameraHistoryTimer->start();
+        }
+        bar->addSeparator();
+    }
     // Fits and standard views: a smooth move (the turns by 90°: at once).
     add(icons::fitAll(), "Fit all", [view] { view->smoothly([view] { view->fitAll(); }); });
     add(icons::fitSelected(), "Fit selected", [this, view] { view->smoothly([this] { fitSelection(); }); });
@@ -14133,6 +14172,8 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         myLookAtActs[view] = a;
     }
     bar->addSeparator();
+    // A new 3D view (issue 195), like View > New 3D view.
+    add(icons::newView(), "New 3D view", [this] { setActiveView(addView()); });
     add(icons::saveView(), "Save image of the view", [this, view] { saveViewImage(view); });
     {  // antialiasing of this view (its default: Preferences)
         QAction* aa = bar->addAction(icons::antialiasing(), "Antialiasing");
@@ -14199,6 +14240,52 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     myViewBars[view] = vb;
     QTimer::singleShot(0, this, &MainWindow::updateCenterActions);  // its rotation mode pressed (the menu's too)
     return bar;
+}
+
+/// Each view's camera history (issue 186): a camera kept still for a second (the end of a rotation, a pan, a zoom
+/// by the wheel) is remembered, the last 10 before it too.
+void MainWindow::recordCameras() {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const bool held = QGuiApplication::mouseButtons() != Qt::NoButton;
+    for (auto& [view, h] : myCameraHistory) {
+        const auto key = view->cameraKey();
+        if (key != h.seen) {
+            h.seen = key;
+            h.changedAt = now;
+            h.pending = true;
+            continue;
+        }
+        if (!h.pending || held || now - h.changedAt < 1000) continue;
+        h.pending = false;
+        if (h.index >= 0 && h.keys[size_t(h.index)] == key) continue;
+        h.states.resize(size_t(h.index + 1));  // the ones after it (gone back to): forgotten
+        h.keys.resize(size_t(h.index + 1));
+        h.states.push_back(view->cameraState());
+        h.keys.push_back(key);
+        while (h.states.size() > 11) {  // this one and the 10 before
+            h.states.erase(h.states.begin());
+            h.keys.erase(h.keys.begin());
+        }
+        h.index = int(h.states.size()) - 1;
+        h.back->setEnabled(h.index > 0);
+        h.next->setEnabled(false);
+    }
+}
+
+void MainWindow::stepCamera(Viewer* view, int step) {
+    auto it = myCameraHistory.find(view);
+    if (it == myCameraHistory.end()) return;
+    CameraHistory& h = it->second;
+    if (h.pending) recordCameras();  // (moved, not a second ago: that camera is the last one)
+    const int to = h.index + step;
+    if (to < 0 || to >= int(h.states.size())) return;
+    h.index = to;
+    view->setCameraState(h.states[size_t(to)]);
+    h.seen = view->cameraKey();
+    h.keys[size_t(to)] = h.seen;
+    h.pending = false;
+    h.back->setEnabled(to > 0);
+    h.next->setEnabled(to + 1 < int(h.states.size()));
 }
 
 /// Views `one` and `two` move together (on: `two` takes `one`'s camera now).
@@ -16639,8 +16726,8 @@ bool MainWindow::sketchPlaneFrom(const TopoDS_Shape& face, const TopoDS_Shape& o
     }
     const gp_Ax3 position = surface.Plane().Position();
     const gp_Dir normal = face.Orientation() == TopAbs_REVERSED ? -position.Direction() : position.Direction();
-    const gp_Pnt o = origin.IsNull() ? position.Location() : pointOf(origin);
-    const gp_Pnt onPlane = o.Translated(gp_Vec(normal) * -gp_Vec(position.Location(), o).Dot(gp_Vec(normal)));
+    // The origin gives the plane's position, the face only its orientation (issue 183).
+    const gp_Pnt onPlane = origin.IsNull() ? position.Location() : pointOf(origin);
     gp_Vec xdir, ydir;
     gp_Pnt start;
     const bool hasX = !xEdge.IsNull(), hasY = !yEdge.IsNull();

@@ -1063,7 +1063,7 @@ void OpPanel::activateFirstEmpty() {
 QString OpPanel::fieldStyle(const Field* f, bool active) const {
     static const QStringList optional = {"optional", "geometric center", "origin", "Z", "X"};
     QStringList parts;
-    if (!optional.contains(f->spec.placeholder)) parts << "background-color: #cfe0ff; color: black";
+    if (f->spec.primary || !optional.contains(f->spec.placeholder)) parts << "background-color: #cfe0ff; color: black";
     if (active) parts << kOutline;
     return parts.join("; ");
 }

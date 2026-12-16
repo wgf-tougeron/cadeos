@@ -713,6 +713,35 @@ QIcon batchExport() {
 QIcon synchronize() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Synchronize));
 }
+QIcon cameraStep(bool forward) {
+    // A bold arrow, left (previous camera) or right (next).
+    return render([forward](QPainter& p) {
+        if (!forward) {
+            p.translate(64, 0);
+            p.scale(-1, 1);
+        }
+        p.setPen(QPen(QColor(30, 36, 48), 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(QColor(91, 134, 240));
+        const QPointF arrow[] = {{8, 24}, {32, 24}, {32, 10}, {56, 32}, {32, 54}, {32, 40}, {8, 40}};
+        p.drawPolygon(arrow, 7);
+    }, true);
+}
+
+QIcon newView() {
+    // A view's frame (its title bar dark) and a plus.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.setBrush(Qt::white);
+        p.drawRect(QRectF(4, 8, 44, 38));
+        p.setBrush(ink);
+        p.drawRect(QRectF(4, 8, 44, 8));
+        p.setPen(QPen(QColor(91, 134, 240), 7, Qt::SolidLine, Qt::FlatCap));
+        p.drawLine(QPointF(48, 34), QPointF(48, 62));
+        p.drawLine(QPointF(34, 48), QPointF(62, 48));
+    }, true);
+}
+
 QIcon mirror() {
     // A shape and its mirror image across a dashed plane.
     return render([](QPainter& p) {

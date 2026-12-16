@@ -65,6 +65,7 @@ public:
         TopAbs_ShapeEnum selectionMode = TopAbs_SHAPE;    // or kUserSelectionMode
         bool keepOnReset = false;  // Ctrl+Z in the operation keeps it (the shapes to process)
         bool explode = true;  // a bigger shape gives its sub-shapes of the accepted type
+        bool primary = false;  // on the primary blue even though it has a default (issue 181: a plane's point)
         /// Filled by buttons (addToField), not by clicks: clicks just select
         /// (the selection mode still follows the field).
         bool manual = false;
