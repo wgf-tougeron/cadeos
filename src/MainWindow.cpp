@@ -7598,7 +7598,7 @@ void MainWindow::applyInPlace() {
     clearOpResult();
     for (const auto& [part, shape] : myInPlace) {
         Part* p = part;
-        const TopoDS_Shape result = shape;
+        const TopoDS_Shape result = ownGeometry(shape, p);  // (not shared with its tools)
         refreshGeometry(p, [p, result] {
             p->placement = gp_Trsf();
             p->kind = kindFor(result);
@@ -7757,9 +7757,45 @@ void MainWindow::operationFollowsActiveView() {
     myViewer->context()->UpdateCurrentViewer();
 }
 
+TopoDS_Shape MainWindow::ownGeometry(const TopoDS_Shape& shape, const Part* except) {
+    if (shape.IsNull()) return shape;
+    TopTools_IndexedMapOfShape vertices;
+    TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+    if (vertices.IsEmpty()) return shape;
+    auto shares = [&](const Part* p) {
+        if (p == except || p->shape.IsNull()) return false;
+        const TopTools_IndexedMapOfShape& own = subShapeMap(p, TopAbs_VERTEX);
+        const TopTools_IndexedMapOfShape& small = own.Extent() < vertices.Extent() ? own : vertices;
+        const TopTools_IndexedMapOfShape& big = own.Extent() < vertices.Extent() ? vertices : own;
+        for (int i = 1; i <= small.Extent(); ++i)
+            if (big.Contains(small(i))) return true;
+        return false;
+    };
+    bool shared = false;
+    for (const auto& up : myParts)
+        if (shares(up.get())) {
+            shared = true;
+            break;
+        }
+    if (!shared) return shape;
+    try {
+        BRepBuilderAPI_Copy copy(shape);
+        if (copy.IsDone()) return copy.Shape();
+    } catch (const Standard_Failure&) {
+    }
+    return shape;
+}
+
 void MainWindow::commitOpResult() {
     DLOG_SLOW("MainWindow::commitOpResult");
     if (!myOpResult) return;
+    // Its own geometry (not shared with the objects it was made from).
+    if (myOpResult->placement.Form() == gp_Identity && !myOpResult->shape.IsNull())
+        if (const TopoDS_Shape own = ownGeometry(myOpResult->shape); !own.IsSame(myOpResult->shape)) {
+            const PrimKind kind = myOpResult->kind;
+            myOpResult->setShape(own);
+            myOpResult->kind = kind;
+        }
     // A wire / face / shell / solid asked for, but several came out: a
     // collection holding them side by side (not one compound).
     // Same for an operation on several shapes (one result each).

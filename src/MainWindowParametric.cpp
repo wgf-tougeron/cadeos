@@ -266,6 +266,7 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
         error = "Fewer pieces than before.";
         return done(false);
     }
+    result = ownGeometry(result, part);  // (never shared with its sources)
     if (primitive && myOp == Op::Primitive) {
         primitive->kind = myOpResult->kind;
         primitive->params = myOpResult->params;

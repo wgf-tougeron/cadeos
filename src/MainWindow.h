@@ -760,6 +760,9 @@ private:
     std::vector<const Part*> myRemakeOwners;  // the ghosts a remake works on: owners before the others
     class QPushButton* myGhostsButton = nullptr;
     void refreshGhostTree();
+    /// The shape itself, or a deep copy when it shares vertices / edges with an object (a shell of faces taken
+    /// from a solid): two objects never share geometry (a sub-shape belongs to one object only).
+    TopoDS_Shape ownGeometry(const TopoDS_Shape& shape, const Part* except = nullptr);
     QJsonObject myRemakeResolved;  // the last remake's inputs as found (numbers and looks now)
     std::set<qint64> myGhostsFresh;  // made again during the present Update
     /// Whether a parametric object (or a ghost needed by one) is made from this uid.
