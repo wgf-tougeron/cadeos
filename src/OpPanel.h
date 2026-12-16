@@ -297,6 +297,7 @@ private:
     QGridLayout* myGeneral = nullptr;  // the general options (copy, preview...): two columns
     int myGeneralCount = 0;
     QTabWidget* myTabs = nullptr;
+    int myTabWheel = 0;  // wheel steps not yet turned into a tab scroll
     std::vector<QWidget*> myPages;
     QLabel* myStatus = nullptr;
     bool myStatusError = false;

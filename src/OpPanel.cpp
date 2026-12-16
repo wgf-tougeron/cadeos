@@ -47,6 +47,8 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
     myTabs = new QTabWidget;
     myTabs->setObjectName("tabs");
     myTabs->setTabBarAutoHide(true);
+    myTabs->setUsesScrollButtons(true);
+    myTabs->tabBar()->installEventFilter(this);  // the wheel scrolls the tab names, never changes the tab
     myTabs->hide();
     myLayout->addWidget(myTabs);
 
@@ -1154,6 +1156,19 @@ void OpPanel::emitAllChanged() {
 }
 
 bool OpPanel::eventFilter(QObject* watched, QEvent* event) {
+    // The wheel on the tab names: they scroll (by the bar's own arrow buttons), the tab stays.
+    if (watched == myTabs->tabBar() && event->type() == QEvent::Wheel) {
+        const auto* wheel = static_cast<QWheelEvent*>(event);
+        const QPoint d = wheel->angleDelta();
+        const int delta = std::abs(d.x()) > std::abs(d.y()) ? d.x() : d.y();
+        myTabWheel += delta;
+        QList<QToolButton*> arrows = myTabs->tabBar()->findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly);
+        for (; std::abs(myTabWheel) >= 120; myTabWheel -= myTabWheel > 0 ? 120 : -120)
+            for (QToolButton* b : arrows)  // wheel up / left: towards the first tab
+                if (b->isVisible() && b->isEnabled() && b->arrowType() == (myTabWheel > 0 ? Qt::LeftArrow : Qt::RightArrow))
+                    b->click();
+        return true;
+    }
     // A value (number, choice, option...) clicked or focused: no field active.
     if (!myValuesKeepField && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::FocusIn) &&
         std::any_of(myValues.begin(), myValues.end(), [&](const Value& v) { return v.widget == watched; }))

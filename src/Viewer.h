@@ -253,6 +253,7 @@ signals:
     /// Emitted when the selection changes after a click (or a box / polygon) in
     /// the 3D view.
     void selectionChanged();
+    void voidClicked();  // a left click on nothing (after its selectionChanged)
     /// A short message for the status bar.
     void message(const QString& text, bool error = false);  // error: said in a window
     /// Ctrl + left click without drag on something (Ctrl + left drag zooms):

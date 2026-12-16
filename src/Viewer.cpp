@@ -1263,11 +1263,13 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
                                      .arg(myContext->HasDetected() ? describe(myContext->DetectedOwner()) : QString("nothing"))
                                      .arg(all.join(", ")));
         }
+        const bool hit = myContext->HasDetected();
         myContext->SelectDetected(myLastScheme);
         // Without hover, do not leave the clicked object pre-highlighted.
         if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
         myContext->UpdateCurrentViewer();
         emit selectionChanged();
+        if (!hit) emit voidClicked();
     }
     if (e->buttons() == Qt::NoButton) {
         if (myMode == Mode::Rotate) setRotationZoneVisible(false);

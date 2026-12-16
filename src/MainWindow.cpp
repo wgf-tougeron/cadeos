@@ -140,6 +140,8 @@
 #include <QPointer>
 
 namespace {
+/// A menu entry's text as the shortcut registry names it (no "&", no key after a tab).
+QString cleanMenuText(const QString& text) { return QString(text).remove('&').section('\t', 0, 0).trimmed(); }
 constexpr int kRolePart = Qt::UserRole;        // pointer to the Part (objects)
 constexpr int kRoleIsColl = Qt::UserRole + 1;  // true for a collection
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // collection: its own visibility
@@ -1524,40 +1526,43 @@ void MainWindow::createActions() {
         for (Viewer* v : myViews) v->setHoverEnabled(on);
     });
     myHoverAct = hoverAct;
+    viewMenu->addSeparator();
+    // --- Display (next to View): everything applied to particular objects (the selection): shown or not, active or
+    // not, mesh, points / edges / faces, connections, orientation, front, colors, transparency, precision ---
+    QMenu* displayMenu = menuBar()->addMenu("&Display");
     using EyeState = icons::EyeState;
-    QAction* hideAct = myHideAct = viewMenu->addAction(icons::eye(EyeState::PartlyHidden), "Show / &hide selection", this,
-                                           &MainWindow::toggleSelectionVisibility);
+    QAction* hideAct = myHideAct = displayMenu->addAction(icons::eye(EyeState::PartlyHidden), "Show / &hide selection", this,
+                                              &MainWindow::toggleSelectionVisibility);
     hideAct->setShortcut(Qt::Key_H);
     // Pure Show and Hide (issue 115), next to the H toggle; keys can be given in the shortcuts.
-    viewMenu->addAction(icons::eye(EyeState::Visible), "Show selection", this,
-                        [this] { setSelectionFlags(true, true, false, false); });
-    viewMenu->addAction(icons::eye(EyeState::Hidden), "Hide selection", this, [this] {
+    displayMenu->addAction(icons::eye(EyeState::Visible), "Show selection", this,
+                           [this] { setSelectionFlags(true, true, false, false); });
+    displayMenu->addAction(icons::eye(EyeState::Hidden), "Hide selection", this, [this] {
         if (!hideSelectedFaces()) setSelectionFlags(true, false, false, false);
     });
-    viewMenu->addAction(icons::meshState(3), "Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
-    viewMenu->addAction(icons::meshState(2), "Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
-    viewMenu->addAction(icons::eye(EyeState::Visible), "Show all sub-shapes", this, &MainWindow::showAllFaces);
-    QAction* showOnlyAct = myShowOnlyAct = viewMenu->addAction(icons::eye(EyeState::Visible), "Show &only selection", this,
-                                               &MainWindow::showOnlySelection);
+    QAction* showOnlyAct = myShowOnlyAct = displayMenu->addAction(icons::eye(EyeState::Visible), "Show &only selection", this,
+                                                  &MainWindow::showOnlySelection);
     showOnlyAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_H));
-    viewMenu->addSeparator();
-    QAction* activateAct = viewMenu->addAction(icons::check(EyeState::PartlyHidden), "&Activate / deactivate selection", this,
-                                               &MainWindow::toggleSelectionSelectable);
+    displayMenu->addAction(icons::eye(EyeState::Visible), "Show all sub-shapes", this, &MainWindow::showAllFaces);
+    displayMenu->addAction(icons::meshState(3), "Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
+    displayMenu->addAction(icons::meshState(2), "Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
+    displayMenu->addSeparator();
+    QAction* activateAct = displayMenu->addAction(icons::check(EyeState::PartlyHidden), "&Activate / deactivate selection", this,
+                                                  &MainWindow::toggleSelectionSelectable);
     activateAct->setShortcut(Qt::Key_C);
     // Pure Activate and Deactivate (issue 150), like Show / Hide.
-    viewMenu->addAction(icons::check(EyeState::Visible), "Activate selection", this,
-                        [this] { setSelectionFlags(false, false, true, true); });
-    viewMenu->addAction(icons::check(EyeState::Hidden), "Deactivate selection", this,
-                        [this] { setSelectionFlags(false, false, true, false); });
-    QAction* activateOnlyAct = myActivateOnlyAct = viewMenu->addAction(icons::check(EyeState::Visible), "Activate o&nly selection", this,
-                                                   &MainWindow::selectableOnlySelection);
+    displayMenu->addAction(icons::check(EyeState::Visible), "Activate selection", this,
+                           [this] { setSelectionFlags(false, false, true, true); });
+    displayMenu->addAction(icons::check(EyeState::Hidden), "Deactivate selection", this,
+                           [this] { setSelectionFlags(false, false, true, false); });
+    QAction* activateOnlyAct = myActivateOnlyAct = displayMenu->addAction(icons::check(EyeState::Visible), "Activate o&nly selection", this,
+                                                          &MainWindow::selectableOnlySelection);
     activateOnlyAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_C));
-    viewMenu->addSeparator();
+    displayMenu->addSeparator();
     // Display of the selected objects (or faces / solids): points, edges and
     // faces, cumulative toggles (pressed = shown by the first of the selection);
     // then presets setting edges and faces; Reset display: faces / solids
     // display like their object again.
-    QMenu* displayMenu = viewMenu->addMenu("&Display mode");
     const std::pair<int, const char*> flagActs[] = {
         {kShowPoints, "Points"}, {kShowEdges, "Edges"}, {kShowFaces, "Faces"}};
     for (int i = 0; i < 3; ++i) {
@@ -1566,7 +1571,6 @@ void MainWindow::createActions() {
                                                       [this, flag] { toggleDisplayFlag(flag); });
         myDisplayFlagActs[i]->setCheckable(true);
     }
-    displayMenu->addSeparator();
     for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges}) {
         QAction* a = displayMenu->addAction(icons::displayMode(m), display::name(m), this,
                                             [this, m] { setDisplayMode(m); });
@@ -1576,32 +1580,47 @@ void MainWindow::createActions() {
         a->setShortcut(key);
         myDisplayActions[m] = a;
     }
-    displayMenu->addSeparator();
     myResetDisplayAct = displayMenu->addAction("Reset display", this, &MainWindow::resetSubDisplay);
+    displayMenu->addSeparator();
     // Connections: on / off for the selected objects (off if the first one has them), in the active view.
-    myConnectionsAct = viewMenu->addAction(icons::connections(), "Connections", this, &MainWindow::toggleConnections);
+    myConnectionsAct = displayMenu->addAction(icons::connections(), "Connections", this, &MainWindow::toggleConnections);
     myConnectionsAct->setCheckable(true);
     // Orientation: arrow heads showing the edges' directions, on / off like Connections.
-    myOrientationAct = viewMenu->addAction(icons::orientation(), "Orientation", this, &MainWindow::toggleOrientation);
+    myOrientationAct = displayMenu->addAction(icons::orientation(), "Orientation", this, &MainWindow::toggleOrientation);
     myOrientationAct->setCheckable(true);
     // Bring to front: the selected objects drawn over everything else, in the active view.
-    myFrontAct = viewMenu->addAction(icons::bringToFront(), "Bring to front", this, &MainWindow::toggleFront);
+    myFrontAct = displayMenu->addAction(icons::bringToFront(), "Bring to front", this, &MainWindow::toggleFront);
     myFrontAct->setCheckable(true);
-    viewMenu->addSeparator();
-    myChangeColorAct = viewMenu->addAction(icons::changeColor(), "Change &color", this,
-                                           [this] { startOp(Op::ChangeColor); });
-    myRandomColorsAct = viewMenu->addAction(icons::randomColors(), "Set random colors", this,
-                                            &MainWindow::setRandomColors);
-    myResetColorAct = viewMenu->addAction(icons::resetColor(), "Reset color", this, &MainWindow::resetColors);
-    myTransparencyAct = viewMenu->addAction(icons::transparency(), "Transparency", this,
-                                            [this] { startOp(Op::Transparency); });
-    myDeflectionAct = viewMenu->addAction(icons::deflection(), "Display precision", this,
-                                          [this] { startOp(Op::Deflection); });
-    QAction* moreTransparent = viewMenu->addAction("More transparent", this, [this] { changeTransparency(0.1); });
+    displayMenu->addSeparator();
+    myChangeColorAct = displayMenu->addAction(icons::changeColor(), "Change &color", this,
+                                              [this] { startOp(Op::ChangeColor); });
+    myRandomColorsAct = displayMenu->addAction(icons::randomColors(), "Set random colors", this,
+                                               &MainWindow::setRandomColors);
+    myResetColorAct = displayMenu->addAction(icons::resetColor(), "Reset color", this, &MainWindow::resetColors);
+    displayMenu->addSeparator();
+    myTransparencyAct = displayMenu->addAction(icons::transparency(), "Transparency", this,
+                                               [this] { startOp(Op::Transparency); });
+    QAction* moreTransparent = displayMenu->addAction("More transparent", this, [this] { changeTransparency(0.1); });
     moreTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Up));
-    QAction* lessTransparent = viewMenu->addAction("Less transparent", this, [this] { changeTransparency(-0.1); });
+    QAction* lessTransparent = displayMenu->addAction("Less transparent", this, [this] { changeTransparency(-0.1); });
     lessTransparent->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Down));
-    viewMenu->addSeparator();
+    myDeflectionAct = displayMenu->addAction(icons::deflection(), "Display precision", this,
+                                             [this] { startOp(Op::Deflection); });
+    {  // these entries were in View (some in its Display mode submenu): the user's keys and toolbar labels follow them
+        auto settings = openSettings();
+        for (QAction* a : displayMenu->actions()) {
+            const QString text = cleanMenuText(a->text());
+            if (a->isSeparator() || text.isEmpty()) continue;
+            for (const QString& group : {QString("shortcuts"), QString("toolbarLabels")}) {
+                const QString newKey = group + "/menu/Display/" + text;
+                for (const QString& from : {QString("View/"), QString("View/Display mode/")}) {
+                    const QString oldKey = group + "/menu/" + from + text;
+                    if (settings->contains(oldKey) && !settings->contains(newKey)) settings->setValue(newKey, settings->value(oldKey));
+                    settings->remove(oldKey);
+                }
+            }
+        }
+    }
     viewMenu->addAction("New 3D view", this, [this] { setActiveView(addView()); });
     // Full screen (issue 128): the active 3D view alone; Esc leaves.
     viewMenu->addAction("Full screen", this, [this] { setFullScreenView(true); })->setShortcut(Qt::Key_F11);
@@ -2002,9 +2021,7 @@ void MainWindow::createActions() {
 }
 
 namespace {
-QString cleanText(const QString& text) {
-    return QString(text).remove('&').section('\t', 0, 0).trimmed();
-}
+QString cleanText(const QString& text) { return cleanMenuText(text); }
 }  // namespace
 
 /// Every menu entry (with the menu it is in), plus the keys without a menu
@@ -2105,17 +2122,17 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/Transform/Move to", "Move"},
     {"menu/Transform/Rotation", "Rot."},
     {"menu/Transform/Translation", "Transl."},
-    {"menu/View/Bring to front", "To Front"},
-    {"menu/View/Change color", "Color"},
-    {"menu/View/Connections", "Connect."},
-    {"menu/View/Orientation", "Orient."},
+    {"menu/Display/Bring to front", "To Front"},
+    {"menu/Display/Change color", "Color"},
+    {"menu/Display/Connections", "Connect."},
+    {"menu/Display/Orientation", "Orient."},
     {"menu/Measure/Get boundary shapes", "Bound."},
-    {"menu/View/Display mode/Shading with edges", "Edges"},
-    {"menu/View/Display mode/Wireframe", "Wirefr."},
-    {"menu/View/Display precision", "Prec."},
+    {"menu/Display/Shading with edges", "Edges"},
+    {"menu/Display/Wireframe", "Wirefr."},
+    {"menu/Display/Display precision", "Prec."},
     {"menu/View/Highlight under cursor", "Hover"},
-    {"menu/View/Set random colors", "Random"},
-    {"menu/View/Transparency", "Transp."},
+    {"menu/Display/Set random colors", "Random"},
+    {"menu/Display/Transparency", "Transp."},
     {"menu/Measure/Closest points", "Closest"},
     {"menu/Measure/Normal", "Norm."},
     {"menu/Transform/Projection", "Proj."},
@@ -2516,28 +2533,38 @@ void MainWindow::createSidePanel() {
             menu.exec(myTree->viewport()->mapToGlobal(pos));
             return;
         }
-        // Edit (its operation, a sketch's lines): it becomes the selection; first.
+        // First: Edit (its operation, a sketch's lines; it becomes the selection), then Update (a parametric object, its
+        // stale ancestors first).
         if (const Part* p = partOf(it); p && (p->hasRemake() || (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()))) {
             menu.addAction(icons::editParametric(), "Edit", this, [this, it] {
                 myTree->clearSelection();
                 it->setSelected(true);
                 myEditAct->trigger();
             });
-            menu.addSeparator();
-        }
-        // On a parametric object: Update it (its stale ancestors first).
-        if (const Part* p = partOf(it); p && p->hasRemake()) {
-            const qint64 uid = p->uid;
-            menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
-            menu.addAction(icons::editParametric(), "Edit", this, [this, uid] { editOperation(partByUid(uid)); });
-            menu.addAction(icons::dissociate(), "Dissociate", this, [this] { dissociateSelection(); });
+            if (p->hasRemake()) {
+                const qint64 uid = p->uid;
+                menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
+            }
             menu.addSeparator();
         }
         // On a folder: the new folder goes inside it.
         menu.addAction(folder, "New folder", this,
                        [this, it] { isCollection(it) && !isLabel(it) ? newCollection(it) : newCollection(nullptr, it); });
         menu.addAction(icons::newLabel(), "New label", this, [this, it] { newLabel(it); });
-        // Collapse all (issue 171): every folder folded, only the top level seen.
+        // Collapse: the selected folders (and the folders inside them) folded; Collapse all (issue 171): every folder,
+        // only the top level seen.
+        if (!selectedFolders().empty() || (isCollection(it) && !isLabel(it)))
+            menu.addAction(icons::collapseAll(), "Collapse", this, [this, it] {
+                std::vector<QTreeWidgetItem*> folders = selectedFolders();
+                if (!it->isSelected() && isCollection(it) && !isLabel(it)) folders = {it};
+                std::function<void(QTreeWidgetItem*)> fold = [&](QTreeWidgetItem* f) {
+                    for (int i = 0; i < f->childCount(); ++i)
+                        if (isCollection(f->child(i)) && !isLabel(f->child(i))) fold(f->child(i));
+                    f->setExpanded(false);
+                };
+                for (QTreeWidgetItem* f : folders) fold(f);
+                myKeepMenuSelection = true;
+            });
         menu.addAction(icons::collapseAll(), "Collapse all", this, [this] { myTree->collapseAll(); });
         if (isLabel(it)) {  // a label: its text, its style, deleted
             menu.addAction("Label style...", this, [this, it] { editLabelStyle(it); });
@@ -2623,10 +2650,6 @@ void MainWindow::createSidePanel() {
                 menu.addAction(icons::eye(icons::EyeState::Visible), "Show all sub-shapes", this,
                                apply([this] { showAllFaces(); }));
             menu.addAction(icons::eye(ES::Hidden), "Hide", this, apply([this] { setSelectionFlags(true, false, false, false); }));
-            menu.addAction(icons::meshState(3), "Show mesh", this, apply([this] { setMeshesShown(selectedObjects(), true); }));
-            menu.addAction(icons::meshState(2), "Hide mesh", this, apply([this] { setMeshesShown(selectedObjects(), false); }));
-            menu.addAction(icons::check(ES::Visible), "Activate", this, apply([this] { setSelectionFlags(false, false, true, true); }));
-            menu.addAction(icons::check(ES::Hidden), "Deactivate", this, apply([this] { setSelectionFlags(false, false, true, false); }));
             menu.addAction(icons::eye(ES::Visible), "Show only", this, [this, it] {
                 if (!it->isSelected()) {  // right-click outside the selection: that item only
                     myTree->clearSelection();
@@ -2634,6 +2657,10 @@ void MainWindow::createSidePanel() {
                 }
                 showOnlySelection();
             })->setShortcut(myShowOnlyAct->shortcut());
+            menu.addAction(icons::meshState(3), "Show mesh", this, apply([this] { setMeshesShown(selectedObjects(), true); }));
+            menu.addAction(icons::meshState(2), "Hide mesh", this, apply([this] { setMeshesShown(selectedObjects(), false); }));
+            menu.addAction(icons::check(ES::Visible), "Activate", this, apply([this] { setSelectionFlags(false, false, true, true); }));
+            menu.addAction(icons::check(ES::Hidden), "Deactivate", this, apply([this] { setSelectionFlags(false, false, true, false); }));
             menu.addAction(icons::check(ES::Visible), "Activate only", this, [this, it] {
                 if (!it->isSelected()) {
                     myTree->clearSelection();
@@ -5646,6 +5673,7 @@ void MainWindow::resetColorsFor(const std::vector<Part*>& parts, const std::vect
     for (Part* p : parts) {
         p->color = defaultColor(p->kind);
         p->subColors.clear();
+        p->material = {-1, -1, -1};  // reflection, ambient, diffuse: the defaults too
         changed.insert(p);
     }
     for (const SubShape& s : subShapes) {
@@ -12288,7 +12316,9 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     // changes with the wheel only when it has the focus (clicked on purpose).
     if (event->type() == QEvent::Wheel && myPanelBox) {
         auto* w = qobject_cast<QWidget*>(watched);
-        if (w && myPanelBox->isAncestorOf(w) && !qobject_cast<QScrollBar*>(w) && w != QApplication::focusWidget()) {
+        // (The tab names: the wheel scrolls them, OpPanel::eventFilter.)
+        if (w && myPanelBox->isAncestorOf(w) && !qobject_cast<QScrollBar*>(w) && !qobject_cast<QTabBar*>(w) &&
+            w != QApplication::focusWidget()) {
             QScrollArea* area = nullptr;
             for (QWidget* up = w; up && !area; up = up->parentWidget()) area = qobject_cast<QScrollArea*>(up);
             if (area && w != area->viewport()) {
@@ -14022,6 +14052,13 @@ void MainWindow::connectViewer(Viewer* view) {
         else statusBar()->showMessage(text, 3000);
     });
     connect(view, &Viewer::rotationCenterChanged, this, [this] { updateCenterActions(); });
+    // A click in the void closes the look operations (color, transparency, precision) like Esc.
+    connect(view, &Viewer::voidClicked, this, [this] {
+        if (!myPanel || myAgentStart || (myOp != Op::ChangeColor && myOp != Op::Transparency && myOp != Op::Deflection)) return;
+        QTimer::singleShot(0, this, [this] {
+            if (myPanel && (myOp == Op::ChangeColor || myOp == Op::Transparency || myOp == Op::Deflection)) finishOperation(false);
+        });
+    });
     connect(view, &Viewer::circleSelectionChanged, this, [this](bool on) {
         if (myCircleAct && myCircleAct->isChecked() != on) myCircleAct->setChecked(on);
         scheduleKeyHints();
