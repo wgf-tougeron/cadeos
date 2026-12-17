@@ -142,7 +142,8 @@ public:
     /// The orientation cube (one for the scene, every view: bottom right), its size in pixels; a click on a face, an
     /// edge or a corner turns the view to look at it.
     void setViewCube(bool on, int size);
-    bool makeZVertical();  // turned about the viewing axis: Z straight up on the screen
+    bool makeZVertical();
+    bool animating() const { return myLookTimer && myLookTimer->isActive(); }  // a smooth camera move going on  // turned about the viewing axis: Z straight up on the screen
     void turnView(bool clockwise);
     /// Look at a face (its outward normal `normal`): the camera turns about the rotation center only (no
     /// pan, no zoom), smoothly, to look against the normal; the screen's up becomes the world axis (X, Y or

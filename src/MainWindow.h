@@ -667,6 +667,7 @@ private:
     };
     std::map<Viewer*, CameraHistory> myCameraHistory;
     QTimer* myCameraHistoryTimer = nullptr;
+    qint64 myLastWheelMs = 0;  // the last wheel event: a wheel zoom is remembered 0.2 s after it
     void recordCameras();
     void stepCamera(Viewer* view, int step);
     QToolBar* createViewBar(Viewer* view, QWidget* parent);

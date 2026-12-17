@@ -12978,6 +12978,7 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     DLOG_SLOW("MainWindow::eventFilter");
     if (myAgentWorking && agentInputBlocked(watched, event)) return true;  // an agent at work
+    if (event->type() == QEvent::Wheel) myLastWheelMs = QDateTime::currentMSecsSinceEpoch();  // (camera history)
     if (myLookAtView && (watched == myLookAtView || event->type() == QEvent::KeyPress) && lookAtPickEvent(event))
         return true;
     // The wheel over the operation panel only scrolls it: a tab, a field or a list
@@ -14832,7 +14833,7 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         h.next->setEnabled(false);
         if (!myCameraHistoryTimer) {
             myCameraHistoryTimer = new QTimer(this);
-            myCameraHistoryTimer->setInterval(250);
+            myCameraHistoryTimer->setInterval(50);
             connect(myCameraHistoryTimer, &QTimer::timeout, this, &MainWindow::recordCameras);
             myCameraHistoryTimer->start();
         }
@@ -14933,11 +14934,12 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     return bar;
 }
 
-/// Each view's camera history (issue 186): a camera kept still for a second (the end of a rotation, a pan, a zoom
-/// by the wheel) is remembered, the last 10 before it too.
+/// Each view's camera history (issue 186): a camera remembered as soon as it stops moving (the button released after
+/// a rotation or a pan, the end of a smooth move to a standard view...), the wheel's zoom 0.2 s after its last notch;
+/// the last 10 before it too.
 void MainWindow::recordCameras() {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const bool held = QGuiApplication::mouseButtons() != Qt::NoButton;
+    const bool held = QGuiApplication::mouseButtons() != Qt::NoButton || now - myLastWheelMs < 200;
     for (auto& [view, h] : myCameraHistory) {
         const auto key = view->cameraKey();
         if (key != h.seen) {
@@ -14946,7 +14948,7 @@ void MainWindow::recordCameras() {
             h.pending = true;
             continue;
         }
-        if (!h.pending || held || now - h.changedAt < 1000) continue;
+        if (!h.pending || held || view->animating() || now - h.changedAt < 40) continue;  // (still since the last look: stopped)
         h.pending = false;
         if (h.index >= 0 && h.keys[size_t(h.index)] == key) continue;
         h.states.resize(size_t(h.index + 1));  // the ones after it (gone back to): forgotten
