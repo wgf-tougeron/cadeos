@@ -77,6 +77,8 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <Standard_Version.hxx>
+#include <Geom_Line.hxx>
+#include <GeomAPI_ExtremaCurveSurface.hxx>
 #include <StdSelect_BRepOwner.hxx>
 #include <TColStd_ListOfInteger.hxx>
 #include <TopExp.hxx>
@@ -6725,9 +6727,12 @@ void MainWindow::tryStartMouseMode() {
     DLOG_SLOW("MainWindow::tryStartMouseMode");
     if (!myOpPanel || myGrabbing || myMouseModeDone || !myMouseModeWanted || unseenOperation()) return;  // (never for agents)
     const Op op = myOp;
-    if (op != Op::Translation && op != Op::Rotation && op != Op::Extrusion && op != Op::Revolution && op != Op::Scale)
+    // New edge from a face (issue 225): the iso-line goes through the cursor's point on the face.
+    const bool iso = op == Op::Edge && myOpPanel->currentTab() == 1;
+    if (!iso && op != Op::Translation && op != Op::Rotation && op != Op::Extrusion && op != Op::Revolution &&
+        op != Op::Scale)
         return;
-    const auto shapes = myOpPanel->shapes("shapes");
+    const auto shapes = myOpPanel->shapes(iso ? "faces" : "shapes");
     if (shapes.empty()) return;
     // Shapes above the preview limit: no mouse mode at all (issue 151): the values are typed.
     if (myOpPanel->hasOption("preview")) {
@@ -6754,6 +6759,7 @@ void MainWindow::tryStartMouseMode() {
     myGrabRevolve = op == Op::Revolution;
     myGrabExtrude = op == Op::Extrusion;
     myGrabScale = op == Op::Scale;
+    myGrabIso = iso;
     if (myGrabExtrude) {
         myGrabNormal = gp::DZ();
         for (const TopoDS_Shape& s : shapes) {
@@ -7117,8 +7123,50 @@ double MainWindow::snapStep() const {
     return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * power;
 }
 
+/// New edge from a face, mouse mode (issue 225): the position of the iso-line through the cursor's point on the
+/// first face (where the ray meets it; off the face: its surface).
+void MainWindow::updateIsoGrab(const QPoint& pixel) {
+    const auto faces = myOpPanel->shapes("faces");
+    if (faces.empty() || faces.front().ShapeType() != TopAbs_FACE) return;
+    const TopoDS_Face& face = TopoDS::Face(faces.front());
+    const gp_Lin ray = myViewer->rayAt(pixel);
+    gp_Pnt point;
+    bool found = false;
+    try {
+        IntCurvesFace_ShapeIntersector hit;
+        hit.Load(face, Precision::Confusion());
+        hit.Perform(ray, -Precision::Infinite(), Precision::Infinite());
+        double best = Precision::Infinite();
+        for (int i = 1; hit.IsDone() && i <= hit.NbPnt(); ++i)
+            if (hit.WParameter(i) < best) {
+                best = hit.WParameter(i);
+                point = hit.Pnt(i);
+                found = true;
+            }
+        if (!found) {  // off the face: the nearest point of its surface to the ray
+            GeomAPI_ExtremaCurveSurface near(new Geom_Line(ray), BRep_Tool::Surface(face));
+            if (near.NbExtrema() > 0) {
+                gp_Pnt onRay;
+                near.NearestPoints(onRay, point);
+                found = true;
+            }
+        }
+    } catch (const Standard_Failure&) {
+        return;
+    }
+    if (!found) return;
+    double u = 0, v = 0;
+    if (!build::faceParameters(face, point, u, v, nullptr)) return;
+    myOpPanel->setNumber("position", std::clamp(myOpPanel->choice("iso") == 0 ? u : v, 0.0, 1.0));
+    updateOp();
+}
+
 void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
     DLOG_SLOW("MainWindow::updateGrab");
+    if (myGrabIso) {
+        updateIsoGrab(pixel);
+        return;
+    }
     if (myGrabScale) {
         updateScaleGrab(pixel, snap);
         return;
@@ -15148,7 +15196,7 @@ void MainWindow::updateKeyHints() {
         if (myOp == Op::Point && myPointLive && tab == 0) h << "Shift: edge" << "Ctrl: vertex" << "Click: fix";
         // The mouse mode: asked for by its key (issue 224).
         if (!myGrabbing && (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::Extrusion ||
-                            myOp == Op::Revolution || myOp == Op::Scale)) {
+                            myOp == Op::Revolution || myOp == Op::Scale || (myOp == Op::Edge && tab == 1))) {
             const QString key = myGrabAct ? myGrabAct->shortcut().toString(QKeySequence::NativeText) : QString();
             if (!key.isEmpty()) h << key + ": grab";
         }
