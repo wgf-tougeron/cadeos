@@ -538,6 +538,18 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     const gp_XY d = e.point(c.first) - e.point(c.second);
                     f.push_back(d.X());
                     f.push_back(d.Y());
+                } else if (isFreeForm(s.elements[j].type)) {  // on the curve: its signed distance at its foot
+                    const Handle(Geom2d_Curve) curve = liveCurve(s, l, x, j);
+                    if (curve.IsNull()) {
+                        f.push_back(0);
+                        break;
+                    }
+                    const gp_XY p = e.point(c.first);
+                    gp_Pnt2d foot;
+                    gp_Vec2d tangent;
+                    curve->D1(footOn(curve, p), foot, tangent);
+                    const double n = tangent.Magnitude();
+                    f.push_back(n > 1e-12 ? tangent.XY().Crossed(p - foot.XY()) / n : (p - foot.XY()).Modulus());
                 } else if (s.elements[j].type == T::Segment) {  // the point on the line
                     const gp_XY d = e.b(j) - e.a(j);
                     f.push_back(d.Crossed(e.point(c.first) - e.a(j)) / safe(d.Modulus()));
@@ -698,7 +710,8 @@ bool fits(const Sketch& s, Constraint& c) {
         case C::Coincident:
             if (p1 && p2) return c.first != c.second;
             if (!p1 && p2) std::swap(c.first, c.second);  // the point first
-            return isValidPoint(s, c.first) && (isSegment(s, c.second) || isRound(s, c.second)) &&
+            // A point on a segment's line, a circle, or a free-form curve (projected edge, spline, ellipse).
+            return isValidPoint(s, c.first) && (isSegment(s, c.second) || isRound(s, c.second) || isFreeCurve(s, c.second)) &&
                    c.first.element != c.second.element;
         case C::Horizontal:
         case C::Vertical: return isSegment(s, c.first);
