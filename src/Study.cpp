@@ -128,6 +128,7 @@ QJsonObject recipeOf(const Part& p) {
     if (p.transparency != 0) r["transparency"] = p.transparency;
     if (p.front) r["front"] = true;
     if (p.locked) r["locked"] = true;
+    if (p.highlighted) r["highlighted"] = true;
     if (p.ghost) r["ghost"] = true;
     if (p.deflection != 0) r["deflection"] = p.deflection;
     if (p.meshDeflection != 0) r["meshDeflection"] = p.meshDeflection;  // its saved mesh
@@ -214,6 +215,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.transparency = r["transparency"].toDouble(0);
     p.front = r["front"].toBool(false);
     p.locked = r["locked"].toBool(false);
+    p.highlighted = r["highlighted"].toBool(false);
     p.ghost = r["ghost"].toBool(false);
     p.deflection = r["deflection"].toDouble(0);
     p.meshDeflection = r["meshDeflection"].toDouble(0);
@@ -350,6 +352,9 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
     if (!hasColumn(db, "collections", "expanded") &&  // unfolded in the tree
         !exec(db, "ALTER TABLE collections ADD COLUMN expanded INTEGER", error))
         return false;
+    if (!hasColumn(db, "collections", "highlighted") &&  // its name framed in the tree
+        !exec(db, "ALTER TABLE collections ADD COLUMN highlighted INTEGER", error))
+        return false;
     if (!hasColumn(db, "collections", "label") &&  // not NULL: a text label (its style), not a folder
         !exec(db, "ALTER TABLE collections ADD COLUMN label TEXT", error))
         return false;
@@ -443,7 +448,7 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
                                    QVariant(QMetaType::fromType<qlonglong>())) >= 0;
             QSqlQuery qc(db);
             qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable, views, locked, label,"
-                       " expanded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                       " expanded, highlighted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             qc.addBindValue(parentId);
             qc.addBindValue(entryPos);
             qc.addBindValue(entry.collection);
@@ -456,6 +461,7 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
             qc.addBindValue(entry.label ? QVariant(entry.labelStyle.isEmpty() ? QString("{}") : entry.labelStyle)
                                         : QVariant(QMetaType::fromType<QString>()));
             qc.addBindValue(entry.collectionExpanded ? 1 : 0);
+            qc.addBindValue(entry.collectionHighlighted ? 1 : 0);
             if (!exec(qc, error)) return false;
             const qlonglong collId = qc.lastInsertId().toLongLong();
             int position = 0;
@@ -575,13 +581,14 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
 
     const bool nested = hasColumn(db, "collections", "parent_id");
     QSqlQuery qc(db);
-    qc.prepare(QString("SELECT id, name, position, visible, %1, %2, %3, %4, %5, %6 FROM collections")
+    qc.prepare(QString("SELECT id, name, position, visible, %1, %2, %3, %4, %5, %6, %7 FROM collections")
                    .arg(hasColumn(db, "collections", "selectable") ? "selectable" : "NULL")
                    .arg(nested ? "parent_id" : "NULL")
                    .arg(hasColumn(db, "collections", "views") ? "views" : "NULL")
                    .arg(hasColumn(db, "collections", "locked") ? "locked" : "NULL")
                    .arg(hasColumn(db, "collections", "label") ? "label" : "NULL")
-                   .arg(hasColumn(db, "collections", "expanded") ? "expanded" : "NULL"));
+                   .arg(hasColumn(db, "collections", "expanded") ? "expanded" : "NULL")
+                   .arg(hasColumn(db, "collections", "highlighted") ? "highlighted" : "NULL"));
     if (!exec(qc, error)) return false;
     std::vector<std::pair<qlonglong, qlonglong>> collIds;  // id, parent
     while (qc.next()) {
@@ -591,6 +598,7 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         entry.collectionSelectable = qc.value(4).isNull() || qc.value(4).toInt() != 0;
         entry.collectionLocked = !qc.value(7).isNull() && qc.value(7).toInt() != 0;
         entry.collectionExpanded = !qc.value(9).isNull() && qc.value(9).toInt() != 0;  // older studies: folded
+        entry.collectionHighlighted = !qc.value(10).isNull() && qc.value(10).toInt() != 0;
         entry.label = !qc.value(8).isNull();
         if (entry.label) entry.labelStyle = qc.value(8).toString() == "{}" ? QString() : qc.value(8).toString();
         const QJsonObject views = QJsonDocument::fromJson(qc.value(6).toString().toUtf8()).object();

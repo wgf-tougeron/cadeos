@@ -781,6 +781,9 @@ private:
     void showError(const QString& text);
     class QMessageBox* myErrorBox = nullptr;
     QString studyFolder() const;
+    void hideAll();
+    void syncCarrierConnections();
+    void setSelectionHighlighted(bool on);
     void refreshGhostTree();
     void makeGhost(Part* p);
     /// A ghost read without its shape (not saved): made again from its recipe (its inputs first).
@@ -838,6 +841,7 @@ private:
             bool selectable = true;
             bool locked = false;          // a folder locking its content
             bool expanded = true;         // unfolded in the tree
+            bool highlighted = false;     // its name framed (issue 194)
             std::vector<Part> parts;      // an object: itself (one part)
             std::vector<Entry> children;  // a collection: its content, any depth
         };

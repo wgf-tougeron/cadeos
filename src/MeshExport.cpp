@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "MeshExport.h"
 #include "AdaptiveMesh.h"
 #include <BRepAdaptor_Curve.hxx>
@@ -179,6 +180,34 @@ QByteArray stl(const Mesh& mesh, const QString& name, bool ascii, double scale) 
     return out;
 }
 
+/// Wavefront OBJ (text, issue 197): vertices, triangles, polylines (l), lone points (p); indices from 1.
+QByteArray obj(const Mesh& mesh, const QString& name, double scale) {
+    QByteArray out;
+    out += "# Cadeos\n";
+    out += "o " + name.toUtf8().replace('\n', ' ') + "\n";
+    char line[128];
+    for (const gp_Pnt& p : mesh.nodes) {
+        std::snprintf(line, sizeof line, "v %.10g %.10g %.10g\n", p.X() * scale, p.Y() * scale, p.Z() * scale);
+        out += line;
+    }
+    for (const auto& t : mesh.tris) {
+        std::snprintf(line, sizeof line, "f %d %d %d\n", t[0] + 1, t[1] + 1, t[2] + 1);
+        out += line;
+    }
+    for (const auto& polyline : mesh.lines) {
+        if (polyline.size() < 2) continue;
+        out += "l";
+        for (int i : polyline) out += " " + QByteArray::number(i + 1);
+        out += "\n";
+    }
+    if (!mesh.points.empty()) {
+        out += "p";
+        for (int i : mesh.points) out += " " + QByteArray::number(i + 1);
+        out += "\n";
+    }
+    return out;
+}
+
 QByteArray vtk(const Mesh& mesh, const QString& name, bool ascii, double scale) {
     QByteArray out;
     out += "# vtk DataFile Version 3.0\n";
@@ -245,7 +274,9 @@ void levelValues(const TopoDS_Shape& shape, double level, double& deflection, do
 namespace {
 bool writeFile(const QString& path, Format format, const Mesh& mesh, bool ascii, double scale, QString* error) {
     const QString name = QFileInfo(path).completeBaseName();
-    const QByteArray data = format == Format::Stl ? stl(mesh, name, ascii, scale) : vtk(mesh, name, ascii, scale);
+    const QByteArray data = format == Format::Stl   ? stl(mesh, name, ascii, scale)
+                            : format == Format::Obj ? obj(mesh, name, scale)
+                                                    : vtk(mesh, name, ascii, scale);
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) {
         if (error) *error = "Cannot write " + path + ": " + file.errorString();

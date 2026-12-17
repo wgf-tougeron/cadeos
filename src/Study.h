@@ -42,6 +42,7 @@ struct EntryToSave {
     bool collectionSelectable = true;
     bool collectionLocked = false;
     bool collectionExpanded = true;  // unfolded in the tree
+    bool collectionHighlighted = false;  // its name framed (issue 194)
     bool label = false;      // a text label (collection = its text)
     QString labelStyle;
     std::vector<EntryToSave> children;
@@ -57,6 +58,7 @@ struct LoadedEntry {
     bool collectionSelectable = true;
     bool collectionLocked = false;
     bool collectionExpanded = true;  // unfolded in the tree
+    bool collectionHighlighted = false;  // its name framed (issue 194)
     bool label = false;      // a text label (collection = its text)
     QString labelStyle;
     std::vector<LoadedEntry> children;

@@ -90,6 +90,7 @@ struct Part {
     bool visible = true;
     bool selectable = true;  // interactive in the 3D view (clicks, sub-shapes)
     bool locked = false;     // can be neither changed nor deleted
+    bool highlighted = false;  // its name framed in the tree (issue 194)
     // A ghost: what other objects are made from, out of the scene (deleted, or an object's state before an
     // in-place change); hidden, in the tree only with Show ghosts; forgotten once nothing is made from it.
     bool ghost = false;

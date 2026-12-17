@@ -154,6 +154,7 @@ constexpr int kRoleShownIcon = Qt::UserRole + 6;  // the icon set in that column
 constexpr int kRoleOwnerMark = Qt::UserRole + 7;  // its background marks an owner of selected sub-shapes
 constexpr int kRoleEmpty = Qt::UserRole + 8;  // an empty object (no vertex): its name grayed
 constexpr int kRoleCollLocked = Qt::UserRole + 9;  // collection: locked (its content too)
+constexpr int kRoleHighlighted = Qt::UserRole + 11;  // its name framed (issue 194; an object: Part::highlighted)
 constexpr int kRoleLabel = Qt::UserRole + 10;  // a text label: its own style (JSON; empty: the default)
 
 // The default look of the labels of the tree (preference "Labels").
@@ -187,6 +188,19 @@ public:
             return;
         }
         QStyledItemDelegate::paint(painter, option, index);
+        if (index.column() == 0 && index.data(kRoleHighlighted).toBool()) {  // highlighted (issue 194): its name framed
+            QStyleOptionViewItem o(option);
+            initStyleOption(&o, index);
+            const QStyle* style = o.widget ? o.widget->style() : QApplication::style();
+            QRect text = style->subElementRect(QStyle::SE_ItemViewItemText, &o, o.widget);
+            text.setWidth(std::min(text.width(), o.fontMetrics.horizontalAdvance(o.text) + 8));
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setPen(QPen(QColor(0xff, 0x8c, 0x00), 2));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(QRectF(text).adjusted(-1, 1, 0, -1), 3, 3);
+            painter->restore();
+        }
     }
     void updateEditorGeometry(QWidget* editor, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         QStyledItemDelegate::updateEditorGeometry(editor, option, index);
@@ -1545,6 +1559,7 @@ void MainWindow::createActions() {
     QAction* showOnlyAct = myShowOnlyAct = displayMenu->addAction(icons::eye(EyeState::Visible), "Show &only selection", this,
                                                   &MainWindow::showOnlySelection);
     showOnlyAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_H));
+    displayMenu->addAction(icons::eye(EyeState::Hidden), "Hide all", this, &MainWindow::hideAll);  // (issue 191)
     displayMenu->addAction(icons::eye(EyeState::Visible), "Show all sub-shapes", this, &MainWindow::showAllFaces);
     displayMenu->addAction(icons::meshState(3), "Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
     displayMenu->addAction(icons::meshState(2), "Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
@@ -2550,9 +2565,9 @@ void MainWindow::createSidePanel() {
             }
             menu.addSeparator();
         }
-        // On a folder: the new folder goes inside it.
-        menu.addAction(folder, "New folder", this,
-                       [this, it] { isCollection(it) && !isLabel(it) ? newCollection(it) : newCollection(nullptr, it); });
+        // New folder: after the right-clicked item, a folder too (issue 196); New sub-folder: inside a folder.
+        menu.addAction(folder, "New folder", this, [this, it] { newCollection(nullptr, it); });
+        if (isCollection(it) && !isLabel(it)) menu.addAction(folder, "New sub-folder", this, [this, it] { newCollection(it); });
         menu.addAction(icons::newLabel(), "New label", this, [this, it] { newLabel(it); });
         // Collapse: the selected folders (and the folders inside them) folded; Collapse all (issue 171): every folder,
         // only the top level seen.
@@ -2673,6 +2688,9 @@ void MainWindow::createSidePanel() {
             })->setShortcut(myActivateOnlyAct->shortcut());
             menu.addAction(icons::lock(ES::Visible), "Lock", this, apply([this] { setSelectionLocked(true); }));
             menu.addAction(icons::lock(ES::Hidden), "Unlock", this, apply([this] { setSelectionLocked(false); }));
+            // Highlight (issue 194): the names of the selected items framed in the tree, or no longer.
+            const bool lit = partOf(it) ? partOf(it)->highlighted : it->data(kColName, kRoleHighlighted).toBool();
+            menu.addAction(lit ? "Remove highlight" : "Highlight", this, apply([this, lit] { setSelectionHighlighted(!lit); }));
             menu.addSeparator();
             addDisplayMenu(menu);
             menu.addAction(myChangeColorAct);
@@ -4471,6 +4489,33 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
             return;  // nothing taken
         }
     }
+    // Add sub-shapes with several shapes selected (issue 199): the one with the most sub-shapes is the object, the
+    // others are added to it.
+    if (myOp == Op::AddSubShapes && myOpPanel) {
+        auto picks = selectionInputs();
+        if (picks.size() >= 2) {
+            auto count = [](const TopoDS_Shape& shape) {
+                TopTools_IndexedMapOfShape all;
+                for (TopAbs_ShapeEnum t : {TopAbs_SOLID, TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) TopExp::MapShapes(shape, t, all);
+                return all.Extent();
+            };
+            size_t biggest = 0;
+            for (size_t i = 1; i < picks.size(); ++i)
+                if (count(picks[i].first) > count(picks[biggest].first)) biggest = i;
+            if (Part* whole = wholePartOf(picks[biggest].first)) {
+                myOpPanel->setFieldShape("object", whole->shape, whole->name);
+                picks.erase(picks.begin() + long(biggest));
+                QString ignored;
+                myOpPanel->setFieldShapes("added", picks, &ignored);
+                myOpPanel->activateField("added");
+                mySyncingPanel = false;
+                syncPanelField(true);
+                updateOp();
+                updateInputMarker();
+                return;
+            }
+        }
+    }
     // An input may already be selected (several, in order, for a list of inputs).
     const OperationPanel::Pick initial = panel->takeSelection();
     if (initial != OperationPanel::Pick::None) panel->initialSelectionTaken();  // the main field stays active
@@ -4915,6 +4960,8 @@ void MainWindow::showContextMenu(const QPoint& globalPos) {
     addSelectionActions(menu);
     if (selectedObjects().empty() && selectedSubShapes().empty()) {  // nothing selected: the view's own settings
         Viewer* view = myViewer;
+        menu.addAction(icons::eye(icons::EyeState::Hidden), "Hide all", this, &MainWindow::hideAll);  // (issue 191)
+        menu.addSeparator();
         menu.addAction("Background color...", this, [this, view] { chooseViewBackground(view); });
         menu.addAction("View size...", this, [this, view] { chooseViewSize(view); });
         menu.addAction("Rename view...", this, [this, view] { renameView(view); });
@@ -7238,6 +7285,27 @@ void MainWindow::showOnlySelection() {
     setModified(true);
 }
 
+/// Highlight (issue 194): the selected tree items (objects, folders, not their content) framed, or no longer.
+void MainWindow::setSelectionHighlighted(bool on) {
+    for (QTreeWidgetItem* it : myTree->selectedItems()) {
+        if (Part* p = partOf(it)) p->highlighted = on;
+        else if (isCollection(it) && !isLabel(it)) it->setData(kColName, kRoleHighlighted, on);
+    }
+    updateRemakeStyles();
+    myTree->viewport()->update();
+    setModified(true);
+}
+
+/// Hide all (issue 191): every object hidden in the active view.
+void MainWindow::hideAll() {
+    DLOG_SLOW("MainWindow::hideAll");
+    for (QTreeWidgetItem* it : partItems())
+        if (Part* p = partOf(it)) setPartVisible(p, false);
+    updateVisibility();
+    resyncSelection();
+    setModified(true);
+}
+
 /// Context menu Show / Hide / Activate / Deactivate: on the selected objects and
 /// collections (setVisible: visibility; setSelectable: the check mark).
 void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelectable, bool selectable) {
@@ -7432,6 +7500,7 @@ void MainWindow::selectableOnlySelection() {
 /// updates the eyes in the tree.
 void MainWindow::updateVisibility() {
     DLOG_SLOW("MainWindow::updateVisibility");
+    syncCarrierConnections();  // (a carrier redrawn takes view 1's look: the active view's connections again)
     const auto& ctx = myViewer->context();
     const std::vector<SubShape> selectedSubs = selectedSubShapes();  // before anything is erased
     QSignalBlocker block(myTree);
@@ -11014,6 +11083,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
         e.collectionViews = collectionViews(it);
         e.collectionSelectable = isCollectionSelectable(it);
         e.collectionLocked = it->data(kColName, kRoleCollLocked).toBool();
+        e.collectionHighlighted = it->data(kColName, kRoleHighlighted).toBool();
         e.collectionExpanded = it->isExpanded();
         for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));
         return e;
@@ -11074,6 +11144,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         QTreeWidgetItem* item = addCollection(entry.collection, entry.collectionVisible,
                                               entry.collectionSelectable, parent);
         item->setData(kColName, kRoleCollLocked, entry.collectionLocked);
+        item->setData(kColName, kRoleHighlighted, entry.collectionHighlighted);
         setCollectionViews(item, entry.collectionViews);
         for (auto& child : entry.children) add(child, item);
         item->setExpanded(entry.collectionExpanded);  // as it was saved
@@ -11547,9 +11618,33 @@ void MainWindow::toggleConnections() {
         look.display = flags;
         refreshGeometry(p, [p, look, view, ids = viewIds()] { p->setLookIn(view, look, ids); }, false);
     }
+    syncCarrierConnections();
+    myViewer->context()->UnhilightSelected(Standard_False);
+    myViewer->context()->HilightSelected(Standard_True);
     updateVisibility();
     setModified(true);
     updateDisplayActions();
+}
+
+/// The selection highlight is drawn by each object's carrier, styled with view 1's look: its shared edges dashed or
+/// not as Connections in the active view (issue 201: solid when selected in another view).
+void MainWindow::syncCarrierConnections() {
+    const int view = activeViewId();
+    for (const auto& up : myParts) {
+        Part* p = up.get();
+        if (p->ais.IsNull() || p->kind == PrimKind::Measure) continue;
+        const bool want = p->lookIn(view).display & kShowConnections;
+        const Handle(Prs3d_Drawer)& drawer = p->ais->Attributes();
+        const Handle(Prs3d_LineAspect) shared = drawer->UnFreeBoundaryAspect();
+        if (shared.IsNull()) continue;
+        const bool dashed = shared->Aspect()->Type() != Aspect_TOL_SOLID;
+        if (dashed == want) continue;
+        Handle(Prs3d_LineAspect) aspect =
+            new Prs3d_LineAspect(shared->Aspect()->Color(), want ? Aspect_TOL_DASH : Aspect_TOL_SOLID, shared->Aspect()->Width());
+        if (want) aspect->Aspect()->SetLinePattern(kSharedEdgePattern);
+        drawer->SetUnFreeBoundaryAspect(aspect);
+        p->ais->SetToUpdate(PartPresentation::kHighlightMode);
+    }
 }
 
 /// Preferences: point size, edge and isoline widths; every object is drawn again.
@@ -12851,20 +12946,24 @@ shapeio::AssemblyNode MainWindow::assemblyNode(QTreeWidgetItem* item) const {
 // ---------------------------------------------------------------------------
 
 namespace {
-const QStringList kExportFormats = {"STL", "VTK", "BREP", "STEP", "IGES"};
-const QStringList kExportSuffixes = {"stl", "vtk", "brep", "step", "iges"};
+// Mesh formats first (STL, VTK, OBJ: index <= kLastMeshFormat), then the B-Rep ones.
+const QStringList kExportFormats = {"STL", "VTK", "OBJ", "BREP", "STEP", "IGES"};
+const QStringList kExportSuffixes = {"stl", "vtk", "obj", "brep", "step", "iges"};
+constexpr int kLastMeshFormat = 2;
+constexpr int kStepFormat = 4;
 /// Format index (kExportFormats) of a file name; -1 if unknown.
 int exportFormatOf(const QString& path) {
     const QString ext = QFileInfo(path).suffix().toLower();
     if (ext == "stl") return 0;
     if (ext == "vtk") return 1;
-    if (ext == "brep" || ext == "brp") return 2;
-    if (ext == "step" || ext == "stp") return 3;
-    if (ext == "iges" || ext == "igs") return 4;
+    if (ext == "obj") return 2;
+    if (ext == "brep" || ext == "brp") return 3;
+    if (ext == "step" || ext == "stp") return 4;
+    if (ext == "iges" || ext == "igs") return 5;
     return -1;
 }
 QString exportFilter() {
-    return "All supported (*.stl *.vtk *.brep *.brp *.step *.stp *.iges *.igs);;STL (*.stl);;VTK (*.vtk);;"
+    return "All supported (*.stl *.vtk *.obj *.brep *.brp *.step *.stp *.iges *.igs);;STL (*.stl);;VTK (*.vtk);;OBJ (*.obj);;"
            "BREP (*.brep *.brp);;STEP (*.step *.stp);;IGES (*.iges *.igs)";
 }
 QString fileNameOf(QString name) {
@@ -13057,7 +13156,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
                                     .arg(n).arg(sample.name).arg(d, 0, 'g', 3).arg(a, 0, 'g', 3)
                                     .arg(QString::fromUtf8("°"))
                               : QString());
-        meshBox->setEnabled(batch ? format->currentIndex() <= 1 : meshFormat);
+        meshBox->setEnabled(batch ? format->currentIndex() <= kLastMeshFormat : meshFormat);
         if (compression->currentIndex() == 3) grouping->setCurrentIndex(0);  // .gz: one file each
         grouping->setEnabled(compression->currentIndex() > 0 && compression->currentIndex() != 3);
         archiveName->setEnabled(compression->currentIndex() > 0 && grouping->currentIndex() == 1);
@@ -13114,7 +13213,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     settings->setValue("export/archiveEach", c.archiveEach);
     settings->setValue("export/archiveName", c.archiveName);
     settings->setValue("export/separator", c.separator);
-    if (!levelOk && (batch ? c.format <= 1 : meshFormat)) {
+    if (!levelOk && (batch ? c.format <= kLastMeshFormat : meshFormat)) {
         QMessageBox::warning(this, "Export", "The mesh values are not numbers.");
         return false;
     }
@@ -13136,10 +13235,10 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
         path = info.dir().filePath(info.completeBaseName() + ".vtk");
     }
     const QString label = QFileInfo(path).fileName();
-    const bool mesh = format <= 1;
-    // STL: faces only; VTK: faces, edges (polylines) or points.
+    const bool mesh = format <= kLastMeshFormat;
+    // STL: faces only; VTK, OBJ: faces, edges (polylines) or points.
     if (item.shape.IsNull() || (format == 0 && !TopExp_Explorer(item.shape, TopAbs_FACE).More()) ||
-        (format == 1 && !TopExp_Explorer(item.shape, TopAbs_VERTEX).More())) {
+        ((format == 1 || format == 2) && !TopExp_Explorer(item.shape, TopAbs_VERTEX).More())) {
         report.skipped << item.name;
         return;
     }
@@ -13174,7 +13273,9 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
         // Each object meshed in Cadeos (Mesh menu): its mesh as it is (what is seen is what is
         // written); the others meshed with the export's settings (like Triangulate).
         meshexport::Triangles triangles;
-        const auto fileFormat = format == 0 ? meshexport::Format::Stl : meshexport::Format::Vtk;
+        const auto fileFormat = format == 0   ? meshexport::Format::Stl
+                                : format == 2 ? meshexport::Format::Obj
+                                              : meshexport::Format::Vtk;
         meshview::Settings others = meshview::Settings::fromJson(c.meshSettings);
         QStringList failed;
         if (meshedTriangles(item.item, others, triangles, failed)) {
@@ -13194,7 +13295,7 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
         for (const QString& w : r.warnings) report.meshWarnings << QString("%1: %2").arg(label, w);
         dlog::write("export", QString("%1: %2 triangles, %3 degenerate dropped, %4 open edges")
                                   .arg(path).arg(r.triangles).arg(r.degenerate).arg(r.openEdges));
-    } else if (format == 3 && item.folder) {
+    } else if (format == kStepFormat && item.folder) {
         ok = shapeio::writeStepAssembly(path, assemblyNode(item.item), &error);
     } else {
         ok = shapeio::write(path, item.shape, &error);
@@ -13327,12 +13428,12 @@ void MainWindow::exportShapes() {
         if (file.isEmpty()) break;  // cancelled: the next ones are not exported either
         if (exportFormatOf(file) < 0) {  // no known extension: the chosen filter's
             const int fromFilter = kExportFormats.indexOf(filter.section(' ', 0, 0));
-            file += "." + kExportSuffixes[fromFilter >= 0 ? fromFilter : 3];
+            file += "." + kExportSuffixes[fromFilter >= 0 ? fromFilter : kStepFormat];
         }
         QDir().mkpath(QFileInfo(file).absolutePath());  // a folder typed that does not exist yet: made
         const int format = exportFormatOf(file);
         if (!meshAsked) {  // once: compression, and the mesh for STL / VTK
-            if (!exportOptionsDialog(false, item, choices, format <= 1)) break;
+            if (!exportOptionsDialog(false, item, choices, format <= kLastMeshFormat)) break;
             meshAsked = true;
         }
         dir = QFileInfo(file).absolutePath();
@@ -13375,7 +13476,7 @@ QJsonObject MainWindow::agentExport(const QJsonObject& args, QString& error) {
     const QString formatName = args["format"].toString("stl").toLower();
     const int format = kExportSuffixes.indexOf(formatName == "stp" ? "step" : formatName == "igs" ? "iges" : formatName);
     if (format < 0) {
-        error = "format: stl, vtk, brep, step or iges.";
+        error = "format: stl, vtk, obj, brep, step or iges.";
         return {};
     }
     QString folderPath = args["folder"].toString().trimmed();
@@ -14431,6 +14532,7 @@ void MainWindow::setActiveView(Viewer* view) {
     updateVisibility();      // the eyes show the active view
     updateDisplayActions();  // so do the display buttons
     updateOrientationSelected();
+    syncCarrierConnections();
     // The selection highlight follows the carriers into the new active view.
     myViewer->context()->UnhilightSelected(Standard_False);
     myViewer->context()->HilightSelected(Standard_True);
@@ -16603,6 +16705,7 @@ void MainWindow::updateRemakeStyles() {
 
 /// A parametric object's row: stale in red, a failed Update in red and underlined (its tooltip says why).
 void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
+    if (it->data(kColName, kRoleHighlighted).toBool() != p->highlighted) it->setData(kColName, kRoleHighlighted, p->highlighted);
     // Out of date: the name in red; a failed Update: in red, underlined (bold is the target's).
     QFont f = it->font(kColName);
     const bool failed = p->hasRemake() && !p->remakeError.isEmpty();

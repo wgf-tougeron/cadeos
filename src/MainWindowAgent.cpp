@@ -1262,7 +1262,7 @@ Hints:
     myAgentServer->addTool(Tool{
         "export_objects",
         "Writes objects (one file each, named after them) and / or folders (one file of all their content) into a "
-        "folder (made if missing): format stl (default), vtk, brep, step or iges; stl / vtk: mesh level (default 4: "
+        "folder (made if missing): format stl (default), vtk, obj, brep, step or iges; stl / vtk / obj: mesh level (default 4: "
         "deviation 10^-4 of each object's size; half levels too; given: objects meshed with other settings are meshed "
         "again with it; not given: an object's own mesh (Triangulate) is written as it is), ascii. Answers the files "
         "written and any problem (needle-like triangles among them).",

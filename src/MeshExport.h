@@ -46,7 +46,7 @@ struct Report {
 /// thread several times a second while the faces are meshed (in other threads).
 using Progress = std::function<bool(int, int, std::size_t)>;
 
-enum class Format { Stl, Vtk };
+enum class Format { Stl, Vtk, Obj };
 
 /// Writes the faces of a shape as a triangle mesh; coordinates multiplied by
 /// `scale` (units). False with a message if it cannot (no faces, file...).
