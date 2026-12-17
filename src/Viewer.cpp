@@ -651,8 +651,12 @@ void Viewer::setViewCube(bool on, int size) {
         Graphic3d_MaterialAspect matte(Graphic3d_NameOfMaterial_Plastered);
         matte.SetSpecularColor(Quantity_Color(0, 0, 0, Quantity_TOC_RGB));
         cube->SetMaterial(matte);
-        cube->SetBoxColor(Quantity_Color(0.60, 0.64, 0.70, Quantity_TOC_RGB));
-        cube->SetTextColor(Quantity_Color(0.16, 0.18, 0.22, Quantity_TOC_RGB));
+        cube->SetBoxColor(Quantity_Color(0.80, 0.83, 0.88, Quantity_TOC_RGB));
+        // Contrast: the edge and corner facets darker than the faces (the cube's outline), the labels dark and bold.
+        cube->BoxEdgeStyle()->SetColor(Quantity_Color(0.36, 0.39, 0.45, Quantity_TOC_RGB));
+        cube->BoxCornerStyle()->SetColor(Quantity_Color(0.28, 0.31, 0.36, Quantity_TOC_RGB));
+        cube->SetTextColor(Quantity_Color(0.04, 0.05, 0.07, Quantity_TOC_RGB));
+        cube->Attributes()->TextAspect()->Aspect()->SetTextFontAspect(Font_FA_Bold);
         cube->SetDrawAxes(Standard_False);
         // The faces named like the standard views (issue 208): front = the face seen in the front view (-X).
         cube->SetBoxSideLabel(V3d_Xneg, "FRONT");
