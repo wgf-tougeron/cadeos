@@ -16,6 +16,8 @@
 #include <SelectMgr_Selection.hxx>
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <AIS_PointCloud.hxx>
+#include <AIS_ViewCube.hxx>
+#include <Graphic3d_TransformPers.hxx>
 #include <unordered_map>
 #include <TopExp_Explorer.hxx>
 #include <TopExp.hxx>
@@ -631,6 +633,55 @@ void Viewer::setCameraLocked(bool locked) {
         if (myMode == Mode::Rotate) setRotationZoneVisible(false);
         myMode = Mode::None;
     }
+}
+
+void Viewer::setViewCube(bool on, int size) {
+    if (!on) {
+        if (!theViewCube.IsNull()) myContext->Remove(theViewCube, Standard_False);
+        theViewCube.Nullify();
+        myView->Redraw();
+        return;
+    }
+    Handle(AIS_ViewCube) cube = Handle(AIS_ViewCube)::DownCast(theViewCube);
+    if (cube.IsNull()) {
+        cube = new AIS_ViewCube();
+        cube->SetBoxColor(Quantity_Color(0.85, 0.87, 0.90, Quantity_TOC_RGB));
+        cube->SetTextColor(Quantity_Color(0.12, 0.14, 0.19, Quantity_TOC_RGB));
+        cube->SetDrawAxes(Standard_False);
+        cube->SetFixedAnimationLoop(Standard_False);
+        cube->SetInfiniteState(Standard_True);  // (not in Fit all)
+        theViewCube = cube;
+    } else {
+        myContext->Remove(cube, Standard_False);
+    }
+    // Faces, edges and corners: flat facets (chamfers), each clickable.
+    cube->SetSize(size * 0.5, Standard_True);
+    cube->SetBoxEdgeGap(0);
+    cube->SetBoxEdgeMinSize(size * 0.06);
+    cube->SetBoxCornerMinSize(size * 0.06);
+    cube->SetRoundRadius(0);
+    cube->SetFontHeight(std::max(8, size / 7));
+    cube->SetTransformPersistence(new Graphic3d_TransformPers(Graphic3d_TMF_TriedronPers, Aspect_TOTP_RIGHT_LOWER,
+                                                              Graphic3d_Vec2i(int(size * 0.7), int(size * 0.7))));
+    myContext->Display(cube, 0, 0, Standard_False);
+    myView->Redraw();
+}
+
+bool Viewer::clickedViewCube() {
+    if (theViewCube.IsNull() || !myContext->HasDetected()) return false;
+    const Handle(AIS_ViewCubeOwner) owner = Handle(AIS_ViewCubeOwner)::DownCast(myContext->DetectedOwner());
+    if (owner.IsNull()) return false;
+    const V3d_TypeOfOrientation o = owner->MainOrientation();
+    smoothly([this, o] { setStandardView(o); });
+    return true;
+}
+
+void Viewer::dropViewCubeSelection() {
+    if (theViewCube.IsNull()) return;
+    std::vector<Handle(SelectMgr_EntityOwner)> cubeOwners;
+    for (myContext->InitSelected(); myContext->MoreSelected(); myContext->NextSelected())
+        if (myContext->SelectedInteractive() == theViewCube) cubeOwners.push_back(myContext->SelectedOwner());
+    for (const auto& owner : cubeOwners) myContext->AddOrRemoveSelected(owner, Standard_False);
 }
 
 void Viewer::setStandardView(V3d_TypeOfOrientation orientation) {
@@ -1263,11 +1314,13 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
                                      .arg(myContext->HasDetected() ? describe(myContext->DetectedOwner()) : QString("nothing"))
                                      .arg(all.join(", ")));
         }
+        if (clickedViewCube()) return;  // the orientation cube: the view turned, nothing selected
         const bool hit = myContext->HasDetected();
         myContext->SelectDetected(myLastScheme);
         // Without hover, do not leave the clicked object pre-highlighted.
         if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
         myContext->UpdateCurrentViewer();
+        dropViewCubeSelection();
         emit selectionChanged();
         if (!hit) emit voidClicked();
     }
@@ -1904,7 +1957,8 @@ void Viewer::addToSelection(const std::vector<Handle(SelectMgr_EntityOwner)>& ow
         if (!owner->IsSelected()) myContext->AddOrRemoveSelected(owner, Standard_False);
     myContext->UpdateCurrentViewer();
     myLastScheme = AIS_SelectionScheme_Add;
-    emit selectionChanged();
+    dropViewCubeSelection();
+        emit selectionChanged();
 }
 
 void Viewer::finishCircleStroke() {
@@ -1913,7 +1967,8 @@ void Viewer::finishCircleStroke() {
     setOccluders(false);
     if (!myCircleChanged) return;
     myLastScheme = myCircleScheme;  // adding / removing: hidden selected things stay
-    emit selectionChanged();
+    dropViewCubeSelection();
+        emit selectionChanged();
 }
 
 void Viewer::keyReleaseEvent(QKeyEvent* e) {
@@ -2091,6 +2146,7 @@ void Viewer::contextClick(const QPoint& a) {
         myContext->SelectDetected(AIS_SelectionScheme_Replace);
         if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
         myContext->UpdateCurrentViewer();
+        dropViewCubeSelection();
         emit selectionChanged();
     } else if (!myHoverEnabled) {
         myContext->ClearDetected(Standard_True);
@@ -2133,7 +2189,8 @@ void Viewer::finishBoxSelection() {
                                Graphic3d_Vec2i(std::max(a.x(), c.x()), std::max(a.y(), c.y())),
                                myView, regionScheme());
     myContext->UpdateCurrentViewer();
-    emit selectionChanged();
+    dropViewCubeSelection();
+        emit selectionChanged();
 }
 
 /// Closes the polygon (with the cursor position as the last vertex if the
@@ -2169,7 +2226,8 @@ void Viewer::finishPolygonSelection() {
     myContext->SelectPolygon(points, myView, regionScheme());  // Shift: added
     myContext->MainSelector()->AllowOverlapDetection(Standard_False);
     myContext->UpdateCurrentViewer();
-    emit selectionChanged();
+    dropViewCubeSelection();
+        emit selectionChanged();
 }
 
 /// Where the cursor points, at the depth of the dragged dimension's label.

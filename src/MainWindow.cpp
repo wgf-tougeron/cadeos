@@ -7330,6 +7330,13 @@ void MainWindow::setSelectionHighlighted(bool on) {
     setModified(true);
 }
 
+/// The orientation cube in the 3D views (preferences: shown, size in pixels).
+void MainWindow::applyViewCube() {
+    if (myViews.empty()) return;
+    const auto s = openSettings();
+    myViews.front()->setViewCube(s->value("view/viewCube", true).toBool(), s->value("view/viewCubeSize", 90).toInt());
+}
+
 /// Hide all (issue 191): every object hidden in the active view.
 void MainWindow::hideAll() {
     DLOG_SLOW("MainWindow::hideAll");
@@ -11523,6 +11530,7 @@ void MainWindow::restoreLayout() {
     gLabelStyle = QJsonDocument::fromJson(s->value("labels/style").toString().toUtf8()).object();
     gMeshEdgeWidth = s->value("mesh/edgeWidth", 0.5).toDouble();
     gArrowPixels = s->value("view/arrowPixels", 10.0).toDouble();
+    applyViewCube();
     Viewer::setInvertZoom(s->value("view/invertZoom", false).toBool());
     myMiddleClickOk = s->value("view/middleClickOk", false).toBool();
     setLineStyle(s->value("view/pointSize", 11).toInt(), s->value("view/edgeWidth", 1.5).toDouble(),
@@ -12007,6 +12015,26 @@ void MainWindow::showPreferences(const QString& openTab) {
         if (mySketching) updateSketchDisplay();
     });
     form->addRow("Measure arrow size", arrow);
+    // The orientation cube, bottom right of the 3D views: shown or not, its size.
+    auto* cube = new QCheckBox("Orientation cube");
+    cube->setChecked(openSettings()->value("view/viewCube", true).toBool());
+    connect(cube, &QCheckBox::toggled, this, [this](bool on) {
+        openSettings()->setValue("view/viewCube", on);
+        applyViewCube();
+    });
+    form->addRow(cube);
+    auto* cubeSize = new NumberEdit(openSettings()->value("view/viewCubeSize", 90).toInt());
+    cubeSize->setStep(10);
+    onCommit(cubeSize, [this, cubeSize, refuse] {
+        bool ok = false;
+        const double v = cubeSize->value(&ok);
+        if (!ok) return;
+        if (v < 20) return refuse(cubeSize, "20 or more");
+        cubeSize->setStyleSheet(QString());
+        openSettings()->setValue("view/viewCubeSize", int(std::round(v)));
+        applyViewCube();
+    });
+    form->addRow("Orientation cube size (pixels)", cubeSize);
     auto* antialiasing = new QCheckBox("New 3D views antialiased");  // each view: its own button
     antialiasing->setChecked(openSettings()->value("view/antialiasing", false).toBool());
     connect(antialiasing, &QCheckBox::toggled, this, [](bool on) { openSettings()->setValue("view/antialiasing", on); });

@@ -139,6 +139,9 @@ public:
     /// a mouse rotation / pan / zoom in progress is stopped.
     void setCameraLocked(bool locked);
     void setStandardView(V3d_TypeOfOrientation orientation);
+    /// The orientation cube (one for the scene, every view: bottom right), its size in pixels; a click on a face, an
+    /// edge or a corner turns the view to look at it.
+    void setViewCube(bool on, int size);
     void turnView(bool clockwise);
     /// Look at a face (its outward normal `normal`): the camera turns about the rotation center only (no
     /// pan, no zoom), smoothly, to look against the normal; the screen's up becomes the world axis (X, Y or
@@ -355,6 +358,9 @@ private:
     Handle(V3d_Viewer) myViewer;
     Handle(V3d_View) myView;
     Handle(AIS_InteractiveContext) myContext;
+    static inline Handle(AIS_InteractiveObject) theViewCube;  // shared by the views (one scene)
+    bool clickedViewCube();       // the detected owner is the cube's: the view turned, true
+    void dropViewCubeSelection();  // the cube never stays selected (region selections)
 
     Mode myMode = Mode::None;
     QPoint myPressPos;  // position where the button was pressed (physical pixels)

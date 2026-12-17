@@ -783,6 +783,7 @@ private:
     class QMessageBox* myErrorBox = nullptr;
     QString studyFolder() const;
     void hideAll();
+    void applyViewCube();
     void syncCarrierConnections();
     void setSelectionHighlighted(bool on);
     void refreshGhostTree();
