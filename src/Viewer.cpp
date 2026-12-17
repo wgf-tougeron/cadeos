@@ -18,6 +18,7 @@
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <AIS_PointCloud.hxx>
 #include <AIS_ViewCube.hxx>
+#include <V3d.hxx>
 #include <Graphic3d_TransformPers.hxx>
 #include <unordered_map>
 #include <TopExp_Explorer.hxx>
@@ -646,8 +647,12 @@ void Viewer::setViewCube(bool on, int size) {
     Handle(AIS_ViewCube) cube = Handle(AIS_ViewCube)::DownCast(theViewCube);
     if (cube.IsNull()) {
         cube = new AIS_ViewCube();
-        cube->SetBoxColor(Quantity_Color(0.85, 0.87, 0.90, Quantity_TOC_RGB));
-        cube->SetTextColor(Quantity_Color(0.12, 0.14, 0.19, Quantity_TOC_RGB));
+        // Soft and matte (a bright white hurt the eyes): gray-blue, no shine.
+        Graphic3d_MaterialAspect matte(Graphic3d_NameOfMaterial_Plastered);
+        matte.SetSpecularColor(Quantity_Color(0, 0, 0, Quantity_TOC_RGB));
+        cube->SetMaterial(matte);
+        cube->SetBoxColor(Quantity_Color(0.60, 0.64, 0.70, Quantity_TOC_RGB));
+        cube->SetTextColor(Quantity_Color(0.16, 0.18, 0.22, Quantity_TOC_RGB));
         cube->SetDrawAxes(Standard_False);
         // The faces named like the standard views (issue 208): front = the face seen in the front view (-X).
         cube->SetBoxSideLabel(V3d_Xneg, "FRONT");
@@ -662,6 +667,7 @@ void Viewer::setViewCube(bool on, int size) {
     }
     // Faces, edges and corners: flat facets (chamfers), each clickable.
     cube->SetSize(size * 0.5, Standard_True);
+    cube->SetBoxFacetExtension(size * 0.5 * 0.28);  // wide chamfers: edges and corners easy to click
     cube->SetBoxEdgeGap(0);
     cube->SetBoxEdgeMinSize(size * 0.06);
     cube->SetBoxCornerMinSize(size * 0.06);
@@ -677,9 +683,9 @@ bool Viewer::clickedViewCube() {
     if (theViewCube.IsNull() || !myContext->HasDetected()) return false;
     const Handle(AIS_ViewCubeOwner) owner = Handle(AIS_ViewCubeOwner)::DownCast(myContext->DetectedOwner());
     if (owner.IsNull()) return false;
-    // That facet looked at, the zoom and the target kept (issue 207: no fit all).
-    const V3d_TypeOfOrientation o = owner->MainOrientation();
-    smoothly([this, o] { myView->SetProj(o); });
+    // That facet looked at like Look at face: the smallest turn (the up: the world axis nearest to the present one,
+    // never the labels' way up), the zoom and the target kept.
+    lookAt(V3d::GetProjAxis(owner->MainOrientation()));
     return true;
 }
 
@@ -1363,6 +1369,7 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
         }
         if (myPressOnCube) {  // the orientation cube: the view turned to the facet pressed, nothing selected
             myPressOnCube = false;
+            myMode = Mode::None;  // (left pending, the next move started a selection box)
             myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
             clickedViewCube();
             if (!myHoverEnabled) myContext->ClearDetected(Standard_True);
