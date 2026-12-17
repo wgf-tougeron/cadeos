@@ -206,6 +206,7 @@ private:
     void groupIntoCollection();                  // New collection (from the selection)
     void compoundToCollection();
     void collectionToCompound();
+    void collectionTo(PrimKind kind);  // a folder to a compound, wire, shell or compsolid (issue 202)
     void rebuild(Part* part);
     void refreshGeometry(Part* part, const std::function<void()>& change, bool updateView = true);
     void recolor(Part* part);
@@ -345,7 +346,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||

@@ -1715,6 +1715,9 @@ void MainWindow::createActions() {
     addNew(icons::primitive(PrimKind::Compound), "New compound", [this] { startOp(Op::Compound); });
     newMenu->addSeparator();  // (New folder: the tree's button)
     newMenu->addAction("To folder", this, &MainWindow::compoundToCollection);
+    newMenu->addAction("To wire", this, [this] { collectionTo(PrimKind::Wire); });
+    newMenu->addAction("To shell", this, [this] { collectionTo(PrimKind::Shell); });
+    newMenu->addAction("To compsolid", this, [this] { collectionTo(PrimKind::CompSolid); });
     newMenu->addAction("To compound", this, &MainWindow::collectionToCompound);
     into = primitivesMenu;
     intoActs = &primitiveActs;
@@ -1790,6 +1793,7 @@ void MainWindow::createActions() {
         measureActs.push_back(a);
     }
     measureActs.push_back(measureMenu->addAction(icons::normal(), "Normal", this, [this] { startOp(Op::Normal); }));
+    measureActs.push_back(measureMenu->addAction(icons::tangent(), "Tangent", this, [this] { startOp(Op::Tangent); }));
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
     measureActs.push_back(measureMenu->addAction(icons::boundary(), "Get boundary shapes", this,
@@ -2153,6 +2157,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/Display/Transparency", "Transp."},
     {"menu/Measure/Closest points", "Closest"},
     {"menu/Measure/Normal", "Norm."},
+    {"menu/Measure/Tangent", "Tang."},
     {"menu/Transform/Projection", "Proj."},
     };
     return labels;
@@ -2616,9 +2621,12 @@ void MainWindow::createSidePanel() {
         if (Part* p = partOf(it); p && isAggregate(p->shape))
             menu.addAction(icons::folder(), "To folder", this,
                            &MainWindow::compoundToCollection);
-        if (isCollection(it) && it->childCount() > 0)
-            menu.addAction(icons::primitive(PrimKind::Compound), "To compound", this,
-                           &MainWindow::collectionToCompound);
+        if (isCollection(it) && !isLabel(it) && it->childCount() > 0)  // (any aggregate: issue 202)
+            for (const auto& [kind, title] : {std::pair{PrimKind::Wire, "To wire"}, {PrimKind::Shell, "To shell"},
+                                              {PrimKind::CompSolid, "To compsolid"}, {PrimKind::Compound, "To compound"}}) {
+                const PrimKind k = kind;
+                menu.addAction(icons::primitive(k), title, this, [this, k] { collectionTo(k); });
+            }
         {  // any item can be the target: a folder (new objects inside), an object or a label (after it)
             menu.addSeparator();
             if (it == myActiveCollection)
@@ -4249,8 +4257,12 @@ void MainWindow::compoundToCollection() {
 
 /// Each selected collection becomes one compound object of the same name,
 /// replacing the collection and its objects.
-void MainWindow::collectionToCompound() {
-    DLOG_SLOW("MainWindow::collectionToCompound");
+void MainWindow::collectionToCompound() { collectionTo(PrimKind::Compound); }
+
+/// Folders to one object each (issue 202): a compound (sub-folders: sub-compounds), or a wire / shell / compsolid made
+/// of all the objects inside (like New wire / shell / compsolid; pieces not joined: a compound of them).
+void MainWindow::collectionTo(PrimKind kind) {
+    DLOG_SLOW("MainWindow::collectionTo");
     finishOperation();
     std::vector<QTreeWidgetItem*> collections;
     for (QTreeWidgetItem* it : myTree->selectedItems())
@@ -4279,10 +4291,23 @@ void MainWindow::collectionToCompound() {
         for (const QJsonValue& v : sources) sourceUids.push_back(v.toObject()["uid"].toInteger());
         auto part = std::make_unique<Part>();
         for (int j = 0; j < coll->childCount(); ++j) part->inputs << coll->child(j)->text(kColName);
-        part->kind = PrimKind::Compound;
+        TopoDS_Shape shape = compoundOf(coll);
+        if (kind != PrimKind::Compound) {
+            std::vector<TopoDS_Shape> shapes;
+            walk(coll, [&](QTreeWidgetItem* it) {
+                if (const Part* p = partOf(it); p && !p->ghost && !p->shape.IsNull()) shapes.push_back(p->shape);
+            });
+            QString error;
+            shape = build::make(kind, shapes, &error);
+            if (shape.IsNull()) {
+                showError(coll->text(kColName) + ": " + (error.isEmpty() ? QString("cannot be made.") : error));
+                continue;
+            }
+        }
+        part->kind = kind;
         part->name = coll->text(kColName);
-        part->color = defaultColor(PrimKind::Compound);
-        part->setShape(compoundOf(coll));
+        part->color = defaultColor(kind);
+        part->setShape(shape);
         QTreeWidgetItem* parent = coll->parent();
         QTreeWidgetItem* item = insertPart(std::move(part), parent);
         {  // where the collection was
@@ -4295,7 +4320,13 @@ void MainWindow::collectionToCompound() {
                 myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(coll), item);
             }
         }
-        journalAction({{"kind", "edit"}, {"title", "Folder to compound"}, {"deleted", sources}}, before, sourceUids);
+        journalAction({{"kind", "edit"},
+                       {"title", kind == PrimKind::Wire    ? "Folder to wire"
+                                 : kind == PrimKind::Shell ? "Folder to shell"
+                                 : kind == PrimKind::CompSolid ? "Folder to compsolid"
+                                                              : "Folder to compound"},
+                       {"deleted", sources}},
+                      before, sourceUids);
         removeCollectionItem(coll);
     }
     updateVisibility();
@@ -6019,7 +6050,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
         {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::Boundary, "Get boundary shapes"},
-        {Op::Normal, "Normal"},         {Op::ClosestPoints, "Closest points"},
+        {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
@@ -8595,6 +8626,14 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, single("xdir", "X direction", "optional", TopAbs_EDGE));
             p->addField(-1, single("ydir", "Y direction", "optional", TopAbs_EDGE));
             break;
+        case Op::Tangent: {  // (issue 205) a unit vector along an edge: at a position along it, or at a point
+            p->addField(-1, single("edge", "Edge", "click an edge", TopAbs_EDGE));
+            const int along = p->addTab("At a position");
+            p->addNumber(along, "position", "Position (0 start, 1 end)", 0.5, -1e9, 1e9, 4, 0.1);
+            const int at = p->addTab("At a point");
+            p->addField(at, single("point", "Point", "click a point", TopAbs_VERTEX));
+            break;
+        }
         case Op::Normal: {
             p->addField(-1, single("face", "Face", "click a face", TopAbs_FACE));
             p->addTab("At the center");
@@ -9662,6 +9701,27 @@ void MainWindow::updateOp() {
                     shape = axes;
                     kind = PrimKind::Compound;
                     baseName = "Sketch";
+                }
+            }
+            break;
+        }
+        case Op::Tangent: {
+            gp_Pnt origin, at;
+            gp_Dir tangent;
+            const bool atPoint = tab == 1;
+            if (p->shape("edge").IsNull()) need = "Click an edge.";
+            else if (atPoint && p->shape("point").IsNull()) need = "Click the point.";
+            else {
+                if (atPoint) at = pointOf(p->shape("point"));
+                if (build::edgeTangent(p->shape("edge"), atPoint ? &at : nullptr, p->number("position"), origin, tangent,
+                                       &error)) {
+                    custom = std::make_unique<Part>();  // a unit vector object
+                    custom->kind = PrimKind::Vector;
+                    custom->color = defaultColor(PrimKind::Vector);
+                    custom->base = {origin.X(), origin.Y(), origin.Z()};
+                    custom->params = {tangent.X(), tangent.Y(), tangent.Z()};
+                    custom->setShape(custom->buildShape());
+                    baseName = "Tangent";
                 }
             }
             break;
@@ -14331,10 +14391,17 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     add(icons::fitAll(), "Fit all", [view] { view->smoothly([view] { view->fitAll(); }); });
     add(icons::fitSelected(), "Fit selected", [this, view] { view->smoothly([this] { fitSelection(); }); });
     bar->addSeparator();
+    // Iso, top, front, right only (issue 206): with Ctrl, the opposite view (opposite iso, bottom, back, left).
     for (const auto& v : kStandardViews)
-        if (v.inToolbar) {
+        if (!v.ctrl) {
             const V3d_TypeOfOrientation o = v.orientation;
-            add(icons::view(o), QString(v.label) + " view", [view, o] { view->smoothly([view, o] { view->setStandardView(o); }); });
+            V3d_TypeOfOrientation opposite = o;
+            for (const auto& w : kStandardViews)
+                if (w.ctrl && w.key == v.key) opposite = w.orientation;
+            add(icons::view(o), QString(v.label) + " view", [view, o, opposite] {
+                const V3d_TypeOfOrientation to = QGuiApplication::keyboardModifiers() & Qt::ControlModifier ? opposite : o;
+                view->smoothly([view, to] { view->setStandardView(to); });
+            });
         }
     add(icons::turnView(false), "Turn 90° counterclockwise", [view] { view->turnView(false); });
     add(icons::turnView(true), "Turn 90° clockwise", [view] { view->turnView(true); });

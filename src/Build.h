@@ -181,6 +181,11 @@ TopoDS_Shape projection(const TopoDS_Shape& shape, const TopoDS_Shape& target, Q
 bool faceNormal(const TopoDS_Shape& face, const gp_Pnt* near, gp_Pnt& origin, gp_Dir& normal,
                 QString* error);
 
+/// Unit tangent of an edge (its orientation taken into account), at a position along it (0 start .. 1 end, by
+/// length), or at the point of the edge closest to `near` (issue 205).
+bool edgeTangent(const TopoDS_Shape& edge, const gp_Pnt* near, double position, gp_Pnt& origin, gp_Dir& tangent,
+                 QString* error);
+
 /// The closest points of two shapes (anywhere on them, not only at vertices).
 bool closestPoints(const TopoDS_Shape& a, const TopoDS_Shape& b, gp_Pnt& onA, gp_Pnt& onB,
                    double& distance, QString* error);

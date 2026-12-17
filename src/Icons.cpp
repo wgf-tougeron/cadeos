@@ -713,6 +713,31 @@ QIcon batchExport() {
 QIcon synchronize() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Synchronize));
 }
+QIcon tangent() {
+    // A curved edge (gray) and the tangent vector at its middle (blue arrow).
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        QPainterPath curve(QPointF(4, 56));
+        curve.cubicTo(QPointF(14, 18), QPointF(40, 14), QPointF(60, 34));
+        p.setPen(QPen(QColor(110, 115, 125), 4, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(curve);
+        const QPointF at = curve.pointAtPercent(0.45);
+        const double angle = curve.angleAtPercent(0.45) * M_PI / 180;
+        const QPointF dir(std::cos(angle), -std::sin(angle));
+        const QPointF tip = at + dir * 30;
+        p.setPen(QPen(QColor(91, 134, 240), 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(at, tip);
+        const QPointF side(-dir.y(), dir.x());
+        p.setBrush(QColor(91, 134, 240));
+        const QPointF head[] = {tip + dir * 4, tip - dir * 10 + side * 7, tip - dir * 10 - side * 7};
+        p.drawPolygon(head, 3);
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawEllipse(at, 4, 4);
+    }, true);
+}
+
 QIcon cameraStep(bool forward) {
     // A bold arrow, left (previous camera) or right (next).
     return render([forward](QPainter& p) {

@@ -60,6 +60,7 @@
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <Geom_Curve.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepLProp_CLProps.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
@@ -1950,6 +1951,44 @@ bool faceNormal(const TopoDS_Shape& face, const gp_Pnt* near, gp_Pnt& origin, gp
         return true;
     } catch (const Standard_Failure& e) {
         if (error) *error = QString("OpenCascade error: %1").arg(e.GetMessageString());
+        return false;
+    }
+}
+
+bool edgeTangent(const TopoDS_Shape& edge, const gp_Pnt* near, double position, gp_Pnt& origin, gp_Dir& tangent,
+                 QString* error) {
+    if (edge.IsNull() || edge.ShapeType() != TopAbs_EDGE || BRep_Tool::Degenerated(TopoDS::Edge(edge))) {
+        if (error) *error = "Select an edge.";
+        return false;
+    }
+    try {
+        const TopoDS_Edge& e = TopoDS::Edge(edge);
+        BRepAdaptor_Curve curve(e);
+        const double t0 = curve.FirstParameter(), t1 = curve.LastParameter();
+        double t = t0;
+        if (near) {  // the point of the edge closest to it
+            double f, l;
+            const Handle(Geom_Curve) c = BRep_Tool::Curve(e, f, l);
+            GeomAPI_ProjectPointOnCurve projector(*near, c, f, l);
+            if (projector.NbPoints() > 0) t = projector.LowerDistanceParameter();
+            else t = near->Distance(curve.Value(t0)) < near->Distance(curve.Value(t1)) ? t0 : t1;
+        } else {  // by length, from the edge's start (its orientation)
+            const double p = std::clamp(e.Orientation() == TopAbs_REVERSED ? 1 - position : position, 0.0, 1.0);
+            const double length = GCPnts_AbscissaPoint::Length(curve);
+            GCPnts_AbscissaPoint at(curve, p * length, t0);
+            t = at.IsDone() ? at.Parameter() : t0 + p * (t1 - t0);
+        }
+        BRepLProp_CLProps props(curve, t, 1, Precision::Confusion());
+        if (!props.IsTangentDefined()) {
+            if (error) *error = "The tangent is not defined there.";
+            return false;
+        }
+        origin = props.Value();
+        props.Tangent(tangent);
+        if (e.Orientation() == TopAbs_REVERSED) tangent.Reverse();
+        return true;
+    } catch (const Standard_Failure& f) {
+        if (error) *error = QString("OpenCascade error: %1").arg(f.GetMessageString());
         return false;
     }
 }
