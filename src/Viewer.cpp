@@ -18,6 +18,9 @@
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <AIS_PointCloud.hxx>
 #include <AIS_ViewCube.hxx>
+#include <Graphic3d_AspectLine3d.hxx>
+#include <Graphic3d_ArrayOfTriangles.hxx>
+#include <Graphic3d_ArrayOfSegments.hxx>
 #include <V3d.hxx>
 #include <Graphic3d_TransformPers.hxx>
 #include <unordered_map>
@@ -637,6 +640,59 @@ void Viewer::setCameraLocked(bool locked) {
     }
 }
 
+namespace {
+/// The orientation cube with the outline of each facet (faces, edge and corner chamfers) in wireframe: the
+/// boundary of each part's triangles, drawn a hair outside the surface.
+class OutlinedViewCube : public AIS_ViewCube {
+protected:
+    void Compute(const Handle(PrsMgr_PresentationManager)& manager, const Handle(Prs3d_Presentation)& prs,
+                 const Standard_Integer mode) override {
+        AIS_ViewCube::Compute(manager, prs, mode);
+        if (mode != 0) return;
+        std::vector<std::pair<gp_Pnt, gp_Pnt>> lines;
+        for (int part = 0; part <= int(V3d_XnegYnegZneg); ++part) {
+            const auto orientation = V3d_TypeOfOrientation(part);
+            Standard_Integer nodes = 0, tris = 0;
+            createBoxPartTriangles(Handle(Graphic3d_ArrayOfTriangles)(), nodes, tris, orientation);
+            if (nodes == 0 || tris == 0) continue;
+            Handle(Graphic3d_ArrayOfTriangles) array = new Graphic3d_ArrayOfTriangles(nodes, tris * 3, Graphic3d_ArrayFlags_None);
+            nodes = tris = 0;
+            createBoxPartTriangles(array, nodes, tris, orientation);
+            // Its sides used by one triangle only: its outline.
+            auto key = [](const gp_Pnt& p) {
+                return std::array<long long, 3>{std::llround(p.X() * 1e4), std::llround(p.Y() * 1e4), std::llround(p.Z() * 1e4)};
+            };
+            std::map<std::pair<std::array<long long, 3>, std::array<long long, 3>>, std::pair<int, std::pair<gp_Pnt, gp_Pnt>>> sides;
+            const bool indexed = array->EdgeNumber() > 0;
+            const int count = indexed ? array->EdgeNumber() : array->VertexNumber();
+            for (int t = 0; t + 2 < count; t += 3) {
+                gp_Pnt v[3];
+                for (int k = 0; k < 3; ++k) v[k] = array->Vertice(indexed ? array->Edge(t + k + 1) : t + k + 1);
+                for (int k = 0; k < 3; ++k) {
+                    auto a = key(v[k]), b = key(v[(k + 1) % 3]);
+                    if (b < a) std::swap(a, b);
+                    auto& side = sides[{a, b}];
+                    ++side.first;
+                    side.second = {v[k], v[(k + 1) % 3]};
+                }
+            }
+            for (const auto& [k, side] : sides)
+                if (side.first == 1) lines.push_back(side.second);
+        }
+        if (lines.empty()) return;
+        Handle(Graphic3d_ArrayOfSegments) segments = new Graphic3d_ArrayOfSegments(int(lines.size()) * 2);
+        for (const auto& [a, b] : lines) {  // (a hair outside: never hidden by its own facet)
+            segments->AddVertex(a.XYZ() * 1.004);
+            segments->AddVertex(b.XYZ() * 1.004);
+        }
+        Handle(Graphic3d_Group) group = prs->NewGroup();
+        group->SetGroupPrimitivesAspect(
+            new Graphic3d_AspectLine3d(Quantity_Color(0.30, 0.32, 0.36, Quantity_TOC_RGB), Aspect_TOL_SOLID, 1.0));
+        group->AddPrimitiveArray(segments);
+    }
+};
+}  // namespace
+
 void Viewer::setViewCube(bool on, int size) {
     if (!on) {
         if (!theViewCube.IsNull()) myContext->Remove(theViewCube, Standard_False);
@@ -646,15 +702,13 @@ void Viewer::setViewCube(bool on, int size) {
     }
     Handle(AIS_ViewCube) cube = Handle(AIS_ViewCube)::DownCast(theViewCube);
     if (cube.IsNull()) {
-        cube = new AIS_ViewCube();
+        cube = new OutlinedViewCube();
         // Soft and matte (a bright white hurt the eyes): gray-blue, no shine.
         Graphic3d_MaterialAspect matte(Graphic3d_NameOfMaterial_Plastered);
         matte.SetSpecularColor(Quantity_Color(0, 0, 0, Quantity_TOC_RGB));
         cube->SetMaterial(matte);
+        // One color for every facet; their outlines in wireframe (OutlinedViewCube); the labels dark and bold.
         cube->SetBoxColor(Quantity_Color(0.80, 0.83, 0.88, Quantity_TOC_RGB));
-        // Contrast: the edge and corner facets darker than the faces (the cube's outline), the labels dark and bold.
-        cube->BoxEdgeStyle()->SetColor(Quantity_Color(0.36, 0.39, 0.45, Quantity_TOC_RGB));
-        cube->BoxCornerStyle()->SetColor(Quantity_Color(0.28, 0.31, 0.36, Quantity_TOC_RGB));
         cube->SetTextColor(Quantity_Color(0.04, 0.05, 0.07, Quantity_TOC_RGB));
         cube->Attributes()->TextAspect()->Aspect()->SetTextFontAspect(Font_FA_Bold);
         cube->SetDrawAxes(Standard_False);
@@ -682,6 +736,7 @@ void Viewer::setViewCube(bool on, int size) {
     myContext->Display(cube, 0, 0, Standard_False);
     myView->Redraw();
 }
+
 
 bool Viewer::clickedViewCube() {
     if (theViewCube.IsNull() || !myContext->HasDetected()) return false;

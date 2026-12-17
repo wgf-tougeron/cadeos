@@ -7683,6 +7683,9 @@ Part* MainWindow::createGhostPoint(const gp_Pnt& at) {
     part->color = defaultColor(PrimKind::Point);
     part->base = {at.X(), at.Y(), at.Z()};
     part->setShape(part->buildShape());
+    // Its parent: what it is snapped to (like New point's).
+    if (const QJsonObject ref = snapRef(myViewer); !ref.isEmpty() && ref["uid"].toInteger() != 0)
+        part->parents = {ref["uid"].toInteger()};
     QTreeWidgetItem* item = insertPart(std::move(part), nullptr);
     Part* p = partOf(item);
     if (p) makeGhost(p);
