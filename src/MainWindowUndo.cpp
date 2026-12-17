@@ -46,7 +46,7 @@ bool samePart(const Part& a, const Part& b) {
     return a.id == b.id && a.uid == b.uid && a.parents == b.parents && a.name == b.name && a.kind == b.kind && a.base == b.base &&
            a.params == b.params && a.geomKey == b.geomKey &&
            samePlacement(a.placement, b.placement) && a.color.IsEqual(b.color) &&
-           a.visible == b.visible && a.selectable == b.selectable && a.locked == b.locked && a.ghost == b.ghost && a.highlighted == b.highlighted &&
+           a.visible == b.visible && a.selectable == b.selectable && a.locked == b.locked && a.ghost == b.ghost && a.highlight == b.highlight &&
            a.hiddenFaces == b.hiddenFaces && a.hiddenSolids == b.hiddenSolids &&
            a.subColors == b.subColors && a.subDisplay == b.subDisplay &&
            a.subTransparency == b.subTransparency && a.subDeflection == b.subDeflection &&
@@ -91,7 +91,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
         entry.views = collectionViews(it);
         entry.selectable = isCollectionSelectable(it);
         entry.locked = it->data(kColName, kRoleCollLocked).toBool();
-        entry.highlighted = it->data(kColName, kRoleHighlighted).toBool();
+        entry.highlight = it->data(kColName, kRoleHighlighted).toString();
         entry.expanded = it->isExpanded();
         for (int j = 0; j < it->childCount(); ++j) entry.children.push_back(entryOf(it->child(j)));
         return entry;
@@ -151,7 +151,7 @@ void MainWindow::restoreScene(const SceneState& state) {
         if (entry.isCollection) {
             coll = addCollection(entry.name, entry.visible, entry.selectable, parent);
             coll->setData(kColName, kRoleCollLocked, entry.locked);
-            coll->setData(kColName, kRoleHighlighted, entry.highlighted);
+            coll->setData(kColName, kRoleHighlighted, entry.highlight.isEmpty() ? QVariant() : QVariant(entry.highlight));
             setCollectionViews(coll, entry.views);
             if (entry.active) {
                 myActiveCollection = coll;
@@ -263,7 +263,7 @@ bool MainWindow::sameSceneContent(const SceneState& a, const SceneState& b) {
                 if (ea.isCollection != eb.isCollection || ea.isLabel != eb.isLabel || ea.labelStyle != eb.labelStyle ||
                     ea.name != eb.name ||
                     ea.active != eb.active || ea.visible != eb.visible || ea.views != eb.views ||
-                    ea.selectable != eb.selectable || ea.locked != eb.locked || ea.highlighted != eb.highlighted || ea.parts.size() != eb.parts.size())
+                    ea.selectable != eb.selectable || ea.locked != eb.locked || ea.highlight != eb.highlight || ea.parts.size() != eb.parts.size())
                     return false;
                 for (size_t j = 0; j < ea.parts.size(); ++j)
                     if (!samePart(ea.parts[j], eb.parts[j])) return false;

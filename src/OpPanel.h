@@ -100,7 +100,7 @@ public:
                             const QString& option, const QString& text, bool checked = false);
     void addButton(int tab, const QString& name, const QString& text, std::function<void()> onClick);
     /// Any widget as a row (label may be empty).
-    void addRow(int tab, const QString& label, QWidget* widget);
+    void addRow(int tab, const QString& label, QWidget* widget, const QString& name = QString());  // name: where it goes
     /// A color (a button showing it; a click opens the color dialog).
     void addColor(int tab, const QString& name, const QString& label, const QColor& value);
     QColor color(const QString& name) const;
@@ -191,7 +191,7 @@ public:
     int choice(const QString& name) const;
     bool option(const QString& name) const;
     /// Checks / unchecks an option (no changed() signal; not "touched").
-    void setOption(const QString& name, bool checked);
+    void setOption(const QString& name, bool checked, bool asTheUser = false);
     /// Grays an option out (its value is then ignored by the operation) or back.
     void setOptionEnabled(const QString& name, bool enabled);
     /// The user clicked this option at least once.

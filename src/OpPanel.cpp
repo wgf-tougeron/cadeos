@@ -358,17 +358,19 @@ void OpPanel::addNumberAndOption(int tab, const QString& name, const QString& la
     myValues.push_back({option, tab, box, checked ? 1.0 : 0.0, text});
 }
 
-void OpPanel::addRow(int tab, const QString& label, QWidget* widget) {
-    if (label.isEmpty()) valueForm(tab, label)->addRow(widget);
-    else valueForm(tab, label)->addRow(label, widget);
+void OpPanel::addRow(int tab, const QString& label, QWidget* widget, const QString& name) {
+    QFormLayout* form = valueForm(tab, name.isEmpty() ? label : name);
+    if (label.isEmpty()) form->addRow(widget);
+    else form->addRow(label, widget);
 }
 
-void OpPanel::setOption(const QString& name, bool checked) {
+void OpPanel::setOption(const QString& name, bool checked, bool asTheUser) {
     for (const Value& v : myValues)
         if (v.name == name)
             if (auto* c = qobject_cast<QCheckBox*>(v.widget)) {
                 QSignalBlocker block(c);
                 c->setChecked(checked);
+                if (asTheUser) c->setProperty("touched", true);  // (kept: no automatic choice takes it back)
             }
 }
 

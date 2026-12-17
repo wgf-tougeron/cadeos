@@ -787,7 +787,7 @@ private:
     void hideAll();
     void applyViewCube();
     void syncCarrierConnections();
-    void setSelectionHighlighted(bool on);
+    void setSelectionHighlighted(bool on);  // in the active channel's color
     void refreshGhostTree();
     void makeGhost(Part* p);
     /// A ghost read without its shape (not saved): made again from its recipe (its inputs first).
@@ -845,7 +845,7 @@ private:
             bool selectable = true;
             bool locked = false;          // a folder locking its content
             bool expanded = true;         // unfolded in the tree
-            bool highlighted = false;     // its name framed (issue 194)
+            QString highlight;            // its name framed in this color (issues 194, 218)
             std::vector<Part> parts;      // an object: itself (one part)
             std::vector<Entry> children;  // a collection: its content, any depth
         };
@@ -926,7 +926,7 @@ private:
     static bool isLabel(QTreeWidgetItem* item);
     void flattenFolderFlags();
     QTreeWidgetItem* addLabel(const QString& text, const QString& style, QTreeWidgetItem* parent, int index = -1);
-    QTreeWidgetItem* newLabel(QTreeWidgetItem* at);
+    QTreeWidgetItem* newLabel(QTreeWidgetItem* at, bool inside = false);
     bool askLabelStyle(QJsonObject& style, bool own);
     void editLabelStyle(QTreeWidgetItem* label);
     QTreeWidgetItem* itemOf(const Handle(AIS_InteractiveObject)& obj) const;

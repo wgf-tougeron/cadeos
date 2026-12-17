@@ -2,6 +2,7 @@
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_DataMapOfShapeInteger.hxx>
 #include <memory>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <gp_QuaternionSLerp.hxx>
@@ -648,6 +649,11 @@ void Viewer::setViewCube(bool on, int size) {
         cube->SetBoxColor(Quantity_Color(0.85, 0.87, 0.90, Quantity_TOC_RGB));
         cube->SetTextColor(Quantity_Color(0.12, 0.14, 0.19, Quantity_TOC_RGB));
         cube->SetDrawAxes(Standard_False);
+        // The faces named like the standard views (issue 208): front = the face seen in the front view (-X).
+        cube->SetBoxSideLabel(V3d_Xneg, "FRONT");
+        cube->SetBoxSideLabel(V3d_Xpos, "BACK");
+        cube->SetBoxSideLabel(V3d_Yneg, "LEFT");
+        cube->SetBoxSideLabel(V3d_Ypos, "RIGHT");
         cube->SetFixedAnimationLoop(Standard_False);
         cube->SetInfiniteState(Standard_True);  // (not in Fit all)
         theViewCube = cube;
@@ -671,8 +677,9 @@ bool Viewer::clickedViewCube() {
     if (theViewCube.IsNull() || !myContext->HasDetected()) return false;
     const Handle(AIS_ViewCubeOwner) owner = Handle(AIS_ViewCubeOwner)::DownCast(myContext->DetectedOwner());
     if (owner.IsNull()) return false;
+    // That facet looked at, the zoom and the target kept (issue 207: no fit all).
     const V3d_TypeOfOrientation o = owner->MainOrientation();
-    smoothly([this, o] { setStandardView(o); });
+    smoothly([this, o] { myView->SetProj(o); });
     return true;
 }
 
@@ -699,8 +706,19 @@ void Viewer::setBackground(const Quantity_Color& top, const Quantity_Color& bott
 /// What the view shows, as an image of its size (physical pixels): without the
 /// axes trihedron, on a white or a transparent background if asked (transparent:
 /// drawn on black and on white, the alpha from the difference).
-QImage Viewer::image(bool trihedron, ImageBackground background) const {
-    if (trihedron && background == ImageBackground::View) return image();
+QImage Viewer::image(bool trihedron, ImageBackground background, bool cube) const {
+    // Without the orientation cube (issue 229): erased meanwhile.
+    const bool hideCube = !cube && !theViewCube.IsNull() && myContext->IsDisplayed(theViewCube);
+    if (hideCube) myContext->Erase(theViewCube, Standard_False);
+    const auto showCube = qScopeGuard([this, hideCube] {
+        if (!hideCube) return;
+        myContext->Display(theViewCube, 0, 0, Standard_False);
+        myView->Redraw();
+    });
+    if (trihedron && background == ImageBackground::View) {
+        myView->Redraw();
+        return image();
+    }
     const Aspect_GradientBackground gradient = myView->GradientBackground();
     Quantity_Color top, bottom;
     gradient.Colors(top, bottom);
@@ -1000,6 +1018,7 @@ void Viewer::resizeLater() {
 // ---------------------------------------------------------------------------
 
 void Viewer::mousePressEvent(QMouseEvent* e) {
+    myPressOnCube = false;
     DLOG_SLOW("Viewer::mousePressEvent");
     const QPoint p = toPixels(e->position());
     myPressPos = myLastPos = p;
@@ -1106,8 +1125,11 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
                 myContext->MoveTo(p.x(), p.y(), myView, Standard_False);
                 if (myContext->HasDetected())
                     myDraggedDimension = Handle(PrsDim_Dimension)::DownCast(myContext->DetectedInteractive());
+                // A press on the orientation cube is a click on it, never a box or a rotation (issue 207).
+                myPressOnCube = !theViewCube.IsNull() && myContext->HasDetected() &&
+                                myContext->DetectedInteractive() == theViewCube;
                 // That detection must not show a pre-selection when hover is off.
-                if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
+                if (!myHoverEnabled && !myPressOnCube) myContext->ClearDetected(Standard_False);
             }
             break;
         case Qt::MiddleButton:
@@ -1143,6 +1165,10 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         setRotationZoneVisible(true);
     }
     // Left drag selects: a box from the press (Shift: added to the selection).
+    if (myMode == Mode::PendingClick && myPressOnCube) {  // (the cube: a click whatever the cursor does)
+        myLastPos = p;
+        return;
+    }
     if (myLeftDragSelects && myMode == Mode::PendingClick && myDraggedDimension.IsNull() &&
         (p - myPressPos).manhattanLength() > kDragThreshold) {
         myMode = Mode::BoxSelect;
@@ -1219,8 +1245,16 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
                 showCircle(p);  // no hover: the circle says what would be selected
                 break;
             }
-            // Pre-selection on hover.
-            if (myHoverEnabled) myContext->MoveTo(p.x(), p.y(), myView, Standard_True);
+            // Pre-selection on hover; the orientation cube's always (issue 230: one sees what a click turns to).
+            if (myHoverEnabled) {
+                myContext->MoveTo(p.x(), p.y(), myView, Standard_True);
+            } else if (!theViewCube.IsNull()) {
+                const bool wasCube = myContext->HasDetected() && myContext->DetectedInteractive() == theViewCube;
+                myContext->MoveTo(p.x(), p.y(), myView, Standard_False);
+                const bool onCube = myContext->HasDetected() && myContext->DetectedInteractive() == theViewCube;
+                if (!onCube) myContext->ClearDetected(Standard_False);
+                if (onCube || wasCube) myContext->UpdateCurrentViewer();
+            }
             break;
         case Mode::CirclePaint:
         case Mode::PendingClick:
@@ -1314,7 +1348,13 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
                                      .arg(myContext->HasDetected() ? describe(myContext->DetectedOwner()) : QString("nothing"))
                                      .arg(all.join(", ")));
         }
-        if (clickedViewCube()) return;  // the orientation cube: the view turned, nothing selected
+        if (myPressOnCube) {  // the orientation cube: the view turned to the facet pressed, nothing selected
+            myPressOnCube = false;
+            myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
+            clickedViewCube();
+            if (!myHoverEnabled) myContext->ClearDetected(Standard_True);
+            return;
+        }
         const bool hit = myContext->HasDetected();
         myContext->SelectDetected(myLastScheme);
         // Without hover, do not leave the clicked object pre-highlighted.

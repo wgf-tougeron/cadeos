@@ -159,7 +159,7 @@ public:
     /// The view rendered `width` pixels wide (its proportions kept; 0: its own size).
     QImage image(int width) const;
     enum class ImageBackground { View, White, Transparent };
-    QImage image(bool trihedron, ImageBackground background) const;
+    QImage image(bool trihedron, ImageBackground background, bool cube = true) const;  // cube: the orientation cube
     void resizeLater();  // the window's new size read again a bit later (X applies it late)
     void setBackground(const Quantity_Color& top, const Quantity_Color& bottom);  // a vertical gradient  // what it shows (an empty image on failure)
     /// Highlight colors: hover, selected objects, selected sub-shapes.
@@ -359,7 +359,8 @@ private:
     Handle(V3d_View) myView;
     Handle(AIS_InteractiveContext) myContext;
     static inline Handle(AIS_InteractiveObject) theViewCube;  // shared by the views (one scene)
-    bool clickedViewCube();       // the detected owner is the cube's: the view turned, true
+    bool clickedViewCube();
+    bool myPressOnCube = false;  // the left button pressed on the orientation cube       // the detected owner is the cube's: the view turned, true
     void dropViewCubeSelection();  // the cube never stays selected (region selections)
 
     Mode myMode = Mode::None;

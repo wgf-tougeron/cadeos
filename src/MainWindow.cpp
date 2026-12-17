@@ -188,7 +188,8 @@ public:
             return;
         }
         QStyledItemDelegate::paint(painter, option, index);
-        if (index.column() == 0 && index.data(kRoleHighlighted).toBool()) {  // highlighted (issue 194): its name framed
+        if (const QString lit = index.column() == 0 ? index.data(kRoleHighlighted).toString() : QString(); !lit.isEmpty()) {
+            // highlighted (issues 194, 218): its name framed in the color it was given
             QStyleOptionViewItem o(option);
             initStyleOption(&o, index);
             const QStyle* style = o.widget ? o.widget->style() : QApplication::style();
@@ -196,7 +197,7 @@ public:
             text.setWidth(std::min(text.width(), o.fontMetrics.horizontalAdvance(o.text) + 8));
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing);
-            painter->setPen(QPen(QColor(0xff, 0x8c, 0x00), 2));
+            painter->setPen(QPen(QColor(lit), 2));
             painter->setBrush(Qt::NoBrush);
             painter->drawRoundedRect(QRectF(text).adjusted(-1, 1, 0, -1), 3, 3);
             painter->restore();
@@ -796,6 +797,11 @@ void tintWith(Part& part, const Quantity_Color& c) {
     matte.SetSpecularColor(Quantity_Color(0, 0, 0, Quantity_TOC_RGB));
     part.ais->SetMaterial(matte);
     part.ais->Attributes()->SetPointAspect(pointAspect(c));
+    // Its points (the vertices overlay) in that color too (issue 210: the preview's in magenta).
+    if (!part.vertices.IsNull()) {
+        part.vertices->SetColor(c);
+        part.vertices->Attributes()->SetPointAspect(pointAspect(c));
+    }
 }
 
 /// Builds the two presentations of a part from its geometry.
@@ -1222,10 +1228,11 @@ const StandardView kStandardViews[] = {
     {"Iso", V3d_XnegYnegZpos, Qt::Key_0, Qt::Key_Insert, false, true},
     {"Top", V3d_Zpos, Qt::Key_7, Qt::Key_Home, false, true},
     {"Bottom", V3d_Zneg, Qt::Key_7, Qt::Key_Home, true, true},
-    {"Front", V3d_Yneg, Qt::Key_1, Qt::Key_End, false, true},
-    {"Back", V3d_Ypos, Qt::Key_1, Qt::Key_End, true, true},
-    {"Left", V3d_Xneg, Qt::Key_3, Qt::Key_PageDown, true, true},
-    {"Right", V3d_Xpos, Qt::Key_3, Qt::Key_PageDown, false, true},
+    // Named like a vehicle's views (issue 208): Z up, the front view showing Y to the left (looking along +X).
+    {"Side", V3d_Yneg, Qt::Key_1, Qt::Key_End, false, true},
+    {"Other side", V3d_Ypos, Qt::Key_1, Qt::Key_End, true, true},
+    {"Front", V3d_Xneg, Qt::Key_3, Qt::Key_PageDown, false, true},
+    {"Back", V3d_Xpos, Qt::Key_3, Qt::Key_PageDown, true, true},
     {"Opposite iso", V3d_XposYposZneg, Qt::Key_0, Qt::Key_Insert, true, false},
 };
 
@@ -2577,6 +2584,8 @@ void MainWindow::createSidePanel() {
         menu.addAction(folder, "New folder", this, [this, it] { newCollection(nullptr, it); });
         if (isCollection(it) && !isLabel(it)) menu.addAction(folder, "New sub-folder", this, [this, it] { newCollection(it); });
         menu.addAction(icons::newLabel(), "New label", this, [this, it] { newLabel(it); });
+        if (isCollection(it) && !isLabel(it))
+            menu.addAction(icons::newLabel(), "New sub-label", this, [this, it] { newLabel(it, true); });  // (issue 211)
         // Collapse: the selected folders (and the folders inside them) folded; Collapse all (issue 171): every folder,
         // only the top level seen.
         if (!selectedFolders().empty() || (isCollection(it) && !isLabel(it)))
@@ -2700,7 +2709,7 @@ void MainWindow::createSidePanel() {
             menu.addAction(icons::lock(ES::Visible), "Lock", this, apply([this] { setSelectionLocked(true); }));
             menu.addAction(icons::lock(ES::Hidden), "Unlock", this, apply([this] { setSelectionLocked(false); }));
             // Highlight (issue 194): the names of the selected items framed in the tree, or no longer.
-            const bool lit = partOf(it) ? partOf(it)->highlighted : it->data(kColName, kRoleHighlighted).toBool();
+            const bool lit = partOf(it) ? !partOf(it)->highlight.isEmpty() : !it->data(kColName, kRoleHighlighted).toString().isEmpty();
             menu.addAction(lit ? "Remove highlight" : "Highlight", this, apply([this, lit] { setSelectionHighlighted(!lit); }));
             menu.addSeparator();
             addDisplayMenu(menu);
@@ -2742,10 +2751,9 @@ void MainWindow::createSidePanel() {
 
     auto* newColl = new QPushButton(icons::newFolder(),
                                     "New folder");
-    connect(newColl, &QPushButton::clicked, this, [this] {  // at the target (issue 141): in a folder, after an item
+    connect(newColl, &QPushButton::clicked, this, [this] {  // after the target, a folder too (issues 141, 221)
         QTreeWidgetItem* target = targetItem();
         if (!target) newCollection();
-        else if (isCollection(target) && !isLabel(target)) newCollection(target);
         else newCollection(nullptr, target);
     });
 
@@ -2880,11 +2888,14 @@ void MainWindow::createSidePanel() {
     myTreeFind->setPlaceholderText("Find");
     myTreeFind->setClearButtonEnabled(true);
     myTreeFind->hide();
-    connect(myTreeFind, &QLineEdit::textChanged, this, [this](const QString& text) {
+    // The search runs on Return only (issue 217: one letter could select half a big study), then the field goes.
+    connect(myTreeFind, &QLineEdit::returnPressed, this, [this] {
+        const QString text = myTreeFind->text();
+        myTreeFind->hide();
         if (text.isEmpty()) return;
         std::vector<QTreeWidgetItem*> found;
         std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
-            if (!isLabel(it) && it->text(kColName).contains(text, Qt::CaseInsensitive)) found.push_back(it);
+            if (!isLabel(it) && !it->isHidden() && it->text(kColName).contains(text, Qt::CaseInsensitive)) found.push_back(it);
             for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
         };
         for (int i = 0; i < myTree->topLevelItemCount(); ++i) walk(myTree->topLevelItem(i));
@@ -2896,7 +2907,6 @@ void MainWindow::createSidePanel() {
         if (!found.empty()) myTree->scrollToItem(found.front());
         statusBar()->showMessage(QString("%1 found").arg(found.size()), 3000);
     });
-    connect(myTreeFind, &QLineEdit::returnPressed, this, [this] { myTreeFind->hide(); });
     treeLayout->addWidget(myTreeFind);
     // The lineage of the selected object: arrows inside the tree, on its right.
     static_cast<SceneTree*>(myTree)->setLineage([this] {
@@ -3103,14 +3113,15 @@ QTreeWidgetItem* MainWindow::addLabel(const QString& text, const QString& style,
 
 /// New label: below the item selected (in its folder), at the end of a selected
 /// folder, or at the end of the tree; its text typed at once.
-QTreeWidgetItem* MainWindow::newLabel(QTreeWidgetItem* at) {
+/// A new label after `at` (a folder too, issue 211), or inside it (`inside`: New sub-label); none: at the end.
+QTreeWidgetItem* MainWindow::newLabel(QTreeWidgetItem* at, bool inside) {
     // An item inside folded folders (selected in the view): the label goes after the outermost one.
     if (at)
         for (QTreeWidgetItem* up = at->parent(); up; up = up->parent())
             if (!up->isExpanded()) at = up;
     QTreeWidgetItem* parent = nullptr;
     int index = -1;
-    if (at && isCollection(at)) {
+    if (at && inside && isCollection(at) && !isLabel(at)) {
         parent = at;
     } else if (at) {
         parent = at->parent();
@@ -7360,8 +7371,9 @@ void MainWindow::showOnlySelection() {
 /// Highlight (issue 194): the selected tree items (objects, folders, not their content) framed, or no longer.
 void MainWindow::setSelectionHighlighted(bool on) {
     for (QTreeWidgetItem* it : myTree->selectedItems()) {
-        if (Part* p = partOf(it)) p->highlighted = on;
-        else if (isCollection(it) && !isLabel(it)) it->setData(kColName, kRoleHighlighted, on);
+        const QString color = on ? gTheme.channels[myActiveChannel].name() : QString();  // (issue 218)
+        if (Part* p = partOf(it)) p->highlight = color;
+        else if (isCollection(it) && !isLabel(it)) it->setData(kColName, kRoleHighlighted, on ? QVariant(color) : QVariant());
     }
     updateRemakeStyles();
     myTree->viewport()->update();
@@ -7971,10 +7983,8 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     // The preview shows what the panel's Preview buttons ask (its own display
     // comes back on OK, commitOpResult).
     myOpResultDisplay = myOpResult->display;
-    // Wire / shell / compsolid / sewing: their connections shown (shared edges / faces; a wire's vertices: its
-    // junctions and free ends; issue 182).
-    const bool connections = myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid || myOp == Op::Sew;
-    myOpResult->display = myPreviewDisplay | (connections ? kShowConnections : 0) | (myOp == Op::Wire ? kShowPoints : 0);
+    // (Connections: the panel's button, on by default for wire / shell / compsolid / sewing; issues 182, 214.)
+    myOpResult->display = myPreviewDisplay;
     // Its level of detail (the panel's Detail; the object made gets the default).
     myOpResult->deflection = std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
@@ -9120,14 +9130,19 @@ void MainWindow::startOp(Op op) {
         p->addOption(-1, "onTop", "Preview on top", gOptions.onTop == 1);
         // What the preview shows: points, edges, faces (the preview only; the
         // object made gets its usual display).
-        myPreviewDisplay = gOptions.previewDisplay;
+        // Connections (issue 214): on by default where they are the point (wire, shell, compsolid, sewing; a wire's
+        // vertices too), off otherwise.
+        myPreviewDisplay = gOptions.previewDisplay & ~kShowConnections;
+        if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Sew) myPreviewDisplay |= kShowConnections;
+        if (op == Op::Wire) myPreviewDisplay |= kShowPoints;
         auto* row = new QWidget;
         auto* h = new QHBoxLayout(row);
         h->setContentsMargins(0, 0, 0, 0);
-        const std::pair<int, const char*> flags[] = {{kShowPoints, "Points"}, {kShowEdges, "Edges"}, {kShowFaces, "Faces"}};
+        const std::pair<int, const char*> flags[] = {
+            {kShowPoints, "Points"}, {kShowEdges, "Edges"}, {kShowFaces, "Faces"}, {kShowConnections, "Connections"}};
         for (const auto& [flag, name] : flags) {
             auto* b = new QToolButton;
-            b->setIcon(icons::displayFlag(flag));
+            b->setIcon(flag == kShowConnections ? icons::connections() : icons::displayFlag(flag));
             b->setToolTip(name);
             b->setObjectName(QString("preview%1").arg(name));
             b->setCheckable(true);
@@ -9168,7 +9183,7 @@ void MainWindow::startOp(Op op) {
             h->addWidget(b);
         }
         h->addStretch();
-        p->addRow(-1, "Preview", row);
+        p->addRow(-1, QString(), row, "Preview");  // (no label: the buttons right under the options, issue 214)
     }
     myOpPanel = p;
     myTransformDelta = gp_Trsf();
@@ -9177,6 +9192,11 @@ void MainWindow::startOp(Op op) {
         if (name == "showOriginal") {
             updateInputMarker();
             return;
+        }
+        // Preview on top checked while the preview is off: the preview on too (issue 212).
+        if (myOpPanel && myOpPanel->option("onTop") && myOpPanel->hasOption("preview") && !myOpPanel->option("preview")) {
+            myOpPanel->setOption("preview", true, true);
+            updateOp();
         }
         // On top or not: the preview's layer only, nothing computed again.
         if (!myOpResult || !myOpPanel) return;
@@ -10819,7 +10839,8 @@ std::vector<Part*> MainWindow::selectedObjects() const {
     std::vector<Part*> parts;
     for (QTreeWidgetItem* it : partItems()) {
         const bool selected = it->isSelected() || ancestorSelected(it);
-        if (selected) parts.push_back(partOf(it));
+        // (Never a ghost: a folder shown, hidden, deleted... leaves its ghosts as they are, issue 228.)
+        if (selected && !partOf(it)->ghost) parts.push_back(partOf(it));
     }
     return parts;
 }
@@ -10828,7 +10849,7 @@ std::vector<Part*> MainWindow::selectedParts() const {
     DLOG_SLOW("MainWindow::selectedParts");
     std::vector<Part*> parts;
     for (QTreeWidgetItem* it : myTree->selectedItems())
-        if (Part* p = partOf(it)) parts.push_back(p);
+        if (Part* p = partOf(it); p && !p->ghost) parts.push_back(p);
     return parts;
 }
 
@@ -11200,7 +11221,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
         e.collectionViews = collectionViews(it);
         e.collectionSelectable = isCollectionSelectable(it);
         e.collectionLocked = it->data(kColName, kRoleCollLocked).toBool();
-        e.collectionHighlighted = it->data(kColName, kRoleHighlighted).toBool();
+        e.collectionHighlight = it->data(kColName, kRoleHighlighted).toString();
         e.collectionExpanded = it->isExpanded();
         for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));
         return e;
@@ -11261,7 +11282,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
         QTreeWidgetItem* item = addCollection(entry.collection, entry.collectionVisible,
                                               entry.collectionSelectable, parent);
         item->setData(kColName, kRoleCollLocked, entry.collectionLocked);
-        item->setData(kColName, kRoleHighlighted, entry.collectionHighlighted);
+        if (!entry.collectionHighlight.isEmpty()) item->setData(kColName, kRoleHighlighted, entry.collectionHighlight);
         setCollectionViews(item, entry.collectionViews);
         for (auto& child : entry.children) add(child, item);
         item->setExpanded(entry.collectionExpanded);  // as it was saved
@@ -13517,6 +13538,9 @@ void MainWindow::saveViewImage(Viewer* view) {
     auto* axes = new QCheckBox("Axes (lower left corner)");
     axes->setChecked(settings->value("image/trihedron", true).toBool());
     form->addRow(axes);
+    auto* cube = new QCheckBox("Orientation cube (lower right corner)");
+    cube->setChecked(settings->value("image/viewCube", true).toBool());
+    form->addRow(cube);
     auto* background = new QComboBox;
     background->addItems({"As in the view", "White", "Transparent"});
     background->setCurrentIndex(settings->value("image/background", 0).toInt());
@@ -13527,13 +13551,14 @@ void MainWindow::saveViewImage(Viewer* view) {
     form->addRow(buttons);
     if (options.exec() != QDialog::Accepted) return;
     settings->setValue("image/trihedron", axes->isChecked());
+    settings->setValue("image/viewCube", cube->isChecked());
     settings->setValue("image/background", background->currentIndex());
     const auto suffixOf = QFileInfo(file).suffix().toLower();
     const QString noAlpha = background->currentIndex() == 2 && suffixOf != "png" && suffixOf != "webp" &&
                                     suffixOf != "tif" && suffixOf != "tiff"
                                 ? QString(" This format has no transparency: PNG keeps it.")
                                 : QString();
-    const QImage im = view->image(axes->isChecked(), Viewer::ImageBackground(background->currentIndex()));
+    const QImage im = view->image(axes->isChecked(), Viewer::ImageBackground(background->currentIndex()), cube->isChecked());
     if (im.isNull()) {
         QMessageBox::warning(this, "Save image", "The view could not be read.");
         return;
@@ -14993,9 +15018,14 @@ void MainWindow::updateStatusCounts() {
     }
     QStringList what;
     for (int i = 0; i < 4; ++i) what << count(int(totals[i]), names[i][0], names[i][1]);
-    myStatusCounts->setText(QString("Selected: %1  |  Shown: %2 (%3)")
+    // Published: the objects of the tree; ghosts: what they are made from, out of the tree (issue 209).
+    int published = 0, ghosts = 0;
+    for (const auto& up : myParts) (up->ghost ? ghosts : published) += up->kind != PrimKind::Measure || up->ghost;
+    myStatusCounts->setText(QString("Selected: %1  |  Shown: %2 (%3)  |  Published: %4  |  Ghosts: %5")
                                 .arg(selection.isEmpty() ? QString("nothing") : selection.join(", "),
-                                     count(shown, "object", "objects"), what.join(", ")));
+                                     count(shown, "object", "objects"), what.join(", "))
+                                .arg(published)
+                                .arg(ghosts));
 }
 
 void MainWindow::refreshProperties() {
@@ -16816,16 +16846,7 @@ void MainWindow::makeGhost(Part* p) {
 
 /// The ghosts' rows: shown while Show ghosts is down (gray, bold, named after their operation), hidden otherwise.
 void MainWindow::refreshGhostTree() {
-    int count = 0;
-    for (const auto& up : myParts)
-        if (up->ghost) ++count;
-    if (myGhostsButton) {  // (its full text: shown only when the buttons have room)
-        const QString text = count ? QString("Show ghosts (%1)").arg(count) : QString("Show ghosts");
-        if (myGhostsButton->property("fullText").toString() != text) {
-            myGhostsButton->setProperty("fullText", text);
-            if (myFitTreeButtons) myFitTreeButtons();
-        }
-    }
+    scheduleStatusCounts();  // (the number of ghosts: in the status bar, issue 209)
     if (!myTree) return;
     const bool show = myGhostsButton && myGhostsButton->isChecked();
     QSignalBlocker block(myTree);
@@ -16850,7 +16871,8 @@ void MainWindow::updateRemakeStyles() {
 
 /// A parametric object's row: stale in red, a failed Update in red and underlined (its tooltip says why).
 void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
-    if (it->data(kColName, kRoleHighlighted).toBool() != p->highlighted) it->setData(kColName, kRoleHighlighted, p->highlighted);
+    if (it->data(kColName, kRoleHighlighted).toString() != p->highlight)
+        it->setData(kColName, kRoleHighlighted, p->highlight.isEmpty() ? QVariant() : QVariant(p->highlight));
     // Out of date: the name in red; a failed Update: in red, underlined (bold is the target's).
     QFont f = it->font(kColName);
     const bool failed = p->hasRemake() && !p->remakeError.isEmpty();
