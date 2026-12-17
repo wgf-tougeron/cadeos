@@ -28,7 +28,8 @@ QIcon synchronize();  // 3D views moved together
 QIcon mergeEdges();  // Modify: two edges made one (the vertex between them gone)
 QIcon tangent();  // Measure: a curve and its tangent arrow at a point
 QIcon cameraStep(bool forward);  // 3D view bar: previous / next camera (a bold arrow)
-QIcon newView();                 // 3D view bar: a new 3D view (a view frame and a plus)
+QIcon newView();
+QIcon zVertical();  // 3D view bar: a Z arrow straight up, a turning arrow around it                 // 3D view bar: a new 3D view (a view frame and a plus)
 QIcon batchExport();  // one file per object
 QIcon sketch();
 /// A sketch constraint (sketch::Constraint::Type order).

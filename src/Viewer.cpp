@@ -796,6 +796,19 @@ void Viewer::turnView(bool clockwise) {
     myView->Redraw();
 }
 
+/// The view turned about its viewing axis (like a mouse rotation far from the center) so that Z points straight up
+/// on the screen; false when looking along Z (no such turn).
+bool Viewer::makeZVertical() {
+    DLOG_SLOW("Viewer::makeZVertical");
+    const Handle(Graphic3d_Camera)& cam = myView->Camera();
+    const gp_Vec dir(cam->Direction());
+    const gp_Vec z = gp_Vec(gp::DZ()) - dir * gp_Vec(gp::DZ()).Dot(dir);  // Z seen on the screen
+    if (z.Magnitude() < 1e-6) return false;
+    const gp_Dir up(z);
+    smoothly([this, up] { myView->Camera()->SetUp(up); });
+    return true;
+}
+
 void Viewer::lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups, bool exactUp) {
     DLOG_SLOW("Viewer::lookAt");
     const Handle(Graphic3d_Camera)& cam = myView->Camera();

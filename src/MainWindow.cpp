@@ -1558,6 +1558,7 @@ void MainWindow::createActions() {
     viewMenu->addAction(icons::saveView(), "Save image of the view...", this, [this] { saveViewImage(myViewer); });
     viewMenu->addAction(icons::turnView(false), "Turn 90° counterclockwise", this, [this] { myViewer->turnView(false); });
     viewMenu->addAction(icons::turnView(true), "Turn 90° clockwise", this, [this] { myViewer->turnView(true); });
+    viewMenu->addAction(icons::zVertical(), "Z vertical", this, [this] { myViewer->makeZVertical(); });
     viewMenu->addSeparator();
     // Rotation: one of three modes (automatic, around the cursor, around the
     // view's center), always one; a center set by a click overrides it until
@@ -13796,7 +13797,10 @@ void MainWindow::saveViewImage(Viewer* view) {
     const auto settings = openSettings();
     const QString dir = settings->value("image/lastDir", QDir::homePath()).toString();
     QString suffix = settings->value("image/lastSuffix", "png").toString();
-    QString file = QFileDialog::getSaveFileName(this, "Save image of the view", QDir(dir).filePath("view." + suffix),
+    // The name proposed: view.png, or view-2.png, view-3.png... the first one not there yet.
+    QString proposed = QDir(dir).filePath("view." + suffix);
+    for (int n = 2; QFileInfo::exists(proposed); ++n) proposed = QDir(dir).filePath(QString("view-%1.%2").arg(n).arg(suffix));
+    QString file = QFileDialog::getSaveFileName(this, "Save image of the view", proposed,
                                                 "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp)");
     if (file.isEmpty()) return;
     if (QFileInfo(file).suffix().isEmpty()) file += ".png";
@@ -13816,6 +13820,12 @@ void MainWindow::saveViewImage(Viewer* view) {
     background->addItems({"As in the view", "White", "Transparent"});
     background->setCurrentIndex(settings->value("image/background", 0).toInt());
     form->addRow("Background", background);
+    // JPEG: its quality (0 smallest file .. 100 best image), remembered.
+    const bool jpeg = QFileInfo(file).suffix().toLower() == "jpg" || QFileInfo(file).suffix().toLower() == "jpeg";
+    auto* quality = new QSpinBox;
+    quality->setRange(0, 100);
+    quality->setValue(settings->value("image/jpegQuality", 92).toInt());
+    if (jpeg) form->addRow("JPEG quality (0-100)", quality);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, &options, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &options, &QDialog::reject);
@@ -13824,6 +13834,7 @@ void MainWindow::saveViewImage(Viewer* view) {
     settings->setValue("image/trihedron", axes->isChecked());
     settings->setValue("image/viewCube", cube->isChecked());
     settings->setValue("image/background", background->currentIndex());
+    if (jpeg) settings->setValue("image/jpegQuality", quality->value());
     const auto suffixOf = QFileInfo(file).suffix().toLower();
     const QString noAlpha = background->currentIndex() == 2 && suffixOf != "png" && suffixOf != "webp" &&
                                     suffixOf != "tif" && suffixOf != "tiff"
@@ -13834,7 +13845,7 @@ void MainWindow::saveViewImage(Viewer* view) {
         QMessageBox::warning(this, "Save image", "The view could not be read.");
         return;
     }
-    if (!im.save(file)) {
+    if (!im.save(file, nullptr, jpeg ? quality->value() : -1)) {
         QMessageBox::warning(this, "Save image", "Cannot write " + file + " (unknown format or no permission).");
         return;
     }
@@ -14788,6 +14799,7 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         }
     add(icons::turnView(false), "Turn 90° counterclockwise", [view] { view->turnView(false); });
     add(icons::turnView(true), "Turn 90° clockwise", [view] { view->turnView(true); });
+    add(icons::zVertical(), "Z vertical", [view] { view->makeZVertical(); });
     {  // down while faces are clicked in the view (nothing selected when pressed)
         QAction* a = add(icons::lookAt(), "Look at face", [this, view] { lookAtSelectedFace(view); });
         a->setCheckable(true);

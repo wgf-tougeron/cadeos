@@ -770,6 +770,30 @@ QIcon cameraStep(bool forward) {
     }, true);
 }
 
+QIcon zVertical() {
+    // An upright arrow labelled Z, a circular arrow turning around it.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48), blue(91, 134, 240);
+        p.setPen(QPen(blue, 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(QPointF(32, 58), QPointF(32, 12));
+        p.setBrush(blue);
+        const QPointF head[] = {{32, 4}, {23, 18}, {41, 18}};
+        p.drawPolygon(head, 3);
+        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(8, 30, 48, 22), 200 * 16, 300 * 16);
+        const QPointF tip(9, 38);
+        p.drawLine(tip, tip + QPointF(-2, -8));
+        p.drawLine(tip, tip + QPointF(7, -4));
+        QFont f = p.font();
+        f.setPixelSize(20);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(ink);
+        p.drawText(QRectF(40, 0, 24, 26), Qt::AlignCenter, "Z");
+    }, true);
+}
+
 QIcon newView() {
     // A view's frame (its title bar dark) and a plus.
     return render([](QPainter& p) {
