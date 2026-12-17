@@ -1479,6 +1479,15 @@ void MainWindow::createActions() {
     // scale), now or as soon as its shapes are given; never by itself.
     QAction* grabAct = editMenu->addAction("Grab with the mouse", this, [this] {
         if (!myOpPanel || myGrabbing) return;
+        // A field waiting for points (an edge's or a polyline's points, a point tool...): the points are made on the
+        // fly where the cursor is (like New point: Ctrl a vertex, Shift an edge), as ghosts (issues 226, 227).
+        const int tab = myOpPanel->currentTab();
+        const bool moves = myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::Extrusion ||
+                           myOp == Op::Revolution || myOp == Op::Scale || (myOp == Op::Edge && tab == 1);
+        if (myPointPick || (!moves && myOpPanel->expectedInput() == TopAbs_VERTEX)) {
+            setPointPick(!myPointPick);
+            return;
+        }
         myMouseModeWanted = true;
         myMouseModeDone = false;
         tryStartMouseMode();
@@ -6247,6 +6256,10 @@ void MainWindow::finishOperation(bool accept) {
     }
     dlog::write("operation", QString("finish (%1)").arg(accept ? "OK" : "Cancel"));
     for (Viewer* v : myViews) v->setPointProbe(false);
+    if (myPointPick) {  // points made on the fly (issues 226, 227): kept as ghosts only if the result is made from them
+        myPointPick = false;
+        QTimer::singleShot(0, this, [this] { pruneGhosts(); });
+    }
     // Edit: a source made from the object itself would be a loop: refused (the panel stays open).
     if (accept && myRemakeEdited && myOpPanel) {
         const std::set<qint64> below = descendantsOf(myRemakeEdited);
@@ -7602,6 +7615,29 @@ void MainWindow::applyDefaultSettings() {
         s->setValue("window/journalPlaced", true);
         s->setValue("window/camerasPlaced", true);
     }
+}
+
+/// Points made on the fly (G in a field waiting for points, issues 226, 227): the point under the cursor (Ctrl a
+/// vertex, Shift an edge, else a face or the plane facing the camera), each click a point in the field.
+void MainWindow::setPointPick(bool on) {
+    myPointPick = on && myOpPanel;
+    for (Viewer* v : myViews) v->setPointProbe(myPointPick && v == myViewer, gSnapPixels);
+    scheduleKeyHints();
+}
+
+/// A point made on the fly: a ghost (out of the tree's sight), what the operation's result is made from.
+Part* MainWindow::createGhostPoint(const gp_Pnt& at) {
+    auto part = std::make_unique<Part>();
+    part->kind = PrimKind::Point;
+    part->name = "Point";
+    part->color = defaultColor(PrimKind::Point);
+    part->base = {at.X(), at.Y(), at.Z()};
+    part->setShape(part->buildShape());
+    QTreeWidgetItem* item = insertPart(std::move(part), nullptr);
+    Part* p = partOf(item);
+    if (p) makeGhost(p);
+    updateVisibility();
+    return p;
 }
 
 /// Hide all (issue 191): every object hidden in the active view.
@@ -14641,6 +14677,15 @@ void MainWindow::connectViewer(Viewer* view) {
         myProbePoint = point;
         fill(point);
     });
+    // Points made on the fly in an operation's field (issues 226, 227): a click makes a ghost point there.
+    connect(view, &Viewer::pointClicked, this, [this](bool found, const gp_Pnt& point) {
+        if (!myPointPick || !myOpPanel || !found) return;
+        Part* ghost = createGhostPoint(point);
+        if (!ghost || !myOpPanel->fillActive({{ghost->shape, ghost->name}})) return;
+        updateOp();
+        updateInputMarker();
+        if (myOpPanel->expectedInput() != TopAbs_VERTEX) setPointPick(false);  // (the field filled: no more points)
+    });
     connect(view, &Viewer::message, this, [this](const QString& text, bool error) {
         if (error) showError(text);
         else statusBar()->showMessage(text, 3000);
@@ -15194,6 +15239,7 @@ void MainWindow::updateKeyHints() {
         if (mySketchTool == T::None) h << "Shift: add";
     } else if (myOpPanel) {
         if (myOp == Op::Point && myPointLive && tab == 0) h << "Shift: edge" << "Ctrl: vertex" << "Click: fix";
+        if (myPointPick) h << "Click: point" << "Ctrl: vertex" << "Shift: edge";
         // The mouse mode: asked for by its key (issue 224).
         if (!myGrabbing && (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::Extrusion ||
                             myOp == Op::Revolution || myOp == Op::Scale || (myOp == Op::Edge && tab == 1))) {

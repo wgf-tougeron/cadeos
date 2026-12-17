@@ -725,6 +725,9 @@ private:
     bool myMouseModeDone = false;  // validated / stopped: not again before OK & Continue
     bool myMouseModeWanted = false;  // asked for by G (issue 224): the mouse mode may start
     QAction* myGrabAct = nullptr;
+    bool myPointPick = false;  // points made on the fly in the active field (issues 226, 227)
+    void setPointPick(bool on);
+    Part* createGhostPoint(const gp_Pnt& at);
     bool myGrabIso = false;  // New edge from a face: the mouse mode moves the iso-line (issue 225)
     void updateIsoGrab(const QPoint& pixel);
     bool myGrabStarted = false;    // the cursor moved in the view since the mode started
