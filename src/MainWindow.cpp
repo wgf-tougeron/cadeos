@@ -7683,9 +7683,15 @@ Part* MainWindow::createGhostPoint(const gp_Pnt& at) {
     part->color = defaultColor(PrimKind::Point);
     part->base = {at.X(), at.Y(), at.Z()};
     part->setShape(part->buildShape());
-    // Its parent: what it is snapped to (like New point's).
-    if (const QJsonObject ref = snapRef(myViewer); !ref.isEmpty() && ref["uid"].toInteger() != 0)
+    // Its parent: what it is snapped to (like New point's); its recipe: New point on it (it follows it on Update).
+    if (const QJsonObject ref = snapRef(myViewer); !ref.isEmpty() && ref["uid"].toInteger() != 0) {
         part->parents = {ref["uid"].toInteger()};
+        const QJsonArray values{QJsonObject{{"name", "x"}, {"value", at.X()}}, QJsonObject{{"name", "y"}, {"value", at.Y()}},
+                                QJsonObject{{"name", "z"}, {"value", at.Z()}}};
+        QJsonObject remake{{"op", "New point"}, {"tab", 0}, {"inputs", QJsonObject()}, {"values", values}};
+        if (const QJsonObject snap = snapRecipe(ref, at); !snap.isEmpty()) remake["snap"] = snap;
+        part->remake = remake;
+    }
     QTreeWidgetItem* item = insertPart(std::move(part), nullptr);
     Part* p = partOf(item);
     if (p) makeGhost(p);

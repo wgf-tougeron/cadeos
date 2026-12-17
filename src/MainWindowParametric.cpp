@@ -8,6 +8,12 @@
 #include <QTimer>
 #include "MainWindow.h"
 
+#include <Geom_Curve.hxx>
+
+#include <BRepAdaptor_Curve.hxx>
+
+#include <GeomAPI_ProjectPointOnCurve.hxx>
+
 #include "OpPanel.h"
 #include "Viewer.h"
 #include "Sketch.h"
@@ -116,6 +122,78 @@ static int findSubShape(const TopTools_IndexedMapOfShape& map, int index, const 
     return 0;
 }
 
+/// A point snapped to a vertex, an edge or a face: what it is on and where (an edge: its relative parameter; a face:
+/// its relative U, V), so that Update puts it there again when that shape changes. Empty: not snapped to a
+/// sub-shape of an object.
+QJsonObject MainWindow::snapRecipe(const QJsonObject& ref, const gp_Pnt& point) const {
+    const Part* owner = partByUid(ref["uid"].toInteger());
+    const int index = ref["index"].toInt(0);
+    if (!owner || index <= 0) return {};
+    const auto type = TopAbs_ShapeEnum(ref["type"].toInt());
+    const TopTools_IndexedMapOfShape& map = subShapeMap(owner, type);
+    if (index > map.Extent()) return {};
+    const TopoDS_Shape& sub = map(index);
+    QJsonObject snap{{"uid", owner->uid}, {"type", int(type)}, {"index", index}, {"sig", subShapeSignature(sub)},
+                     {"n", map.Extent()}};
+    try {
+        if (type == TopAbs_EDGE) {
+            BRepAdaptor_Curve c(TopoDS::Edge(sub));
+            double f = c.FirstParameter(), l = c.LastParameter();
+            double cf, cl;
+            const Handle(Geom_Curve) curve = BRep_Tool::Curve(TopoDS::Edge(sub), cf, cl);
+            if (curve.IsNull()) return {};
+            GeomAPI_ProjectPointOnCurve projector(point, curve, cf, cl);
+            if (projector.NbPoints() == 0) return {};
+            f = cf, l = cl;
+            snap["t"] = std::abs(l - f) > 1e-15 ? (projector.LowerDistanceParameter() - f) / (l - f) : 0.0;
+        } else if (type == TopAbs_FACE) {
+            double u = 0, v = 0;
+            if (!build::faceParameters(sub, point, u, v, nullptr)) return {};
+            snap["u"] = u;
+            snap["v"] = v;
+        } else if (type != TopAbs_VERTEX) {
+            return {};
+        }
+    } catch (const Standard_Failure&) {
+        return {};
+    }
+    return snap;
+}
+
+/// Where a snapped point is now (its snapRecipe on the shape as it is); false with why when its shape is gone.
+bool MainWindow::snappedPoint(const QJsonObject& snap, gp_Pnt& point, QString& error) {
+    Part* owner = partByUid(snap["uid"].toInteger());
+    if (!owner || !ensureShape(owner, error)) {
+        if (error.isEmpty()) error = "what it is snapped to is gone";
+        return false;
+    }
+    const auto type = TopAbs_ShapeEnum(snap["type"].toInt());
+    const TopTools_IndexedMapOfShape& map = subShapeMap(owner, type);
+    QString why;
+    const int found = findSubShape(map, snap["index"].toInt(), snap["sig"].toObject(), snap["n"].toInt(0), owner->shape, why);
+    if (!found) {
+        error = QString("%1: what it is snapped to cannot be found again (%2).").arg(owner->name, why);
+        return false;
+    }
+    const TopoDS_Shape& sub = map(found);
+    try {
+        if (type == TopAbs_VERTEX) {
+            point = BRep_Tool::Pnt(TopoDS::Vertex(sub));
+        } else if (type == TopAbs_EDGE) {
+            double f, l;
+            const Handle(Geom_Curve) curve = BRep_Tool::Curve(TopoDS::Edge(sub), f, l);
+            if (curve.IsNull()) return false;
+            point = curve->Value(f + snap["t"].toDouble() * (l - f));
+        } else {
+            if (!build::pointOnFace(sub, snap["u"].toDouble(), snap["v"].toDouble(), point)) return false;
+        }
+    } catch (const Standard_Failure&) {
+        error = "the point cannot be found on what it is snapped to";
+        return false;
+    }
+    return true;
+}
+
 bool MainWindow::openRemakePanel(const Part* part, QString& error) {
     const QJsonObject r = part->remake;
     const QString name = r["op"].toString();
@@ -203,6 +281,16 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
             values[i] = v;
         }
     p->applyValues(values);
+    // A snapped point: where its shape puts it now.
+    if (const QJsonObject snap = r["snap"].toObject(); !snap.isEmpty()) {
+        gp_Pnt at;
+        if (!snappedPoint(snap, at, error)) {
+            finishOperation(false);
+            return false;
+        }
+        QString ignored;
+        p->setValues(QJsonObject{{"x", at.X()}, {"y", at.Y()}, {"z", at.Z()}}, &ignored);
+    }
     return true;
 }
 

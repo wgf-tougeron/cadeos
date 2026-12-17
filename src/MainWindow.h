@@ -731,6 +731,8 @@ private:
     Handle(AIS_Shape) myPickPreview;  // the point the next click makes, and the side to it
     void showPickPreview(const std::optional<gp_Pnt>& at);
     Part* createGhostPoint(const gp_Pnt& at);
+    QJsonObject snapRecipe(const QJsonObject& ref, const gp_Pnt& point) const;  // a snapped point's place on its shape
+    bool snappedPoint(const QJsonObject& snap, gp_Pnt& point, QString& error);
     bool myGrabIso = false;  // New edge from a face: the mouse mode moves the iso-line (issue 225)
     void updateIsoGrab(const QPoint& pixel);
     bool myGrabStarted = false;    // the cursor moved in the view since the mode started

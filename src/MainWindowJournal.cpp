@@ -197,6 +197,11 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     // later), on the objects made only when parametric.
     QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"inputs", remakeInputs}, {"values", values}};
     if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
+    // New point snapped to one shape: it follows it (Update).
+    if (myOp == Op::Point && p->currentTab() == 0 && mySnapRefs.size() == 1)
+        if (const QJsonObject snap = snapRecipe(mySnapRefs.first().toObject(), gp_Pnt(p->number("x"), p->number("y"), p->number("z")));
+            !snap.isEmpty())
+            r["snap"] = snap;
     e["remake"] = r;
     record.entry = e;
     if (parametricMode() || myRemakeEdited) record.remake = r;
