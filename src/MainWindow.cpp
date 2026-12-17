@@ -77,6 +77,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <Standard_Version.hxx>
+#include <Geom2dAPI_ProjectPointOnCurve.hxx>
 #include <Geom_Line.hxx>
 #include <GeomAPI_ExtremaCurveSurface.hxx>
 #include <StdSelect_BRepOwner.hxx>
@@ -15248,7 +15249,7 @@ void MainWindow::updateKeyHints() {
     } else if (mySketching) {
         if (mySketchTool >= T::Point && mySketchTool <= T::BSpline) h << "Ctrl: point" << "Shift: curve";
         if (mySketchTool == T::Spline || mySketchTool == T::BSpline) h << "Return: end";
-        if (mySketchTool == T::None) h << "Shift: add";
+        if (mySketchTool == T::None) h << "Shift: add" << "Double click a spline: a point";
     } else if (myOpPanel) {
         if (myOp == Op::Point && myPointLive && tab == 0) h << "Shift: edge" << "Ctrl: vertex" << "Click: fix";
         if (myPointPick) h << "Click: point" << "Ctrl: vertex" << "Shift: edge";
@@ -16422,6 +16423,40 @@ void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
     }
     mySketchPress.reset();
     const SketchPick pick = sketchPick(pixel);
+    // A spline: a point added where the curve is double-clicked, or after the end double-clicked (then selected,
+    // to be dragged).
+    if (pick.constraint < 0 && pick.ref && pick.ref->element >= 0 &&
+        mySketch.elements[pick.ref->element].type == sketch::Element::Type::Spline) {
+        const int element = pick.ref->element;
+        const sketch::Element& e = mySketch.elements[element];
+        const int n = int(e.points.size()), at = sketch::splinePointIndex(mySketch, *pick.ref);
+        int index = -1;
+        gp_Pnt2d point;
+        if (pick.ref->part == sketch::Ref::Part::Curve) {
+            if (!sketchPlanePoint(pixel, point)) return;
+            if (const Handle(Geom2d_Curve) c = sketch::curve2dOf(e); !c.IsNull()) {  // on the curve itself
+                Geom2dAPI_ProjectPointOnCurve foot(point, c);
+                if (foot.NbPoints() > 0) point = foot.NearestPoint();
+            }
+            index = sketch::splineInsertIndex(mySketch, element, point);
+        } else if (at == 0 || at == n - 1) {  // an end: one more point beyond it
+            const gp_Pnt2d end = e.points[size_t(at)], next = e.points[size_t(at == 0 ? 1 : n - 2)];
+            point = end.Translated(gp_Vec2d(next, end) * 0.5);
+            index = at == 0 ? 0 : n;
+        }
+        if (index < 0) return;
+        pushSketchUndo();
+        sketch::insertSplinePoint(mySketch, element, index, point);
+        sketch::solve(mySketch);
+        mySketchSelection = {sketch::Ref{element, index == 0 ? sketch::Ref::Part::Start
+                                                  : index == n ? sketch::Ref::Part::End
+                                                               : sketch::Ref::Part::Pole}};
+        if (index != 0 && index != n) mySketchSelection.front().index = index;
+        mySketchSelectedConstraints.clear();
+        dlog::write("sketch", QString("spline point added at %1").arg(index));
+        sketchChanged();
+        return;
+    }
     if (pick.constraint < 0) return;
     mySketchSelectedConstraints.clear();
     dlog::write("sketch", QString("double click on constraint %1").arg(pick.constraint));
@@ -16632,6 +16667,25 @@ void MainWindow::deleteSketchSelection() {
     DLOG_SLOW("MainWindow::deleteSketchSelection");
     if (mySketchSelection.empty() && mySketchSelectedConstraints.empty()) return;
     pushSketchUndo();
+    // A spline's selected points (and nothing else selected on it): removed from it, the last ones first (two at
+    // least are left).
+    {
+        std::vector<std::pair<int, int>> splinePoints;  // element, point number
+        for (const sketch::Ref& r : mySketchSelection)
+            if (r.part != sketch::Ref::Part::Curve)
+                if (const int at = sketch::splinePointIndex(mySketch, r); at >= 0) splinePoints.emplace_back(r.element, at);
+        std::sort(splinePoints.rbegin(), splinePoints.rend());
+        bool any = false;
+        for (const auto& [element, at] : splinePoints) any = sketch::removeSplinePoint(mySketch, element, at) || any;
+        if (any) {
+            sketch::solve(mySketch);
+            mySketchSelection.clear();
+            mySketchSelectedConstraints.clear();
+            mySketchHover.reset();
+            sketchChanged();
+            return;
+        }
+    }
     std::set<int> constraints = mySketchSelectedConstraints, elements;
     for (const sketch::Ref& r : mySketchSelection) {
         if (r.part == sketch::Ref::Part::Curve) {

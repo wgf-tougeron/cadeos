@@ -158,6 +158,16 @@ Fixedness fixedness(const Sketch& sketch);
 
 /// Removes an element and the constraints using it.
 void removeElement(Sketch& sketch, int element);
+/// A spline's point number (0 = start, its last = end); -1: not one of its points.
+int splinePointIndex(const Sketch& sketch, const Ref& ref);
+/// A point added to a spline at `index` (0: before its start, its point count: after its end); the constraints
+/// keep their points (references renumbered). False: not a spline.
+bool insertSplinePoint(Sketch& sketch, int element, int index, const gp_Pnt2d& point);
+/// A spline's point removed (two at least are left), with the constraints on it; false if it cannot.
+bool removeSplinePoint(Sketch& sketch, int element, int index);
+/// Where a point clicked on a spline goes among its points (through points: by its place along the curve; poles:
+/// in the nearest side of the control polygon).
+int splineInsertIndex(const Sketch& sketch, int element, const gp_Pnt2d& point);
 
 QJsonObject toJson(const Sketch& sketch);
 bool fromJson(const QJsonObject& json, Sketch& sketch);

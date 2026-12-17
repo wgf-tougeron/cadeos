@@ -360,10 +360,14 @@ bool isRound(const Sketch& s, const Ref& r) {
 bool isSegment(const Sketch& s, const Ref& r) {
     return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type == T::Segment;
 }
-/// A fixed curve (a projected edge that is neither a line nor a circle in the plane).
-bool isFixedCurve(const Sketch& s, const Ref& r) {
-    return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type == T::Curve;
+/// A free-form curve: a fixed curve (a projected edge neither a line nor a circle in the plane), a spline or an
+/// ellipse (tangent / perpendicular at a foot point).
+bool isFreeCurve(const Sketch& s, const Ref& r) {
+    if (r.part != P::Curve || r.element < 0) return false;
+    const T t = s.elements[r.element].type;
+    return t == T::Curve || t == T::Spline || t == T::Ellipse;
 }
+bool isFreeForm(T t) { return t == T::Curve || t == T::Spline || t == T::Ellipse; }
 /// The point of a fixed curve nearest to `p`: its parameter (the nearest end if no perpendicular foot).
 double footOn(const Handle(Geom2d_Curve)& curve, const gp_XY& p) {
     const gp_Pnt2d at(p);
@@ -509,6 +513,18 @@ double safe(double v) {
     return std::max(v, 1e-12);
 }
 
+/// A free-form element's curve with the unknowns' current values (a spline's points, an ellipse's center, vertex
+/// and radius; a fixed curve as it is).
+Handle(Geom2d_Curve) liveCurve(const Sketch& s, const Layout& l, const std::vector<double>& x, int i) {
+    Element e = s.elements[i];
+    const double* p = x.data() + l.offset[i];
+    if (e.type == T::Spline)
+        for (size_t k = 0; k < e.points.size(); ++k) e.points[k].SetCoord(p[2 * k], p[2 * k + 1]);
+    else if (e.type == T::Ellipse)
+        e.c.SetCoord(p[0], p[1]), e.a.SetCoord(p[2], p[3]), e.r = std::abs(p[4]);
+    return curve2dOf(e);
+}
+
 void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, std::vector<double>& f) {
     f.clear();
     const Eval e{s, l, x};
@@ -532,9 +548,13 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
             case Constraint::Type::Horizontal: f.push_back(e.a(i).Y() - e.b(i).Y()); break;
             case Constraint::Type::Vertical: f.push_back(e.a(i).X() - e.b(i).X()); break;
             case Constraint::Type::Perpendicular:
-                if (s.elements[j].type == T::Curve) {
-                    // A projected curve: the segment perpendicular to it at the foot of its nearer end.
-                    const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[j]);
+                if (isFreeForm(s.elements[j].type)) {
+                    // A free-form curve: the segment perpendicular to it at the foot of its nearer end.
+                    const Handle(Geom2d_Curve) curve = liveCurve(s, l, x, j);
+                    if (curve.IsNull()) {
+                        f.push_back(0);
+                        break;
+                    }
                     const gp_XY end = c.reversed ? e.b(i) : e.a(i), d1 = e.b(i) - e.a(i);
                     gp_Pnt2d foot;
                     gp_Vec2d tangent;
@@ -556,8 +576,13 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     f.push_back(e.radius(i) - e.radius(j));
                 break;
             case Constraint::Type::Tangent:
-                if (s.elements[j].type == T::Curve) {  // a projected curve
-                    const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[j]);
+                if (isFreeForm(s.elements[j].type)) {  // a free-form curve (projected, spline, ellipse)
+                    const Handle(Geom2d_Curve) curve = liveCurve(s, l, x, j);
+                    if (curve.IsNull()) {
+                        f.push_back(0);
+                        if (s.elements[i].type == T::Segment) f.push_back(0);
+                        break;
+                    }
                     if (s.elements[i].type == T::Segment) {
                         // The segment's nearer end on the curve, the segment along the curve's tangent there.
                         const gp_XY end = c.reversed ? e.b(i) : e.a(i), d = e.b(i) - e.a(i);
@@ -679,8 +704,8 @@ bool fits(const Sketch& s, Constraint& c) {
         case C::Vertical: return isSegment(s, c.first);
         case C::Perpendicular:
             // A segment and a projected curve (any order): perpendicular at the foot of the segment's nearer end.
-            if (isFixedCurve(s, c.first) && isSegment(s, c.second)) std::swap(c.first, c.second);
-            if (isSegment(s, c.first) && isFixedCurve(s, c.second)) {
+            if (isFreeCurve(s, c.first) && isSegment(s, c.second)) std::swap(c.first, c.second);
+            if (isSegment(s, c.first) && isFreeCurve(s, c.second)) {
                 const Element& seg = s.elements[c.first.element];
                 const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[c.second.element]);
                 if (curve.IsNull()) return false;
@@ -733,8 +758,8 @@ bool fits(const Sketch& s, Constraint& c) {
         case C::Anchor: return p1 && c.first.element >= 0;
         case C::Tangent: {
             // A segment or an arc / circle and a projected curve (any order): the curve second.
-            if (isFixedCurve(s, c.first) && (isSegment(s, c.second) || isRound(s, c.second))) std::swap(c.first, c.second);
-            if ((isSegment(s, c.first) || isRound(s, c.first)) && isFixedCurve(s, c.second)) {
+            if (isFreeCurve(s, c.first) && (isSegment(s, c.second) || isRound(s, c.second))) std::swap(c.first, c.second);
+            if ((isSegment(s, c.first) || isRound(s, c.first)) && isFreeCurve(s, c.second)) {
                 const Element& one = s.elements[c.first.element];
                 const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[c.second.element]);
                 if (curve.IsNull()) return false;
@@ -963,6 +988,98 @@ double measured(const Sketch& s, const Constraint& c) {
         }
         default: return 0;
     }
+}
+
+int splinePointIndex(const Sketch& s, const Ref& r) {
+    if (r.element < 0 || r.element >= int(s.elements.size())) return -1;
+    const Element& e = s.elements[r.element];
+    if (e.type != T::Spline) return -1;
+    const int n = int(e.points.size());
+    if (r.part == P::Start) return 0;
+    if (r.part == P::End) return n - 1;
+    if (r.part == P::Pole && r.index >= 0 && r.index < n) return r.index;
+    return -1;
+}
+
+namespace {
+/// A spline point's reference by its number (n points): its start, its end or a pole.
+Ref splineRef(int element, int index, int n) {
+    if (index == 0) return Ref{element, P::Start};
+    if (index == n - 1) return Ref{element, P::End};
+    Ref r{element, P::Pole};
+    r.index = index;
+    return r;
+}
+}  // namespace
+
+bool insertSplinePoint(Sketch& s, int element, int index, const gp_Pnt2d& point) {
+    if (element < 0 || element >= int(s.elements.size()) || s.elements[element].type != T::Spline) return false;
+    Element& e = s.elements[element];
+    const int n = int(e.points.size());
+    index = std::clamp(index, 0, n);
+    auto renumber = [&](Ref& r) {
+        if (r.element != element || r.part == P::Curve) return;
+        const int at = splinePointIndex(s, r);
+        if (at < 0) return;
+        r = splineRef(element, at >= index ? at + 1 : at, n + 1);
+    };
+    for (Constraint& c : s.constraints) {
+        renumber(c.first);
+        renumber(c.second);
+    }
+    e.points.insert(e.points.begin() + index, point);
+    return true;
+}
+
+bool removeSplinePoint(Sketch& s, int element, int index) {
+    if (element < 0 || element >= int(s.elements.size()) || s.elements[element].type != T::Spline) return false;
+    Element& e = s.elements[element];
+    const int n = int(e.points.size());
+    if (n <= 2 || index < 0 || index >= n) return false;
+    // Its constraints go; the others' references follow.
+    auto on = [&](const Ref& r) { return r.element == element && r.part != P::Curve && splinePointIndex(s, r) == index; };
+    s.constraints.erase(std::remove_if(s.constraints.begin(), s.constraints.end(),
+                                       [&](const Constraint& c) { return on(c.first) || on(c.second); }),
+                        s.constraints.end());
+    auto renumber = [&](Ref& r) {
+        if (r.element != element || r.part == P::Curve) return;
+        const int at = splinePointIndex(s, r);
+        if (at < 0) return;
+        r = splineRef(element, at > index ? at - 1 : at, n - 1);
+    };
+    for (Constraint& c : s.constraints) {
+        renumber(c.first);
+        renumber(c.second);
+    }
+    e.points.erase(e.points.begin() + index);
+    return true;
+}
+
+int splineInsertIndex(const Sketch& s, int element, const gp_Pnt2d& point) {
+    const Element& e = s.elements[element];
+    const int n = int(e.points.size());
+    if (e.interpolate) {  // by the place along the curve of the point and of the spline's points
+        const Handle(Geom2d_Curve) c = curve2dOf(e);
+        if (c.IsNull()) return n;
+        const double t = footOn(c, point.XY());
+        for (int k = 1; k < n; ++k)
+            if (footOn(c, e.points[k].XY()) > t) return k;
+        return n - 1;
+    }
+    // Poles: the nearest side of the control polygon.
+    int best = 1;
+    double nearest = 1e300;
+    for (int k = 0; k + 1 < n; ++k) {
+        const gp_Vec2d d(e.points[k], e.points[k + 1]);
+        const double len2 = d.SquareMagnitude();
+        const double t = len2 > 0 ? std::clamp(gp_Vec2d(e.points[k], point).Dot(d) / len2, 0.0, 1.0) : 0.0;
+        const double dist = e.points[k].Translated(d * t).Distance(point);
+        if (dist < nearest) {
+            nearest = dist;
+            best = k + 1;
+        }
+    }
+    return best;
 }
 
 void removeElement(Sketch& s, int index) {
