@@ -223,6 +223,9 @@ TopoDS_Shape restoreEdge(const TopoDS_Shape& edge, double tMin, double tMax, QSt
 /// of faces / a shell, the edges held by one face only, as wires; of edges / a wire, the free ends (vertices).
 /// One piece: that piece; several: a compound. Null with `error` when there is none (closed).
 TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error);
+/// Edges joined end to end (a chain, in any order and direction) made one B-spline edge (issue 204): the vertices
+/// between them are gone; the curves are kept exactly (converted to B-splines and concatenated).
+TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& edges, QString* error);
 /// The shape with these edges (their own sense: their curve's) and faces (their normal) reversed. Faces of
 /// solids are not (a solid gives its faces' side): they are counted in `kept`. `history` (optional): each
 /// sub-shape changed -> what it became.

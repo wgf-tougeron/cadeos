@@ -60,6 +60,8 @@
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <Geom_Curve.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <GeomConvert.hxx>
+#include <GeomConvert_CompCurveToBSplineCurve.hxx>
 #include <BRepLProp_CLProps.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
@@ -740,6 +742,41 @@ TopoDS_Shape scaledExtrusion(const TopoDS_Shape& shape, const gp_Vec& vector, co
         return piecesOf(pieces);
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& shapes, QString* error) {
+    try {
+        TopTools_IndexedMapOfShape edges;
+        for (const TopoDS_Shape& s : shapes)
+            for (TopExp_Explorer e(s, TopAbs_EDGE); e.More(); e.Next())
+                if (!BRep_Tool::Degenerated(TopoDS::Edge(e.Current()))) edges.Add(e.Current());
+        if (edges.Extent() < 2) return fail(error, "Give two edges or more, joined end to end.");
+        // In chain order: a wire (the edges connected, ends within their tolerances).
+        Handle(TopTools_HSequenceOfShape) in = new TopTools_HSequenceOfShape, wires;
+        for (int i = 1; i <= edges.Extent(); ++i) in->Append(edges(i));
+        ShapeAnalysis_FreeBounds::ConnectEdgesToWires(in, 1e-6, Standard_False, wires);
+        if (wires.IsNull() || wires->Length() != 1) return fail(error, "The edges are not one chain joined end to end.");
+        const TopoDS_Wire wire = TopoDS::Wire(wires->Value(1));
+        GeomConvert_CompCurveToBSplineCurve joined;
+        int count = 0;
+        for (BRepTools_WireExplorer w(wire); w.More(); w.Next()) {
+            const TopoDS_Edge& e = w.Current();
+            double f, l;
+            const Handle(Geom_Curve) c = BRep_Tool::Curve(e, f, l);
+            if (c.IsNull()) return fail(error, "An edge has no 3D curve.");
+            Handle(Geom_TrimmedCurve) piece = new Geom_TrimmedCurve(c, f, l);
+            if (e.Orientation() == TopAbs_REVERSED) piece->Reverse();
+            if (!joined.Add(GeomConvert::CurveToBSplineCurve(piece), 1e-6 + BRep_Tool::Tolerance(w.CurrentVertex()), Standard_True))
+                return fail(error, "The edges do not join end to end.");
+            ++count;
+        }
+        if (count != edges.Extent()) return fail(error, "The edges are not one chain (a branch?).");
+        BRepBuilderAPI_MakeEdge edge(joined.BSplineCurve());
+        if (!edge.IsDone()) return fail(error, "The merged edge cannot be made.");
+        return edge.Edge();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
     }
 }
 

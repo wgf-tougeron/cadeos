@@ -25,6 +25,7 @@ QIcon mirror();
 QIcon sew();
 QIcon restore();  // Transform > Mirror  // a folder's content selected
 QIcon synchronize();  // 3D views moved together
+QIcon mergeEdges();  // Modify: two edges made one (the vertex between them gone)
 QIcon tangent();  // Measure: a curve and its tangent arrow at a point
 QIcon cameraStep(bool forward);  // 3D view bar: previous / next camera (a bold arrow)
 QIcon newView();                 // 3D view bar: a new 3D view (a view frame and a plus)

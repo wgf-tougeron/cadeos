@@ -1765,6 +1765,8 @@ void MainWindow::createActions() {
     modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
     modifyActs.push_back(modifyMenu->addAction(icons::reverseEdges(), "Reverse", this,
                                                [this] { startOp(Op::ReverseEdges); }));  // edges and faces
+    modifyActs.push_back(modifyMenu->addAction(icons::mergeEdges(), "Merge edges", this,
+                                               [this] { startOp(Op::MergeEdges); }));  // (issue 204)
     modifyMenu->addSeparator();
     modifyActs.push_back(nullptr);
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
@@ -2158,6 +2160,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/Measure/Closest points", "Closest"},
     {"menu/Measure/Normal", "Norm."},
     {"menu/Measure/Tangent", "Tang."},
+    {"menu/Modify/Merge edges", "Merge"},
     {"menu/Transform/Projection", "Proj."},
     };
     return labels;
@@ -6049,7 +6052,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge edges"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -8596,6 +8599,9 @@ void MainWindow::startOp(Op op) {
             p->addField(p->addTab("With tools"), {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
             p->addTab("Between their parts");  // each compound: its shapes cut one another
             break;
+        case Op::MergeEdges:  // edges in a chain (or a wire: its edges) made one edge (issue 204)
+            p->addField(-1, {"edges", "Edges", "click the edges (or a wire)", K::Set, {TopAbs_EDGE}, TopAbs_EDGE});
+            break;
         case Op::Boundary:  // each shape: its boundary (free ends, boundary wires, boundary shells)
             p->addField(-1, {"shapes", "Shapes", "click the wires / shells / compsolids", K::Set, {}, userMode, true, false});
             break;
@@ -9049,7 +9055,7 @@ void MainWindow::startOp(Op op) {
         // Checked by default where the result lies over its sources (the same place).
         p->addOption(-1, "hideSources", "Hide sources",
                      op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
-                         op == Op::Chamfer || op == Op::Fuse || op == Op::Cut);  // (not Duplicate / Detach: issue 198)
+                         op == Op::Chamfer || op == Op::Fuse || op == Op::Cut || op == Op::MergeEdges);  // (not Duplicate / Detach: issue 198)
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
@@ -10236,6 +10242,17 @@ void MainWindow::updateOp() {
             if (result.IsNull()) break;
             myInPlace.emplace_back(owner, build::simplest(result));
             shape = result;
+            break;
+        }
+        case Op::MergeEdges: {
+            baseName = "Edge";
+            const auto edges = p->shapes("edges");
+            if (edges.size() < 2) {
+                need = "Click the edges to merge (two or more, joined end to end).";
+                break;
+            }
+            shape = build::mergeEdges(edges, &error);
+            kind = kindFor(shape);
             break;
         }
         case Op::Boundary: {

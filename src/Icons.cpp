@@ -713,6 +713,24 @@ QIcon batchExport() {
 QIcon synchronize() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Synchronize));
 }
+QIcon mergeEdges() {
+    // Two curved edges joined at a vertex (crossed out): one curve.
+    return render([](QPainter& p) {
+        QPainterPath curve(QPointF(4, 50));
+        curve.cubicTo(QPointF(16, 8), QPointF(48, 56), QPointF(60, 14));
+        p.setPen(QPen(QColor(0, 0, 255), 5, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(curve);
+        const QPointF at = curve.pointAtPercent(0.5);
+        p.setPen(QPen(QColor(30, 36, 48), 3));
+        p.setBrush(Qt::white);
+        p.drawEllipse(at, 6, 6);
+        p.setPen(QPen(QColor(210, 63, 210), 4, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(at + QPointF(-10, -10), at + QPointF(10, 10));
+        p.drawLine(at + QPointF(-10, 10), at + QPointF(10, -10));
+    }, true);
+}
+
 QIcon tangent() {
     // A curved edge (gray) and the tangent vector at its middle (blue arrow).
     return render([](QPainter& p) {
