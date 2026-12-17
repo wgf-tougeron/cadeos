@@ -3954,14 +3954,24 @@ void MainWindow::deleteSelection() {
     // Sort the selection before deleting anything: deleted items must not be
     // looked at again.
     std::vector<QTreeWidgetItem*> objects, collections, labels;
+    bool ghosts = false;
     for (QTreeWidgetItem* it : myTree->selectedItems()) {
         if (it->isHidden()) continue;  // (a ghost's hidden row, taken by a Shift range: not deleted, issue 216)
+        // Never a ghost: deleting makes a ghost; a ghost goes by itself once nothing is made from it.
+        if (const Part* p = partOf(it); p && p->ghost) {
+            ghosts = true;
+            continue;
+        }
         (isCollection(it) ? collections : isLabel(it) ? labels : objects).push_back(it);
     }
     // What is inside a selected collection is deleted with the collection.
     for (auto* list : {&objects, &collections, &labels})
         list->erase(std::remove_if(list->begin(), list->end(), ancestorSelected), list->end());
 
+    if (ghosts && objects.empty() && collections.empty() && labels.empty()) {
+        showError("Ghosts are not deleted: each one goes by itself once nothing is made from it.");
+        return;
+    }
     auto removePart = [this](QTreeWidgetItem* it) { removePartItem(it); };
     std::vector<QTreeWidgetItem*> doomed = objects;
     doomed.insert(doomed.end(), collections.begin(), collections.end());

@@ -803,6 +803,10 @@ Hints:
                     error = p->name + " is locked.";
                     return QJsonArray();
                 }
+                if (p->ghost) {  // (deleting makes a ghost; a ghost goes by itself once nothing is made from it)
+                    error = p->name + " is a ghost: ghosts are not deleted.";
+                    return QJsonArray();
+                }
                 if (std::find(parts.begin(), parts.end(), p) == parts.end()) parts.push_back(p);
             }
             QJsonArray refs;
