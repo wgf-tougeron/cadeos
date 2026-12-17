@@ -5576,6 +5576,34 @@ void MainWindow::showFilletMarks(const std::vector<build::FilletContour>& contou
         for (const TopoDS_Shape& e : contours[i].edges) b.Add(edges, e);
         addOpMark(edges, color, gEdgeWidth + 2);
         if (!points || i >= laws.size()) continue;
+        // Variable radius: which way the positions go (0 -> 1), arrow heads in wireframe like a vector's, one in
+        // the middle of each edge of the contour (issue 213).
+        {
+            TopoDS_Compound heads;
+            b.MakeCompound(heads);
+            const build::FilletContour& c = contours[i];
+            const size_t n = std::max<size_t>(1, c.edges.size());
+            const double headLength = std::max(1e-9, 0.04 * c.length);
+            const double headRadius = 0.35 * headLength;
+            for (size_t k = 0; k < n; ++k) {
+                const double pos = (k + 0.5) / double(n), d = std::min(0.01, 0.25 / double(n));
+                const gp_Pnt at = build::pointOnContour(c, pos);
+                const gp_Vec v(build::pointOnContour(c, pos - d), build::pointOnContour(c, pos + d));
+                if (v.Magnitude() < 1e-12) continue;
+                const gp_Dir dir(v);
+                const gp_Pnt tip = at.Translated(gp_Vec(dir) * headLength * 0.5);
+                const gp_Ax2 axis(tip.Translated(-gp_Vec(dir) * headLength), dir);
+                for (int r = 0; r < 8; ++r) {
+                    const double angle = 2 * M_PI * r / 8;
+                    const gp_Pnt rim = axis.Location()
+                                           .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
+                                           .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
+                    b.Add(heads, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
+                }
+                b.Add(heads, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
+            }
+            addOpMark(heads, color, gEdgeWidth);
+        }
         TopoDS_Compound marks;
         b.MakeCompound(marks);
         for (const auto& [pos, radius] : laws[i]) b.Add(marks, BRepBuilderAPI_MakeVertex(build::pointOnContour(contours[i], pos)).Shape());
@@ -10444,7 +10472,25 @@ void MainWindow::updateOp() {
                 break;
             }
             myInPlace.clear();
-            if (tab == 1) {  // each object: its parts cut one another
+            if (tab == 1 && p->shapes("shapes").size() > 1) {
+                // Several objects: cut by one another, as the parts of one compound (issue 222); each its pieces.
+                std::vector<Part*> objects;
+                std::vector<TopoDS_Shape> shapes, pieces;
+                for (const TopoDS_Shape& src : p->shapes("shapes")) {
+                    Part* part = wholePartOf(src);
+                    if (!part) {
+                        error = "Between their parts: whole objects only.";
+                        break;
+                    }
+                    objects.push_back(part);
+                    shapes.push_back(part->shape);
+                }
+                if (!error.isEmpty() || !build::splitTogether(shapes, pieces, &error)) break;
+                for (size_t i = 0; i < objects.size(); ++i) myInPlace.emplace_back(objects[i], pieces[i]);
+                shape = oneOrCompound(pieces);
+                break;
+            }
+            if (tab == 1) {  // one object: its parts cut one another
                 std::vector<TopoDS_Shape> results;
                 for (const TopoDS_Shape& src : p->shapes("shapes")) {
                     Part* part = wholePartOf(src);
@@ -14827,12 +14873,17 @@ void MainWindow::updateInfo() {
         icon.save(&buffer, "PNG");
         return QString("<img src='data:image/png;base64,%1'>").arg(QString::fromLatin1(png.toBase64()));
     }();
+    // The copy button before the value, as in the Journal (issue 219).
     auto copyable = [](const QString& value) {
-        return QString("%1 <a href='copy:%1'>%2</a>").arg(value, copyIcon);
+        return QString("<a href='copy:%1'>%2</a> %3").arg(QString(value).toHtmlEscaped(), copyIcon, value.toHtmlEscaped());
     };
-    const bool measured = any && myInfoMeasureKey == infoSelectionKey();
+    // Computed once per selection and geometry (issue 219): kept while they stay the same; otherwise Compute again.
+    const QString selectionKey = any ? infoSelectionKey() : QString();
+    const bool measured = any && myInfoMeasureKey == selectionKey;
     if (any && !measured) measures.rows.emplace_back("<a href='measure'>Compute</a>", "<span class='g'>volume, area, length</span>");
-    if (measured) {
+    if (measured && myInfoMeasureRowsKey == selectionKey) {
+        measures.rows = myInfoMeasureRows;
+    } else if (measured) {
         auto total = [&](TopAbs_ShapeEnum type, const QString& label, auto measure) {
             TopTools_IndexedMapOfShape map;
             TopExp::MapShapes(all, type, map);
@@ -14848,6 +14899,15 @@ void MainWindow::updateInfo() {
         total(TopAbs_SOLID, "Volume", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::VolumeProperties(s, g); });
         total(TopAbs_FACE, "Area", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::SurfaceProperties(s, g); });
         total(TopAbs_EDGE, "Length", [](const TopoDS_Shape& s, GProp_GProps& g) { BRepGProp::LinearProperties(s, g); });
+        myInfoMeasureRows = measures.rows;
+        myInfoMeasureRowsKey = selectionKey;
+    }
+    // Measures (distance, angle, radius): their value at once, nothing to compute (issue 223).
+    for (const Part* p : parts) {
+        double value = 0;
+        if (p->kind != PrimKind::Measure || !measureOf(*p, value)) continue;
+        const QString unit = p->measureType == Part::MeasureType::Angle ? QString::fromUtf8("°") : QString();
+        measures.rows.emplace_back(p->name.toHtmlEscaped(), copyable(num(value)) + unit);
     }
     for (const Part* p : parts) {
         if (p->shape.IsNull()) continue;
@@ -14863,8 +14923,10 @@ void MainWindow::updateInfo() {
         } else if (p->shape.ShapeType() == TopAbs_VERTEX) {
             points.rows.emplace_back(p->name.toHtmlEscaped(), lines3(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ(), ""));
         }
-        // Imported: the file it came from.
-        if (!p->sourceFile.isEmpty()) files.rows.emplace_back(p->name.toHtmlEscaped(), p->sourceFile.toHtmlEscaped());
+        // Imported: the file it came from ("Path", once each, copyable; issue 219).
+        if (!p->sourceFile.isEmpty() &&
+            std::none_of(files.rows.begin(), files.rows.end(), [&](const auto& r) { return r.second == copyable(p->sourceFile); }))
+            files.rows.emplace_back("Path", copyable(p->sourceFile));
         // Its mesh (Mesh menu): size, the largest deviation from the faces, faces without triangles.
         if (MeshState* m = freshMesh(const_cast<Part*>(p))) {
             QString value = QString("%1 nodes, %2 triangles").arg(m->mesh->nodes).arg(m->mesh->triangles);
@@ -14885,8 +14947,9 @@ void MainWindow::updateInfo() {
         walk(folder, [&](QTreeWidgetItem* it) {
             if (const Part* p = partOf(it)) sources.insert(p->sourceFile);
         });
-        if (sources.size() == 1 && !sources.begin()->isEmpty())
-            files.rows.emplace_back(folder->text(kColName).toHtmlEscaped(), sources.begin()->toHtmlEscaped());
+        if (sources.size() == 1 && !sources.begin()->isEmpty() &&
+            std::none_of(files.rows.begin(), files.rows.end(), [&](const auto& r) { return r.second == copyable(*sources.begin()); }))
+            files.rows.emplace_back("Path", copyable(*sources.begin()));
     }
     QString html = "<style>td.k{color:#2f5f9e; font-weight:bold; padding-right:8px; vertical-align:top} "
                    "td.t{font-weight:bold; padding-top:6px} span.g{color:#808080}</style><table cellspacing='0' cellpadding='1'>";

@@ -859,6 +859,7 @@ bool OpPanel::setValues(const QJsonObject& values, QString* error) {
 
 void OpPanel::setStatus(const QString& text, bool error) {
     myStatusError = error;
+    myStatusResult = false;
     myStatus->setStyleSheet(error ? "color: #a03000" : "color: palette(mid)");
     myStatus->setText(text);
 }
@@ -866,6 +867,7 @@ void OpPanel::setStatus(const QString& text, bool error) {
 /// A measured value (Closest points' distance, measures): in the text color, bold, selectable (issue 188).
 void OpPanel::setResult(const QString& text) {
     myStatusError = false;
+    myStatusResult = true;
     myStatus->setStyleSheet("color: palette(text); font-weight: bold");
     myStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
     myStatus->setText(text);
@@ -873,6 +875,7 @@ void OpPanel::setResult(const QString& text) {
 
 void OpPanel::setWarning(const QString& text) {
     myStatusError = false;
+    myStatusResult = false;
     myStatus->setStyleSheet("color: #d00000; font-weight: bold");
     myStatus->setText(text);
 }

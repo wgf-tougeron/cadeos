@@ -1765,7 +1765,7 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     if (p->statusIsError()) return fail(p->statusText());
     // Something missing (the panel says what to click), except a result's information.
     const QString warning = myOpWarning;
-    if (!p->statusText().isEmpty() && *op != Op::ClosestPoints && warning.isEmpty())
+    if (!p->statusText().isEmpty() && !p->statusIsResult() && warning.isEmpty())
         return fail("Missing: " + p->statusText());
     if (!(p->hasOption("copy") && p->option("copy"))) {  // what the user locked stays as it is
         const QStringList locked = lockedTouched();

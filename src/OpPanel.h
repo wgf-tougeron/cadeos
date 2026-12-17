@@ -220,6 +220,8 @@ public:
     /// What is missing (error = false) or why the operation fails.
     void setStatus(const QString& text, bool error);
     void setResult(const QString& text);  // a measured value: plain, bold, selectable
+    bool statusIsResult() const { return myStatusResult; }  // the status is a measured value, not something missing
+    bool myStatusResult = false;
     /// A problem that does not stop the operation (the trouble color, like faces that could not be meshed).
     void setWarning(const QString& text);
 

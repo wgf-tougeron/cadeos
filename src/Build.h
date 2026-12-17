@@ -139,6 +139,8 @@ TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>
 /// The shapes of a compound cut one another (no tools): a compound of the
 /// pieces, sharing what they share.
 TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error);
+/// Shapes cut by one another, as the parts of one compound (issue 222); `pieces`: each one's pieces, in order.
+bool splitTogether(const std::vector<TopoDS_Shape>& shapes, std::vector<TopoDS_Shape>& pieces, QString* error);
 /// `pieces` (optional): what the sub-shapes became (a compound of their pieces).
 TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
                             const std::vector<TopoDS_Shape>& tools, QString* error, TopoDS_Shape* pieces = nullptr);

@@ -1017,6 +1017,8 @@ private:
     std::vector<QLabel*> myInfoValues;
     QLabel* myInfoDetails = nullptr;  // points / vectors: coordinates
     QString myInfoMeasureKey;  // the selection whose measures were asked for (issue 192)
+    std::vector<std::pair<QString, QString>> myInfoMeasureRows;  // ... computed for this selection (issue 219)
+    QString myInfoMeasureRowsKey;
     QString infoSelectionKey();
     void updateInfo();
     void scheduleStatusCounts();  // updateStatusCounts soon (once for many changes)

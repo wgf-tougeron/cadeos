@@ -1504,6 +1504,46 @@ TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error) {
     }
 }
 
+bool splitTogether(const std::vector<TopoDS_Shape>& shapes, std::vector<TopoDS_Shape>& pieces, QString* error) {
+    pieces.clear();
+    if (shapes.size() < 2) {
+        if (error) *error = "Between their parts: two shapes or more.";
+        return false;
+    }
+    try {
+        BRepAlgoAPI_Splitter splitter;
+        splitter.SetArguments(listOf(shapes));  // the arguments split one another
+        splitter.Build();
+        if (!splitter.IsDone() || splitter.HasErrors()) {
+            if (error) *error = "The shapes cannot be split.";
+            return false;
+        }
+        // Each shape's images (a compound: its own shapes' images).
+        std::function<void(const TopoDS_Shape&, BRep_Builder&, TopoDS_Compound&)> images =
+            [&](const TopoDS_Shape& s, BRep_Builder& b, TopoDS_Compound& into) {
+                if (s.ShapeType() == TopAbs_COMPOUND) {
+                    for (TopoDS_Iterator it(s); it.More(); it.Next()) images(it.Value(), b, into);
+                    return;
+                }
+                if (splitter.IsDeleted(s)) return;
+                const TopTools_ListOfShape& modified = splitter.Modified(s);
+                if (modified.IsEmpty()) b.Add(into, s);
+                for (const TopoDS_Shape& m : modified) b.Add(into, m);
+            };
+        for (const TopoDS_Shape& s : shapes) {
+            BRep_Builder b;
+            TopoDS_Compound c;
+            b.MakeCompound(c);
+            images(s, b, c);
+            pieces.push_back(simplest(c));
+        }
+        return true;
+    } catch (const Standard_Failure& e) {
+        if (error) *error = QString("OpenCascade error: %1").arg(e.GetMessageString());
+        return false;
+    }
+}
+
 TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
                             const std::vector<TopoDS_Shape>& tools, QString* error, TopoDS_Shape* pieces) {
     if (tools.empty()) return fail(error, "Select the cutting tools.");
