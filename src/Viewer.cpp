@@ -681,13 +681,13 @@ protected:
         }
         if (lines.empty()) return;
         Handle(Graphic3d_ArrayOfSegments) segments = new Graphic3d_ArrayOfSegments(int(lines.size()) * 2);
-        for (const auto& [a, b] : lines) {  // (a hair outside: never hidden by its own facet)
-            segments->AddVertex(a.XYZ() * 1.004);
-            segments->AddVertex(b.XYZ() * 1.004);
+        for (const auto& [a, b] : lines) {  // (on the facets, which are pushed back: never hidden by them)
+            segments->AddVertex(a.XYZ());
+            segments->AddVertex(b.XYZ());
         }
         Handle(Graphic3d_Group) group = prs->NewGroup();
         group->SetGroupPrimitivesAspect(
-            new Graphic3d_AspectLine3d(Quantity_Color(0.30, 0.32, 0.36, Quantity_TOC_RGB), Aspect_TOL_SOLID, 1.0));
+            new Graphic3d_AspectLine3d(Quantity_Color(0.18, 0.20, 0.24, Quantity_TOC_RGB), Aspect_TOL_SOLID, 1.5));
         group->AddPrimitiveArray(segments);
     }
 };
@@ -709,6 +709,8 @@ void Viewer::setViewCube(bool on, int size) {
         cube->SetMaterial(matte);
         // One color for every facet; their outlines in wireframe (OutlinedViewCube); the labels dark and bold.
         cube->SetBoxColor(Quantity_Color(0.80, 0.83, 0.88, Quantity_TOC_RGB));
+        for (const Handle(Prs3d_ShadingAspect)& style : {cube->BoxSideStyle(), cube->BoxEdgeStyle(), cube->BoxCornerStyle()})
+            style->Aspect()->SetPolygonOffsets(Aspect_POM_Fill, 2.0f, 4.0f);  // (the facets behind their outlines)
         cube->SetTextColor(Quantity_Color(0.04, 0.05, 0.07, Quantity_TOC_RGB));
         cube->Attributes()->TextAspect()->Aspect()->SetTextFontAspect(Font_FA_Bold);
         cube->SetDrawAxes(Standard_False);
