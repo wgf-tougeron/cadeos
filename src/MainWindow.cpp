@@ -1289,6 +1289,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
                              .arg(QGuiApplication::platformName()));
     dlog::write("start", "Command line: " + QCoreApplication::arguments().join(' '));
     dlog::write("start", "Log: " + dlog::path());
+    applyDefaultSettings();
     // Measures' arrows constant on screen: their length follows the active view's zoom.
     myArrowTimer = new QTimer(this);
     myArrowTimer->setInterval(150);
@@ -2116,6 +2117,38 @@ void MainWindow::buildShortcutRegistry() {
     };
     for (QAction* top : menuBar()->actions())
         if (top->menu()) walk(top->menu(), cleanText(top->text()));
+    // Default keys (issue 220, the user's): over the menus' own ("" = none).
+    static const std::map<QString, QString> defaultKeys = {
+        {"menu/Display/Activate / deactivate selection", ""},
+        {"menu/Display/Hide selection", "H"},
+        {"menu/Display/Shading", ""},
+        {"menu/Display/Shading with edges", ""},
+        {"menu/Display/Show / hide selection", ""},
+        {"menu/Display/Show only selection", "Ctrl+H"},
+        {"menu/Display/Show selection", "Shift+H"},
+        {"menu/Edit/Add to selection", "+"},
+        {"menu/Edit/Circle selection", "C"},
+        {"menu/Edit/Redo", "Ctrl+Shift+Z"},
+        {"menu/Edit/Remove from selection", "-"},
+        {"menu/File/Batch export...", "Ctrl+E"},
+        {"menu/File/Export...", ""},
+        {"menu/Generate/Extrusion", "E"},
+        {"menu/Generate/Revolution", "Shift+R"},
+        {"menu/Modify/Detach", "D"},
+        {"menu/Modify/Split", "Shift+S"},
+        {"menu/New/New face", "F"},
+        {"menu/Transform/Rotation", "R"},
+        {"menu/Transform/Scale", "S"},
+        {"menu/Transform/Translation", "T"},
+        {"menu/View/Fit all", ""},
+        {"menu/View/Highlight under cursor", "P"},
+        {"menu/View/Save image of the view...", "Shift+E"},
+    };
+    for (ShortcutEntry& e : myShortcuts)
+        if (const auto it = defaultKeys.find(e.id); it != defaultKeys.end()) {
+            e.defaultKey = QKeySequence(it->second, QKeySequence::PortableText);
+            if (e.action) e.action->setShortcut(e.defaultKey);
+        }
     const QString keys = "Keys";
     myShortcuts.push_back({"key/click", keys, "Left mouse button", QKeySequence(Qt::Key_M), nullptr, -2});
     const std::pair<int, const char*> nav[] = {{kKeyForward, "Navigation: zoom in"},
@@ -2128,7 +2161,7 @@ void MainWindow::buildShortcutRegistry() {
     // Operation panels: keys of their buttons (Cancel is Esc, fixed).
     const QString panel = "Operation panel";
     myShortcuts.push_back({"panel/ok", panel, "OK", QKeySequence(Qt::Key_Return), nullptr, kRolePanelOk});
-    myShortcuts.push_back({"panel/again", panel, "OK & Continue", QKeySequence(Qt::ALT | Qt::Key_Return), nullptr,
+    myShortcuts.push_back({"panel/again", panel, "OK & Continue", QKeySequence(Qt::CTRL | Qt::Key_Return), nullptr,
                            kRolePanelAgain});
     myShortcuts.push_back({"panel/cancel", panel, "Cancel", QKeySequence(Qt::Key_Escape), nullptr, kRolePanelCancel});
 }
@@ -7449,6 +7482,78 @@ void MainWindow::applyViewCube() {
     if (myViews.empty()) return;
     const auto s = openSettings();
     myViews.front()->setViewCube(s->value("view/viewCube", true).toBool(), s->value("view/viewCubeSize", 90).toInt());
+}
+
+/// The defaults (issue 220, the user's settings): every preference not set yet takes them (a new installation, or a
+/// preference added since). Folders and the window's size stay the system's; the docks and toolbars' layout too
+/// once one is saved. Keyboard shortcuts: kDefaultKeys (the registry's defaults).
+void MainWindow::applyDefaultSettings() {
+    static const std::vector<std::pair<const char*, QVariant>> defaults = {
+        {"agent/enabled", true},
+        {"agent/port", 8765},
+        {"export/archiveEach", true},
+        {"export/archiveName", "cadeos-export"},
+        {"export/ascii", true},
+        {"export/compression", 0},
+        {"export/format", "STL"},
+        {"export/lastSuffix", "brep"},
+        {"export/meshSettings", "{\"level\":4,\"mesher\":\"OpenCascade\"}"},
+        {"export/separator", "_"},
+        {"export/units", 0},
+        {"image/background", 1},
+        {"image/lastSuffix", "png"},
+        {"image/trihedron", false},
+        {"labels/style", "{\"bold\":true,\"color\":\"#1e5aa8\",\"italic\":false,\"size\":10}"},
+        {"mesh/triangleEdges", true},
+        {"operations/copy", true},
+        {"toolbar/labelFontSize", 7},
+        {"toolbar/labelPosition", 1},
+        {"view/antialiasing", true},
+        {"view/centerMode", 1},
+        {"view/hoverHighlight", false},
+        {"view/iconSize", 24},
+        {"view/isoLines", 1},
+        {"view/pointSize", 5},
+        {"view/precisionLevel", 4},
+        {"view/previewLimit", 100},
+        {"view/rotationStyle", "gravity"},
+        {"view/rotationZone", 0.4},
+        {"view/rotationZoneSquare", false},
+        {"view/showRotationCenter", false},
+        {"view/showRotationZone", true},
+        {"view/snapPixels", 20},
+    };
+    const auto s = openSettings();
+    for (const auto& [key, value] : defaults)
+        if (!s->contains(key)) s->setValue(key, value);
+    // The docks and toolbars (the user's layout; Journal and Cameras already placed in it).
+    if (!s->contains("window/state")) {
+        static const char* state =
+        "000000ff00000003fd00000002000000000000011800000368fc0200000001fc0000008700000368000001490100001dfa000000000100"
+        "000005fb0000001a004f007000650072006100740069006f006e0044006f0063006b0100000000ffffffff0000011800fffffffb000000"
+        "100049006e0066006f0044006f0063006b0100000000ffffffff0000011800fffffffb0000001c0050006100720061006d006500740065"
+        "007200730044006f0063006b0100000000ffffffff000000c800fffffffb00000016004a006f00750072006e0061006c0044006f006300"
+        "6b0100000000ffffffff0000011800fffffffb0000001600430061006d00650072006100730044006f0063006b0100000000ffffffff00"
+        "00007800ffffff000000010000013700000368fc0200000001fb00000012005300630065006e00650044006f0063006b01000000870000"
+        "03680000007a00ffffff000005250000036800000004000000040000000800000008fc0000000200000002000000060000001600460069"
+        "006c00650054006f006f006c0062006100720100000000ffffffff00000000000000000000001600560069006500770054006f006f006c"
+        "00620061007201000000f9ffffffff00000000000000000000001c0044006900730070006c006100790054006f006f006c006200610072"
+        "0100000130ffffffff00000000000000000000002000530065006c0065006300740069006f006e0054006f006f006c0062006100720100"
+        "00037bffffffff00000000000000000000001c004d0065006100730075007200650054006f006f006c00620061007201000005b5ffffff"
+        "ff000000000000000000000016004d0065007300680054006f006f006c00620061007201000006db000001200000000000000000000000"
+        "020000000900000014004e006500770054006f006f006c0062006100720100000000ffffffff0000000000000000000000220050007200"
+        "69006d0069007400690076006500730054006f006f006c006200610072010000023affffffff0000000000000000000000220053006b00"
+        "65007400630068004d0065006e00750054006f006f006c00620061007201000002dcffffffff00000000000000000000001e0047006500"
+        "6e006500720061007400650054006f006f006c0062006100720100000322ffffffff000000000000000000000020005400720061006e00"
+        "730066006f0072006d0054006f006f006c00620061007201000003e6ffffffff00000000000000000000001c0042006f006f006c006500"
+        "61006e0054006f006f006c00620061007201000004acffffffff00000000000000000000001a004d006f00640069006600790054006f00"
+        "6f006c0062006100720100000532ffffffff0000000000000000000000220050006100720061006d006500740072006900630054006f00"
+        "6f006c0062006100720100000704ffffffff00000000000000000000001a0053006b00650074006300680054006f006f006c0062006100"
+        "720000000000ffffffff0000000000000000";
+        s->setValue("window/state", QByteArray::fromHex(state));
+        s->setValue("window/journalPlaced", true);
+        s->setValue("window/camerasPlaced", true);
+    }
 }
 
 /// Hide all (issue 191): every object hidden in the active view.
