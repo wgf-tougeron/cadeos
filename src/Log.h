@@ -10,6 +10,12 @@
 namespace dlog {
 /// Starts writing to this file too (emptied); empty: terminal only.
 void open(const QString& path);
+/// Everything the terminal shows (stdout, stderr: these lines, Qt's and OpenCascade's messages) written on the fly
+/// to this file too (emptied), and a crash's signal and backtrace (issue 215). Replaces open().
+void capture(const QString& path);
+/// The log file renamed (moved), writing on in it (the study saved under a name: its log follows, issue 215).
+void moveTo(const QString& path);
+QString path();
 void write(const QString& category, const QString& message);
 
 /// Times a call: logged ("time") when it lasts 50 ms or more, indented by how

@@ -723,8 +723,8 @@ private:
     /// value stops it; it follows the cursor only inside the view.
     void tryStartMouseMode();
     bool myMouseModeDone = false;  // validated / stopped: not again before OK & Continue
-    bool myMouseModeWanted = false;  // the operation was started by its key: its mouse mode may start (issue 184)
-    bool myShortcutFiring = false;   // a menu action's key is being handled
+    bool myMouseModeWanted = false;  // asked for by G (issue 224): the mouse mode may start
+    QAction* myGrabAct = nullptr;
     bool myGrabStarted = false;    // the cursor moved in the view since the mode started
     bool myGrabRevolve = false;    // the revolution's angle
     bool myGrabViewTurn = false;   // a right drag turning the view during the mouse mode

@@ -118,6 +118,9 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QBuffer>
+#include <QThread>
+#include <QStandardPaths>
+#include <QSysInfo>
 #include <QClipboard>
 #include <QMessageBox>
 #include <QPainter>
@@ -1258,10 +1261,34 @@ std::vector<PrimKind> MainWindow::primitiveKinds() {
 }
 
 MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPath) {
-    // Diagnostic log: the terminal, and in development mode cadeos.log next to the study.
-    if (!devStudyPath.isEmpty())
-        dlog::open(QFileInfo(devStudyPath).absoluteDir().filePath("cadeos.log"));
-    dlog::write("start", QString("Cadeos, screen scale %1").arg(qApp->devicePixelRatio()));
+    // Diagnostic log (issue 215): everything the terminal shows, also written on the fly to cadeos.log (development
+    // mode: next to the dev study; otherwise the current folder, or the cache folder when it cannot be written),
+    // with what helps a developer (versions, system); a crash's backtrace too. Saving the study renames it.
+    {
+        QString logPath;
+        if (!devStudyPath.isEmpty()) {
+            logPath = QFileInfo(devStudyPath).absoluteDir().filePath("cadeos.log");
+        } else {
+            logPath = QDir::current().filePath("cadeos.log");
+            if (!QFileInfo(QDir::currentPath()).isWritable()) {
+                const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+                QDir().mkpath(cache);
+                logPath = QDir(cache).filePath("cadeos.log");
+            }
+        }
+        dlog::capture(logPath);
+    }
+    dlog::write("start", QString("Cadeos %1, %2").arg(CADEOS_VERSION, QDateTime::currentDateTime().toString(Qt::ISODate)));
+    dlog::write("start", QString("System: %1 (%2, kernel %3, %4), %5 threads")
+                             .arg(QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture(),
+                                  QSysInfo::kernelVersion(), QSysInfo::kernelType())
+                             .arg(QThread::idealThreadCount()));
+    dlog::write("start", QString("Qt %1, OpenCascade %2, screen scale %3, platform %4")
+                             .arg(qVersion(), OCC_VERSION_COMPLETE)
+                             .arg(qApp->devicePixelRatio())
+                             .arg(QGuiApplication::platformName()));
+    dlog::write("start", "Command line: " + QCoreApplication::arguments().join(' '));
+    dlog::write("start", "Log: " + dlog::path());
     // Measures' arrows constant on screen: their length follows the active view's zoom.
     myArrowTimer = new QTimer(this);
     myArrowTimer->setInterval(150);
@@ -1445,6 +1472,17 @@ void MainWindow::createActions() {
     editMenu->addSeparator();
     editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
+    // Grab with the mouse (issue 224): the operation's mouse mode (translation, rotation, extrusion, revolution,
+    // scale), now or as soon as its shapes are given; never by itself.
+    QAction* grabAct = editMenu->addAction("Grab with the mouse", this, [this] {
+        if (!myOpPanel || myGrabbing) return;
+        myMouseModeWanted = true;
+        myMouseModeDone = false;
+        tryStartMouseMode();
+        scheduleKeyHints();
+    });
+    grabAct->setShortcut(Qt::Key_G);
+    myGrabAct = grabAct;
     editMenu->addAction(icons::newLabel(), "New &label", this, [this] {
         newLabel(myTree->currentItem() && myTree->currentItem()->isSelected() ? myTree->currentItem() : nullptr);
     });
@@ -4724,14 +4762,12 @@ void MainWindow::okAndContinue() {
         const PrimKind prim = myPrimKind;
         const int tab = p->currentTab();
         const QJsonArray values = p->values();
-        const bool mouseWanted = myMouseModeWanted;
         finishOperation(true);
         if (myOpPanel) return;
         clearSelectionNow();  // (OK selects the result: not an input of the next one)
         myPrimKind = prim;
         startOp(op);
         if (!myOpPanel) return;
-        myMouseModeWanted = mouseWanted;  // started by its key: the mouse mode again (issue 184)
         if (tab >= 0) myOpPanel->setCurrentTab(tab);
         myOpPanel->applyValues(values);
         keepUserMode();
@@ -9291,8 +9327,8 @@ void MainWindow::startOp(Op op) {
     // Parametric: nothing deleting the inputs (Make a copy free: in place, the object changes, its parametric
     // children become out of date; only new objects are parametric).
     myMouseModeDone = false;
-    // The mouse mode only for an operation started by its key (issue 184), not by its button or menu entry.
-    myMouseModeWanted = myShortcutFiring;
+    // The mouse mode never starts by itself: G (Edit > Grab with the mouse, issue 224) asks for it.
+    myMouseModeWanted = false;
     mySnapRefs = QJsonArray();
     p->updateTabOrder();  // primary fields and values, then the general ones, the secondary last
     openOperationPanel(p, tabType);
@@ -11240,6 +11276,11 @@ bool MainWindow::saveStudyTo(const QString& path) {
     myStudyPath = path;
     myModified = false;
         if (mySaveAct) mySaveAct->setEnabled(false);
+    // The log takes the study's name, next to it (issue 215; not the development session's).
+    if (myDevStudyPath.isEmpty()) {
+        const QFileInfo study(path);
+        dlog::moveTo(study.absoluteDir().filePath(study.completeBaseName() + ".log"));
+    }
     updateTitle();
     statusBar()->showMessage("Saved " + path, 5000);
     return true;
@@ -12695,11 +12736,6 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     DLOG_SLOW("MainWindow::eventFilter");
     if (myAgentWorking && agentInputBlocked(watched, event)) return true;  // an agent at work
-    // A menu action triggered by its key (issue 184: only then an operation starts its mouse mode).
-    if (event->type() == QEvent::Shortcut && qobject_cast<QAction*>(watched)) {
-        myShortcutFiring = true;
-        QTimer::singleShot(0, this, [this] { myShortcutFiring = false; });
-    }
     if (myLookAtView && (watched == myLookAtView || event->type() == QEvent::KeyPress) && lookAtPickEvent(event))
         return true;
     // The wheel over the operation panel only scrolls it: a tab, a field or a list
@@ -15005,6 +15041,12 @@ void MainWindow::updateKeyHints() {
         if (mySketchTool == T::None) h << "Shift: add";
     } else if (myOpPanel) {
         if (myOp == Op::Point && myPointLive && tab == 0) h << "Shift: edge" << "Ctrl: vertex" << "Click: fix";
+        // The mouse mode: asked for by its key (issue 224).
+        if (!myGrabbing && (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::Extrusion ||
+                            myOp == Op::Revolution || myOp == Op::Scale)) {
+            const QString key = myGrabAct ? myGrabAct->shortcut().toString(QKeySequence::NativeText) : QString();
+            if (!key.isEmpty()) h << key + ": grab";
+        }
         switch (myOp) {
             case Op::Translation:
             case Op::Extrusion:
