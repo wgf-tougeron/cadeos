@@ -1,5 +1,7 @@
 #include "Sketch.h"
 
+#include <Geom2dAPI_ProjectPointOnCurve.hxx>
+
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -358,6 +360,22 @@ bool isRound(const Sketch& s, const Ref& r) {
 bool isSegment(const Sketch& s, const Ref& r) {
     return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type == T::Segment;
 }
+/// A fixed curve (a projected edge that is neither a line nor a circle in the plane).
+bool isFixedCurve(const Sketch& s, const Ref& r) {
+    return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type == T::Curve;
+}
+/// The point of a fixed curve nearest to `p`: its parameter (the nearest end if no perpendicular foot).
+double footOn(const Handle(Geom2d_Curve)& curve, const gp_XY& p) {
+    const gp_Pnt2d at(p);
+    try {
+        Geom2dAPI_ProjectPointOnCurve projector(at, curve);
+        if (projector.NbPoints() > 0) return projector.LowerDistanceParameter();
+    } catch (const Standard_Failure&) {
+    }
+    return at.Distance(curve->Value(curve->FirstParameter())) <= at.Distance(curve->Value(curve->LastParameter()))
+               ? curve->FirstParameter()
+               : curve->LastParameter();
+}
 /// Where a point of an element is among the element's unknowns (x then y);
 /// -1: the element has no such point; -2: a point of a fixed curve (no unknown).
 int slotOf(const Element& e, P part, int index) {
@@ -513,8 +531,19 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                 break;
             case Constraint::Type::Horizontal: f.push_back(e.a(i).Y() - e.b(i).Y()); break;
             case Constraint::Type::Vertical: f.push_back(e.a(i).X() - e.b(i).X()); break;
-            case Constraint::Type::Parallel:
-            case Constraint::Type::Perpendicular: {
+            case Constraint::Type::Perpendicular:
+                if (s.elements[j].type == T::Curve) {
+                    // A projected curve: the segment perpendicular to it at the foot of its nearer end.
+                    const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[j]);
+                    const gp_XY end = c.reversed ? e.b(i) : e.a(i), d1 = e.b(i) - e.a(i);
+                    gp_Pnt2d foot;
+                    gp_Vec2d tangent;
+                    curve->D1(footOn(curve, end), foot, tangent);
+                    f.push_back(d1.Dot(tangent.XY()) / safe(d1.Modulus() * tangent.Magnitude()));
+                    break;
+                }
+                [[fallthrough]];
+            case Constraint::Type::Parallel: {
                 const gp_XY d1 = e.b(i) - e.a(i), d2 = e.b(j) - e.a(j);
                 const double n = safe(d1.Modulus() * d2.Modulus());
                 f.push_back((c.type == Constraint::Type::Parallel ? d1.Crossed(d2) : d1.Dot(d2)) / n);
@@ -527,6 +556,22 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     f.push_back(e.radius(i) - e.radius(j));
                 break;
             case Constraint::Type::Tangent:
+                if (s.elements[j].type == T::Curve) {  // a projected curve
+                    const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[j]);
+                    if (s.elements[i].type == T::Segment) {
+                        // The segment's nearer end on the curve, the segment along the curve's tangent there.
+                        const gp_XY end = c.reversed ? e.b(i) : e.a(i), d = e.b(i) - e.a(i);
+                        gp_Pnt2d foot;
+                        gp_Vec2d tangent;
+                        curve->D1(footOn(curve, end), foot, tangent);
+                        f.push_back(d.Crossed(tangent.XY()) / safe(d.Modulus() * tangent.Magnitude()));
+                        f.push_back(d.Crossed(foot.XY() - e.a(i)) / safe(d.Modulus()));
+                    } else {  // an arc / circle: its center at its radius from the curve
+                        const gp_XY center = e.c(i);
+                        f.push_back((curve->Value(footOn(curve, center)).XY() - center).Modulus() - e.radius(i));
+                    }
+                    break;
+                }
                 if (s.elements[i].type == T::Segment) {  // the line at the radius from the center
                     const gp_XY d = e.b(i) - e.a(i);
                     f.push_back(c.sign * d.Crossed(e.c(j) - e.a(i)) / safe(d.Modulus()) - e.radius(j));
@@ -632,8 +677,20 @@ bool fits(const Sketch& s, Constraint& c) {
                    c.first.element != c.second.element;
         case C::Horizontal:
         case C::Vertical: return isSegment(s, c.first);
-        case C::Parallel:
-        case C::Perpendicular: return isSegment(s, c.first) && isSegment(s, c.second) && c.first != c.second;
+        case C::Perpendicular:
+            // A segment and a projected curve (any order): perpendicular at the foot of the segment's nearer end.
+            if (isFixedCurve(s, c.first) && isSegment(s, c.second)) std::swap(c.first, c.second);
+            if (isSegment(s, c.first) && isFixedCurve(s, c.second)) {
+                const Element& seg = s.elements[c.first.element];
+                const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[c.second.element]);
+                if (curve.IsNull()) return false;
+                const double da = seg.a.Distance(curve->Value(footOn(curve, seg.a.XY())));
+                const double db = seg.b.Distance(curve->Value(footOn(curve, seg.b.XY())));
+                c.reversed = db < da;  // (the end b nearer)
+                return true;
+            }
+            [[fallthrough]];
+        case C::Parallel: return isSegment(s, c.first) && isSegment(s, c.second) && c.first != c.second;
         case C::Equal:
             return c.first != c.second && ((isSegment(s, c.first) && isSegment(s, c.second)) ||
                                            (isRound(s, c.first) && isRound(s, c.second)));
@@ -675,6 +732,19 @@ bool fits(const Sketch& s, Constraint& c) {
         }
         case C::Anchor: return p1 && c.first.element >= 0;
         case C::Tangent: {
+            // A segment or an arc / circle and a projected curve (any order): the curve second.
+            if (isFixedCurve(s, c.first) && (isSegment(s, c.second) || isRound(s, c.second))) std::swap(c.first, c.second);
+            if ((isSegment(s, c.first) || isRound(s, c.first)) && isFixedCurve(s, c.second)) {
+                const Element& one = s.elements[c.first.element];
+                const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[c.second.element]);
+                if (curve.IsNull()) return false;
+                if (one.type == T::Segment) {
+                    const double da = one.a.Distance(curve->Value(footOn(curve, one.a.XY())));
+                    const double db = one.b.Distance(curve->Value(footOn(curve, one.b.XY())));
+                    c.reversed = db < da;
+                }
+                return true;
+            }
             if (isRound(s, c.first) && isSegment(s, c.second)) std::swap(c.first, c.second);  // the segment first
             if (c.first == c.second || !isRound(s, c.second) || !(isSegment(s, c.first) || isRound(s, c.first)))
                 return false;

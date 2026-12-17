@@ -15408,9 +15408,9 @@ QString constraintHint(sketch::Constraint::Type type) {
         case C::Coincident: return "two points, or a point and a curve";
         case C::Horizontal:
         case C::Vertical: return "a segment";
-        case C::Parallel:
-        case C::Perpendicular: return "two segments";
-        case C::Tangent: return "a segment and an arc or circle, or two arcs or circles";
+        case C::Parallel: return "two segments";
+        case C::Perpendicular: return "two segments, or a segment and a projected curve";
+        case C::Tangent: return "a segment and an arc or circle, two arcs or circles, or one of them and a projected curve";
         case C::Equal: return "two segments, or two arcs or circles";
         case C::Distance: return "a segment, two points, or a point and a segment";
         case C::HorizontalDistance:
