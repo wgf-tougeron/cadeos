@@ -630,13 +630,14 @@ void MainWindow::pruneGhosts() {
         todo.pop_back();
         if (const Part* p = partByUid(u)) from(*p);
     }
-    std::vector<QTreeWidgetItem*> forgotten;
+    std::vector<qint64> forgotten;  // (uids: each found again, its item never used once deleted)
     for (const auto& up : myParts)
-        if (up->ghost && !needed.count(up->uid))
-            if (QTreeWidgetItem* it = itemFor(up.get())) forgotten.push_back(it);
+        if (up->ghost && !needed.count(up->uid)) forgotten.push_back(up->uid);
     {
         const QScopedValueRollback forgetting(myForgettingGhosts, true);
-        for (QTreeWidgetItem* it : forgotten) removePartItem(it);
+        for (qint64 uid : forgotten)
+            if (Part* g = partByUid(uid))
+                if (QTreeWidgetItem* it = itemFor(g)) removePartItem(it);
     }
     refreshGhostTree();
 }

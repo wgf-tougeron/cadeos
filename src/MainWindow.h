@@ -774,6 +774,8 @@ private:
     // their last shape (frozen: an ordinary one, or when its remake fails). The operations find them as the
     // owners of their sub-shapes (Fillet, Split...), first during a remake (`myRemakeOwners`). Forgotten
     // when nothing depends on them any more.
+    void removeParts(const std::vector<Part*>& parts);
+    bool myPruneDeferred = false;  // several objects being deleted: the ghosts forgotten once, after
     bool myForgettingGhosts = false;  // pruneGhosts: a ghost really deleted (not made a ghost again)
     std::vector<const Part*> myRemakeOwners;  // the ghosts a remake works on: owners before the others
     class QPushButton* myGhostsButton = nullptr;

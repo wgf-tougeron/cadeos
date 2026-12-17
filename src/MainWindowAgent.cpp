@@ -807,7 +807,7 @@ Hints:
             }
             QJsonArray refs;
             for (Part* p : parts) refs.append(journalRef(p));
-            for (Part* p : parts) removePartItem(itemFor(p));
+            removeParts(parts);  // (by uid: a ghost forgotten on the way is never used again, issue 216)
             if (!refs.isEmpty()) addJournal({{"kind", "delete"}, {"title", "Delete"}, {"deleted", refs}});
             myViewer->context()->UpdateCurrentViewer();
             updateVisibility();

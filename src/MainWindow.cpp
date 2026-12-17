@@ -3285,8 +3285,31 @@ bool MainWindow::ancestorSelected(QTreeWidgetItem* item) {
     return false;
 }
 
+/// Objects deleted (or made ghosts), found again by uid one by one; the ghosts no longer needed forgotten once, after
+/// (forgetting them in between deleted objects still listed: issue 216).
+void MainWindow::removeParts(const std::vector<Part*>& parts) {
+    std::vector<qint64> uids;
+    for (const Part* p : parts)
+        if (p) uids.push_back(p->uid);
+    {
+        const QScopedValueRollback deferred(myPruneDeferred, true);
+        for (qint64 uid : uids)
+            if (Part* p = partByUid(uid))
+                if (QTreeWidgetItem* it = itemFor(p)) removePartItem(it);
+    }
+    if (!myPruneDeferred && !myForgettingGhosts) pruneGhosts();
+}
+
 void MainWindow::removeCollectionItem(QTreeWidgetItem* collection) {
     DLOG_SLOW("MainWindow::removeCollectionItem");
+    const bool outer = !myPruneDeferred && !myForgettingGhosts;
+    const QScopedValueRollback deferred(myPruneDeferred, true);  // (its objects: the ghosts forgotten once, after)
+    const auto prune = qScopeGuard([this, outer] {
+        if (outer) {
+            myPruneDeferred = false;
+            pruneGhosts();
+        }
+    });
     std::vector<QTreeWidgetItem*> children;
     for (int i = 0; i < collection->childCount(); ++i) children.push_back(collection->child(i));
     for (QTreeWidgetItem* child : children) {
@@ -3828,8 +3851,10 @@ void MainWindow::deleteSelection() {
     // Sort the selection before deleting anything: deleted items must not be
     // looked at again.
     std::vector<QTreeWidgetItem*> objects, collections, labels;
-    for (QTreeWidgetItem* it : myTree->selectedItems())
+    for (QTreeWidgetItem* it : myTree->selectedItems()) {
+        if (it->isHidden()) continue;  // (a ghost's hidden row, taken by a Shift range: not deleted, issue 216)
         (isCollection(it) ? collections : isLabel(it) ? labels : objects).push_back(it);
+    }
     // What is inside a selected collection is deleted with the collection.
     for (auto* list : {&objects, &collections, &labels})
         list->erase(std::remove_if(list->begin(), list->end(), ancestorSelected), list->end());
@@ -3840,8 +3865,19 @@ void MainWindow::deleteSelection() {
     const QJsonArray deletedRefs = refsOf(doomed);
 
     QSignalBlocker block(myTree);
-    for (QTreeWidgetItem* it : objects) removePart(it);
-    for (QTreeWidgetItem* it : collections) removeCollectionItem(it);  // with their content
+    {
+        // The ghosts no longer needed are forgotten once, at the end: forgetting them during the loop deleted items
+        // still listed (a crash, issue 216). The objects are found again by their uid (never a deleted item).
+        const QScopedValueRollback deferred(myPruneDeferred, true);
+        std::vector<qint64> uids;
+        for (QTreeWidgetItem* it : objects)
+            if (const Part* p = partOf(it)) uids.push_back(p->uid);
+        for (qint64 uid : uids)
+            if (Part* p = partByUid(uid))
+                if (QTreeWidgetItem* it = itemFor(p)) removePart(it);
+        for (QTreeWidgetItem* it : collections) removeCollectionItem(it);  // with their content
+    }
+    pruneGhosts();
     for (QTreeWidgetItem* it : labels) {
         if (it == myActiveCollection) myActiveCollection = nullptr;  // the target (a label) goes
         delete it;
@@ -4072,7 +4108,9 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     myParts.erase(std::remove_if(myParts.begin(), myParts.end(),
                                  [p](const auto& up) { return up.get() == p; }),
                   myParts.end());
-    pruneGhosts();  // (it may have been the last one needing some)
+    // (It may have been the last one needing some ghosts. Never while ghosts are being forgotten or several objects
+    // deleted: an item listed for deletion would be deleted twice, issue 216.)
+    if (!myForgettingGhosts && !myPruneDeferred) pruneGhosts();
 }
 
 /// New collection holding the selected objects (moved into it); an empty one
@@ -7878,12 +7916,7 @@ void MainWindow::applyInPlace() {
             p->setShape(result);
         });
     }
-    for (Part* gone : myInPlaceDeleted)
-        for (QTreeWidgetItem* it : partItems())
-            if (partOf(it) == gone) {
-                removePartItem(it);
-                break;
-            }
+    removeParts(myInPlaceDeleted);  // (by uid: one may go with another, issue 216)
     myInPlaceDeleted.clear();
     updateVisibility();
     setModified(true);
