@@ -1480,6 +1480,14 @@ void MainWindow::createActions() {
     // scale), now or as soon as its shapes are given; never by itself.
     QAction* grabAct = editMenu->addAction("Grab with the mouse", this, [this] {
         if (!myOpPanel || myGrabbing) return;
+        // New point, Coordinates: the point under the cursor (Ctrl a vertex, Shift an edge) until a click.
+        if (myOp == Op::Point && myOpPanel->currentTab() == 0) {
+            myPointLive = !myPointLive;
+            myProbeFound = false;
+            updateOp();  // (the probe on / off)
+            scheduleKeyHints();
+            return;
+        }
         // A field waiting for points (an edge's or a polyline's points, a point tool...): the points are made on the
         // fly where the cursor is (like New point: Ctrl a vertex, Shift an edge), as ghosts (issues 226, 227).
         const int tab = myOpPanel->currentTab();
@@ -4845,7 +4853,7 @@ void MainWindow::okAndContinue() {
     syncPanelField(true);  // its channel emptied with it
     p->setResultName(QString());
     myMouseModeDone = false;  // the mouse mode again once the shapes are given
-    if (myOp == Op::Point) myPointLive = true;  // New point: the point under the cursor again
+    if (myOp == Op::Point) myPointLive = false;  // (live again: G)
     myColorOriginals.clear();  // the new colors stay
     myLookOriginals.clear();
     keepUserMode();
@@ -6260,6 +6268,7 @@ void MainWindow::finishOperation(bool accept) {
     for (Viewer* v : myViews) v->setPointProbe(false);
     if (myPointPick) {  // points made on the fly (issues 226, 227): kept as ghosts only if the result is made from them
         myPointPick = false;
+        showPickPreview(std::nullopt);
         QTimer::singleShot(0, this, [this] { pruneGhosts(); });
     }
     // Edit: a source made from the object itself would be a loop: refused (the panel stays open).
@@ -7623,8 +7632,37 @@ void MainWindow::applyDefaultSettings() {
 /// vertex, Shift an edge, else a face or the plane facing the camera), each click a point in the field.
 void MainWindow::setPointPick(bool on) {
     myPointPick = on && myOpPanel;
+    if (!myPointPick) showPickPreview(std::nullopt);
     for (Viewer* v : myViews) v->setPointProbe(myPointPick && v == myViewer, gSnapPixels);
     scheduleKeyHints();
+}
+
+/// Points made on the fly: the point the next click would make (preview color), and the side from the active
+/// field's last point to it (an edge or a polyline being drawn); none: removed.
+void MainWindow::showPickPreview(const std::optional<gp_Pnt>& at) {
+    const auto& ctx = myViewer->context();
+    if (!myPickPreview.IsNull()) ctx->Remove(myPickPreview, Standard_False);
+    myPickPreview.Nullify();
+    if (at && myOpPanel) {
+        TopoDS_Compound marks;
+        BRep_Builder b;
+        b.MakeCompound(marks);
+        b.Add(marks, BRepBuilderAPI_MakeVertex(*at).Shape());
+        std::vector<TopoDS_Shape> points;  // (the active field's content)
+        for (const auto& [shape, name] : myOpPanel->activeContent()) points.push_back(shape);
+        if (!points.empty() && !myOpPanel->activeIsSingle()) {
+            const gp_Pnt last = pointOf(points.back());
+            if (last.Distance(*at) > Precision::Confusion()) b.Add(marks, BRepBuilderAPI_MakeEdge(last, *at).Shape());
+        }
+        myPickPreview = new AIS_Shape(marks);
+        myPickPreview->SetColor(previewColor());
+        myPickPreview->SetWidth(gEdgeWidth + 1);
+        myPickPreview->Attributes()->SetPointAspect(pointAspect(previewColor()));
+        ctx->Display(myPickPreview, AIS_WireFrame, -1, Standard_False);  // (never selectable)
+        ctx->SetZLayer(myPickPreview, Graphic3d_ZLayerId_Topmost);
+        myViewer->showOnlyHere(myPickPreview);
+    }
+    ctx->UpdateCurrentViewer();
 }
 
 /// A point made on the fly: a ghost (out of the tree's sight), what the operation's result is made from.
@@ -8726,9 +8764,9 @@ void MainWindow::startOp(Op op) {
             p->addNumber(coords, "x", "X", 0, -1e6, 1e6, 3, 1);
             p->addNumber(coords, "y", "Y", 0, -1e6, 1e6, 3, 1);
             p->addNumber(coords, "z", "Z", 0, -1e6, 1e6, 3, 1);
-            // Live: the point under the cursor fills X, Y, Z until a click fixes it
-            // (or a value is typed); like the extrusion with the mouse (E).
-            myPointLive = true;
+            // Live (G only, issue 224: never by itself): the point under the cursor fills X, Y, Z until a click
+            // fixes it (or a value is typed).
+            myPointLive = false;
             for (const char* name : {"x", "y", "z"})
                 if (auto* edit = p->findChild<NumberEdit*>(name))
                     connect(edit, &NumberEdit::edited, this, [this] {
@@ -14689,6 +14727,10 @@ void MainWindow::connectViewer(Viewer* view) {
         myProbePoint = point;
         fill(point);
     });
+    // Points made on the fly: the point under the cursor previewed (and the side from the field's last point).
+    connect(view, &Viewer::pointProbed, this, [this](bool found, const gp_Pnt& point) {
+        if (myPointPick && myOpPanel && found) showPickPreview(point);
+    });
     // Points made on the fly in an operation's field (issues 226, 227): a click makes a ghost point there.
     connect(view, &Viewer::pointClicked, this, [this](bool found, const gp_Pnt& point) {
         if (!myPointPick || !myOpPanel || !found) return;
@@ -14697,6 +14739,7 @@ void MainWindow::connectViewer(Viewer* view) {
         updateOp();
         updateInputMarker();
         if (myOpPanel->expectedInput() != TopAbs_VERTEX) setPointPick(false);  // (the field filled: no more points)
+        else showPickPreview(point);  // (the next side starts there)
     });
     connect(view, &Viewer::message, this, [this](const QString& text, bool error) {
         if (error) showError(text);
@@ -15254,8 +15297,10 @@ void MainWindow::updateKeyHints() {
         if (myOp == Op::Point && myPointLive && tab == 0) h << "Shift: edge" << "Ctrl: vertex" << "Click: fix";
         if (myPointPick) h << "Click: point" << "Ctrl: vertex" << "Shift: edge";
         // The mouse mode: asked for by its key (issue 224).
+        const bool takesPoints = myOpPanel->expectedInput() == TopAbs_VERTEX && !myPointPick;
         if (!myGrabbing && (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::Extrusion ||
-                            myOp == Op::Revolution || myOp == Op::Scale || (myOp == Op::Edge && tab == 1))) {
+                            myOp == Op::Revolution || myOp == Op::Scale || (myOp == Op::Edge && tab == 1) ||
+                            (myOp == Op::Point && tab == 0 && !myPointLive) || takesPoints)) {
             const QString key = myGrabAct ? myGrabAct->shortcut().toString(QKeySequence::NativeText) : QString();
             if (!key.isEmpty()) h << key + ": grab";
         }

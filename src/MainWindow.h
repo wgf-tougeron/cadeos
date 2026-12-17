@@ -727,6 +727,8 @@ private:
     QAction* myGrabAct = nullptr;
     bool myPointPick = false;  // points made on the fly in the active field (issues 226, 227)
     void setPointPick(bool on);
+    Handle(AIS_Shape) myPickPreview;  // the point the next click makes, and the side to it
+    void showPickPreview(const std::optional<gp_Pnt>& at);
     Part* createGhostPoint(const gp_Pnt& at);
     bool myGrabIso = false;  // New edge from a face: the mouse mode moves the iso-line (issue 225)
     void updateIsoGrab(const QPoint& pixel);
