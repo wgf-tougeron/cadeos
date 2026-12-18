@@ -2878,10 +2878,8 @@ void MainWindow::createSidePanel() {
                 }
             }
         refreshGhostTree();
-        if (any) {
-            updateVisibility();
-            setModified(true);
-        }
+        updateVisibility();  // (ghosts are shown only while it is down)
+        if (any) setModified(true);
     });
     treeButtons->addWidget(myGhostsButton);
     treeLayout->addWidget(myTreeButtons);
@@ -7934,7 +7932,9 @@ void MainWindow::updateVisibility() {
         // in the active view; each view has its own look).
         // Shown in a view: itself and every folder above it, in that view.
         auto shownIn = [&](int view) {
-            return p != mySketchEdited && !hiddenForOp(p, view) && p->lookIn(view).visible && ancestorsVisibleIn(it, view);
+            // (a ghost: only while Show ghosts is down, issue 240)
+            return p != mySketchEdited && !hiddenForOp(p, view) && p->lookIn(view).visible && ancestorsVisibleIn(it, view) &&
+                   (!p->ghost || (myGhostsButton && myGhostsButton->isChecked()));
         };
         const bool parentVisible = ancestorsVisibleIn(it, activeViewId());
         const bool visibleHere = p->lookIn(activeViewId()).visible;
