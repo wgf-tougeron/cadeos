@@ -491,6 +491,7 @@ struct OperationOptions {
     double previewLevel = 3;
 };
 OperationOptions gOptions;
+std::function<void()> iconsWhenNarrow(QWidget* row, const std::vector<QPushButton*>& buttons);  // (below)
 
 /// Points are drawn as filled circles, whatever the display mode.
 Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color) {
@@ -2888,59 +2889,25 @@ void MainWindow::createSidePanel() {
     treeButtons->addWidget(myGhostsButton);
     treeLayout->addWidget(myTreeButtons);
     // A narrow tree: the buttons show their icon only (their name stays the tooltip).
-    {
-        struct Narrow : QObject {
-            std::function<void()> fit;
-            bool eventFilter(QObject*, QEvent* e) override {
-                if (e->type() == QEvent::Resize) fit();
-                return false;
-            }
-        };
-        auto* narrow = new Narrow;
-        narrow->setParent(myTreeButtons);
-        const std::vector<QPushButton*> buttons{newColl, newLabelButton, myGhostsButton};
-        for (QPushButton* b : buttons) {
-            b->setProperty("fullText", b->text());
-            // Their text never keeps the tree wide: only their icon's width is a minimum.
-            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-            b->setMinimumWidth(30);
-        }
-        myFitTreeButtons = [this, buttons] {
-            int needed = 0;
-            for (QPushButton* b : buttons) {
-                QPushButton probe(b->icon(), b->property("fullText").toString());
-                needed += probe.sizeHint().width() + 6;
-            }
-            const bool iconsOnly = myTreeButtons->width() < needed;
-            for (QPushButton* b : buttons) {
-                const QString full = b->property("fullText").toString();
-                b->setText(iconsOnly ? QString() : full);
-                b->setToolTip(iconsOnly ? full : QString());
-            }
-        };
-        narrow->fit = [this] { myFitTreeButtons(); };
-        myTreeButtons->installEventFilter(narrow);
-    }
+    myFitTreeButtons = iconsWhenNarrow(myTreeButtons, {newColl, newLabelButton, myGhostsButton});
     // Saved cameras: a panel of their own (issue 187), above the tree: Save camera, New folder, New label; the cameras
     // (double click: applied to the active view), folders and labels renamed, reordered by drag and drop, deleted.
     myCamerasBox = new QWidget;
     {
         auto* layout = new QVBoxLayout(myCamerasBox);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* buttons = new QHBoxLayout;
+        auto* buttonRow = new QWidget;
+        auto* buttons = new QHBoxLayout(buttonRow);
+        buttons->setContentsMargins(0, 0, 0, 0);
         auto* save = new QPushButton(icons::saveView(), "Save camera");
         connect(save, &QPushButton::clicked, this, &MainWindow::saveCamera);
         auto* folderButton = new QPushButton(icons::newFolder(), "New folder");
         connect(folderButton, &QPushButton::clicked, this, [this] { newCameraItem(1); });
         auto* labelButton = new QPushButton(icons::newLabel(), "New label");
         connect(labelButton, &QPushButton::clicked, this, [this] { newCameraItem(2); });
-        for (QPushButton* b : {save, folderButton, labelButton}) {
-            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // (narrow: their icon; the name in the tooltip)
-            b->setMinimumWidth(30);
-            b->setToolTip(b->text());
-            buttons->addWidget(b);
-        }
-        layout->addLayout(buttons);
+        for (QPushButton* b : {save, folderButton, labelButton}) buttons->addWidget(b);
+        iconsWhenNarrow(buttonRow, {save, folderButton, labelButton});  // (like the tree's)
+        layout->addWidget(buttonRow);
         myCameraTree = new QTreeWidget;
         layout->addWidget(myCameraTree);
     }
@@ -7716,6 +7683,43 @@ Part* MainWindow::createGhostPoint(const gp_Pnt& at) {
 }
 
 /// Hide all (issue 191): every object hidden in the active view.
+/// A row of buttons: their text while the row has room for all of it, else their icon only (the text then their
+/// tooltip). Their text never keeps the row wide. Returns the fitting (called again if a text changes).
+namespace {
+std::function<void()> iconsWhenNarrow(QWidget* row, const std::vector<QPushButton*>& buttons) {
+    struct Narrow : QObject {
+        std::function<void()> fit;
+        bool eventFilter(QObject*, QEvent* e) override {
+            if (e->type() == QEvent::Resize) fit();
+            return false;
+        }
+    };
+    for (QPushButton* b : buttons) {
+        b->setProperty("fullText", b->text());
+        b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // only their icon's width is a minimum
+        b->setMinimumWidth(30);
+    }
+    auto fit = [row, buttons] {
+        int needed = 0;
+        for (QPushButton* b : buttons) {
+            QPushButton probe(b->icon(), b->property("fullText").toString());
+            needed += probe.sizeHint().width() + 6;
+        }
+        const bool iconsOnly = row->width() < needed;
+        for (QPushButton* b : buttons) {
+            const QString full = b->property("fullText").toString();
+            b->setText(iconsOnly ? QString() : full);
+            b->setToolTip(iconsOnly ? full : QString());
+        }
+    };
+    auto* narrow = new Narrow;
+    narrow->setParent(row);
+    narrow->fit = fit;
+    row->installEventFilter(narrow);
+    return fit;
+}
+}  // namespace
+
 void MainWindow::hideAll() {
     DLOG_SLOW("MainWindow::hideAll");
     for (QTreeWidgetItem* it : partItems())
