@@ -687,7 +687,7 @@ protected:
         }
         Handle(Graphic3d_Group) group = prs->NewGroup();
         group->SetGroupPrimitivesAspect(
-            new Graphic3d_AspectLine3d(Quantity_Color(0.50, 0.52, 0.56, Quantity_TOC_RGB), Aspect_TOL_SOLID, 1.2));
+            new Graphic3d_AspectLine3d(Quantity_Color(0.40, 0.42, 0.46, Quantity_TOC_RGB), Aspect_TOL_SOLID, 1.2));
         group->AddPrimitiveArray(segments);
     }
 };
@@ -712,7 +712,7 @@ void Viewer::setViewCube(bool on, int size) {
         cube->SetBoxColor(Quantity_Color(0.93, 0.95, 0.98, Quantity_TOC_RGB));
         for (const Handle(Prs3d_ShadingAspect)& style : {cube->BoxSideStyle(), cube->BoxEdgeStyle(), cube->BoxCornerStyle()})
             style->Aspect()->SetPolygonOffsets(Aspect_POM_Fill, 2.0f, 4.0f);  // (the facets behind their outlines)
-        cube->SetTextColor(Quantity_Color(0.36, 0.38, 0.42, Quantity_TOC_RGB));
+        cube->SetTextColor(Quantity_Color(0.28, 0.30, 0.34, Quantity_TOC_RGB));
         cube->Attributes()->TextAspect()->Aspect()->SetTextFontAspect(Font_FA_Bold);
         cube->SetDrawAxes(Standard_False);
         // The faces named like the standard views (issue 208): front = the face seen in the front view (-X).
