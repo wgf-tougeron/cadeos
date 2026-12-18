@@ -288,6 +288,10 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
             values[i] = v;
         }
     p->applyValues(values);
+    if (r.contains("contours")) {  // fillet, chamfer: each contour's table (given once the contours are found)
+        myContourRestore = r["contours"].toArray();
+        myFilletKeys.clear();
+    }
     if (r.contains("strengths")) {  // Tangent filling: each edge's strength
         myTangentStrengths.clear();
         for (const QJsonValue& v : r["strengths"].toArray()) myTangentStrengths.push_back(v.toDouble(1.0));

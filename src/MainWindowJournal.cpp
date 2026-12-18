@@ -201,6 +201,25 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     // later), on the objects made only when parametric.
     QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"inputs", remakeInputs}, {"values", values}};
     if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
+    // Fillet (variable radius), chamfer: each contour's table, in the contours' order.
+    if (myOp == Op::Fillet && p->currentTab() == 1) {
+        QJsonArray contours;
+        for (const QString& key : myFilletKeys) {
+            QJsonArray rows;
+            for (const auto& [position, radius] : myFilletRows.at(key)) rows.append(QJsonArray{position, radius});
+            contours.append(rows);
+        }
+        r["contours"] = contours;
+    }
+    if (myOp == Op::Chamfer) {
+        QJsonArray contours;
+        for (const QString& key : myFilletKeys) {
+            const ChamferValues& c = myChamferValues.at(key);
+            contours.append(QJsonObject{{"distance", c.distance}, {"distance1", c.distance1}, {"distance2", c.distance2},
+                                        {"distanceA", c.distanceA}, {"angle", c.angle}, {"otherFace", c.otherFace}});
+        }
+        r["contours"] = contours;
+    }
     // New face, Tangent: each edge's strength (the table's, not a panel value).
     if (myOp == Op::Face && p->currentTab() == 2) {
         QJsonArray strengths;

@@ -1205,6 +1205,10 @@ private:
     QWidget* myFilletTables = nullptr;
     QStringList myFilletKeys;  // the contours shown (first edge's index)
     std::map<QString, std::vector<std::pair<QString, QString>>> myFilletRows;  // contour -> (position, radius) texts
+    std::set<QString> myFilletEdited;  // the contours whose table was changed (the others: the uniform radius)
+    // Fillet, chamfer: each contour's values from the recipe (Edit, Update), in the contours' order, given
+    // to the contours once found.
+    QJsonArray myContourRestore;
     void rebuildFilletTables(const QStringList& keys, const std::vector<QString>& titles);
     void showFilletMarks(const std::vector<build::FilletContour>& contours,
                          const std::vector<std::vector<std::pair<double, double>>>& laws, bool points);

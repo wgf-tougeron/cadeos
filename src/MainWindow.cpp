@@ -5484,8 +5484,7 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
     for (int i = 0; i < keys.size(); ++i) {
         const QString key = keys[i];
         auto& rows = myFilletRows[key];
-        if (rows.empty())
-            rows = {{"0", NumberEdit::format(radius)}, {"1", NumberEdit::format(radius)}};
+        if (rows.empty()) rows = {{"0", NumberEdit::format(radius)}};  // (one point: the same radius all along)
         auto* box = new QWidget;
         auto* v = new QVBoxLayout(box);
         v->setContentsMargins(0, 4, 0, 4);
@@ -5502,6 +5501,7 @@ void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<
         }
         table->setMinimumHeight(table->verticalHeader()->defaultSectionSize() * 4);
         auto readBack = [this, key, table] {
+            myFilletEdited.insert(key);
             auto& rows = myFilletRows[key];
             rows.clear();
             for (int r = 0; r < table->rowCount(); ++r)
@@ -8958,6 +8958,8 @@ void MainWindow::startOp(Op op) {
             p->addWidget(variable, myFilletTables);
             myFilletKeys.clear();
             myFilletRows.clear();
+            myFilletEdited.clear();
+            myContourRestore = QJsonArray();
             break;
         }
         case Op::Chamfer: {  // in place; a table per contour: one distance, two, or distance and angle
@@ -8974,6 +8976,7 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "scale", "OCC factor", filletScale(), 1e-9, 1e9, 4, 10);
             myFilletKeys.clear();
             myChamferValues.clear();
+            myContourRestore = QJsonArray();
             break;
         }
         case Op::Sew:  // one object: sewn in place (or a copy); several: a new object, the inputs kept
@@ -10597,7 +10600,15 @@ void MainWindow::updateOp() {
                 keys << QString::number(subShapeMap(owner, TopAbs_EDGE).FindIndex(c.edges.front()));
                 titles.push_back(QString("%1 edge%2").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : ""));
             }
-            if (keys != myFilletKeys) rebuildChamferSides(keys, titles);
+            bool rebuild = keys != myFilletKeys;
+            for (int i = 0; i < keys.size() && i < myContourRestore.size(); ++i) {  // the recipe's (Edit, Update)
+                const QJsonObject o = myContourRestore[i].toObject();
+                myChamferValues[keys[i]] = {o["distance"].toString(), o["distance1"].toString(), o["distance2"].toString(),
+                                            o["distanceA"].toString(), o["angle"].toString(), o["otherFace"].toBool()};
+                rebuild = true;
+            }
+            myContourRestore = QJsonArray();
+            if (rebuild) rebuildChamferSides(keys, titles);
             std::vector<bool> swapped;  // Distance and angle: the other face
             std::vector<std::pair<double, double>> values;
             for (int i = 0; i < keys.size() && error.isEmpty(); ++i) {
@@ -10658,7 +10669,28 @@ void MainWindow::updateOp() {
                 titles.push_back(QString("%1 edge%2%3").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : "")
                                      .arg(c.closed ? ", closed" : ""));
             }
-            if (keys != myFilletKeys) rebuildFilletTables(keys, titles);
+            bool rebuild = keys != myFilletKeys;
+            // The recipe's tables (Edit, Update): by contour, in order.
+            for (int i = 0; i < keys.size() && i < myContourRestore.size(); ++i) {
+                auto& rows = myFilletRows[keys[i]];
+                rows.clear();
+                for (const QJsonValue& row : myContourRestore[i].toArray())
+                    rows.push_back({row.toArray().at(0).toString(), row.toArray().at(1).toString()});
+                myFilletEdited.insert(keys[i]);
+                rebuild = true;
+            }
+            myContourRestore = QJsonArray();
+            // A table never changed: the uniform radius (issue 231).
+            const QString uniform = NumberEdit::format(p->number("radius"));
+            for (const QString& key : keys)
+                if (!myFilletEdited.count(key)) {
+                    const std::vector<std::pair<QString, QString>> one{{"0", uniform}};
+                    if (myFilletRows[key] != one) {
+                        myFilletRows[key] = one;
+                        rebuild = true;
+                    }
+                }
+            if (rebuild) rebuildFilletTables(keys, titles);
             std::vector<std::vector<std::pair<double, double>>> laws;
             if (tab == 0) {
                 laws = {{{0.0, p->number("radius")}}};
