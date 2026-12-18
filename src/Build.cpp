@@ -60,6 +60,14 @@
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <Geom_Curve.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <GeomProjLib.hxx>
+#include <GeomAdaptor_Surface.hxx>
+#include <GeomAdaptor_Curve.hxx>
+#include <Adaptor3d_CurveOnSurface.hxx>
+#include <GeomFill_SimpleBound.hxx>
+#include <GeomFill_BoundWithSurf.hxx>
+#include <GeomFill_ConstrainedFilling.hxx>
 #include <GeomConvert.hxx>
 #include <GeomConvert_CompCurveToBSplineCurve.hxx>
 #include <BRepLProp_CLProps.hxx>
@@ -775,6 +783,92 @@ TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& shapes, QString* error)
         BRepBuilderAPI_MakeEdge edge(joined.BSplineCurve());
         if (!edge.IsDone()) return fail(error, "The merged edge cannot be made.");
         return edge.Edge();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
+TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const std::vector<TopoDS_Shape>& supports,
+                            const std::vector<double>& strengths, std::vector<int>& matched, QString* error) {
+    matched.assign(edgeShapes.size(), -1);
+    std::vector<TopoDS_Edge> edges;
+    for (const TopoDS_Shape& s : edgeShapes)
+        for (TopExp_Explorer e(s, TopAbs_EDGE); e.More(); e.Next())
+            if (!BRep_Tool::Degenerated(TopoDS::Edge(e.Current()))) edges.push_back(TopoDS::Edge(e.Current()));
+    if (edges.size() != edgeShapes.size() || edges.size() < 3 || edges.size() > 4)
+        return fail(error, "Give 3 or 4 edges forming a closed contour.");
+    try {
+        Bnd_Box box;
+        for (const TopoDS_Edge& e : edges) BRepBndLib::Add(e, box);
+        const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+        const double tol = std::max(1e-7, 1e-6 * size);
+        // Each edge's support: a face it lies on (one of its edges, or on its surface everywhere).
+        for (size_t i = 0; i < edges.size(); ++i)
+            for (size_t k = 0; k < supports.size() && matched[i] < 0; ++k) {
+                if (supports[k].ShapeType() != TopAbs_FACE) continue;
+                const TopoDS_Face& face = TopoDS::Face(supports[k]);
+                bool on = false;
+                for (TopExp_Explorer fe(face, TopAbs_EDGE); fe.More() && !on; fe.Next()) on = fe.Current().IsSame(edges[i]);
+                if (!on) {
+                    BRepAdaptor_Curve c(edges[i]);
+                    on = true;
+                    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+                    for (int k2 = 0; k2 <= 4 && on; ++k2) {
+                        const gp_Pnt p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k2 / 4);
+                        GeomAPI_ProjectPointOnSurf projector(p, surface);
+                        on = projector.NbPoints() > 0 && projector.LowerDistance() < 1e3 * tol;
+                    }
+                }
+                if (on) matched[i] = int(k);
+            }
+        // The contour, in order (the boundaries one after the other, each oriented along it).
+        Handle(TopTools_HSequenceOfShape) in = new TopTools_HSequenceOfShape, wires;
+        for (const TopoDS_Edge& e : edges) in->Append(e);
+        ShapeAnalysis_FreeBounds::ConnectEdgesToWires(in, 1e3 * tol, Standard_False, wires);
+        if (wires.IsNull() || wires->Length() != 1 || !BRep_Tool::IsClosed(wires->Value(1)))
+            return fail(error, "The edges do not form one closed contour.");
+        std::vector<Handle(GeomFill_Boundary)> bounds;
+        std::vector<std::pair<Handle(GeomFill_BoundWithSurf), double>> constrained;
+        for (BRepTools_WireExplorer w(TopoDS::Wire(wires->Value(1))); w.More(); w.Next()) {
+            const TopoDS_Edge& e = w.Current();
+            int index = -1;  // which of the given edges (its support, its strength)
+            for (size_t i = 0; i < edges.size() && index < 0; ++i)
+                if (edges[i].IsSame(e)) index = int(i);
+            double f, l;
+            Handle(Geom_Curve) curve = BRep_Tool::Curve(e, f, l);
+            if (curve.IsNull()) return fail(error, "An edge has no 3D curve.");
+            Handle(Geom_TrimmedCurve) piece = new Geom_TrimmedCurve(curve, f, l);
+            if (e.Orientation() == TopAbs_REVERSED) piece->Reverse();
+            if (index >= 0 && matched[size_t(index)] >= 0) {  // tangent to its support face
+                const TopoDS_Face& face = TopoDS::Face(supports[size_t(matched[size_t(index)])]);
+                const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+                Handle(Geom2d_Curve) pcurve = GeomProjLib::Curve2d(piece, piece->FirstParameter(), piece->LastParameter(), surface);
+                if (pcurve.IsNull()) return fail(error, "An edge cannot be put on its face.");
+                Handle(Geom2dAdaptor_Curve) c2d = new Geom2dAdaptor_Curve(pcurve, piece->FirstParameter(), piece->LastParameter());
+                Handle(GeomAdaptor_Surface) s = new GeomAdaptor_Surface(surface);
+                Handle(GeomFill_BoundWithSurf) bound = new GeomFill_BoundWithSurf(Adaptor3d_CurveOnSurface(c2d, s), tol, 1e-3);
+                bounds.push_back(bound);
+                const double strength = size_t(index) < strengths.size() ? strengths[size_t(index)] : 1.0;
+                constrained.emplace_back(bound, strength);
+            } else {
+                bounds.push_back(new GeomFill_SimpleBound(new GeomAdaptor_Curve(piece), tol, 1e-3));
+            }
+        }
+        GeomFill_ConstrainedFilling filling(8, 2);
+        if (bounds.size() == 3) filling.Init(bounds[0], bounds[1], bounds[2]);
+        else filling.Init(bounds[0], bounds[1], bounds[2], bounds[3]);
+        bool changed = false;
+        for (const auto& [bound, strength] : constrained)
+            if (std::abs(strength - 1.0) > 1e-12) {
+                filling.SetDomain(std::max(1e-3, strength), bound);
+                changed = true;
+            }
+        if (changed) filling.ReBuild();
+        const Handle(Geom_BSplineSurface) surface = filling.Surface();
+        if (surface.IsNull()) return fail(error, "The face cannot be made.");
+        BRepBuilderAPI_MakeFace face(surface, tol);
+        if (!face.IsDone()) return fail(error, "The face cannot be made.");
+        return face.Face();
     } catch (const Standard_Failure& f) {
         return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
     }

@@ -281,6 +281,10 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
             values[i] = v;
         }
     p->applyValues(values);
+    if (r.contains("strengths")) {  // Tangent filling: each edge's strength
+        myTangentStrengths.clear();
+        for (const QJsonValue& v : r["strengths"].toArray()) myTangentStrengths.push_back(v.toDouble(1.0));
+    }
     // A snapped point: where its shape puts it now.
     if (const QJsonObject snap = r["snap"].toObject(); !snap.isEmpty()) {
         gp_Pnt at;

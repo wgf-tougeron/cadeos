@@ -346,10 +346,10 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, TangentFilling };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
-        return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
+        return op == Op::TangentFilling || op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
                op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary;  // (Triangulate: offered, issue 157)
     }
     static const std::map<Op, QString>& opTitles();
@@ -733,6 +733,8 @@ private:
     Part* createGhostPoint(const gp_Pnt& at);
     QJsonObject snapRecipe(const QJsonObject& ref, const gp_Pnt& point) const;  // a snapped point's place on its shape
     bool snappedPoint(const QJsonObject& snap, gp_Pnt& point, QString& error);
+    class QTableWidget* myTangentTable = nullptr;  // Tangent filling: per edge, its support and strength
+    std::vector<double> myTangentStrengths;
     bool myGrabIso = false;  // New edge from a face: the mouse mode moves the iso-line (issue 225)
     void updateIsoGrab(const QPoint& pixel);
     bool myGrabStarted = false;    // the cursor moved in the view since the mode started
