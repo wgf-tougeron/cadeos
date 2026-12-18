@@ -15887,9 +15887,9 @@ void MainWindow::setSketchTool(SketchTool tool) {
 void MainWindow::faceSketchPlane() {
     DLOG_SLOW("MainWindow::faceSketchPlane");
     if (!mySketching) return;
-    // Like Look at face: a smooth turn about the rotation center, no pan, no zoom; the sketch's Y up and its X to
-    // the right, so that Horizontal / Vertical (along X / Y) look so.
-    myViewer->lookAt(mySketch.plane.Direction(), {mySketch.plane.YDirection()}, true);
+    // Like Look at face: the shortest smooth turn about the rotation center, no pan, no zoom (the view's up is not
+    // imposed).
+    myViewer->lookAt(mySketch.plane.Direction());
     updateSketchDisplay();
 }
 
