@@ -5330,7 +5330,7 @@ void MainWindow::updateInstantOp() {
                 }
             } else {
                 const double look = selectedLook(myOp == Op::Deflection);
-                const double v = myOp == Op::Deflection ? std::round(-std::log10(look > 0 ? look : gDefaultDeflection) * 2) / 2 : look * 100;
+                const double v = myOp == Op::Deflection ? std::round(-std::log10(look > 0 ? look : gDefaultDeflection) * 2) / 2 : look;
                 key = QString::number(v, 'g', 17);
                 if (key != myInstantValue) {
                     myInstantValue = key;
@@ -6052,9 +6052,9 @@ void MainWindow::updateLookOp() {
         return;
     }
     const double value = p->number("value");
-    if (!precision && (value < 0 || value > 100)) {
+    if (!precision && (value < 0 || value > 1)) {
         restoreLooks();
-        p->setStatus("Transparency: from 0 to 100 %.", true);
+        p->setStatus("Transparency: from 0 (opaque) to 1.", true);
         return;
     }
     // Precision level n: deviation coefficient 10^-n.
@@ -14882,7 +14882,12 @@ void MainWindow::connectViewer(Viewer* view) {
     connect(view, &Viewer::voidClicked, this, [this] {
         if (!myPanel || myAgentStart || (myOp != Op::ChangeColor && myOp != Op::Transparency && myOp != Op::Deflection)) return;
         QTimer::singleShot(0, this, [this] {
-            if (myPanel && (myOp == Op::ChangeColor || myOp == Op::Transparency || myOp == Op::Deflection)) finishOperation(false);
+            if (!myPanel || !(myOp == Op::ChangeColor || myOp == Op::Transparency || myOp == Op::Deflection)) return;
+            finishOperation(false);
+            // ...and the selection emptied, like a click in the void out of an operation (issue 242).
+            myViewer->context()->ClearSelected(Standard_True);
+            onViewerSelectionChanged();
+            myTree->clearSelection();
         });
     });
     connect(view, &Viewer::circleSelectionChanged, this, [this](bool on) {
