@@ -272,11 +272,29 @@ void levelValues(const TopoDS_Shape& shape, double level, double& deflection, do
 }
 
 namespace {
+/// The edges as separate straight segments, each with its own two points (lone points kept).
+Mesh segmentsOf(const Mesh& mesh) {
+    Mesh out;
+    for (const auto& polyline : mesh.lines)
+        for (size_t k = 1; k < polyline.size(); ++k) {
+            const int a = int(out.nodes.size());
+            out.nodes.push_back(mesh.nodes[size_t(polyline[k - 1])]);
+            out.nodes.push_back(mesh.nodes[size_t(polyline[k])]);
+            out.lines.push_back({a, a + 1});
+        }
+    for (int i : mesh.points) {
+        out.points.push_back(int(out.nodes.size()));
+        out.nodes.push_back(mesh.nodes[size_t(i)]);
+    }
+    return out;
+}
+
 bool writeFile(const QString& path, Format format, const Mesh& mesh, bool ascii, double scale, QString* error) {
     const QString name = QFileInfo(path).completeBaseName();
-    const QByteArray data = format == Format::Stl   ? stl(mesh, name, ascii, scale)
-                            : format == Format::Obj ? obj(mesh, name, scale)
-                                                    : vtk(mesh, name, ascii, scale);
+    const QByteArray data = format == Format::Stl           ? stl(mesh, name, ascii, scale)
+                            : format == Format::Obj         ? obj(mesh, name, scale)
+                            : format == Format::VtkSegments ? vtk(segmentsOf(mesh), name, ascii, scale)
+                                                            : vtk(mesh, name, ascii, scale);
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) {
         if (error) *error = "Cannot write " + path + ": " + file.errorString();

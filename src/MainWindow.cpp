@@ -13829,10 +13829,13 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
                                  ExportReport& report) {
     DLOG_SLOW("MainWindow::writeExportItem");
     QString path = givenPath;
-    // STL holds triangles only: a shape without faces (edges, points) goes to VTK instead (issue 112).
+    // STL holds triangles only: a shape without faces (edges, points) goes to VTK instead (issue 112), its edges
+    // cut into separate segments like STL's triangles (issue 238).
+    bool segments = false;
     if (format == 0 && !item.shape.IsNull() && !TopExp_Explorer(item.shape, TopAbs_FACE).More() &&
         TopExp_Explorer(item.shape, TopAbs_VERTEX).More()) {
         format = 1;
+        segments = true;
         const QFileInfo info(path);
         path = info.dir().filePath(info.completeBaseName() + ".vtk");
     }
@@ -13877,6 +13880,7 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
         meshexport::Triangles triangles;
         const auto fileFormat = format == 0   ? meshexport::Format::Stl
                                 : format == 2 ? meshexport::Format::Obj
+                                : segments    ? meshexport::Format::VtkSegments
                                               : meshexport::Format::Vtk;
         meshview::Settings others = meshview::Settings::fromJson(c.meshSettings);
         QStringList failed;

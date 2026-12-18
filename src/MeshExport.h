@@ -46,7 +46,9 @@ struct Report {
 /// thread several times a second while the faces are meshed (in other threads).
 using Progress = std::function<bool(int, int, std::size_t)>;
 
-enum class Format { Stl, Vtk, Obj };
+/// VtkSegments: VTK with every edge cut into its straight segments, each with its own two points (what STL
+/// does with triangles): a shape without faces asked in STL (issue 238).
+enum class Format { Stl, Vtk, Obj, VtkSegments };
 
 /// Writes the faces of a shape as a triangle mesh; coordinates multiplied by
 /// `scale` (units). False with a message if it cannot (no faces, file...).
