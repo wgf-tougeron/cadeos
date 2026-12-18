@@ -6463,6 +6463,9 @@ void MainWindow::finishOperation(bool accept) {
         for (const auto& up : myParts) {
             Part* c = up.get();
             if (c == part || chain.count(c->uid)) continue;
+            // What this very operation made (Detach's piece...) is made from the state before: it stays on the
+            // ghost (on the new object, a second Detach made it out of date and Update took other faces).
+            if (!before.count(c->id)) continue;
             bool touched = false;
             for (qint64& u : c->parents)
                 if (u == old) u = fresh, touched = true;
