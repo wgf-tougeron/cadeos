@@ -15164,6 +15164,7 @@ void MainWindow::updateInfo() {
         QString title;
         std::vector<std::pair<QString, QString>> rows;
     };
+    std::vector<std::pair<QString, gp_XYZ>> pointList;  // the points selected: name, coordinates
     Section measures{"Measures", {}}, points{"Points", {}}, vectors{"Vectors", {}}, meshes{"Meshes", {}},
         files{"Imported from", {}};
     // Volume of the solids, area of the faces, length of the edges (each counted once; issue 127), only when asked
@@ -15232,7 +15233,7 @@ void MainWindow::updateInfo() {
                                           lines3(BRep_Tool::Pnt(a).XYZ(), "") +
                                           QString("<br><span class='g'>length</span> %1").arg(num(d.Modulus())));
         } else if (p->shape.ShapeType() == TopAbs_VERTEX) {
-            points.rows.emplace_back(p->name.toHtmlEscaped(), lines3(BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ(), ""));
+            pointList.emplace_back(p->name, BRep_Tool::Pnt(TopoDS::Vertex(p->shape)).XYZ());
         }
         // Imported: the file it came from ("Path", once each, copyable; issue 219).
         if (!p->sourceFile.isEmpty() &&
@@ -15250,7 +15251,14 @@ void MainWindow::updateInfo() {
     }
     for (const SubShape& s : selectedSubShapes())
         if (s.shape.ShapeType() == TopAbs_VERTEX)
-            points.rows.emplace_back(s.name.toHtmlEscaped(), lines3(BRep_Tool::Pnt(TopoDS::Vertex(s.shape)).XYZ(), ""));
+            pointList.emplace_back(s.name, BRep_Tool::Pnt(TopoDS::Vertex(s.shape)).XYZ());
+    // Points: X, Y, Z each with its copy button; several points: each one's name first.
+    for (const auto& [name, at] : pointList) {
+        if (pointList.size() > 1) points.rows.emplace_back(name.toHtmlEscaped(), QString());
+        points.rows.emplace_back("X", copyable(num(at.X())));
+        points.rows.emplace_back("Y", copyable(num(at.Y())));
+        points.rows.emplace_back("Z", copyable(num(at.Z())));
+    }
     // A selected folder: only the file it was imported from (all its objects come from that one file).
     for (QTreeWidgetItem* folder : selectedFolders()) {
         if (isLabel(folder)) continue;
