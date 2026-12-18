@@ -28,7 +28,7 @@ struct Settings {
     double cellSize = 0;  // Mefisto: the elements' longest side, model units, the same everywhere (0: from the level)
     // OpenCascade: the largest distance between the triangles and the surface (model units, or a
     // fraction of each edge's length when relative) and between two segments' directions (degrees);
-    // 0: from the level.
+    // 0: not used (from the level).
     double deviation = 0;
     double angle = 0;
     bool relative = false;
@@ -36,19 +36,22 @@ struct Settings {
     static Settings fromJson(const QJsonObject& json);
 };
 
-/// The meshers offered (one for now).
+/// The meshers offered (Triangulate: one tab each).
 QStringList meshers();
 
 /// The meshing options, described once: Triangulate's panel and the export options are built
 /// from this list (same names, labels and kinds), so that both always offer the same ones.
-/// Values travel as JSON (Settings::toJson / fromJson): a choice as its text, a number as is.
+/// Values travel as JSON (Settings::toJson / fromJson): a choice as its text, a number as is,
+/// a check as a boolean. The mesher itself is not one of them (Triangulate: the tab).
 struct Option {
-    enum class Kind { Choice, Stepped, Number };
+    enum class Kind { Choice, Stepped, Number, Check };
     QString name;   // the JSON key
     QString label;  // shown
     Kind kind = Kind::Stepped;
     QStringList items;  // a choice's
     double step = 0.5;  // a stepped number's
+    QString mesher;     // the mesher it is for (empty: every one)
+    bool forMesher(const QString& m) const { return mesher.isEmpty() || mesher == m; }
 };
 std::vector<Option> options();
 

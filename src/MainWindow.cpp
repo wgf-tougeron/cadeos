@@ -9419,16 +9419,22 @@ void MainWindow::startOp(Op op) {
                     start = meshview::Settings::fromJson(q->meshSettings);
                     break;
                 }
-            for (const meshview::Option& o : meshview::options()) {  // the same as the export options
-                if (o.kind == meshview::Option::Kind::Choice) p->addChoice(-1, o.name, o.label, o.items);
-                else if (o.kind == meshview::Option::Kind::Number)
-                    p->addNumber(-1, o.name, o.label, start.toJson()[o.name].toDouble(), 0, 1e12, 6, 0);
-                else p->addStepped(-1, o.name, o.label, start.toJson()[o.name].toDouble(), o.step);
+            // One tab per mesher, its options (the same as the export options); a field is named
+            // "mesher/option" (an option of every mesher is in each tab).
+            const QJsonObject values = start.toJson();
+            for (const QString& mesher : meshview::meshers()) {
+                const int tab = p->addTab(mesher);
+                for (const meshview::Option& o : meshview::options()) {
+                    if (!o.forMesher(mesher)) continue;
+                    const QString name = mesher + "/" + o.name;
+                    using K = meshview::Option::Kind;
+                    if (o.kind == K::Choice) p->addChoice(tab, name, o.label, o.items);
+                    else if (o.kind == K::Check) p->addOption(tab, name, o.label, values[o.name].toBool());
+                    else if (o.kind == K::Number) p->addNumber(tab, name, o.label, values[o.name].toDouble(), 0, 1e12, 6, 0);
+                    else p->addStepped(tab, name, o.label, values[o.name].toDouble(), o.step);
+                }
             }
-            {
-                QString ignored;
-                p->setValues(start.toJson(), &ignored);
-            }
+            p->setCurrentTab(std::max(0, int(meshview::meshers().indexOf(start.mesher))));
             break;
         }
         case Op::ChangeColor: {
@@ -13758,7 +13764,24 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     std::vector<std::pair<meshview::Option, QWidget*>> meshEdits;
     std::vector<std::pair<QString, QLayout*>> meshRows;
     NumberEdit* level = nullptr;  // (for the note below)
+    auto* mesherCombo = new QComboBox;  // the mesher: only its options are shown
+    mesherCombo->addItems(meshview::meshers());
+    mesherCombo->setCurrentIndex(std::max(0, int(meshview::meshers().indexOf(meshStart["mesher"].toString()))));
+    {
+        auto* row = new QHBoxLayout;
+        row->addWidget(mesherCombo, 1);
+        meshRows.emplace_back("Mesher", row);
+    }
     for (const meshview::Option& o : meshview::options()) {
+        if (o.kind == meshview::Option::Kind::Check) {
+            auto* box = new QCheckBox;
+            box->setChecked(meshStart[o.name].toBool());
+            auto* row = new QHBoxLayout;
+            row->addWidget(box, 1);
+            meshEdits.emplace_back(o, box);
+            meshRows.emplace_back(o.label, row);
+            continue;
+        }
         if (o.kind == meshview::Option::Kind::Choice) {
             auto* combo = new QComboBox;
             combo->addItems(o.items);
@@ -13800,6 +13823,13 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
     auto* meshForm = new QFormLayout(meshBox);
     meshForm->setContentsMargins(0, 0, 0, 0);
     for (const auto& [label, row] : meshRows) meshForm->addRow(label, row);
+    // The rows of the options of the mesher chosen only.
+    auto showMesherRows = [meshForm, mesherCombo, &meshEdits, &meshRows] {
+        for (size_t i = 0; i < meshEdits.size(); ++i)  // (meshRows: the mesher's row first)
+            meshForm->setRowVisible(meshRows[i + 1].second, meshEdits[i].first.forMesher(mesherCombo->currentText()));
+    };
+    showMesherRows();
+    connect(mesherCombo, &QComboBox::currentIndexChanged, &dialog, showMesherRows);
     meshForm->addRow("", levelNote);
     meshForm->addRow("", ascii);
     meshForm->addRow("Units", units);
@@ -13844,9 +13874,12 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
 
     // The meshing options, read back by name (invalid numbers: refused below).
     bool levelOk = true;
-    QJsonObject meshValues;
+    QJsonObject meshValues{{"mesher", mesherCombo->currentText()}};
     for (const auto& [o, w] : meshEdits) {
-        if (auto* combo = qobject_cast<QComboBox*>(w)) {
+        if (!o.forMesher(mesherCombo->currentText())) continue;
+        if (auto* box = qobject_cast<QCheckBox*>(w)) {
+            meshValues[o.name] = box->isChecked();
+        } else if (auto* combo = qobject_cast<QComboBox*>(w)) {
             meshValues[o.name] = combo->currentText();
         } else if (auto* edit = qobject_cast<NumberEdit*>(w)) {
             bool ok = false;
@@ -17996,10 +18029,17 @@ void MainWindow::toggleMesh(Part* part) {
 void MainWindow::applyTriangulate(std::set<int>& changed) {
     DLOG_SLOW("MainWindow::applyTriangulate");
     if (!myOpPanel) return;
-    QJsonObject values;
-    for (const meshview::Option& o : meshview::options())
-        values[o.name] = o.kind == meshview::Option::Kind::Choice ? QJsonValue(o.items.value(myOpPanel->choice(o.name)))
-                                                                   : QJsonValue(myOpPanel->number(o.name));
+    // The current tab's mesher, with its options.
+    const QString mesher = meshview::meshers().value(std::max(0, myOpPanel->currentTab()));
+    QJsonObject values{{"mesher", mesher}};
+    for (const meshview::Option& o : meshview::options()) {
+        if (!o.forMesher(mesher)) continue;
+        const QString name = mesher + "/" + o.name;
+        using K = meshview::Option::Kind;
+        values[o.name] = o.kind == K::Choice  ? QJsonValue(o.items.value(myOpPanel->choice(name)))
+                         : o.kind == K::Check ? QJsonValue(myOpPanel->option(name))
+                                              : QJsonValue(myOpPanel->number(name));
+    }
     const meshview::Settings settings = meshview::Settings::fromJson(values);
     std::vector<Part*> parts;
     for (const TopoDS_Shape& s : myOpPanel->shapes("shapes"))

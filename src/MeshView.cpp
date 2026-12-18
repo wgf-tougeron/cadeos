@@ -48,7 +48,7 @@ namespace meshview {
 
 QJsonObject Settings::toJson() const {
     return QJsonObject{{"mesher", mesher}, {"level", level}, {"cellSize", cellSize}, {"deviation", deviation},
-                       {"angle", angle}, {"relative", relative ? "Yes" : "No"}};
+                       {"angle", angle}, {"relative", relative}};
 }
 
 Settings Settings::fromJson(const QJsonObject& json) {
@@ -58,19 +58,19 @@ Settings Settings::fromJson(const QJsonObject& json) {
     s.cellSize = std::max(0.0, json["cellSize"].toDouble(s.cellSize));
     s.deviation = std::max(0.0, json["deviation"].toDouble(s.deviation));
     s.angle = std::clamp(json["angle"].toDouble(s.angle), 0.0, 180.0);
-    s.relative = json["relative"].toString() == "Yes";
+    s.relative = json["relative"].toBool(s.relative);
     return s;
 }
 
 QStringList meshers() { return {"OpenCascade", "Mefisto"}; }
 
 std::vector<Option> options() {
-    return {{"mesher", "Mesher", Option::Kind::Choice, meshers(), 0},
-            {"level", "Level of detail", Option::Kind::Stepped, {}, 0.5},
-            {"cellSize", "Element size (Mefisto; 0: by the level)", Option::Kind::Number, {}, 0},
-            {"deviation", "Surface deviation (OpenCascade; 0: by the level)", Option::Kind::Number, {}, 0},
-            {"angle", "Angular deviation, degrees (OpenCascade; 0: by the level)", Option::Kind::Number, {}, 0},
-            {"relative", "Deviation relative to each edge's length (OpenCascade)", Option::Kind::Choice, {"No", "Yes"}, 0}};
+    using K = Option::Kind;
+    return {{"level", "Level", K::Stepped, {}, 0.5},
+            {"deviation", "Deviation", K::Number, {}, 0, "OpenCascade"},
+            {"angle", QString::fromUtf8("Angle (°)"), K::Number, {}, 0, "OpenCascade"},
+            {"relative", "Relative", K::Check, {}, 0, "OpenCascade"},
+            {"cellSize", "Element size", K::Number, {}, 0, "Mefisto"}};
 }
 
 namespace {
