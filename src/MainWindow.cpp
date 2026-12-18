@@ -17290,7 +17290,8 @@ void MainWindow::makeGhost(Part* p) {
 
 /// The ghosts' rows: shown while Show ghosts is down (gray, bold, named after their operation), hidden otherwise.
 void MainWindow::refreshGhostTree() {
-    scheduleStatusCounts();  // (the number of ghosts: in the status bar, issue 209)
+    if (myStatusTimer) myStatusTimer->start();  // (the number of ghosts: in the status bar, issue 209; never the
+                                                // Journal again: a hovered link's marks would go at once)
     if (!myTree) return;
     const bool show = myGhostsButton && myGhostsButton->isChecked();
     QSignalBlocker block(myTree);

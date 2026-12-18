@@ -3,6 +3,10 @@
 #include "LineageGutter.h"
 #include "Log.h"
 #include "MainWindow.h"
+
+#include <QTextCursor>
+
+#include <QTextDocument>
 QJsonObject subShapeSignature(const TopoDS_Shape& s);
 #include "OpPanel.h"
 #include "Viewer.h"
@@ -575,6 +579,13 @@ bool MainWindow::journalLinkTargets(const QUrl& url, std::vector<Part*>& marked,
         take(QJsonObject{{"uid", parts[1].toLongLong()}, {"type", parts[2].toInt()}, {"index", parts[3].toInt()}, {"geom", parts[4]}});
     } else if (parts[0] == "obj") {
         take(QJsonObject{{"uid", parts[1].toLongLong()}});
+    } else if (parts[0] == "fold") {  // an operation's name: what it made (or changed in place)
+        const int i = parts[1].toInt();
+        if (i < 0 || i >= myJournal.size()) return false;
+        const QJsonObject e = myJournal[i].toObject();
+        for (const char* key : {"made", "changed"})
+            for (const QJsonValue& v : e[key].toArray()) take(QJsonObject{{"uid", v.toObject()["uid"]}});
+        if (marked.empty()) return false;
     } else {
         return false;
     }
@@ -583,6 +594,27 @@ bool MainWindow::journalLinkTargets(const QUrl& url, std::vector<Part*>& marked,
 
 /// The cursor over a journal link: what it names marked in the tree and the view (#ff0055); off when it leaves.
 void MainWindow::journalLinkHovered(const QUrl& url) {
+    // The name under the cursor highlighted in the Journal too (white on #ff0055), every place it is written.
+    {
+        QList<QTextEdit::ExtraSelection> lit;
+        const QString href = url.toString();
+        if (!href.isEmpty() && !href.startsWith("copy:")) {
+            QTextDocument* doc = myJournalView->document();
+            for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
+                for (auto it = b.begin(); !it.atEnd(); ++it) {
+                    const QTextFragment f = it.fragment();
+                    if (f.charFormat().anchorHref() != href || f.text().trimmed().isEmpty()) continue;
+                    QTextEdit::ExtraSelection s;
+                    s.cursor = QTextCursor(doc);
+                    s.cursor.setPosition(f.position());
+                    s.cursor.setPosition(f.position() + f.length(), QTextCursor::KeepAnchor);
+                    s.format.setBackground(QColor(0xff, 0x00, 0x55));
+                    s.format.setForeground(Qt::white);
+                    lit.append(s);
+                }
+        }
+        myJournalView->setExtraSelections(lit);
+    }
     std::vector<Part*> parts;
     std::vector<TopoDS_Shape> shapes;
     if (url.isEmpty() || !journalLinkTargets(url, parts, shapes)) {
