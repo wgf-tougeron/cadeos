@@ -41,12 +41,14 @@
 #include "Rn.h"      // MEFISTO2 (third_party/mefisto2): its types
 #include "aptrte.h"  // its planar triangulation
 
+#include <algorithm>
 #include <cmath>
 
 namespace meshview {
 
 QJsonObject Settings::toJson() const {
-    return QJsonObject{{"mesher", mesher}, {"level", level}, {"cellSize", cellSize}};
+    return QJsonObject{{"mesher", mesher}, {"level", level}, {"cellSize", cellSize}, {"deviation", deviation},
+                       {"angle", angle}, {"relative", relative ? "Yes" : "No"}};
 }
 
 Settings Settings::fromJson(const QJsonObject& json) {
@@ -54,6 +56,9 @@ Settings Settings::fromJson(const QJsonObject& json) {
     s.mesher = json["mesher"].toString(s.mesher);
     s.level = json["level"].toDouble(s.level);
     s.cellSize = std::max(0.0, json["cellSize"].toDouble(s.cellSize));
+    s.deviation = std::max(0.0, json["deviation"].toDouble(s.deviation));
+    s.angle = std::clamp(json["angle"].toDouble(s.angle), 0.0, 180.0);
+    s.relative = json["relative"].toString() == "Yes";
     return s;
 }
 
@@ -62,7 +67,10 @@ QStringList meshers() { return {"OpenCascade", "Mefisto"}; }
 std::vector<Option> options() {
     return {{"mesher", "Mesher", Option::Kind::Choice, meshers(), 0},
             {"level", "Level of detail", Option::Kind::Stepped, {}, 0.5},
-            {"cellSize", "Element size (Mefisto; 0: by the level)", Option::Kind::Number, {}, 0}};
+            {"cellSize", "Element size (Mefisto; 0: by the level)", Option::Kind::Number, {}, 0},
+            {"deviation", "Surface deviation (OpenCascade; 0: by the level)", Option::Kind::Number, {}, 0},
+            {"angle", "Angular deviation, degrees (OpenCascade; 0: by the level)", Option::Kind::Number, {}, 0},
+            {"relative", "Deviation relative to each edge's length (OpenCascade)", Option::Kind::Choice, {"No", "Yes"}, 0}};
 }
 
 namespace {
@@ -467,12 +475,17 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
     }
     auto mesh = std::make_shared<Mesh>();
     try {
+        // The level gives what is not set: 10^-level of the shape's size (relative: of each edge's
+        // length), and its angle.
         double deflection = 0, angleDeg = 0;
         meshexport::levelValues(geometry, settings.level, deflection, angleDeg);
+        if (settings.relative) deflection = std::pow(10.0, -settings.level);
+        if (settings.deviation > 0) deflection = settings.deviation;
+        if (settings.angle > 0) angleDeg = settings.angle;
         // A copy: the object's own display tessellation is left as it is.
         const TopoDS_Shape copy = BRepBuilderAPI_Copy(geometry, true, false).Shape();
         BRepTools::Clean(copy);
-        BRepMesh_IncrementalMesh(copy, deflection, false, angleDeg * M_PI / 180, true);
+        BRepMesh_IncrementalMesh(copy, deflection, settings.relative, angleDeg * M_PI / 180, true);
         TopTools_IndexedMapOfShape faces;
         TopExp::MapShapes(copy, TopAbs_FACE, faces);
         mesh->faceCount = faces.Extent();
@@ -506,7 +519,8 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
             const TopoDS_Edge& edge = TopoDS::Edge(edgeFaces.FindKey(i));
             if (BRep_Tool::Degenerated(edge)) continue;
             BRepAdaptor_Curve curve(edge);
-            GCPnts_TangentialDeflection points(curve, angleDeg * M_PI / 180, deflection);
+            const double edgeDeflection = settings.relative ? deflection * GCPnts_AbscissaPoint::Length(curve) : deflection;
+            GCPnts_TangentialDeflection points(curve, angleDeg * M_PI / 180, edgeDeflection);
             std::vector<gp_Pnt> polyline;
             for (int k = 1; k <= points.NbPoints(); ++k) polyline.push_back(points.Value(k));
             if (polyline.size() < 2) continue;

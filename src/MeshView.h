@@ -26,6 +26,12 @@ struct Settings {
     QString mesher = "OpenCascade";
     double level = 3;  // linear deflection 10^-level of the shape's size, the angle follows
     double cellSize = 0;  // Mefisto: the elements' longest side, model units, the same everywhere (0: from the level)
+    // OpenCascade: the largest distance between the triangles and the surface (model units, or a
+    // fraction of each edge's length when relative) and between two segments' directions (degrees);
+    // 0: from the level.
+    double deviation = 0;
+    double angle = 0;
+    bool relative = false;
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject& json);
 };
