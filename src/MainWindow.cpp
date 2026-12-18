@@ -15128,7 +15128,7 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
 
 /// Each view's camera history (issue 186): a camera remembered as soon as it stops moving (the button released after
 /// a rotation or a pan, the end of a smooth move to a standard view...), the wheel's zoom 0.2 s after its last notch;
-/// the last 10 before it too.
+/// the last 100 before it too.
 void MainWindow::recordCameras() {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const bool held = QGuiApplication::mouseButtons() != Qt::NoButton || now - myLastWheelMs < 200;
@@ -15147,7 +15147,7 @@ void MainWindow::recordCameras() {
         h.keys.resize(size_t(h.index + 1));
         h.states.push_back(view->cameraState());
         h.keys.push_back(key);
-        while (h.states.size() > 11) {  // this one and the 10 before
+        while (h.states.size() > 101) {  // this one and the 100 before
             h.states.erase(h.states.begin());
             h.keys.erase(h.keys.begin());
         }
