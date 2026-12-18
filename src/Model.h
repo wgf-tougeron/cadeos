@@ -6,6 +6,7 @@
 #include <TopLoc_Location.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -173,6 +174,10 @@ struct Part {
     /// What it is meshed with (meshview::Settings, Mesh menu > Triangulate); saved. The
     /// mesh itself lives in memory only (MainWindow::myMeshes). Empty: never meshed.
     QJsonObject meshSettings;
+    /// Its sub-shapes meshed on their own (Triangulate on a face, an edge...), in the order they
+    /// were meshed (a later one over an earlier one): {"type": "face", "index": 3 (from 1, in the
+    /// shape's map), "settings": meshview::Settings}; saved. Kept when the whole shape is meshed again.
+    QJsonArray meshLocal;
     /// Edges drawn "---- - ----" (a sketch's auxiliary elements): indices from 1
     /// in the shape's edge map; saved; cleared by setShape.
     std::vector<int> dashedEdges;

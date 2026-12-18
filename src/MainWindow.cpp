@@ -9409,9 +9409,11 @@ void MainWindow::startOp(Op op) {
             break;
         }
         case Op::Triangulate: {
-            F shapes{"shapes", "Shapes", "click objects", K::Set, {}, TopAbs_SHAPE, true};
-            shapes.explode = false;
+            F shapes = shapesField("click objects or sub-shapes");
+            shapes.explode = false;  // a sub-shape is meshed as itself
             p->addField(-1, shapes);
+            p->addButton(-1, "clearMesh", "Clear mesh", [this] { clearMeshes(); });
+            myTriangulateShown.Nullify();
             // Starts from the settings of the first selected object meshed before.
             meshview::Settings start;
             for (Part* q : lookTargets())
@@ -9778,6 +9780,22 @@ void MainWindow::updateOp() {
         return;
     }
     if (myOp == Op::Triangulate) {  // nothing to preview: OK meshes
+        // A shape clicked: the panel shows what it is meshed with (its mesher's tab).
+        const std::vector<TopoDS_Shape> clicked = p->shapes("shapes");
+        if (!clicked.empty() && !clicked.back().IsSame(myTriangulateShown)) {
+            myTriangulateShown = clicked.back();
+            if (const QJsonObject json = meshSettingsOf(clicked.back()); !json.isEmpty()) {
+                const meshview::Settings settings = meshview::Settings::fromJson(json);
+                const QJsonObject values = settings.toJson();
+                for (const meshview::Option& o : meshview::options()) {
+                    if (!o.forMesher(settings.mesher)) continue;
+                    const QString name = settings.mesher + "/" + o.name;
+                    if (o.kind == meshview::Option::Kind::Check) p->setOption(name, values[o.name].toBool());
+                    else if (o.kind != meshview::Option::Kind::Choice) p->setNumber(name, values[o.name].toDouble());
+                }
+                p->setCurrentTab(std::max(0, int(meshview::meshers().indexOf(settings.mesher))));
+            }
+        }
         QString invalid;
         if (p->invalidNumber(&invalid)) p->setStatus(invalid + ": not a number.", true);
         else if (p->shapes("shapes").empty()) p->setStatus("Missing: Shapes.", false);
@@ -17959,7 +17977,9 @@ void MainWindow::dropMesh(int partId) {
 bool MainWindow::computeMesh(Part* part, QString* error) {
     DLOG_SLOW("MainWindow::computeMesh");
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    auto mesh = meshview::compute(part->geometry, meshview::Settings::fromJson(part->meshSettings), error);
+    // The whole shape with its settings (if any), its sub-shapes meshed on their own over it.
+    const meshview::Settings global = meshview::Settings::fromJson(part->meshSettings);
+    auto mesh = meshview::compute(part->geometry, part->meshSettings.isEmpty() ? nullptr : &global, meshLocals(part), error);
     QApplication::restoreOverrideCursor();
     if (!mesh) return false;
     std::const_pointer_cast<meshview::Mesh>(mesh)->geomKey = part->geomKey;
@@ -17995,7 +18015,7 @@ void MainWindow::displayMesh(Part* part, const std::set<int>& views) {
 
 int MainWindow::meshStateOf(Part* part) {
     if (MeshState* m = freshMesh(part)) return m->views.count(activeViewId()) ? 3 : 2;
-    return part->meshSettings.isEmpty() ? 0 : 1;
+    return hasMeshSettings(part) ? 1 : 0;
 }
 
 void MainWindow::toggleMesh(Part* part) {
@@ -18003,7 +18023,7 @@ void MainWindow::toggleMesh(Part* part) {
     const int view = activeViewId();
     if (MeshState* m = freshMesh(part)) {
         if (!m->views.erase(view)) m->views.insert(view);
-    } else if (part->meshSettings.isEmpty()) {  // never meshed: its settings first
+    } else if (!hasMeshSettings(part)) {  // never meshed: its settings first
         if (QTreeWidgetItem* item = itemFor(part)) {
             myTree->clearSelection();
             item->setSelected(true);
@@ -18024,8 +18044,111 @@ void MainWindow::toggleMesh(Part* part) {
     for (Viewer* v : myViews) v->view()->Redraw();
 }
 
+namespace {
+/// "face", "edge"... (the local meshes' entries).
+const std::vector<std::pair<TopAbs_ShapeEnum, QString>>& subShapeTypeNames() {
+    static const std::vector<std::pair<TopAbs_ShapeEnum, QString>> names{
+        {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},           {TopAbs_FACE, "face"},
+        {TopAbs_SHELL, "shell"},   {TopAbs_SOLID, "solid"}, {TopAbs_COMPSOLID, "compsolid"}, {TopAbs_COMPOUND, "compound"}};
+    return names;
+}
+}  // namespace
+
+QString MainWindow::subShapeTypeName(TopAbs_ShapeEnum type) {
+    for (const auto& [t, name] : subShapeTypeNames())
+        if (t == type) return name;
+    return "shape";
+}
+
+std::vector<meshview::Local> MainWindow::meshLocals(const Part* part) const {
+    std::vector<meshview::Local> locals;
+    std::map<TopAbs_ShapeEnum, TopTools_IndexedMapOfShape> maps;  // of the geometry (the mesh is not placed)
+    for (const QJsonValue& v : part->meshLocal) {
+        const QJsonObject e = v.toObject();
+        const auto found = std::find_if(subShapeTypeNames().begin(), subShapeTypeNames().end(),
+                                        [&e](const auto& t) { return t.second == e["type"].toString(); });
+        if (found == subShapeTypeNames().end()) continue;
+        if (!maps.count(found->first)) TopExp::MapShapes(part->geometry, found->first, maps[found->first]);
+        const TopTools_IndexedMapOfShape& map = maps[found->first];
+        const int index = e["index"].toInt();
+        if (index < 1 || index > map.Extent()) continue;  // (another geometry since)
+        locals.push_back({map(index), meshview::Settings::fromJson(e["settings"].toObject())});
+    }
+    return locals;
+}
+
+QJsonObject MainWindow::meshSettingsOf(const TopoDS_Shape& shape) const {
+    if (Part* whole = wholePartOf(shape)) return whole->meshSettings;
+    int index = 0;
+    Part* owner = subShapeOwner(shape, index);
+    if (!owner || index == 0) return {};
+    const QString type = subShapeTypeName(shape.ShapeType());
+    for (int k = int(owner->meshLocal.size()) - 1; k >= 0; --k) {
+        const QJsonObject e = owner->meshLocal[k].toObject();
+        if (e["type"].toString() == type && e["index"].toInt() == index) return e["settings"].toObject();
+    }
+    return owner->meshSettings;
+}
+
+void MainWindow::clearMeshes() {
+    DLOG_SLOW("MainWindow::clearMeshes");
+    if (!myOpPanel) return;
+    std::vector<Part*> parts;
+    for (const TopoDS_Shape& s : myOpPanel->shapes("shapes")) {
+        Part* part = wholePartOf(s);
+        if (part) {
+            part->meshSettings = {};
+            part->meshLocal = {};
+        } else {
+            int index = 0;
+            part = subShapeOwner(s, index);
+            if (!part || index == 0) continue;
+            // Its entry and those of the sub-shapes inside it.
+            QJsonArray kept;
+            for (const QJsonValue& v : part->meshLocal) {
+                const QJsonObject e = v.toObject();
+                bool inside = false;
+                const int index2 = e["index"].toInt();
+                const auto found = std::find_if(subShapeTypeNames().begin(), subShapeTypeNames().end(),
+                                                [&e](const auto& t) { return t.second == e["type"].toString(); });
+                if (found != subShapeTypeNames().end()) {  // (s and the map: the placed shape's)
+                    const TopTools_IndexedMapOfShape& map = subShapeMap(part, found->first);
+                    if (index2 >= 1 && index2 <= map.Extent()) {
+                        TopTools_IndexedMapOfShape in;
+                        TopExp::MapShapes(s, found->first, in);
+                        inside = in.Contains(map(index2));
+                    }
+                }
+                if (!inside) kept.append(e);
+            }
+            part->meshLocal = kept;
+        }
+        if (std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
+    }
+    // Meshed again with what is left (shown where it was); nothing left: no mesh.
+    QStringList failed;
+    for (Part* part : parts) {
+        if (!hasMeshSettings(part)) dropMesh(part->id);
+        else if (freshMesh(part)) {
+            QString error;
+            if (!computeMesh(part, &error)) {
+                failed << part->name + ": " + error;
+                dropMesh(part->id);
+            }
+        }
+        updateDrawings(part);
+    }
+    myTriangulateShown.Nullify();  // (its settings shown again)
+    if (!parts.empty()) setModified(true);
+    updateVisibility();
+    updateInfo();
+    for (Viewer* v : myViews) v->view()->Redraw();
+    if (!failed.isEmpty()) showError(failed.join("\n"));
+    myOpPanel->setStatus(parts.empty() ? QString("Nothing to clear.") : QString("Mesh cleared."), false);
+}
+
 /// Triangulate's OK: the objects of Shapes take the settings, are meshed and shown in
-/// the active view.
+/// the active view; sub-shapes take their own settings, meshed over their object's mesh.
 void MainWindow::applyTriangulate(std::set<int>& changed) {
     DLOG_SLOW("MainWindow::applyTriangulate");
     if (!myOpPanel) return;
@@ -18041,16 +18164,56 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
                                               : QJsonValue(myOpPanel->number(name));
     }
     const meshview::Settings settings = meshview::Settings::fromJson(values);
+    const QJsonObject json = settings.toJson();
+    // Objects: their settings (their sub-shapes meshed on their own keep theirs); sub-shapes: their
+    // own settings, over the object's mesh. Each object meshed once.
     std::vector<Part*> parts;
-    for (const TopoDS_Shape& s : myOpPanel->shapes("shapes"))
-        if (Part* whole = wholePartOf(s); whole && std::find(parts.begin(), parts.end(), whole) == parts.end())
-            parts.push_back(whole);
+    std::set<Part*> touched;  // settings changed: meshed again
     QStringList failed;
+    auto add = [&parts](Part* part) {
+        if (std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
+    };
+    for (const TopoDS_Shape& s : myOpPanel->shapes("shapes")) {
+        if (Part* whole = wholePartOf(s)) {
+            if (whole->meshSettings != json) touched.insert(whole);
+            whole->meshSettings = json;
+            add(whole);
+            continue;
+        }
+        int index = 0;
+        Part* owner = subShapeOwner(s, index);
+        if (!owner || index == 0) continue;
+        const QString type = subShapeTypeName(s.ShapeType());
+        const QString name = QString("%1:%2_%3").arg(owner->name, type).arg(index);
+        if (s.ShapeType() == TopAbs_VERTEX) {
+            failed << name + ": a vertex, nothing to mesh.";
+            continue;
+        }
+        if (s.ShapeType() == TopAbs_EDGE) {  // an edge of faces: meshed with them
+            TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+            TopExp::MapShapesAndAncestors(owner->shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+            if (edgeFaces.Contains(s) && !edgeFaces.FindFromKey(s).IsEmpty()) {
+                failed << name + ": an edge of faces, meshed with them (mesh the faces).";
+                continue;
+            }
+        }
+        // Its entry, the last one (meshed again: over the others).
+        QJsonArray local;
+        bool same = false;
+        for (const QJsonValue& v : owner->meshLocal) {
+            const QJsonObject e = v.toObject();
+            if (e["type"].toString() == type && e["index"].toInt() == index) same = e["settings"].toObject() == json;
+            else local.append(e);
+        }
+        local.append(QJsonObject{{"type", type}, {"index", index}, {"settings", json}});
+        if (!same || local != owner->meshLocal) touched.insert(owner);
+        owner->meshLocal = local;
+        add(owner);
+    }
     for (Part* part : parts) {
         // Meshed already with exactly these settings, for this geometry: nothing computed again.
-        const bool same = freshMesh(part) && part->meshSettings == settings.toJson();
+        const bool same = freshMesh(part) && !touched.count(part);
         if (!same) {
-            part->meshSettings = settings.toJson();
             changed.insert(part->id);
             QString error;
             if (!computeMesh(part, &error)) {
@@ -18156,7 +18319,7 @@ bool MainWindow::meshedTriangles(QTreeWidgetItem* item, const meshview::Settings
             mesh = m->mesh;
         } else {
             QString error;
-            mesh = meshview::compute(p->geometry, others, &error);
+            mesh = meshview::compute(p->geometry, &others, meshLocals(p), &error);
             if (!mesh) {
                 failed << p->name + ": " + error;
                 continue;
@@ -18305,7 +18468,7 @@ void MainWindow::setMeshesShown(const std::vector<Part*>& parts, bool shown) {
             if (m) m->views.erase(view);
         } else if (m) {
             m->views.insert(view);
-        } else if (part->meshSettings.isEmpty()) {
+        } else if (!hasMeshSettings(part)) {
             never << part->name;
             continue;
         } else {

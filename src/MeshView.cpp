@@ -5,6 +5,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <QStringList>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
@@ -401,7 +402,7 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
             continue;
         }
         mesh.maxDeviation = std::max(mesh.maxDeviation, found->second.deviation);
-        mesh.faces.push_back({found->second.triangulation, TopLoc_Location()});
+        mesh.faces.push_back({found->second.triangulation, TopLoc_Location(), i});
         mesh.nodes += found->second.triangulation->NbNodes();
         mesh.triangles += found->second.triangulation->NbTriangles();
     }
@@ -418,6 +419,7 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
         if (line.size() < 2) continue;
         mesh.nodes += int(found->second.points.size());
         mesh.edges.push_back(std::move(line));
+        mesh.edgeIndices.push_back(i);
     }
 }
 
@@ -507,13 +509,15 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
                     t->SetTriangle(k, Poly_Triangle(a, c, b));
                 }
             }
-            mesh->faces.push_back({t, location});
+            mesh->faces.push_back({t, location, i});
             mesh->nodes += t->NbNodes();
             mesh->triangles += t->NbTriangles();
         }
         // Edges outside the faces: their discretization (1D).
         TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
         TopExp::MapShapesAndAncestors(copy, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        TopTools_IndexedMapOfShape edgeMap;  // (the indices: MapShapesAndAncestors has another order)
+        TopExp::MapShapes(copy, TopAbs_EDGE, edgeMap);
         for (int i = 1; i <= edgeFaces.Extent(); ++i) {
             if (!edgeFaces(i).IsEmpty()) continue;
             const TopoDS_Edge& edge = TopoDS::Edge(edgeFaces.FindKey(i));
@@ -526,6 +530,7 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
             if (polyline.size() < 2) continue;
             mesh->nodes += int(polyline.size());
             mesh->edges.push_back(std::move(polyline));
+            mesh->edgeIndices.push_back(edgeMap.FindIndex(edge));
         }
     } catch (const Standard_Failure& e) {
         if (error) *error = QString("Meshing failed: %1").arg(e.GetMessageString());
@@ -533,6 +538,95 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
     }
     if (mesh->faces.empty() && mesh->edges.empty()) {
         if (error) *error = "Nothing to mesh (no face, no edge).";
+        return nullptr;
+    }
+    outlineFailed(geometry, *mesh);
+    return mesh;
+}
+
+std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings* global, const std::vector<Local>& locals,
+                                    QString* error, QStringList* warnings) {
+    if (global && locals.empty()) return compute(geometry, *global, error);
+    if (geometry.IsNull()) {
+        if (error) *error = "Nothing to mesh.";
+        return nullptr;
+    }
+    TopTools_IndexedMapOfShape faces, edges;
+    TopExp::MapShapes(geometry, TopAbs_FACE, faces);
+    TopExp::MapShapes(geometry, TopAbs_EDGE, edges);
+    // What each face and edge is meshed with, by index: the whole shape's, then each local one over it.
+    std::map<int, Mesh::Face> faceMeshes;
+    std::map<int, std::vector<gp_Pnt>> edgeMeshes;
+    std::set<int> failed;
+    double deviation = 0;
+    if (global) {
+        QString message;
+        if (auto mesh = compute(geometry, *global, &message)) {
+            for (const Mesh::Face& f : mesh->faces) faceMeshes[f.index] = f;
+            for (size_t k = 0; k < mesh->edges.size(); ++k) edgeMeshes[mesh->edgeIndices[k]] = mesh->edges[k];
+            failed.insert(mesh->failedFaceIndices.begin(), mesh->failedFaceIndices.end());
+            deviation = mesh->maxDeviation;
+        } else {
+            for (int i = 1; i <= faces.Extent(); ++i) failed.insert(i);
+            if (warnings) *warnings << message;
+        }
+    }
+    for (const Local& local : locals) {
+        if (local.sub.IsNull()) continue;
+        TopTools_IndexedMapOfShape subFaces, subEdges;
+        TopExp::MapShapes(local.sub, TopAbs_FACE, subFaces);
+        TopExp::MapShapes(local.sub, TopAbs_EDGE, subEdges);
+        // Its faces and edges: no longer the whole shape's mesh (failed ones: failed here).
+        for (int j = 1; j <= subFaces.Extent(); ++j)
+            if (const int i = faces.FindIndex(subFaces(j))) {
+                faceMeshes.erase(i);
+                failed.erase(i);
+            }
+        QString message;
+        auto mesh = compute(local.sub, local.settings, &message);
+        if (!mesh) {
+            for (int j = 1; j <= subFaces.Extent(); ++j)
+                if (const int i = faces.FindIndex(subFaces(j))) failed.insert(i);
+            if (warnings) *warnings << message;
+            continue;
+        }
+        for (Mesh::Face f : mesh->faces)
+            if (f.index >= 1 && f.index <= subFaces.Extent())
+                if (const int i = faces.FindIndex(subFaces(f.index))) {
+                    f.index = i;
+                    faceMeshes[i] = f;
+                }
+        for (int j : mesh->failedFaceIndices)
+            if (j >= 1 && j <= subFaces.Extent())
+                if (const int i = faces.FindIndex(subFaces(j))) failed.insert(i);
+        for (size_t k = 0; k < mesh->edges.size(); ++k) {
+            const int j = mesh->edgeIndices[k];
+            if (j >= 1 && j <= subEdges.Extent())
+                if (const int i = edges.FindIndex(subEdges(j))) edgeMeshes[i] = mesh->edges[k];
+        }
+        deviation = std::max(deviation, mesh->maxDeviation);
+    }
+    // Edges of faces drawn as lines only when free in the whole shape.
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(geometry, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    auto mesh = std::make_shared<Mesh>();
+    mesh->faceCount = faces.Extent();
+    mesh->maxDeviation = deviation;
+    for (const auto& [i, f] : faceMeshes) {
+        mesh->faces.push_back(f);
+        mesh->nodes += f.triangulation->NbNodes();
+        mesh->triangles += f.triangulation->NbTriangles();
+    }
+    for (const auto& [i, line] : edgeMeshes) {
+        if (edgeFaces.Contains(edges(i)) && !edgeFaces.FindFromKey(edges(i)).IsEmpty()) continue;
+        mesh->nodes += int(line.size());
+        mesh->edges.push_back(line);
+        mesh->edgeIndices.push_back(i);
+    }
+    mesh->failedFaceIndices.assign(failed.begin(), failed.end());
+    mesh->failedFaces = int(failed.size());
+    if (mesh->faces.empty() && mesh->edges.empty() && mesh->failedFaces == 0) {
+        if (error) *error = warnings && !warnings->isEmpty() ? warnings->join("\n") : QString("Nothing could be meshed.");
         return nullptr;
     }
     outlineFailed(geometry, *mesh);

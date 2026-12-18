@@ -47,7 +47,7 @@ class Viewer;
 
 /// The scene tree: internal drag and drop, checked by a rule (objects go into
 /// collections or to the root, never under an object).
-namespace meshview { struct Mesh; struct Settings; }
+namespace meshview { struct Mesh; struct Settings; struct Local; }
 
 class SceneTree : public QTreeWidget {
 public:
@@ -1000,6 +1000,17 @@ private:
     bool myFullScreenWasMaximized = false;
     int meshStateOf(Part* part);  // icons::meshState
     void applyTriangulate(std::set<int>& changed);
+    /// Triangulate's Clear mesh: the objects of Shapes lose their mesh and their settings (their
+    /// sub-shapes' too), the sub-shapes their own (meshed with the object's again).
+    void clearMeshes();
+    /// Meshed before (settings of its own or of sub-shapes).
+    static bool hasMeshSettings(const Part* part) { return !part->meshSettings.isEmpty() || !part->meshLocal.isEmpty(); }
+    /// Its sub-shapes meshed on their own, in its geometry.
+    std::vector<meshview::Local> meshLocals(const Part* part) const;
+    /// What an object or a sub-shape is meshed with (a sub-shape: its own, else its object's); empty: never meshed.
+    QJsonObject meshSettingsOf(const TopoDS_Shape& shape) const;
+    TopoDS_Shape myTriangulateShown;
+    static QString subShapeTypeName(TopAbs_ShapeEnum type);  // "face", "edge"...  // Triangulate: the shape whose settings the panel shows
     void showMeshingProblems(const std::vector<qint64>& uids);
     void publishUnmeshedFaces(const std::vector<qint64>& uids);
     void refreshMeasureArrows(bool force = false);

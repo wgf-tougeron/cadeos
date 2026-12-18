@@ -134,6 +134,7 @@ QJsonObject recipeOf(const Part& p) {
     if (p.meshDeflection != 0) r["meshDeflection"] = p.meshDeflection;  // its saved mesh
     if (!p.sketch.isEmpty()) r["sketch"] = p.sketch;  // a sketch's plane and elements
     if (!p.meshSettings.isEmpty()) r["mesh"] = p.meshSettings;  // what it is meshed with (not the mesh)
+    if (!p.meshLocal.isEmpty()) r["meshLocal"] = p.meshLocal;  // its sub-shapes meshed on their own
     if (!p.dashedEdges.empty()) {
         QJsonArray dashed;
         for (int e : p.dashedEdges) dashed.append(e);
@@ -221,6 +222,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.meshDeflection = r["meshDeflection"].toDouble(0);
     p.sketch = r["sketch"].toObject();
     p.meshSettings = r["mesh"].toObject();
+    p.meshLocal = r["meshLocal"].toArray();
     p.dashedEdges.clear();
     for (const QJsonValue& v : r["dashedEdges"].toArray()) p.dashedEdges.push_back(v.toInt());
     const QJsonObject views = r["views"].toObject();

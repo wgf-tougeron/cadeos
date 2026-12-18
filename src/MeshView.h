@@ -59,9 +59,11 @@ struct Mesh {
     struct Face {
         Handle(Poly_Triangulation) triangulation;
         TopLoc_Location location;  // of the face in the geometry
+        int index = 0;             // in the geometry's face map (from 1)
     };
     std::vector<Face> faces;
     std::vector<std::vector<gp_Pnt>> edges;  // free edges: their nodes, in order
+    std::vector<int> edgeIndices;             // theirs in the geometry's edge map (from 1)
     QString geomKey;                          // the geometry it was computed for
     int nodes = 0;
     int triangles = 0;
@@ -74,6 +76,18 @@ struct Mesh {
 
 /// The mesh of a geometry (not placed); null with a message when nothing could be made.
 std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings& settings, QString* error);
+
+/// A sub-shape meshed on its own (Triangulate on a face, an edge...): its faces and free edges
+/// take this mesh instead of the whole shape's.
+struct Local {
+    TopoDS_Shape sub;  // a sub-shape of the geometry
+    Settings settings;
+};
+/// The mesh of a geometry with its local meshes (the later ones over the earlier ones); without
+/// `global`, only the local ones (the rest left unmeshed, not failed). Problems of local meshes:
+/// in `warnings`, the rest still made.
+std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings* global, const std::vector<Local>& locals,
+                                    QString* error, QStringList* warnings = nullptr);
 
 /// A mesh drawn with flat facets, in one color; its triangles' edges on demand.
 /// Never selectable.
