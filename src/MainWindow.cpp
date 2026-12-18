@@ -9215,11 +9215,16 @@ void MainWindow::startOp(Op op) {
             break;
         }
         case Op::Rectangle: {
-            p->addField(-1, single("at", "Corner", "origin", TopAbs_VERTEX));
-            p->addChoice(-1, "plane", "Plane", {"XY", "YZ", "ZX"});
-            p->addNumber(-1, "width", "Width", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
-            p->addNumber(-1, "height", "Height", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
-            p->addOption(-1, "centered", "Centered on the point");
+            const int dims = p->addTab("Dimensions");
+            p->addField(dims, single("at", "Corner", "origin", TopAbs_VERTEX));
+            p->addChoice(dims, "plane", "Plane", {"XY", "YZ", "ZX"});
+            p->addNumber(dims, "width", "Width", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
+            p->addNumber(dims, "height", "Height", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
+            p->addOption(dims, "centered", "Centered on the point");
+            // Two opposite corners (like the box): the rectangle in the axis plane they share (same Z: XY...).
+            const int corners = p->addTab("Two points");
+            p->addField(corners, single("corner1", "Corner 1", "click a point", TopAbs_VERTEX));
+            p->addField(corners, single("corner2", "Corner 2", "click a point", TopAbs_VERTEX));
             p->addOption(-1, "filled", "Filled");  // a face; otherwise its outline (a wire)
             break;
         }
@@ -10429,9 +10434,27 @@ void MainWindow::updateOp() {
         case Op::Rectangle: {
             kind = PrimKind::Face;
             baseName = "Rectangle";
-            const gp_Pnt at = p->shape("at").IsNull() ? gp::Origin() : pointOf(p->shape("at"));
-            shape = build::rectangle(at, p->choice("plane"), p->number("width"), p->number("height"),
-                                     p->option("centered"), &error);
+            if (tab == 1) {  // two opposite corners: the axis plane where one coordinate is the same
+                if (p->shape("corner1").IsNull()) need = "Click the first corner.";
+                else if (p->shape("corner2").IsNull()) need = "Click the opposite corner.";
+                if (!need.isEmpty()) break;
+                const gp_Pnt a = pointOf(p->shape("corner1")), b = pointOf(p->shape("corner2"));
+                const gp_XYZ d = b.XYZ() - a.XYZ();
+                const double tol = 1e-9 * std::max(1.0, d.Modulus());
+                const gp_Pnt low(std::min(a.X(), b.X()), std::min(a.Y(), b.Y()), std::min(a.Z(), b.Z()));
+                if (std::abs(d.Z()) <= tol)
+                    shape = build::rectangle(gp_Pnt(low.X(), low.Y(), a.Z()), 0, std::abs(d.X()), std::abs(d.Y()), false, &error);
+                else if (std::abs(d.X()) <= tol)
+                    shape = build::rectangle(gp_Pnt(a.X(), low.Y(), low.Z()), 1, std::abs(d.Y()), std::abs(d.Z()), false, &error);
+                else if (std::abs(d.Y()) <= tol)
+                    shape = build::rectangle(gp_Pnt(low.X(), a.Y(), low.Z()), 2, std::abs(d.Z()), std::abs(d.X()), false, &error);
+                else
+                    error = "The two corners must share one coordinate (a plane parallel to XY, YZ or ZX).";
+            } else {
+                const gp_Pnt at = p->shape("at").IsNull() ? gp::Origin() : pointOf(p->shape("at"));
+                shape = build::rectangle(at, p->choice("plane"), p->number("width"), p->number("height"),
+                                         p->option("centered"), &error);
+            }
             if (!shape.IsNull() && !(p->hasOption("filled") && p->option("filled"))) {  // its outline only
                 shape = BRepTools::OuterWire(TopoDS::Face(shape));
                 kind = PrimKind::Wire;
