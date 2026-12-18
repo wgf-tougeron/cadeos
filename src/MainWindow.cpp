@@ -2949,24 +2949,50 @@ void MainWindow::createSidePanel() {
     myTreeFind->setPlaceholderText("Find");
     myTreeFind->setClearButtonEnabled(true);
     myTreeFind->hide();
-    // The search runs on Return only (issue 217: one letter could select half a big study), then the field goes.
+    // The search runs on Return only (issue 217: one letter could select half a big study): the first object matching
+    // after the one selected, from the top again after the last; Return again: the next one. Esc closes the field.
     connect(myTreeFind, &QLineEdit::returnPressed, this, [this] {
         const QString text = myTreeFind->text();
-        myTreeFind->hide();
-        if (text.isEmpty()) return;
-        std::vector<QTreeWidgetItem*> found;
+        if (text.isEmpty()) {
+            myTreeFind->hide();
+            return;
+        }
+        std::vector<QTreeWidgetItem*> order;  // every item, in the tree's order
         std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
-            if (!isLabel(it) && !it->isHidden() && it->text(kColName).contains(text, Qt::CaseInsensitive)) found.push_back(it);
+            order.push_back(it);
             for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
         };
         for (int i = 0; i < myTree->topLevelItemCount(); ++i) walk(myTree->topLevelItem(i));
-        myTree->clearSelection();
-        for (QTreeWidgetItem* it : found) {
-            for (QTreeWidgetItem* up = it->parent(); up; up = up->parent()) up->setExpanded(true);
-            it->setSelected(true);
+        auto matches = [&](QTreeWidgetItem* it) {
+            return !isLabel(it) && !it->isHidden() && it->text(kColName).contains(text, Qt::CaseInsensitive);
+        };
+        // From the selected one (the current item if selected, else the last selected).
+        int from = -1;
+        for (int i = 0; i < int(order.size()); ++i)
+            if (order[size_t(i)]->isSelected()) from = i;
+        if (QTreeWidgetItem* current = myTree->currentItem(); current && current->isSelected())
+            from = int(std::find(order.begin(), order.end(), current) - order.begin());
+        int count = 0, rank = 0;
+        QTreeWidgetItem* next = nullptr;
+        for (int k = 1; k <= int(order.size()); ++k) {
+            QTreeWidgetItem* it = order[size_t((from + k + int(order.size())) % int(order.size()))];
+            if (matches(it) && !next) next = it;
         }
-        if (!found.empty()) myTree->scrollToItem(found.front());
-        statusBar()->showMessage(QString("%1 found").arg(found.size()), 3000);
+        for (QTreeWidgetItem* it : order)
+            if (matches(it)) {
+                ++count;
+                if (it == next) rank = count;
+            }
+        if (!next) {
+            statusBar()->showMessage("Not found", 3000);
+            return;
+        }
+        for (QTreeWidgetItem* up = next->parent(); up; up = up->parent()) up->setExpanded(true);
+        myTree->clearSelection();
+        myTree->setCurrentItem(next);
+        next->setSelected(true);
+        myTree->scrollToItem(next);
+        statusBar()->showMessage(QString("%1 / %2 found").arg(rank).arg(count), 3000);
     });
     treeLayout->addWidget(myTreeFind);
     // The lineage of the selected object: arrows inside the tree, on its right.
@@ -13326,6 +13352,12 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         myNavHeld.clear();  // keys released elsewhere would stay "held"
         myNavTimer->stop();
         myViewer->setCameraLocked(false);
+    }
+    if (watched == myTreeFind && event->type() == QEvent::KeyPress &&  // the Find field closed
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        myTreeFind->hide();
+        myTree->setFocus();
+        return true;
     }
     if (myViewer->circleSelection() && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
