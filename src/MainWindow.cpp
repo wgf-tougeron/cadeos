@@ -483,6 +483,7 @@ double gPreviewLimit = 20000;  // preference "Preview limit": inputs with more v
 struct OperationOptions {
     bool copy = false;
     bool deleteSources = false;
+    bool hideParents = false;  // (always for the operations whose result lies over its sources)
     bool showOriginal = true;
     bool preview = true;
     int onTop = 0;  // preview on top: 0 when it has no face, 1 always, 2 never
@@ -6405,6 +6406,17 @@ void MainWindow::finishOperation(bool accept) {
         if (!myInPlace.empty() || !myInPlaceDeleted.empty()) applyInPlace();
         myInPlace.clear();
     }
+    // Hide parents (issue 234): the sources that stay (a new object made) hidden in the active view.
+    if (accept && !myRemakeEdited && !myQuietRemake && myOpPanel && myOpPanel->hasOption("hideParents") && myOpPanel->option("hideParents") &&
+        (!myOpPanel->hasOption("copy") || myOpPanel->option("copy"))) {
+        const QString field = myOpPanel->mainFieldName().isEmpty() ? QString("shapes") : myOpPanel->mainFieldName();
+        for (const TopoDS_Shape& s : myOpPanel->shapes(field)) {
+            int index = 0;
+            Part* source = wholePartOf(s);
+            if (!source) source = subShapeOwner(s, index);
+            if (source && !source->ghost && !changed.count(source->id)) setPartVisible(source, false);
+        }
+    }
     if (myGrabbing) {
         myGrabbing = false;
         statusBar()->clearMessage();
@@ -9454,6 +9466,12 @@ void MainWindow::startOp(Op op) {
                      op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
                          op == Op::Chamfer || op == Op::Fuse || op == Op::Cut || op == Op::MergeEdges);  // (not Duplicate / Detach: issue 198)
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
+    // Hide parents (issue 234): the sources (not the tools) hidden once the result is made, when they stay (a new
+    // object: Make a copy, Fuse...). Always checked where the result lies over them, else as in the Preferences.
+    if (p->hasOption("hideSources"))
+        p->addOption(-1, "hideParents", "Hide parents",
+                     op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
+                         op == Op::Chamfer || op == Op::Fuse || op == Op::Cut || op == Op::MergeEdges || gOptions.hideParents);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
@@ -9645,6 +9663,8 @@ void MainWindow::updateOp() {
                   (myOp == Op::Plane && p->currentTab() == 1 && p->shapes("faces").size() > 1);
     myInPlace.clear();
     myInPlaceDeleted.clear();
+    // Hide parents: only when the sources stay (Make a copy checked, where there is one).
+    if (p->hasOption("hideParents") && p->hasOption("copy")) p->setOptionEnabled("hideParents", p->option("copy"));
     // Hide tools (issue 162) / Hide sources: their objects not drawn in the active view while the operation
     // is open (checked: hidden, nothing else). An object moving itself (translation... without copy) is the
     // preview: Hide sources unchecked, it is drawn at its start too.
@@ -12022,6 +12042,7 @@ void MainWindow::restoreLayout() {
     gPreviewLimit = s->value("view/previewLimit", 20000.0).toDouble();
     gOptions.copy = s->value("operations/copy", false).toBool();
     gOptions.deleteSources = s->value("operations/deleteSources", false).toBool();
+    gOptions.hideParents = s->value("operations/hideParents", false).toBool();
     gOptions.showOriginal = s->value("operations/showOriginal", true).toBool();
     gOptions.preview = s->value("operations/preview", true).toBool();
     gOptions.onTop = s->value("operations/onTop", 0).toInt();
@@ -12594,6 +12615,8 @@ void MainWindow::showPreferences(const QString& openTab) {
     form->addRow(new QLabel("Operation panels start with:"));
     optionBox("Make a copy", gOptions.copy, "operations/copy");
     optionBox("Delete the sources", gOptions.deleteSources, "operations/deleteSources");
+    optionBox("Hide parents (always where the result lies over them: fillet, split, fuse...)", gOptions.hideParents,
+              "operations/hideParents");
     optionBox("Show original", gOptions.showOriginal, "operations/showOriginal");
     optionBox("Preview", gOptions.preview, "operations/preview");
     auto* onTop = new QComboBox;
