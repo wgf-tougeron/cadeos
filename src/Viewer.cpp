@@ -687,7 +687,7 @@ protected:
         }
         Handle(Graphic3d_Group) group = prs->NewGroup();
         group->SetGroupPrimitivesAspect(
-            new Graphic3d_AspectLine3d(Quantity_Color(0.18, 0.20, 0.24, Quantity_TOC_RGB), Aspect_TOL_SOLID, 1.5));
+            new Graphic3d_AspectLine3d(Quantity_Color(0.50, 0.52, 0.56, Quantity_TOC_RGB), Aspect_TOL_SOLID, 1.2));
         group->AddPrimitiveArray(segments);
     }
 };
@@ -707,11 +707,12 @@ void Viewer::setViewCube(bool on, int size) {
         Graphic3d_MaterialAspect matte(Graphic3d_NameOfMaterial_Plastered);
         matte.SetSpecularColor(Quantity_Color(0, 0, 0, Quantity_TOC_RGB));
         cube->SetMaterial(matte);
-        // One color for every facet; their outlines in wireframe (OutlinedViewCube); the labels dark and bold.
-        cube->SetBoxColor(Quantity_Color(0.80, 0.83, 0.88, Quantity_TOC_RGB));
+        // One light color for every facet; their outlines in wireframe (OutlinedViewCube) and the labels (bold) a
+        // middle gray (issue 239: too dark before).
+        cube->SetBoxColor(Quantity_Color(0.93, 0.95, 0.98, Quantity_TOC_RGB));
         for (const Handle(Prs3d_ShadingAspect)& style : {cube->BoxSideStyle(), cube->BoxEdgeStyle(), cube->BoxCornerStyle()})
             style->Aspect()->SetPolygonOffsets(Aspect_POM_Fill, 2.0f, 4.0f);  // (the facets behind their outlines)
-        cube->SetTextColor(Quantity_Color(0.04, 0.05, 0.07, Quantity_TOC_RGB));
+        cube->SetTextColor(Quantity_Color(0.36, 0.38, 0.42, Quantity_TOC_RGB));
         cube->Attributes()->TextAspect()->Aspect()->SetTextFontAspect(Font_FA_Bold);
         cube->SetDrawAxes(Standard_False);
         // The faces named like the standard views (issue 208): front = the face seen in the front view (-X).
