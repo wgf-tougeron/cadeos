@@ -1815,8 +1815,8 @@ void MainWindow::createActions() {
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
-    // (Tangent filling: not in the menus yet: OpenCascade's constrained filling does not impose the tangency in the
-    // checks so far; to be finished.)
+    generateActs.push_back(generateMenu->addAction(icons::filling(), "Tangent filling", this,
+                                                   [this] { startOp(Op::TangentFilling); }));
     generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
 
@@ -8872,7 +8872,7 @@ void MainWindow::startOp(Op op) {
             myTangentStrengths.clear();
             myTangentTable = new QTableWidget(0, 3);
             myTangentTable->setObjectName("strengths");
-            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to", "Strength"});
+            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to", "Strength (0..1)"});
             myTangentTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
             myTangentTable->verticalHeader()->hide();
             myTangentTable->setMinimumHeight(myTangentTable->verticalHeader()->defaultSectionSize() * 5);

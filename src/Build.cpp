@@ -831,9 +831,23 @@ TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const s
         std::vector<std::pair<Handle(GeomFill_BoundWithSurf), double>> constrained;
         for (BRepTools_WireExplorer w(TopoDS::Wire(wires->Value(1))); w.More(); w.Next()) {
             const TopoDS_Edge& e = w.Current();
-            int index = -1;  // which of the given edges (its support, its strength)
-            for (size_t i = 0; i < edges.size() && index < 0; ++i)
-                if (edges[i].IsSame(e)) index = int(i);
+            // Which of the given edges (its support, its strength): the contour's edges are rebuilt copies, so found
+            // again by their middle point.
+            int index = -1;
+            {
+                BRepAdaptor_Curve ce(e);
+                const gp_Pnt mid = ce.Value((ce.FirstParameter() + ce.LastParameter()) / 2);
+                double nearest = 1e300;
+                for (size_t i = 0; i < edges.size(); ++i) {
+                    BRepAdaptor_Curve ci(edges[i]);
+                    const double d = ci.Value((ci.FirstParameter() + ci.LastParameter()) / 2).Distance(mid);
+                    if (d < nearest) {
+                        nearest = d;
+                        index = int(i);
+                    }
+                }
+                if (nearest > 1e3 * tol) index = -1;
+            }
             double f, l;
             Handle(Geom_Curve) curve = BRep_Tool::Curve(e, f, l);
             if (curve.IsNull()) return fail(error, "An edge has no 3D curve.");
@@ -859,8 +873,8 @@ TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const s
         else filling.Init(bounds[0], bounds[1], bounds[2], bounds[3]);
         bool changed = false;
         for (const auto& [bound, strength] : constrained)
-            if (std::abs(strength - 1.0) > 1e-12) {
-                filling.SetDomain(std::max(1e-3, strength), bound);
+            if (strength < 1.0 - 1e-12) {  // (how far the tangency reaches into the face: 0..1, 1 the most)
+                filling.SetDomain(std::clamp(strength, 1e-3, 1.0), bound);
                 changed = true;
             }
         if (changed) filling.ReBuild();
