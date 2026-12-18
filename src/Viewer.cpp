@@ -54,6 +54,7 @@
 
 #include <Aspect_DisplayConnection.hxx>
 #include <Aspect_Window.hxx>
+#include <Graphic3d_CView.hxx>
 #include <Graphic3d_Camera.hxx>
 #include <Image_PixMap.hxx>
 #include <QImage>
@@ -1006,6 +1007,18 @@ QJsonObject Viewer::cameraState() const {
     s["scale"] = cam->Scale();
     s["projection"] = cam->IsOrthographic() ? "orthographic" : "perspective";
     return s;
+}
+
+void Viewer::setFrozen(bool frozen) {
+    if (myView.IsNull() || myView->View().IsNull()) return;
+    const Handle(Graphic3d_CView)& view = myView->View();
+    if (frozen == !view->IsActive()) return;
+    if (frozen) {
+        view->Deactivate();
+        return;
+    }
+    view->Activate();
+    myView->Redraw();
 }
 
 std::array<double, 10> Viewer::setCameraState(const QJsonObject& s, bool smooth) {

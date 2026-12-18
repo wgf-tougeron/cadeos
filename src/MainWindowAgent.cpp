@@ -361,9 +361,16 @@ QJsonArray MainWindow::operationCatalog() {
 void MainWindow::setupAgentServer() {
     if (myAgentServer) return;
     myAgentServer = new AgentServer(this);
-    connect(myAgentServer, &AgentServer::toolFinished, this, [this] { myAgentActing = false; });
+    // During a call the views draw nothing, then once at its end (issue 235: an object made by an agent was drawn
+    // again and again, a second each); not get_view_image (it draws the view).
+    connect(myAgentServer, &AgentServer::toolFinished, this, [this] {
+        myAgentActing = false;
+        for (Viewer* v : myViews) v->setFrozen(false);
+    });
     connect(myAgentServer, &AgentServer::toolCalled, this, [this](const QString& name) {
         myAgentActing = true;
+        if (name != "get_view_image")
+            for (Viewer* v : myViews) v->setFrozen(true);
         dlog::write("agent", "tool " + name);
         statusBar()->showMessage("Agent: " + name, 2000);
     });
