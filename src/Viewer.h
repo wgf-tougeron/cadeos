@@ -245,7 +245,8 @@ public:
     bool contextHit() const { return myContextHit; }
     /// Objects the probe ignores (those being moved by the mouse).
     void setProbeExcluded(std::vector<const AIS_InteractiveObject*> excluded) { myProbeExcluded = std::move(excluded); }
-    void setCameraState(const QJsonObject& state);
+    /// The camera as saved (cameraState); smooth: moved there smoothly. Returns the key of the camera reached.
+    std::array<double, 10> setCameraState(const QJsonObject& state, bool smooth = false);
 
     // OpenGL renders straight into the native window: Qt must not paint this widget.
     QPaintEngine* paintEngine() const override { return nullptr; }

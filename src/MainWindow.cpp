@@ -3640,7 +3640,7 @@ void MainWindow::applyCamera(QTreeWidgetItem* item) {
     DLOG_SLOW("MainWindow::applyCamera");
     if (cameraKind(item) != 0) return;
     const QJsonObject camera = QJsonDocument::fromJson(item->data(0, Qt::UserRole).toString().toUtf8()).object();
-    if (!camera.isEmpty()) myViewer->setCameraState(camera);
+    if (!camera.isEmpty()) myViewer->setCameraState(camera, true);
 }
 
 void MainWindow::deleteSelectedCameras() {
@@ -15096,8 +15096,7 @@ void MainWindow::stepCamera(Viewer* view, int step) {
     const int to = h.index + step;
     if (to < 0 || to >= int(h.states.size())) return;
     h.index = to;
-    view->setCameraState(h.states[size_t(to)]);
-    h.seen = view->cameraKey();
+    h.seen = view->setCameraState(h.states[size_t(to)], true);  // (the camera reached at the end of the move)
     h.keys[size_t(to)] = h.seen;
     h.pending = false;
     h.back->setEnabled(to > 0);

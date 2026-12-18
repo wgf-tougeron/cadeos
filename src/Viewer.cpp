@@ -962,7 +962,7 @@ void Viewer::smoothly(const std::function<void()>& change) {
     animateCamera([this, from, to](double eased) {
         Handle(Graphic3d_Camera) now = new Graphic3d_Camera();
         Graphic3d_Camera::Interpolate(from, to, eased, now);
-        myView->Camera()->Copy(now);
+        myView->Camera()->Copy(eased >= 1 ? to : now);  // (the end exactly: the camera history knows it)
         myView->ZFitAll();
         myView->Redraw();
     });
@@ -1008,21 +1008,32 @@ QJsonObject Viewer::cameraState() const {
     return s;
 }
 
-void Viewer::setCameraState(const QJsonObject& s) {
+std::array<double, 10> Viewer::setCameraState(const QJsonObject& s, bool smooth) {
     DLOG_SLOW("Viewer::setCameraState");
     gp_XYZ eye, center, up;
     if (!fromArray(s["eye"], eye) || !fromArray(s["center"], center) || !fromArray(s["up"], up) ||
         s["scale"].toDouble() <= 0 || (eye - center).Modulus() < 1e-12 || up.Modulus() < 1e-12)
-        return;
-    const Handle(Graphic3d_Camera)& cam = myView->Camera();
-    cam->SetProjectionType(s["projection"].toString() == "perspective"
-                               ? Graphic3d_Camera::Projection_Perspective
-                               : Graphic3d_Camera::Projection_Orthographic);
-    cam->SetEyeAndCenter(gp_Pnt(eye), gp_Pnt(center));
-    cam->SetUp(gp_Dir(up));
-    cam->SetScale(s["scale"].toDouble());
+        return cameraKey();
+    std::array<double, 10> key{};
+    auto apply = [&] {
+        const Handle(Graphic3d_Camera)& cam = myView->Camera();
+        cam->SetProjectionType(s["projection"].toString() == "perspective"
+                                   ? Graphic3d_Camera::Projection_Perspective
+                                   : Graphic3d_Camera::Projection_Orthographic);
+        cam->SetEyeAndCenter(gp_Pnt(eye), gp_Pnt(center));
+        cam->SetUp(gp_Dir(up));
+        cam->SetScale(s["scale"].toDouble());
+        key = cameraKey();
+    };
+    if (smooth) {  // (issue 237: saved cameras, camera history)
+        smoothly(apply);
+        return key;
+    }
+    if (myLookTimer) myLookTimer->stop();
+    apply();
     myView->ZFitAll();
     myView->Redraw();
+    return key;
 }
 
 gp_Lin Viewer::rayAt(const QPoint& pixel) const {
