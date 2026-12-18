@@ -9421,6 +9421,8 @@ void MainWindow::startOp(Op op) {
                 }
             for (const meshview::Option& o : meshview::options()) {  // the same as the export options
                 if (o.kind == meshview::Option::Kind::Choice) p->addChoice(-1, o.name, o.label, o.items);
+                else if (o.kind == meshview::Option::Kind::Number)
+                    p->addNumber(-1, o.name, o.label, start.toJson()[o.name].toDouble(), 0, 1e12, 6, 0);
                 else p->addStepped(-1, o.name, o.label, start.toJson()[o.name].toDouble(), o.step);
             }
             {
@@ -13773,6 +13775,7 @@ bool MainWindow::exportOptionsDialog(bool batch, const ExportItem& sample, Expor
         row->addWidget(edit, 1);
         const double step = o.step;
         for (int delta : {-1, 1}) {
+            if (o.kind == meshview::Option::Kind::Number) break;  // (a plain number: no - / +)
             auto* b = new QToolButton;
             b->setText(delta < 0 ? QString::fromUtf8("−") : QString("+"));
             b->setAutoRepeat(true);

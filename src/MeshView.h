@@ -25,6 +25,7 @@ namespace meshview {
 struct Settings {
     QString mesher = "OpenCascade";
     double level = 3;  // linear deflection 10^-level of the shape's size, the angle follows
+    double cellSize = 0;  // Mefisto: the elements' longest side, model units, the same everywhere (0: from the level)
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject& json);
 };
@@ -36,7 +37,7 @@ QStringList meshers();
 /// from this list (same names, labels and kinds), so that both always offer the same ones.
 /// Values travel as JSON (Settings::toJson / fromJson): a choice as its text, a number as is.
 struct Option {
-    enum class Kind { Choice, Stepped };
+    enum class Kind { Choice, Stepped, Number };
     QString name;   // the JSON key
     QString label;  // shown
     Kind kind = Kind::Stepped;

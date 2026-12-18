@@ -46,13 +46,14 @@
 namespace meshview {
 
 QJsonObject Settings::toJson() const {
-    return QJsonObject{{"mesher", mesher}, {"level", level}};
+    return QJsonObject{{"mesher", mesher}, {"level", level}, {"cellSize", cellSize}};
 }
 
 Settings Settings::fromJson(const QJsonObject& json) {
     Settings s;
     s.mesher = json["mesher"].toString(s.mesher);
     s.level = json["level"].toDouble(s.level);
+    s.cellSize = std::max(0.0, json["cellSize"].toDouble(s.cellSize));
     return s;
 }
 
@@ -60,7 +61,8 @@ QStringList meshers() { return {"OpenCascade", "Mefisto"}; }
 
 std::vector<Option> options() {
     return {{"mesher", "Mesher", Option::Kind::Choice, meshers(), 0},
-            {"level", "Level of detail", Option::Kind::Stepped, {}, 0.5}};
+            {"level", "Level of detail", Option::Kind::Stepped, {}, 0.5},
+            {"cellSize", "Element size (Mefisto; 0: by the level)", Option::Kind::Number, {}, 0}};
 }
 
 namespace {
@@ -449,8 +451,9 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
             Bnd_Box box;
             BRepBndLib::Add(geometry, box);
             const double size = box.IsVoid() ? 1 : std::sqrt(box.SquareExtent());
-            // The level of detail: elements of about 10^(1 - level) of the shape's size (level 3: 1 %).
-            mefisto(geometry, size * std::pow(10.0, 1 - settings.level), *mesh);
+            // The cell size given (uniform), else the level of detail: elements of about 10^(1 - level) of the
+            // shape's size (level 3: 1 %).
+            mefisto(geometry, settings.cellSize > 0 ? settings.cellSize : size * std::pow(10.0, 1 - settings.level), *mesh);
         } catch (const Standard_Failure& e) {
             if (error) *error = QString("Meshing failed: %1").arg(e.GetMessageString());
             return nullptr;
