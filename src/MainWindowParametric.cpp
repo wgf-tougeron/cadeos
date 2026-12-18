@@ -195,7 +195,14 @@ bool MainWindow::snappedPoint(const QJsonObject& snap, gp_Pnt& point, QString& e
 }
 
 bool MainWindow::openRemakePanel(const Part* part, QString& error) {
-    const QJsonObject r = part->remake;
+    QJsonObject r = part->remake;
+    if (r["op"].toString() == "Tangent filling") {  // (before it was New face's Tangent tab)
+        QJsonObject inputs = r["inputs"].toObject();
+        inputs["contour"] = inputs.take("edges");
+        r["inputs"] = inputs;
+        r["op"] = "New face";
+        r["tab"] = 2;
+    }
     const QString name = r["op"].toString();
     std::optional<Op> op;
     for (const auto& [o, title] : opTitles())

@@ -201,8 +201,8 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     // later), on the objects made only when parametric.
     QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"inputs", remakeInputs}, {"values", values}};
     if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
-    // Tangent filling: each edge's strength (the table's, not a panel value).
-    if (myOp == Op::TangentFilling) {
+    // New face, Tangent: each edge's strength (the table's, not a panel value).
+    if (myOp == Op::Face && p->currentTab() == 2) {
         QJsonArray strengths;
         for (double v : myTangentStrengths) strengths.append(v);
         r["strengths"] = strengths;

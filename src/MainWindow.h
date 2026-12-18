@@ -346,10 +346,10 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, TangentFilling };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
-        return op == Op::TangentFilling || op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
+        return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
                op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary;  // (Triangulate: offered, issue 157)
     }
     static const std::map<Op, QString>& opTitles();

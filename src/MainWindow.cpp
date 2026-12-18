@@ -1815,8 +1815,6 @@ void MainWindow::createActions() {
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
-    generateActs.push_back(generateMenu->addAction(icons::filling(), "Tangent filling", this,
-                                                   [this] { startOp(Op::TangentFilling); }));
     generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
 
@@ -6226,7 +6224,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Point, "New point"},       {Op::Edge, "New edge"},       {Op::Wire, "New wire"},
         {Op::Face, "New face"},         {Op::Shell, "New shell"},     {Op::Solid, "New solid"},
         {Op::CompSolid, "New compsolid"},
-        {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"}, {Op::TangentFilling, "Tangent filling"},
+        {Op::Compound, "New compound"}, {Op::Block, "New block"},     {Op::Filling, "New filling"},
         {Op::Revolution, "Revolution"}, {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translation"},
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
@@ -8845,10 +8843,34 @@ void MainWindow::startOp(Op op) {
             p->addOption(points, "closed", "Closed (back to the first point)");
             break;
         }
-        case Op::Face:
+        case Op::Face: {
             p->addField(p->addTab("Edges"), edgesList);
             p->addField(p->addTab("Points"), pointsList);
+            // Tangent: on a contour of 3 or 4 edges, tangent to the faces given along the edges lying on them,
+            // each edge with its strength (how far the tangency reaches into the face).
+            const int tangent = p->addTab("Tangent");
+            p->addField(tangent, {"contour", "Edges", "click 3 or 4 edges (a closed contour)", K::List, {TopAbs_EDGE}, TopAbs_EDGE});
+            p->addField(tangent, {"supports", "Tangent to", "optional", K::Set, {TopAbs_FACE}, TopAbs_FACE});
+            myTangentStrengths.clear();
+            myTangentTable = new QTableWidget(0, 3);
+            myTangentTable->setObjectName("strengths");
+            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to", "Strength (0..1)"});
+            myTangentTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+            myTangentTable->verticalHeader()->hide();
+            myTangentTable->setMinimumHeight(myTangentTable->verticalHeader()->defaultSectionSize() * 5);
+            connect(myTangentTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
+                if (!item || item->column() != 2) return;
+                double v = 1;
+                if (!NumberEdit::evaluate(item->text(), v)) return;
+                if (int(myTangentStrengths.size()) <= item->row()) myTangentStrengths.resize(size_t(item->row() + 1), 1.0);
+                myTangentStrengths[size_t(item->row())] = v;
+                QTimer::singleShot(0, this, [this] {
+                    if (myOp == Op::Face && myOpPanel) updateOp();
+                });
+            });
+            p->addRow(tangent, QString(), myTangentTable);
             break;
+        }
         case Op::Shell:
         case Op::Solid:
             p->addField(-1, {"faces", "Faces", "click faces", K::List, {TopAbs_FACE, TopAbs_SHELL},
@@ -8867,31 +8889,6 @@ void MainWindow::startOp(Op op) {
         case Op::Compound:
             p->addField(-1, {"shapes", "Shapes", "click the shapes", K::List, {}, userMode, true});
             break;
-        case Op::TangentFilling: {
-            // A face on a contour of 3 or 4 edges, tangent to the faces given along the edges lying on them, each
-            // edge with its strength (how far the tangency reaches into the face).
-            p->addField(-1, {"edges", "Edges", "click 3 or 4 edges (a closed contour)", K::List, {TopAbs_EDGE}, TopAbs_EDGE});
-            p->addField(-1, {"supports", "Tangent to", "optional", K::Set, {TopAbs_FACE}, TopAbs_FACE});
-            myTangentStrengths.clear();
-            myTangentTable = new QTableWidget(0, 3);
-            myTangentTable->setObjectName("strengths");
-            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to", "Strength (0..1)"});
-            myTangentTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-            myTangentTable->verticalHeader()->hide();
-            myTangentTable->setMinimumHeight(myTangentTable->verticalHeader()->defaultSectionSize() * 5);
-            connect(myTangentTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
-                if (!item || item->column() != 2) return;
-                double v = 1;
-                if (!NumberEdit::evaluate(item->text(), v)) return;
-                if (int(myTangentStrengths.size()) <= item->row()) myTangentStrengths.resize(size_t(item->row() + 1), 1.0);
-                myTangentStrengths[size_t(item->row())] = v;
-                QTimer::singleShot(0, this, [this] {
-                    if (myOp == Op::TangentFilling && myOpPanel) updateOp();
-                });
-            });
-            p->addRow(-1, QString(), myTangentTable);
-            break;
-        }
         case Op::Block:
             p->addField(-1, single("bottom", "Bottom", "click a quadrangular face", TopAbs_FACE));
             p->addField(-1, single("top", "Top", "click the facing quadrangle", TopAbs_FACE));
@@ -9822,6 +9819,36 @@ void MainWindow::updateOp() {
             break;
         case Op::Face:
             kind = PrimKind::Face;
+            if (tab == 2) {  // Tangent
+                const auto edges = p->shapes("contour"), supports = p->shapes("supports");
+                QStringList names, supportNames;
+                for (const OpPanel::FieldInputs& f : p->visibleInputs()) {
+                    if (f.name == "contour") names = f.names;
+                    if (f.name == "supports") supportNames = f.names;
+                }
+                if (myTangentStrengths.size() < edges.size()) myTangentStrengths.resize(edges.size(), 1.0);
+                std::vector<int> matched(edges.size(), -1);
+                if (edges.size() < 3) need = "Click 3 or 4 edges forming a closed contour.";
+                else shape = build::tangentFilling(edges, supports, myTangentStrengths, matched, &error);
+                // The table: one row per edge, its support face (if any) and its strength.
+                if (myTangentTable) {
+                    QSignalBlocker block(myTangentTable);
+                    myTangentTable->setRowCount(int(edges.size()));
+                    for (int i = 0; i < int(edges.size()); ++i) {
+                        auto* name = new QTableWidgetItem(i < names.size() ? names[i] : QString("Edge %1").arg(i + 1));
+                        name->setFlags(Qt::ItemIsEnabled);
+                        myTangentTable->setItem(i, 0, name);
+                        const int m = size_t(i) < matched.size() ? matched[size_t(i)] : -1;
+                        auto* support = new QTableWidgetItem(m >= 0 && m < supportNames.size() ? supportNames[m] : QString::fromUtf8("\u2014"));
+                        support->setFlags(Qt::ItemIsEnabled);
+                        myTangentTable->setItem(i, 1, support);
+                        auto* strength = new QTableWidgetItem(NumberEdit::format(myTangentStrengths[size_t(i)]));
+                        if (m < 0) strength->setFlags(Qt::ItemIsEnabled);  // (no support: no tangency to weigh)
+                        myTangentTable->setItem(i, 2, strength);
+                    }
+                }
+                break;
+            }
             if (tab == 0 && p->shapes("edges").empty())
                 need = "Click edges forming a closed planar contour.";
             else if (tab == 1 && p->shapes("points").size() < 3)
@@ -9851,38 +9878,6 @@ void MainWindow::updateOp() {
             else if (p->shape("top").IsNull()) need = "Click the top face (a quadrangle).";
             else shape = build::block(p->shape("bottom"), p->shape("top"), &error);
             break;
-        case Op::TangentFilling: {
-            baseName = "Filling";
-            const auto edges = p->shapes("edges"), supports = p->shapes("supports");
-            QStringList names, supportNames;
-            for (const OpPanel::FieldInputs& f : p->visibleInputs()) {
-                if (f.name == "edges") names = f.names;
-                if (f.name == "supports") supportNames = f.names;
-            }
-            if (myTangentStrengths.size() < edges.size()) myTangentStrengths.resize(edges.size(), 1.0);
-            std::vector<int> matched(edges.size(), -1);
-            if (edges.size() < 3) need = "Click 3 or 4 edges forming a closed contour.";
-            else shape = build::tangentFilling(edges, supports, myTangentStrengths, matched, &error);
-            if (!shape.IsNull()) kind = PrimKind::Face;
-            // The table: one row per edge, its support face (if any) and its strength.
-            if (myTangentTable) {
-                QSignalBlocker block(myTangentTable);
-                myTangentTable->setRowCount(int(edges.size()));
-                for (int i = 0; i < int(edges.size()); ++i) {
-                    auto* name = new QTableWidgetItem(i < names.size() ? names[i] : QString("Edge %1").arg(i + 1));
-                    name->setFlags(Qt::ItemIsEnabled);
-                    myTangentTable->setItem(i, 0, name);
-                    const int m = size_t(i) < matched.size() ? matched[size_t(i)] : -1;
-                    auto* support = new QTableWidgetItem(m >= 0 && m < supportNames.size() ? supportNames[m] : QString::fromUtf8("\u2014"));
-                    support->setFlags(Qt::ItemIsEnabled);
-                    myTangentTable->setItem(i, 1, support);
-                    auto* strength = new QTableWidgetItem(NumberEdit::format(myTangentStrengths[size_t(i)]));
-                    if (m < 0) strength->setFlags(Qt::ItemIsEnabled);  // (no support: no tangency to weigh)
-                    myTangentTable->setItem(i, 2, strength);
-                }
-            }
-            break;
-        }
         case Op::Filling: {
             baseName = "Filling";
             const bool broken = p->option("broken");
