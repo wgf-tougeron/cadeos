@@ -304,8 +304,10 @@ void PartPresentation::ComputeSelection(const Handle(SelectMgr_Selection)& selec
     if (myDrawer->UnFreeBoundaryAspect()->Aspect()->LinePattern() == kSharedEdgePattern) {
         TopTools_IndexedDataMapOfShapeListOfShape facesOf;
         TopExp::MapShapesAndUniqueAncestors(Shape(), TopAbs_EDGE, TopAbs_FACE, facesOf);
-        for (int i = 1; i <= facesOf.Extent(); ++i)
-            if (facesOf(i).Extent() >= 2) dashed.Bind(facesOf.FindKey(i), kSharedEdgePattern);
+        for (int i = 1; i <= facesOf.Extent(); ++i)  // (a seam too: the face meeting itself)
+            if (facesOf(i).Extent() >= 2 ||
+                (facesOf(i).Extent() == 1 && BRep_Tool::IsClosed(TopoDS::Edge(facesOf.FindKey(i)), TopoDS::Face(facesOf(i).First()))))
+                dashed.Bind(facesOf.FindKey(i), kSharedEdgePattern);
     }
     for (AIS_DataMapOfShapeDrawer::Iterator it(myShapeColors); it.More(); it.Next())
         if (it.Key().ShapeType() == TopAbs_EDGE && it.Value()->HasOwnWireAspect() &&

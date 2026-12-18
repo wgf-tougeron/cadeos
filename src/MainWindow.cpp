@@ -1202,7 +1202,10 @@ void updatePresentation(Part& part) {
             auto colored = Handle(AIS_ColoredShape)::DownCast(o);
             for (TopExp_Explorer ex(o->Shape(), TopAbs_EDGE); ex.More(); ex.Next()) {
                 const int i = facesOfEdge.FindIndex(ex.Current());
-                if (i == 0 || facesOfEdge(i).Extent() < 2) continue;
+                // (a seam, the face meeting itself (sphere, torus...): a connection too, as OpenCascade counts it)
+                if (i == 0 || (facesOfEdge(i).Extent() < 2 &&
+                               !BRep_Tool::IsClosed(TopoDS::Edge(ex.Current()), TopoDS::Face(facesOfEdge(i).First()))))
+                    continue;
                 const auto rgb = part.subColors.find({TopAbs_EDGE, edgeMap.FindIndex(ex.Current())});
                 const Quantity_Color color = rgb != part.subColors.end() ? fromRgb(rgb->second) : occColor(gTheme.edges);
                 Handle(Prs3d_LineAspect) dashed = new Prs3d_LineAspect(color, Aspect_TOL_DASH, gEdgeWidth);
