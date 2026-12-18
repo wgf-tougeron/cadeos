@@ -29,6 +29,8 @@ QIcon mergeEdges();  // Modify: two edges made one (the vertex between them gone
 QIcon tangent();  // Measure: a curve and its tangent arrow at a point
 QIcon cameraStep(bool forward);  // 3D view bar: previous / next camera (a bold arrow)
 QIcon newView();
+/// The copy button of values (Info, measures in the operation panel): a small image for rich text.
+QString copyImageHtml();
 QIcon zVertical();  // 3D view bar: a Z arrow straight up, a turning arrow around it                 // 3D view bar: a new 3D view (a view frame and a plus)
 QIcon batchExport();  // one file per object
 QIcon sketch();

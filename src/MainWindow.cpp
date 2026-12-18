@@ -9752,6 +9752,7 @@ void MainWindow::updateOp() {
     }
     const int tab = p->currentTab();
     QString need, error, baseName;
+    QString resultCopy;  // a measured value, every digit (the result's copy button)
     QStringList extra;
     TopoDS_Shape shape;
     PrimKind kind = PrimKind::Compound;
@@ -10527,6 +10528,7 @@ void MainWindow::updateOp() {
             static const char* names[] = {"Distance", "DX", "DY", "DZ", "Angle", "Radius"};
             baseName = names[int(type)];
             need = QString("%1: %2%3").arg(baseName).arg(value, 0, 'g', 8).arg(type == T::Angle ? "°" : "");
+            resultCopy = QString::number(value, 'g', 15);  // (the copy button's: every digit)
             break;
         }
         case Op::ClosestPoints: {
@@ -10540,6 +10542,7 @@ void MainWindow::updateOp() {
                                        BRepBuilderAPI_MakeVertex(b).Shape()});
                 kind = PrimKind::Compound;
                 need = QString("Distance: %1").arg(distance);
+                resultCopy = QString::number(distance, 'g', 15);
             }
             break;
         }
@@ -11101,7 +11104,7 @@ void MainWindow::updateOp() {
     if (custom) {
         const bool report = myOp == Op::MeasureDistance || myOp == Op::MeasureAngle ||
                             myOp == Op::MeasureRadius;
-        if (report) p->setResult(need);
+        if (report) p->setResult(need, resultCopy);
         else p->setStatus(QString(), false);
         custom->inputs = p->inputNames() + extra;
         if (custom->kind == PrimKind::Measure) custom->inputs << need;  // with its value
@@ -11114,7 +11117,7 @@ void MainWindow::updateOp() {
         return;
     }
     if (myOp != Op::ClosestPoints && !myOpWarning.isEmpty()) p->setWarning("Warning: " + myOpWarning);  // in the trouble color
-    else if (myOp == Op::ClosestPoints) p->setResult(need);
+    else if (myOp == Op::ClosestPoints) p->setResult(need, resultCopy);
     else p->setStatus(QString(), false);
     if (myOp != Op::Compound && myOp != Op::ClosestPoints) {  // the simplest type (an explicit New compound stays one)
         const TopoDS_Shape simple = build::simplest(shape);
@@ -15319,22 +15322,7 @@ void MainWindow::updateInfo() {
         files{"Imported from", {}};
     // Volume of the solids, area of the faces, length of the edges (each counted once; issue 127), only when asked
     // (issue 192: the link computes them for this selection), each with a copy button (issue 189).
-    static const QString copyIcon = [] {
-        QImage icon(QSize(12, 12), QImage::Format_ARGB32_Premultiplied);
-        icon.fill(Qt::transparent);
-        QPainter painter(&icon);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor(0x80, 0x88, 0x96), 1));
-        painter.setBrush(Qt::white);
-        painter.drawRoundedRect(QRectF(0.5, 0.5, 7, 8), 1, 1);
-        painter.drawRoundedRect(QRectF(3.5, 3.5, 7, 8), 1, 1);
-        painter.end();
-        QByteArray png;
-        QBuffer buffer(&png);
-        buffer.open(QIODevice::WriteOnly);
-        icon.save(&buffer, "PNG");
-        return QString("<img src='data:image/png;base64,%1'>").arg(QString::fromLatin1(png.toBase64()));
-    }();
+    static const QString copyIcon = icons::copyImageHtml();
     // The copy button before the value, as in the Journal (issue 219).
     auto copyable = [](const QString& value) {
         return QString("<a href='copy:%1'>%2</a> %3").arg(QString(value).toHtmlEscaped(), copyIcon, value.toHtmlEscaped());

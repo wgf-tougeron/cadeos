@@ -2,6 +2,8 @@
 
 #include "PixelIcons.h"
 
+#include <QBuffer>
+#include <QImage>
 #include <QPainter>
 #include <QLinearGradient>
 #include <QRadialGradient>
@@ -768,6 +770,26 @@ QIcon cameraStep(bool forward) {
         const QPointF arrow[] = {{8, 24}, {32, 24}, {32, 10}, {56, 32}, {32, 54}, {32, 40}, {8, 40}};
         p.drawPolygon(arrow, 7);
     }, true);
+}
+
+QString copyImageHtml() {
+    static const QString html = [] {
+        QImage icon(QSize(12, 12), QImage::Format_ARGB32_Premultiplied);
+        icon.fill(Qt::transparent);
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(0x80, 0x88, 0x96), 1));
+        painter.setBrush(Qt::white);
+        painter.drawRoundedRect(QRectF(0.5, 0.5, 7, 8), 1, 1);
+        painter.drawRoundedRect(QRectF(3.5, 3.5, 7, 8), 1, 1);
+        painter.end();
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        icon.save(&buffer, "PNG");
+        return QString("<img src='data:image/png;base64,%1'>").arg(QString::fromLatin1(png.toBase64()));
+    }();
+    return html;
 }
 
 QIcon zVertical() {

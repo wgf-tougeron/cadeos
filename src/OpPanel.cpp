@@ -11,6 +11,10 @@
 #include <cmath>
 #include <map>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QCursor>
+#include <QGuiApplication>
+#include <QToolTip>
 #include <QComboBox>
 #include <QJsonObject>
 #include <QFormLayout>
@@ -60,6 +64,11 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
 
     myStatus = new QLabel;
     myStatus->setObjectName("status");
+    connect(myStatus, &QLabel::linkActivated, this, [this](const QString& link) {  // a measure's copy button
+        if (!link.startsWith("copy:")) return;
+        QGuiApplication::clipboard()->setText(link.mid(5));
+        QToolTip::showText(QCursor::pos(), "Copied: " + link.mid(5), myStatus);
+    });
     myStatus->setWordWrap(true);
     myLayout->addWidget(myStatus);
 
@@ -743,7 +752,7 @@ QStringList OpPanel::inputNames() const {
 }
 
 QString OpPanel::statusText() const {
-    return myStatus->text();
+    return myStatus->property("plain").isValid() ? myStatus->property("plain").toString() : myStatus->text();  // (not its HTML)
 }
 
 int OpPanel::fieldTab(const QString& name) const {
@@ -860,22 +869,37 @@ bool OpPanel::setValues(const QJsonObject& values, QString* error) {
 void OpPanel::setStatus(const QString& text, bool error) {
     myStatusError = error;
     myStatusResult = false;
+    myStatus->setProperty("plain", QVariant());
+    myStatus->setTextFormat(Qt::PlainText);
     myStatus->setStyleSheet(error ? "color: #a03000" : "color: palette(mid)");
     myStatus->setText(text);
 }
 
 /// A measured value (Closest points' distance, measures): in the text color, bold, selectable (issue 188).
-void OpPanel::setResult(const QString& text) {
+/// `copy`: the value its copy button (before the value, as in Info) puts in the clipboard.
+void OpPanel::setResult(const QString& text, const QString& copy) {
     myStatusError = false;
     myStatusResult = true;
+    myStatus->setProperty("plain", text);
     myStatus->setStyleSheet("color: palette(text); font-weight: bold");
-    myStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    myStatus->setText(text);
+    myStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
+    const int colon = text.indexOf(": ");
+    if (copy.isEmpty() || colon < 0) {
+        myStatus->setTextFormat(Qt::PlainText);
+        myStatus->setText(text);
+        return;
+    }
+    myStatus->setTextFormat(Qt::RichText);
+    myStatus->setText(QString("%1: <a href='copy:%2'>%3</a> %4")
+                          .arg(text.left(colon).toHtmlEscaped(), copy.toHtmlEscaped(), icons::copyImageHtml(),
+                               text.mid(colon + 2).toHtmlEscaped()));
 }
 
 void OpPanel::setWarning(const QString& text) {
     myStatusError = false;
     myStatusResult = false;
+    myStatus->setProperty("plain", QVariant());
+    myStatus->setTextFormat(Qt::PlainText);
     myStatus->setStyleSheet("color: #d00000; font-weight: bold");
     myStatus->setText(text);
 }
