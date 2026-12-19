@@ -129,6 +129,7 @@ QIcon lock(EyeState state);
 /// Tree column "mesh": 0 never meshed, 1 settings but no mesh now, 2 meshed (not shown
 /// here), 3 its mesh shown in the active view.
 QIcon meshState(int state, bool trouble = false);  // trouble: a red "!" (faces not meshed)
+QIcon cutPlane();  // 3D view bar: a cube cut by a slanted plane
 QIcon antialiasing();  // 3D view bar: a slanted line, stair-stepped on one half, smooth on the other
 QIcon newSolid();
 QIcon offset();  // Generate: a face and its offset copy, an arrow between  // New solid: a truncated pyramid (not the box)

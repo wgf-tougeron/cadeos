@@ -95,6 +95,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QCheckBox>
+#include <QSlider>
 #include <QComboBox>
 #include <QDir>
 #include <QRadioButton>
@@ -14606,6 +14607,7 @@ Viewer* MainWindow::addView(int wantedId) {
     applyBackground(view);
     borderLayout->addWidget(view);
     frameLayout->addWidget(createViewBar(view, frame));
+    frameLayout->addWidget(createCutRow(view, frame));
     frameLayout->addWidget(holder);
     dock->setWidget(frame);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
@@ -14647,6 +14649,7 @@ Viewer* MainWindow::addView(int wantedId) {
             myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
             myViewBars.erase(view);
             myCameraHistory.erase(view);
+            myCutPlanes.erase(view);
             myViewBackgrounds.erase(number);
             myViewSizes.erase(number);
             for (auto it = mySyncPairs.begin(); it != mySyncPairs.end();)
@@ -15137,6 +15140,15 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         });
         aa->setObjectName("antialiasing");
     }
+    {  // cutting plane (issue 173): a plane selected in the tree first
+        QAction* cut = bar->addAction(icons::cutPlane(), "Cutting plane (a plane selected in the tree)");
+        cut->setCheckable(true);
+        connect(cut, &QAction::toggled, this, [this, view](bool on) {
+            setActiveView(view);
+            setCutPlaneOn(view, on);
+        });
+        myCutPlanes[view].button = cut;
+    }
     bar->addSeparator();
     ViewBar vb;
     {
@@ -15188,6 +15200,125 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     myViewBars[view] = vb;
     QTimer::singleShot(0, this, &MainWindow::updateCenterActions);  // its rotation mode pressed (the menu's too)
     return bar;
+}
+
+/// The cutting plane's sliders, under the view's bar (shown while the plane cuts).
+QWidget* MainWindow::createCutRow(Viewer* view, QWidget* parent) {
+    CutPlane& c = myCutPlanes[view];
+    auto* row = new QWidget(parent);
+    row->setObjectName("cutRow");
+    row->setAutoFillBackground(true);
+    row->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);  // (the view takes the height)
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(6, 2, 6, 2);
+    auto slider = [this, view, row, layout](const QString& label, const QString& tip, int range, QLabel*& value) {
+        auto* name = new QLabel(label, row);
+        name->setToolTip(tip);
+        auto* s = new QSlider(Qt::Horizontal, row);
+        s->setRange(-range, range);
+        s->setToolTip(tip);
+        value = new QLabel(row);
+        value->setMinimumWidth(QFontMetrics(value->font()).horizontalAdvance("-0.0000"));
+        s->setMinimumWidth(80);
+        layout->addWidget(name);
+        layout->addWidget(s, 1);
+        layout->addWidget(value);
+        connect(s, &QSlider::valueChanged, this, [this, view] { updateCutPlane(view); });
+        return s;
+    };
+    c.shift = slider("Shift", "Moves the plane along its normal", 1000, c.shiftValue);
+    c.turnU = slider("Pivot U=0.5", "Turns the plane about its line U = 0.5", 90, c.turnUValue);
+    c.turnV = slider("Pivot V=0.5", "Turns the plane about its line V = 0.5", 90, c.turnVValue);
+    auto* flip = new QToolButton(row);
+    flip->setText("Flip");
+    flip->setToolTip("The other side cut away");
+    connect(flip, &QToolButton::clicked, this, [this, view] {
+        myCutPlanes[view].flipped = !myCutPlanes[view].flipped;
+        updateCutPlane(view);
+    });
+    layout->addWidget(flip);
+    c.filled = new QCheckBox("Fill", row);
+    c.filled->setToolTip("The cut solids closed by flat faces");
+    c.filled->setChecked(true);
+    connect(c.filled, &QCheckBox::toggled, this, [this, view] { updateCutPlane(view); });
+    layout->addWidget(c.filled);
+    row->hide();
+    c.row = row;
+    return row;
+}
+
+/// Cutting plane on: from the planar face object selected in the tree (its point at U = V = 0.5);
+/// off: no cut.
+void MainWindow::setCutPlaneOn(Viewer* view, bool on) {
+    DLOG_SLOW("MainWindow::setCutPlaneOn");
+    CutPlane& c = myCutPlanes[view];
+    if (!on) {
+        view->setCutPlane(std::nullopt);
+        if (c.row) c.row->hide();
+        return;
+    }
+    // The plane: the first selected object whose shape is (or starts with) a planar face.
+    TopoDS_Face face;
+    for (Part* p : selectedObjects()) {
+        if (p->shape.IsNull() || p->kind == PrimKind::Measure) continue;
+        TopExp_Explorer e(p->shape, TopAbs_FACE);
+        if (!e.More()) continue;
+        const TopoDS_Face f = TopoDS::Face(e.Current());
+        if (BRepAdaptor_Surface(f).GetType() != GeomAbs_Plane) continue;
+        face = f;
+        break;
+    }
+    if (face.IsNull()) {
+        statusBar()->showMessage("Cutting plane: select a plane (a planar face object) in the tree first.", 5000);
+        const QSignalBlocker blocker(c.button);
+        c.button->setChecked(false);
+        return;
+    }
+    BRepAdaptor_Surface surface(face);
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    gp_Pnt center;
+    gp_Vec du, dv;
+    surface.D1((u0 + u1) / 2, (v0 + v1) / 2, center, du, dv);
+    gp_Dir normal = surface.Plane().Axis().Direction();
+    if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+    gp_Dir u = du.Magnitude() > 1e-12 ? gp_Dir(du) : surface.Plane().XAxis().Direction();
+    if (std::abs(gp_Vec(u).Dot(gp_Vec(normal))) > 1e-9) u = surface.Plane().XAxis().Direction();
+    c.center = center;
+    c.normal = normal;
+    c.u = u;
+    c.v = normal.Crossed(u);
+    // The shift's range: the scene's size.
+    Bnd_Box box;
+    for (const auto& up : myParts)
+        if (!up->shape.IsNull() && up->kind != PrimKind::Measure && !up->ghost) BRepBndLib::Add(up->shape, box);
+    c.size = box.IsVoid() ? 1 : std::max(1e-9, std::sqrt(box.SquareExtent()) / 2);
+    c.flipped = false;
+    for (QSlider* s : {c.shift, c.turnU, c.turnV}) {
+        const QSignalBlocker blocker(s);
+        s->setValue(0);
+    }
+    c.row->show();
+    updateCutPlane(view);
+}
+
+void MainWindow::updateCutPlane(Viewer* view) {
+    CutPlane& c = myCutPlanes[view];
+    if (!c.button || !c.button->isChecked()) return;
+    const double offset = c.shift->value() / 1000.0 * c.size;
+    const double a = c.turnU->value() * M_PI / 180, b = c.turnV->value() * M_PI / 180;
+    // About the line U = 0.5 (along V), then about the line V = 0.5 (along U, turned too).
+    gp_Trsf first;
+    first.SetRotation(gp_Ax1(c.center, c.v), a);
+    const gp_Dir u1 = c.u.Transformed(first);
+    gp_Trsf second;
+    second.SetRotation(gp_Ax1(c.center, u1), b);
+    const gp_Dir normal = c.normal.Transformed(first).Transformed(second);
+    const gp_Pnt origin = c.center.Translated(gp_Vec(normal) * offset);
+    view->setCutPlane(gp_Pln(origin, c.flipped ? normal.Reversed() : normal), c.filled->isChecked());
+    c.shiftValue->setText(QString::number(offset, 'g', 4));
+    c.turnUValue->setText(QString::number(c.turnU->value()) + QString::fromUtf8("°"));
+    c.turnVValue->setText(QString::number(c.turnV->value()) + QString::fromUtf8("°"));
 }
 
 /// Each view's camera history (issue 186): a camera remembered as soon as it stops moving (the button released after

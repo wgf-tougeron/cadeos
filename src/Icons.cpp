@@ -1134,6 +1134,22 @@ QIcon meshState(int state, bool trouble) {
     }
 }
 
+QIcon cutPlane() {
+    // A cube cut by a slanted plane: its far half gone (dashed), the plane in blue.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48);
+        p.setPen(QPen(ink, 3, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(22, 8, 34, 34));
+        p.setPen(QPen(ink, 4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.setBrush(QColor(214, 218, 224));
+        p.drawPolygon(QPolygonF({QPointF(8, 22), QPointF(36, 22), QPointF(36, 56), QPointF(8, 56)}));
+        p.setPen(QPen(QColor(0x2F, 0x5F, 0xD0), 3));
+        p.setBrush(QColor(0x5B, 0x86, 0xF0, 150));
+        p.drawPolygon(QPolygonF({QPointF(30, 4), QPointF(44, 14), QPointF(44, 60), QPointF(30, 50)}));
+    }, true);
+}
+
 QIcon antialiasing() {
     return render([](QPainter& p) {
         const QColor ink(30, 36, 48);

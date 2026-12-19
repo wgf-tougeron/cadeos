@@ -32,6 +32,8 @@
 
 class QAction;
 class QLabel;
+class QSlider;
+class QCheckBox;
 class QScrollArea;
 class OperationPanel;
 class OpPanel;
@@ -671,6 +673,27 @@ private:
     void recordCameras();
     void stepCamera(Viewer* view, int step);
     QToolBar* createViewBar(Viewer* view, QWidget* parent);
+    // Cutting plane of a view (issue 173): a plane chosen in the tree (a planar face object), shifted
+    // along its normal and turned about its lines U = 0.5 and V = 0.5 by sliders under the view's bar.
+    struct CutPlane {
+        QAction* button = nullptr;
+        QWidget* row = nullptr;
+        QSlider* shift = nullptr;
+        QSlider* turnU = nullptr;  // about the line U = 0.5 (along V)
+        QSlider* turnV = nullptr;  // about the line V = 0.5 (along U)
+        QLabel* shiftValue = nullptr;
+        QLabel* turnUValue = nullptr;
+        QLabel* turnVValue = nullptr;
+        QCheckBox* filled = nullptr;
+        bool flipped = false;
+        gp_Pnt center;  // the face's point at U = V = 0.5
+        gp_Dir normal, u, v;
+        double size = 1;  // the scene's: the shift's range
+    };
+    std::map<Viewer*, CutPlane> myCutPlanes;
+    QWidget* createCutRow(Viewer* view, QWidget* parent);
+    void setCutPlaneOn(Viewer* view, bool on);
+    void updateCutPlane(Viewer* view);
     // Synchronized views (view numbers, smaller first): moved together.
     std::set<std::pair<int, int>> mySyncPairs;
     std::map<int, std::array<double, 10>> mySyncKeys;  // cameras last seen

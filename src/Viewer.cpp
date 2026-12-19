@@ -373,6 +373,24 @@ void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Colo
     myView->Redraw();
 }
 
+void Viewer::setCutPlane(const std::optional<gp_Pln>& plane, bool filled) {
+    DLOG_SLOW("Viewer::setCutPlane");
+    if (!plane) {
+        if (!myCut.IsNull()) myView->RemoveClipPlane(myCut);
+        myCut.Nullify();
+    } else {
+        if (myCut.IsNull()) {
+            myCut = new Graphic3d_ClipPlane(*plane);
+            myCut->SetUseObjectMaterial(true);  // the caps in each object's color
+            myView->AddClipPlane(myCut);
+        } else {
+            myCut->SetEquation(*plane);
+        }
+        myCut->SetCapping(filled);
+    }
+    myView->Redraw();
+}
+
 void Viewer::fitAll() {
     DLOG_SLOW("Viewer::fitAll");
     if (myFitAllBox) {

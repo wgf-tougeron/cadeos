@@ -6,6 +6,8 @@ class QTimer;
 #include <array>
 #include <functional>
 #include <gp_Lin.hxx>
+#include <gp_Pln.hxx>
+#include <Graphic3d_ClipPlane.hxx>
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_ColoredShape.hxx>
@@ -184,6 +186,10 @@ public:
     /// Antialiasing (multisampling, 4 samples) of this view.
     void setAntialiasing(bool on);
     bool antialiasing() const;
+    /// Cutting plane (issue 173): what lies behind the plane (against its normal) is cut away; `filled`: the
+    /// cut solids closed by flat caps. Null: none.
+    void setCutPlane(const std::optional<gp_Pln>& plane, bool filled = true);
+    bool hasCutPlane() const { return !myCut.IsNull(); }
     /// What clicks, boxes and polygons do to the selection: Replace (Shift:
     /// toggle), Add or Remove.
     void setSelectionScheme(AIS_SelectionScheme scheme) { myScheme = scheme; }
@@ -363,6 +369,7 @@ private:
 
     Handle(V3d_Viewer) myViewer;
     Handle(V3d_View) myView;
+    Handle(Graphic3d_ClipPlane) myCut;
     Handle(AIS_InteractiveContext) myContext;
     static inline Handle(AIS_InteractiveObject) theViewCube;  // shared by the views (one scene)
     bool clickedViewCube();
