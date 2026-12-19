@@ -4,7 +4,11 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepMesh_DataStructureOfDelaun.hxx>
+#include <BRepMesh_Delaun.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepMesh_MeshTool.hxx>
+#include <NCollection_IncAllocator.hxx>
 #include <QStringList>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
@@ -43,6 +47,7 @@
 #include "aptrte.h"  // its planar triangulation
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace meshview {
@@ -63,15 +68,15 @@ Settings Settings::fromJson(const QJsonObject& json) {
     return s;
 }
 
-QStringList meshers() { return {"OpenCascade", "Mefisto"}; }
+QStringList meshers() { return {"OpenCascade", "Uniform", "Mefisto"}; }
 
 std::vector<Option> options() {
     using K = Option::Kind;
     return {{"level", "Level", K::Stepped, {}, 0.5},
-            {"deviation", "Deviation", K::Number, {}, 0, "OpenCascade"},
-            {"angle", QString::fromUtf8("Angle (°)"), K::Number, {}, 0, "OpenCascade"},
-            {"relative", "Relative", K::Check, {}, 0, "OpenCascade"},
-            {"cellSize", "Element size", K::Number, {}, 0, "Mefisto"}};
+            {"deviation", "Deviation", K::Number, {}, 0, {"OpenCascade"}},
+            {"angle", QString::fromUtf8("Angle (°)"), K::Number, {}, 0, {"OpenCascade"}},
+            {"relative", "Relative", K::Check, {}, 0, {"OpenCascade"}},
+            {"cellSize", "Element size", K::Number, {}, 0, {"Uniform", "Mefisto"}}};
 }
 
 namespace {
@@ -87,7 +92,175 @@ namespace {
 // common sides, and MEFISTO gets very slow with sides much finer than the inside: off for now.
 constexpr int kPasses = 1;
 
-void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
+/// Uniform: a face's plane (its boundary nodes first, in order, as given) filled with
+/// equilateral triangles of side h: a lattice of points inside, kept away from the boundary,
+/// a constrained Delaunay triangulation (OpenCascade's), then the inner nodes smoothed (even
+/// sizes near the boundary). The same output as MEFISTO's aptrte (arrays made with new[]).
+void uniformTriangulate(const std::vector<R_2>& uv, const std::vector<Z>& ends, double h, Z& nbst, R_2*& uvst,
+                        Z& nbt, Z*& nust, Z& ierr) {
+    ierr = 1;
+    nbst = nbt = 0;
+    uvst = nullptr;
+    nust = nullptr;
+    const size_t nb = uv.size();
+    if (nb < 3 || !(h > 0)) return;
+    // The boundary's segments, loop by loop, each loop with its signed area.
+    struct Seg {
+        size_t a, b;
+    };
+    std::vector<Seg> segs;
+    std::vector<std::pair<size_t, size_t>> loops;  // [first, last) in segs
+    std::vector<double> areas;
+    for (size_t L = 0; L + 1 < ends.size(); ++L) {
+        const size_t first = segs.size();
+        double area = 0;
+        for (Z k = ends[L]; k < ends[L + 1]; ++k) {
+            const size_t a = size_t(k), b = size_t(k + 1 < ends[L + 1] ? k + 1 : ends[L]);
+            segs.push_back({a, b});
+            area += uv[a].x * uv[b].y - uv[b].x * uv[a].y;
+        }
+        loops.emplace_back(first, segs.size());
+        areas.push_back(area / 2);
+    }
+    double x0 = uv[0].x, x1 = x0, y0 = uv[0].y, y1 = y0;
+    for (const R_2& p : uv) {
+        x0 = std::min(x0, p.x);
+        x1 = std::max(x1, p.x);
+        y0 = std::min(y0, p.y);
+        y1 = std::max(y1, p.y);
+    }
+    // The segments by cells (the distance to the boundary).
+    double cell = h;
+    while ((x1 - x0) / cell * (y1 - y0) / cell > 4e6) cell *= 2;
+    const int nx = int((x1 - x0) / cell) + 1, ny = int((y1 - y0) / cell) + 1;
+    std::vector<std::vector<int>> grid(size_t(nx) * size_t(ny));
+    auto cellOf = [&](double x, double y, int& i, int& j) {
+        i = std::clamp(int((x - x0) / cell), 0, nx - 1);
+        j = std::clamp(int((y - y0) / cell), 0, ny - 1);
+    };
+    for (size_t k = 0; k < segs.size(); ++k) {
+        const R_2 &a = uv[segs[k].a], &b = uv[segs[k].b];
+        int i0, j0, i1, j1;
+        cellOf(std::min(a.x, b.x), std::min(a.y, b.y), i0, j0);
+        cellOf(std::max(a.x, b.x), std::max(a.y, b.y), i1, j1);
+        for (int i = i0; i <= i1; ++i)
+            for (int j = j0; j <= j1; ++j) grid[size_t(j) * size_t(nx) + size_t(i)].push_back(int(k));
+    }
+    const double keep = 0.6 * h;  // the lattice points nearer to the boundary are dropped
+    const int reach = int(std::ceil(keep / cell));
+    auto nearBoundary = [&](double x, double y) {
+        int ci, cj;
+        cellOf(x, y, ci, cj);
+        for (int i = std::max(0, ci - reach); i <= std::min(nx - 1, ci + reach); ++i)
+            for (int j = std::max(0, cj - reach); j <= std::min(ny - 1, cj + reach); ++j)
+                for (int k : grid[size_t(j) * size_t(nx) + size_t(i)]) {
+                    const R_2 &a = uv[segs[size_t(k)].a], &b = uv[segs[size_t(k)].b];
+                    const double dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+                    double t = len2 > 0 ? ((x - a.x) * dx + (y - a.y) * dy) / len2 : 0;
+                    t = std::clamp(t, 0.0, 1.0);
+                    if (std::hypot(x - a.x - t * dx, y - a.y - t * dy) < keep) return true;
+                }
+        return false;
+    };
+    // The lattice, row by row: inside where the row crosses the boundary an odd number of times.
+    std::vector<R_2> inner;
+    const double rowStep = h * std::sqrt(3.0) / 2;
+    for (int r = 0;; ++r) {
+        const double y = y0 + (r + 0.5) * rowStep;
+        if (y >= y1) break;
+        std::vector<double> crossings;
+        for (const Seg& sg : segs) {
+            const R_2 &a = uv[sg.a], &b = uv[sg.b];
+            if ((a.y > y) == (b.y > y)) continue;
+            crossings.push_back(a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y));
+        }
+        std::sort(crossings.begin(), crossings.end());
+        const double offset = (r % 2) * h / 2;
+        for (size_t c = 0; c + 1 < crossings.size(); c += 2) {
+            const double from = crossings[c], to = crossings[c + 1];
+            for (double x = x0 + offset + h * std::ceil((from - x0 - offset) / h); x < to; x += h)
+                if (!nearBoundary(x, y)) inner.push_back(R_2{x, y});
+        }
+    }
+    // The constrained Delaunay triangulation: the boundary nodes (frontier links, the domain on
+    // their left: the outer loop counterclockwise, the holes clockwise), then the lattice.
+    Handle(NCollection_IncAllocator) allocator = new NCollection_IncAllocator;
+    Handle(BRepMesh_DataStructureOfDelaun) ds = new BRepMesh_DataStructureOfDelaun(allocator, int(nb + inner.size()));
+    IMeshData::VectorOfInteger order(int(nb + inner.size()), allocator);
+    for (size_t k = 0; k < nb; ++k)
+        order.Append(ds->AddNode(BRepMesh_Vertex(gp_XY(uv[k].x, uv[k].y), int(k) + 1, BRepMesh_Frontier), Standard_True));
+    for (size_t k = 0; k < inner.size(); ++k)
+        order.Append(ds->AddNode(BRepMesh_Vertex(gp_XY(inner[k].x, inner[k].y), int(nb + k) + 1, BRepMesh_Free), Standard_True));
+    for (size_t L = 0; L < loops.size(); ++L) {
+        const bool reverse = L == 0 ? areas[L] < 0 : areas[L] > 0;
+        for (size_t k = loops[L].first; k < loops[L].second; ++k) {
+            const int a = int(segs[k].a) + 1, b = int(segs[k].b) + 1;
+            ds->AddLink(reverse ? BRepMesh_Edge(b, a, BRepMesh_Frontier) : BRepMesh_Edge(a, b, BRepMesh_Frontier));
+        }
+    }
+    BRepMesh_Delaun delaunay(ds, order);
+    BRepMesh_MeshTool(ds).EraseFreeLinks();
+    const int n = int(nb + inner.size());
+    std::vector<std::array<int, 3>> triangles;
+    for (IMeshData::IteratorOfMapOfInteger it(ds->ElementsOfDomain()); it.More(); it.Next()) {
+        int v[3];
+        ds->ElementNodes(ds->GetElement(it.Key()), v);
+        if (v[0] < 1 || v[1] < 1 || v[2] < 1 || v[0] > n || v[1] > n || v[2] > n) continue;
+        triangles.push_back({v[0], v[1], v[2]});
+    }
+    if (triangles.empty()) return;
+    std::vector<R_2> p(static_cast<size_t>(n));
+    for (int k = 1; k <= n; ++k) {
+        const gp_XY& c = ds->GetNode(k).Coord();
+        p[size_t(k - 1)] = R_2{c.X(), c.Y()};
+    }
+    auto cross = [&p](const std::array<int, 3>& t) {
+        const R_2 &a = p[size_t(t[0] - 1)], &b = p[size_t(t[1] - 1)], &c = p[size_t(t[2] - 1)];
+        return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    };
+    for (auto& t : triangles)
+        if (cross(t) < 0) std::swap(t[1], t[2]);  // all counterclockwise
+    // Smoothing: each inner node to its neighbors' center, if no triangle turns over.
+    std::vector<std::set<int>> neighbors(size_t(n) + 1);
+    std::vector<std::vector<size_t>> around(size_t(n) + 1);
+    for (size_t k = 0; k < triangles.size(); ++k)
+        for (int e = 0; e < 3; ++e) {
+            around[size_t(triangles[k][size_t(e)])].push_back(k);
+            neighbors[size_t(triangles[k][size_t(e)])].insert(triangles[k][size_t((e + 1) % 3)]);
+            neighbors[size_t(triangles[k][size_t(e)])].insert(triangles[k][size_t((e + 2) % 3)]);
+        }
+    const double minCross = 1e-6 * h * h;
+    for (int pass = 0; pass < 5; ++pass)
+        for (int k = int(nb) + 1; k <= n; ++k) {
+            if (neighbors[size_t(k)].empty()) continue;
+            R_2 center{0, 0};
+            for (int m : neighbors[size_t(k)]) {
+                center.x += p[size_t(m - 1)].x;
+                center.y += p[size_t(m - 1)].y;
+            }
+            center.x /= double(neighbors[size_t(k)].size());
+            center.y /= double(neighbors[size_t(k)].size());
+            const R_2 old = p[size_t(k - 1)];
+            p[size_t(k - 1)] = center;
+            for (size_t t : around[size_t(k)])
+                if (cross(triangles[t]) < minCross) {
+                    p[size_t(k - 1)] = old;
+                    break;
+                }
+        }
+    nbst = Z(n);
+    nbt = Z(triangles.size());
+    uvst = new R_2[size_t(n)];
+    for (size_t k = 0; k < size_t(n); ++k) uvst[k] = p[k];
+    nust = new Z[4 * triangles.size()];
+    for (size_t k = 0; k < triangles.size(); ++k) {
+        for (size_t e = 0; e < 3; ++e) nust[4 * k + e] = Z(triangles[k][e]);
+        nust[4 * k + 3] = 0;
+    }
+    ierr = 0;
+}
+
+void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh, bool uniform) {
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
     // Each face's element size: h, halved for a face MEFISTO could not mesh (tried again).
@@ -345,7 +518,8 @@ void mefisto(const TopoDS_Shape& shape, double h, Mesh& mesh) {
             Z nbst = 0, nbt = 0, ierr = 0;
             R_2* uvst = nullptr;
             Z* nust = nullptr;
-            aptrte(0, hf, Z(ends.size() - 1), ends.data(), uv.data(), 0, nullptr, nbst, uvst, nbt, nust, ierr);
+            if (uniform) uniformTriangulate(uv, ends, hf, nbst, uvst, nbt, nust, ierr);
+            else aptrte(0, hf, Z(ends.size() - 1), ends.data(), uv.data(), 0, nullptr, nbst, uvst, nbt, nust, ierr);
             if (ierr != 0 || nbt <= 0 || !uvst || !nust) {
                 delete[] uvst;
                 delete[] nust;
@@ -455,7 +629,7 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
         if (error) *error = "Nothing to mesh.";
         return nullptr;
     }
-    if (settings.mesher == "Mefisto") {
+    if (settings.mesher == "Mefisto" || settings.mesher == "Uniform") {
         auto mesh = std::make_shared<Mesh>();
         try {
             Bnd_Box box;
@@ -463,7 +637,8 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
             const double size = box.IsVoid() ? 1 : std::sqrt(box.SquareExtent());
             // The cell size given (uniform), else the level of detail: elements of about 10^(1 - level) of the
             // shape's size (level 3: 1 %).
-            mefisto(geometry, settings.cellSize > 0 ? settings.cellSize : size * std::pow(10.0, 1 - settings.level), *mesh);
+            mefisto(geometry, settings.cellSize > 0 ? settings.cellSize : size * std::pow(10.0, 1 - settings.level), *mesh,
+                    settings.mesher == "Uniform");
         } catch (const Standard_Failure& e) {
             if (error) *error = QString("Meshing failed: %1").arg(e.GetMessageString());
             return nullptr;

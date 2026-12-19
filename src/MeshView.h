@@ -25,7 +25,7 @@ namespace meshview {
 struct Settings {
     QString mesher = "OpenCascade";
     double level = 3;  // linear deflection 10^-level of the shape's size, the angle follows
-    double cellSize = 0;  // Mefisto: the elements' longest side, model units, the same everywhere (0: from the level)
+    double cellSize = 0;  // Uniform, Mefisto: the elements' side, model units, the same everywhere (0: from the level)
     // OpenCascade: the largest distance between the triangles and the surface (model units, or a
     // fraction of each edge's length when relative) and between two segments' directions (degrees);
     // 0: not used (from the level).
@@ -50,8 +50,8 @@ struct Option {
     Kind kind = Kind::Stepped;
     QStringList items;  // a choice's
     double step = 0.5;  // a stepped number's
-    QString mesher;     // the mesher it is for (empty: every one)
-    bool forMesher(const QString& m) const { return mesher.isEmpty() || mesher == m; }
+    QStringList meshers;  // the meshers it is for (empty: every one)
+    bool forMesher(const QString& m) const { return meshers.isEmpty() || meshers.contains(m); }
 };
 std::vector<Option> options();
 
