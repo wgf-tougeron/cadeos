@@ -1878,6 +1878,8 @@ void MainWindow::createActions() {
     QAction* triangulateAct =
         meshMenu->addAction(icons::triangulate(), "Triangulate", this, [this] { startOp(Op::Triangulate); });
     triangulateAct->setProperty("shortLabel", "Mesh");
+    QAction* clearMeshAct = meshMenu->addAction(icons::clearMesh(), "Clear mesh", this, [this] { clearMeshes(); });
+    clearMeshAct->setProperty("shortLabel", "Clear");
     meshMenu->addAction("Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
     meshMenu->addAction("Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
     QAction* meshEdgesAct = meshMenu->addAction(icons::meshEdges(), "Triangle edges");
@@ -2097,6 +2099,7 @@ void MainWindow::createActions() {
     meshBar->setObjectName("MeshToolbar");
     meshBar->setIconSize(iconSize);
     meshBar->addAction(triangulateAct);
+    meshBar->addAction(clearMeshAct);
     meshBar->addAction(meshEdgesAct);
     QToolBar* booleanBar = addToolBar("Boolean");
     booleanBar->setObjectName("BooleanToolbar");
@@ -9412,8 +9415,8 @@ void MainWindow::startOp(Op op) {
             F shapes = shapesField("click objects or sub-shapes");
             shapes.explode = false;  // a sub-shape is meshed as itself
             p->addField(-1, shapes);
-            p->addButton(-1, "clearMesh", "Clear mesh", [this] { clearMeshes(); });
             myTriangulateShown.Nullify();
+            myMeshedUnhighlighted = false;
             // Starts from the settings of the first selected object meshed before.
             meshview::Settings start;
             for (Part* q : lookTargets())
@@ -9782,6 +9785,13 @@ void MainWindow::updateOp() {
     if (myOp == Op::Triangulate) {  // nothing to preview: OK meshes
         // A shape clicked: the panel shows what it is meshed with (its mesher's tab).
         const std::vector<TopoDS_Shape> clicked = p->shapes("shapes");
+        // Meshed: the selection highlighted again as soon as the field changes.
+        if (myMeshedUnhighlighted && (clicked.size() != myMeshedShapes.size() ||
+                                      !std::equal(clicked.begin(), clicked.end(), myMeshedShapes.begin(),
+                                                  [](const TopoDS_Shape& a, const TopoDS_Shape& b) { return a.IsSame(b); }))) {
+            myMeshedUnhighlighted = false;
+            myViewer->context()->HilightSelected(Standard_True);
+        }
         if (!clicked.empty() && !clicked.back().IsSame(myTriangulateShown)) {
             myTriangulateShown = clicked.back();
             if (const QJsonObject json = meshSettingsOf(clicked.back()); !json.isEmpty()) {
@@ -17974,12 +17984,15 @@ void MainWindow::dropMesh(int partId) {
     myMeshes.erase(found);
 }
 
-bool MainWindow::computeMesh(Part* part, QString* error) {
+bool MainWindow::computeMesh(Part* part, QString* error, const std::vector<meshview::Local>* added) {
     DLOG_SLOW("MainWindow::computeMesh");
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    // The whole shape with its settings (if any), its sub-shapes meshed on their own over it.
+    // The whole shape with its settings (if any), its sub-shapes meshed on their own over it; only
+    // the sub-shapes added when it has a mesh (the rest of it kept).
     const meshview::Settings global = meshview::Settings::fromJson(part->meshSettings);
-    auto mesh = meshview::compute(part->geometry, part->meshSettings.isEmpty() ? nullptr : &global, meshLocals(part), error);
+    const MeshState* present = added ? freshMesh(part) : nullptr;
+    auto mesh = present ? meshview::compute(part->geometry, nullptr, *added, error, nullptr, present->mesh.get())
+                        : meshview::compute(part->geometry, part->meshSettings.isEmpty() ? nullptr : &global, meshLocals(part), error);
     QApplication::restoreOverrideCursor();
     if (!mesh) return false;
     std::const_pointer_cast<meshview::Mesh>(mesh)->geomKey = part->geomKey;
@@ -18092,9 +18105,15 @@ QJsonObject MainWindow::meshSettingsOf(const TopoDS_Shape& shape) const {
 
 void MainWindow::clearMeshes() {
     DLOG_SLOW("MainWindow::clearMeshes");
-    if (!myOpPanel) return;
+    std::vector<TopoDS_Shape> shapes;
+    if (myOpPanel && myOp == Op::Triangulate) {
+        shapes = myOpPanel->shapes("shapes");
+    } else {
+        for (Part* p : selectedObjects()) shapes.push_back(p->shape);
+        for (const SubShape& sub : selectedSubShapes()) shapes.push_back(sub.shape);
+    }
     std::vector<Part*> parts;
-    for (const TopoDS_Shape& s : myOpPanel->shapes("shapes")) {
+    for (const TopoDS_Shape& s : shapes) {
         Part* part = wholePartOf(s);
         if (part) {
             part->meshSettings = {};
@@ -18144,7 +18163,9 @@ void MainWindow::clearMeshes() {
     updateInfo();
     for (Viewer* v : myViews) v->view()->Redraw();
     if (!failed.isEmpty()) showError(failed.join("\n"));
-    myOpPanel->setStatus(parts.empty() ? QString("Nothing to clear.") : QString("Mesh cleared."), false);
+    const QString said = parts.empty() ? QString("Nothing to clear: select objects or sub-shapes.") : QString("Mesh cleared.");
+    if (myOpPanel && myOp == Op::Triangulate) myOpPanel->setStatus(said, false);
+    else statusBar()->showMessage(said, 4000);
 }
 
 /// Triangulate's OK: the objects of Shapes take the settings, are meshed and shown in
@@ -18169,13 +18190,18 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
     // own settings, over the object's mesh. Each object meshed once.
     std::vector<Part*> parts;
     std::set<Part*> touched;  // settings changed: meshed again
+    std::set<Part*> wholeTouched;  // its own settings changed: all meshed again
+    std::map<Part*, int> added;    // sub-shapes added (the last entries): only they are meshed
     QStringList failed;
     auto add = [&parts](Part* part) {
         if (std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
     };
     for (const TopoDS_Shape& s : myOpPanel->shapes("shapes")) {
         if (Part* whole = wholePartOf(s)) {
-            if (whole->meshSettings != json) touched.insert(whole);
+            if (whole->meshSettings != json) {
+                touched.insert(whole);
+                wholeTouched.insert(whole);
+            }
             whole->meshSettings = json;
             add(whole);
             continue;
@@ -18206,7 +18232,10 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
             else local.append(e);
         }
         local.append(QJsonObject{{"type", type}, {"index", index}, {"settings", json}});
-        if (!same || local != owner->meshLocal) touched.insert(owner);
+        if (!same || local != owner->meshLocal) {
+            touched.insert(owner);
+            ++added[owner];
+        }
         owner->meshLocal = local;
         add(owner);
     }
@@ -18216,7 +18245,13 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
         if (!same) {
             changed.insert(part->id);
             QString error;
-            if (!computeMesh(part, &error)) {
+            // Sub-shapes only (its mesh kept): those meshed, not the whole.
+            std::vector<meshview::Local> fresh;
+            if (!wholeTouched.count(part) && added.count(part)) {
+                const std::vector<meshview::Local> all = meshLocals(part);
+                fresh.assign(all.end() - std::min<std::ptrdiff_t>(added[part], std::ptrdiff_t(all.size())), all.end());
+            }
+            if (!computeMesh(part, &error, fresh.empty() ? nullptr : &fresh)) {
                 failed << part->name + ": " + error;
                 continue;
             }
@@ -18233,6 +18268,12 @@ void MainWindow::applyTriangulate(std::set<int>& changed) {
     for (Part* part : parts)
         if (MeshState* m = freshMesh(part); m && m->mesh->failedFaces > 0) troubled.push_back(part->uid);
     if (!troubled.empty()) QTimer::singleShot(0, this, [this, troubled] { showMeshingProblems(troubled); });
+    // The mesh seen: the selection (the field, kept to change the settings and mesh again) not
+    // highlighted until it changes.
+    myMeshedShapes = myOpPanel->shapes("shapes");
+    myMeshedUnhighlighted = true;
+    myViewer->context()->UnhilightSelected(Standard_False);
+    for (Viewer* v : myViews) v->view()->Redraw();
 }
 
 /// After Triangulate: the objects with faces left unmeshed, their counts in red, and a button

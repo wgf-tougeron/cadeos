@@ -134,6 +134,7 @@ QIcon newSolid();
 QIcon offset();  // Generate: a face and its offset copy, an arrow between  // New solid: a truncated pyramid (not the box)
 QIcon triangulate();  // Mesh menu: a triangle cut into triangles
 QIcon meshEdges();    // Mesh menu: the triangles' edges shown
+QIcon clearMesh();    // Mesh menu: Triangulate's triangle crossed out
 /// Shape import / export (cube with an incoming / outgoing arrow).
 QIcon importShape();
 /// Advanced shapes: a block between two quadrangles, a surface through curves.

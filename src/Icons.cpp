@@ -1170,6 +1170,16 @@ QIcon triangulate() {
     }, true);
 }
 
+QIcon clearMesh() {
+    // Triangulate's triangle, grayed, crossed out in red.
+    return render([](QPainter& p) {
+        paintMeshTriangle(p, QColor(30, 36, 48), 3.5, QColor(214, 218, 224), QColor(160, 166, 176));
+        p.setPen(QPen(QColor(208, 32, 32), 7, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(14, 14), QPointF(50, 50));
+        p.drawLine(QPointF(50, 14), QPointF(14, 50));
+    }, true);
+}
+
 QIcon meshEdges() {
     // A square cut into triangles (a 3 x 3 grid and its diagonals): the triangles' edges, on
     // light gray, no blue (Triangulate's icon is a blue triangle).

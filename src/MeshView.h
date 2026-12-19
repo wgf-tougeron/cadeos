@@ -62,6 +62,9 @@ struct Mesh {
         int index = 0;             // in the geometry's face map (from 1)
     };
     std::vector<Face> faces;
+    /// The faces not meshed (only sub-shapes were, not the whole shape): drawn with the object's own
+    /// display triangulation, not part of the mesh (not counted, not exported).
+    std::vector<Face> rest;
     std::vector<std::vector<gp_Pnt>> edges;  // free edges: their nodes, in order
     std::vector<int> edgeIndices;             // theirs in the geometry's edge map (from 1)
     QString geomKey;                          // the geometry it was computed for
@@ -85,9 +88,10 @@ struct Local {
 };
 /// The mesh of a geometry with its local meshes (the later ones over the earlier ones); without
 /// `global`, only the local ones (the rest left unmeshed, not failed). Problems of local meshes:
-/// in `warnings`, the rest still made.
+/// in `warnings`, the rest still made. `base`: a mesh of this geometry made before, kept (instead
+/// of `global`), only `locals` meshed over it.
 std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings* global, const std::vector<Local>& locals,
-                                    QString* error, QStringList* warnings = nullptr);
+                                    QString* error, QStringList* warnings = nullptr, const Mesh* base = nullptr);
 
 /// A mesh drawn with flat facets, in one color; its triangles' edges on demand.
 /// Never selectable.

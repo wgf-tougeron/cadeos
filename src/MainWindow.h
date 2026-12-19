@@ -985,7 +985,8 @@ private:
     bool myMeshEdges = false;           // the triangles' edges drawn (Mesh menu)
     MeshState* freshMesh(Part* part);   // its mesh if made for its present geometry (else dropped)
     void dropMesh(int partId);
-    bool computeMesh(Part* part, QString* error);
+    /// added: sub-shapes meshed on their own just now, over its present mesh (kept), when it has one.
+    bool computeMesh(Part* part, QString* error, const std::vector<meshview::Local>* added = nullptr);
     void displayMesh(Part* part, const std::set<int>& views);
     void toggleMesh(Part* part);  // the tree's mesh column
     /// Show / Hide mesh (menus): in the active view; never meshed objects are left as they are.
@@ -1000,8 +1001,9 @@ private:
     bool myFullScreenWasMaximized = false;
     int meshStateOf(Part* part);  // icons::meshState
     void applyTriangulate(std::set<int>& changed);
-    /// Triangulate's Clear mesh: the objects of Shapes lose their mesh and their settings (their
-    /// sub-shapes' too), the sub-shapes their own (meshed with the object's again).
+    /// Clear mesh (Mesh menu): the objects lose their mesh and their settings (their sub-shapes'
+    /// too), the sub-shapes their own (meshed with the object's again). Triangulate open: its Shapes,
+    /// otherwise the selection.
     void clearMeshes();
     /// Meshed before (settings of its own or of sub-shapes).
     static bool hasMeshSettings(const Part* part) { return !part->meshSettings.isEmpty() || !part->meshLocal.isEmpty(); }
@@ -1009,8 +1011,12 @@ private:
     std::vector<meshview::Local> meshLocals(const Part* part) const;
     /// What an object or a sub-shape is meshed with (a sub-shape: its own, else its object's); empty: never meshed.
     QJsonObject meshSettingsOf(const TopoDS_Shape& shape) const;
-    TopoDS_Shape myTriangulateShown;
-    static QString subShapeTypeName(TopAbs_ShapeEnum type);  // "face", "edge"...  // Triangulate: the shape whose settings the panel shows
+    TopoDS_Shape myTriangulateShown;  // Triangulate: the shape whose settings the panel shows
+    /// Triangulate: after meshing, the selection (the field) is not highlighted (the mesh is seen),
+    /// until the field changes (these: its shapes then).
+    bool myMeshedUnhighlighted = false;
+    std::vector<TopoDS_Shape> myMeshedShapes;
+    static QString subShapeTypeName(TopAbs_ShapeEnum type);  // "face", "edge"...
     void showMeshingProblems(const std::vector<qint64>& uids);
     void publishUnmeshedFaces(const std::vector<qint64>& uids);
     void refreshMeasureArrows(bool force = false);

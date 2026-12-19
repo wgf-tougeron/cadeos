@@ -720,8 +720,8 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
 }
 
 std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings* global, const std::vector<Local>& locals,
-                                    QString* error, QStringList* warnings) {
-    if (global && locals.empty()) return compute(geometry, *global, error);
+                                    QString* error, QStringList* warnings, const Mesh* base) {
+    if (global && !base && locals.empty()) return compute(geometry, *global, error);
     if (geometry.IsNull()) {
         if (error) *error = "Nothing to mesh.";
         return nullptr;
@@ -734,7 +734,13 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
     std::map<int, std::vector<gp_Pnt>> edgeMeshes;
     std::set<int> failed;
     double deviation = 0;
-    if (global) {
+    if (base) {
+        for (const Mesh::Face& f : base->faces) faceMeshes[f.index] = f;
+        for (size_t k = 0; k < base->edges.size() && k < base->edgeIndices.size(); ++k)
+            edgeMeshes[base->edgeIndices[k]] = base->edges[k];
+        failed.insert(base->failedFaceIndices.begin(), base->failedFaceIndices.end());
+        deviation = base->maxDeviation;
+    } else if (global) {
         QString message;
         if (auto mesh = compute(geometry, *global, &message)) {
             for (const Mesh::Face& f : mesh->faces) faceMeshes[f.index] = f;
@@ -800,6 +806,22 @@ std::shared_ptr<const Mesh> compute(const TopoDS_Shape& geometry, const Settings
     }
     mesh->failedFaceIndices.assign(failed.begin(), failed.end());
     mesh->failedFaces = int(failed.size());
+    // The faces neither meshed nor failed: the object's display triangulation, drawn beside.
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        if (faceMeshes.count(i) || failed.count(i)) continue;
+        TopLoc_Location location;
+        Handle(Poly_Triangulation) t = BRep_Tool::Triangulation(TopoDS::Face(faces(i)), location);
+        if (t.IsNull() || t->NbTriangles() == 0) continue;
+        if (faces(i).Orientation() == TopAbs_REVERSED) {  // triangles turned to face outward
+            t = t->Copy();
+            for (int k = 1; k <= t->NbTriangles(); ++k) {
+                int a, b, c;
+                t->Triangle(k).Get(a, b, c);
+                t->SetTriangle(k, Poly_Triangle(a, c, b));
+            }
+        }
+        mesh->rest.push_back({t, location, i});
+    }
     if (mesh->faces.empty() && mesh->edges.empty() && mesh->failedFaces == 0) {
         if (error) *error = warnings && !warnings->isEmpty() ? warnings->join("\n") : QString("Nothing could be meshed.");
         return nullptr;
@@ -859,6 +881,56 @@ void Presentation::Compute(const Handle(PrsMgr_PresentationManager)&, const Hand
             aspect->SetEdgeColor(Quantity_Color(0.1, 0.1, 0.1, Quantity_TOC_RGB));
             aspect->SetEdgeWidth(myEdgeWidth);
         }
+        Handle(Graphic3d_Group) group = prs->NewGroup();
+        group->SetGroupPrimitivesAspect(aspect);
+        group->AddPrimitiveArray(array);
+    }
+    // The faces not meshed (sub-shapes only were): smooth, as the object, without triangle edges.
+    if (!myMesh->rest.empty()) {
+        int restNodes = 0, restTriangles = 0;
+        for (const Mesh::Face& f : myMesh->rest) {
+            restNodes += f.triangulation->NbNodes();
+            restTriangles += f.triangulation->NbTriangles();
+        }
+        Handle(Graphic3d_ArrayOfTriangles) array =
+            new Graphic3d_ArrayOfTriangles(restNodes, restTriangles * 3, Graphic3d_ArrayFlags_VertexNormal);
+        int offset = 0;
+        for (const Mesh::Face& f : myMesh->rest) {
+            const Handle(Poly_Triangulation)& t = f.triangulation;
+            const gp_Trsf trsf = f.location.Transformation();
+            // Each node's normal: the mean of its triangles' (outward).
+            std::vector<gp_Vec> normals(size_t(t->NbNodes()) + 1, gp_Vec(0, 0, 0));
+            std::vector<gp_Pnt> points(size_t(t->NbNodes()) + 1);
+            for (int k = 1; k <= t->NbNodes(); ++k) points[size_t(k)] = t->Node(k).Transformed(trsf);
+            for (int k = 1; k <= t->NbTriangles(); ++k) {
+                int a, b, c;
+                t->Triangle(k).Get(a, b, c);
+                const gp_Vec n = gp_Vec(points[size_t(a)], points[size_t(b)]).Crossed(gp_Vec(points[size_t(a)], points[size_t(c)]));
+                normals[size_t(a)] += n;
+                normals[size_t(b)] += n;
+                normals[size_t(c)] += n;
+            }
+            for (int k = 1; k <= t->NbNodes(); ++k) {
+                gp_Vec n = normals[size_t(k)];
+                if (n.Magnitude() > 1e-300) n.Normalize();
+                else n = gp_Vec(0, 0, 1);
+                array->AddVertex(points[size_t(k)], gp_Dir(n));
+            }
+            for (int k = 1; k <= t->NbTriangles(); ++k) {
+                int a, b, c;
+                t->Triangle(k).Get(a, b, c);
+                array->AddEdges(offset + a, offset + b, offset + c);
+            }
+            offset += t->NbNodes();
+        }
+        Graphic3d_MaterialAspect material(Graphic3d_NameOfMaterial_DEFAULT);
+        material.SetColor(myColor);
+        Handle(Graphic3d_AspectFillArea3d) aspect = new Graphic3d_AspectFillArea3d();
+        aspect->SetInteriorStyle(Aspect_IS_SOLID);
+        aspect->SetInteriorColor(myColor);
+        aspect->SetFrontMaterial(material);
+        aspect->SetBackMaterial(material);
+        aspect->SetDistinguish(false);
         Handle(Graphic3d_Group) group = prs->NewGroup();
         group->SetGroupPrimitivesAspect(aspect);
         group->AddPrimitiveArray(array);
