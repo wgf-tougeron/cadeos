@@ -1739,14 +1739,14 @@ void MainWindow::createActions() {
 
     // --- New: every shape made from others or from scratch, from the lesser dimensions to the greater,
     // each type followed by its aggregation (wire after edge...: a wire is a polyline too), the compound
-    // last; then Primitives and Sketch (a menu and a bar each) ---
-    {  // the primitives and sketches were in New: the user's keys and toolbar labels follow them
+    // last, then the sketches and cutting planes; then Primitives (a menu and a bar) ---
+    {  // the primitives were in New, the sketches in Sketch: the user's keys and toolbar labels follow them
         auto settings = openSettings();
         for (const QString& group : {QString("shortcuts"), QString("toolbarLabels")})
             for (const auto& [from, to] : {std::pair{"New/Box", "Primitives/Box"}, {"New/Cylinder", "Primitives/Cylinder"},
                                            {"New/Sphere", "Primitives/Sphere"}, {"New/Cone", "Primitives/Cone"},
-                                           {"New/Torus", "Primitives/Torus"}, {"New/New sketch", "Sketch/New sketch"},
-                                           {"New/Edit sketch", "Sketch/Edit sketch"}}) {
+                                           {"New/Torus", "Primitives/Torus"}, {"Sketch/New sketch", "New/New sketch"},
+                                           {"Sketch/Edit sketch", "New/Edit sketch"}}) {
                 const QString oldKey = group + "/menu/" + from, newKey = group + "/menu/" + to;
                 if (settings->contains(oldKey) && !settings->contains(newKey)) {
                     settings->setValue(newKey, settings->value(oldKey));
@@ -1756,8 +1756,7 @@ void MainWindow::createActions() {
     }
     QMenu* newMenu = menuBar()->addMenu("&New");
     QMenu* primitivesMenu = menuBar()->addMenu("&Primitives");
-    QMenu* sketchMenu = menuBar()->addMenu("S&ketch");
-    std::vector<QAction*> newActs, primitiveActs, sketchActs;
+    std::vector<QAction*> newActs, primitiveActs;
     QMenu* into = newMenu;
     std::vector<QAction*>* intoActs = &newActs;
     auto addNew = [&](const QIcon& icon, const QString& label, std::function<void()> f) {
@@ -1786,6 +1785,12 @@ void MainWindow::createActions() {
     addNew(icons::newSolid(), "New solid", [this] { startOp(Op::Solid); });
     addNew(icons::primitive(PrimKind::CompSolid), "New compsolid", [this] { startOp(Op::CompSolid); });
     addNew(icons::primitive(PrimKind::Compound), "New compound", [this] { startOp(Op::Compound); });
+    addNew(icons::sketch(), "New sketch", [this] { startSketch(); });
+    // Edit sketch: enabled while one sketch is selected (updateDisplayActions).
+    myEditSketchAct = addNew(icons::editSketch(), "Edit sketch", [this] { editSelectedSketch(); });
+    myEditSketchAct->setEnabled(false);
+    myEditSketchAct->setVisible(false);  // (Edit does it)
+    addNew(icons::cutPlane(), "Cutting plane", [this] { startOp(Op::CutPlane); });  // (issue 173)
     newMenu->addSeparator();  // (New folder: the tree's button)
     newMenu->addAction("To folder", this, &MainWindow::compoundToCollection);
     newMenu->addAction("To wire", this, [this] { collectionTo(PrimKind::Wire); });
@@ -1796,13 +1801,6 @@ void MainWindow::createActions() {
     intoActs = &primitiveActs;
     for (PrimKind k : kPrimitives)
         if (k != PrimKind::Point && k != PrimKind::Vector) addNew(icons::primitive(k), prim::kindName(k), primitive(k));
-    into = sketchMenu;
-    intoActs = &sketchActs;
-    addNew(icons::sketch(), "New sketch", [this] { startSketch(); });
-    // Edit sketch: enabled while one sketch is selected (updateDisplayActions).
-    myEditSketchAct = addNew(icons::editSketch(), "Edit sketch", [this] { editSelectedSketch(); });
-    myEditSketchAct->setEnabled(false);
-    myEditSketchAct->setVisible(false);  // (Edit does it)
 
     // Duplicate: in the Edit menu, and in Modify next to Detach (below).
     QAction* duplicateAct = new QAction(icons::duplicate(), "Duplicate", this);
@@ -2066,10 +2064,6 @@ void MainWindow::createActions() {
     primitivesBar->setObjectName("PrimitivesToolbar");
     primitivesBar->setIconSize(iconSize);
     for (QAction* a : primitiveActs) primitivesBar->addAction(a);
-    QToolBar* sketchBar = addToolBar("Sketch");
-    sketchBar->setObjectName("SketchMenuToolbar");
-    sketchBar->setIconSize(iconSize);
-    for (QAction* a : sketchActs) sketchBar->addAction(a);
 
     QToolBar* generateBar = addToolBar("Generate");
     generateBar->setObjectName("GenerateToolbar");
@@ -2212,7 +2206,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/New/New ellipse", "Ellipse"},
     {"menu/New/New ellipse arc", "Ell. Arc"},
     {"menu/Generate/Filling", "Filling"},
-    {"menu/Sketch/Edit sketch", "Edit"},
+    {"menu/New/Edit sketch", "Edit"},
     {"menu/New/New compound", "Comp."},
     {"menu/New/New compsolid", "Comps."},
     {"menu/New/New edge", "Edge"},
@@ -2220,7 +2214,8 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/New/New folder", "Folder"},
     {"menu/New/New point", "Point"},
     {"menu/New/New shell", "Shell"},
-    {"menu/Sketch/New sketch", "Sketch"},
+    {"menu/New/New sketch", "Sketch"},
+    {"menu/New/Cutting plane", "Cut"},
     {"menu/New/New solid", "Solid"},
     {"menu/New/New vector", "Vector"},
     {"menu/New/New wire", "Wire"},
@@ -15329,13 +15324,6 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
             setModified(true);                                       // saved in the study, view by view
         });
         aa->setObjectName("antialiasing");
-    }
-    {  // a new cutting plane (issue 173): an object of the tree, cutting the views where it is shown
-        QAction* cut = bar->addAction(icons::cutPlane(), "Cutting plane", this, [this, view] {
-            setActiveView(view);
-            startOp(Op::CutPlane);
-        });
-        cut->setObjectName("cutPlane");
     }
     bar->addSeparator();
     ViewBar vb;
