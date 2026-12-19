@@ -583,6 +583,15 @@ QIcon treeIcon(PrimKind kind) {
                 p.setBrush(Qt::NoBrush);
                 p.drawPolygon(QPolygonF({{8, 4.25}, {12, 6.25}, {8, 8.25}, {4, 6.25}}));
             });
+        case PrimKind::CutPlane:
+            return smoothTreeIcon([](QPainter& p) {  // a block, its far half gone, a slanted plane through it
+                p.setPen(treePen(0.9));
+                p.setBrush(QColor("#E3E7EE"));
+                p.drawRect(QRectF(1.5, 5.5, 7, 9));
+                p.setPen(QPen(QColor("#C0399A"), 1));
+                p.setBrush(QColor(0xE0, 0x4C, 0xB8, 140));
+                p.drawPolygon(QPolygonF({{7, 1}, {11, 3.5}, {11, 15}, {7, 12.5}}));
+            });
         case PrimKind::Compound:
         case PrimKind::Imported:
             break;
@@ -621,6 +630,7 @@ QIcon pixelShapeType(PrimKind kind) {
         case PrimKind::CompSolid: which = S::CompSolid; break;
         case PrimKind::Measure: which = S::Measure; break;
         case PrimKind::Sketch: which = S::Wire; break;
+        case PrimKind::CutPlane: which = S::Face; break;
         case PrimKind::Compound:
         case PrimKind::Imported: which = S::Compound; break;
     }
@@ -646,6 +656,7 @@ QIcon primitive(PrimKind kind) {
         case PrimKind::Compound: return renderPixels(pixelicons::icon(I::NewCompound));
         case PrimKind::Measure: return renderPixels(pixelicons::icon(I::Distance));
         case PrimKind::Sketch: return renderPixels(pixelicons::icon(I::Sketch));
+        case PrimKind::CutPlane: return cutPlane();
         case PrimKind::Imported: break;
     }
     return {};
@@ -1135,7 +1146,7 @@ QIcon meshState(int state, bool trouble) {
 }
 
 QIcon cutPlane() {
-    // A cube cut by a slanted plane: its far half gone (dashed), the plane in blue.
+    // A cube cut by a slanted plane: its far half gone (dashed), the plane in magenta.
     return render([](QPainter& p) {
         const QColor ink(30, 36, 48);
         p.setPen(QPen(ink, 3, Qt::DashLine));
@@ -1144,8 +1155,8 @@ QIcon cutPlane() {
         p.setPen(QPen(ink, 4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
         p.setBrush(QColor(214, 218, 224));
         p.drawPolygon(QPolygonF({QPointF(8, 22), QPointF(36, 22), QPointF(36, 56), QPointF(8, 56)}));
-        p.setPen(QPen(QColor(0x2F, 0x5F, 0xD0), 3));
-        p.setBrush(QColor(0x5B, 0x86, 0xF0, 150));
+        p.setPen(QPen(QColor(0xC0, 0x39, 0x9A), 3));
+        p.setBrush(QColor(0xE0, 0x4C, 0xB8, 150));
         p.drawPolygon(QPolygonF({QPointF(30, 4), QPointF(44, 14), QPointF(44, 60), QPointF(30, 50)}));
     }, true);
 }

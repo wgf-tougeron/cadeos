@@ -99,7 +99,7 @@ Part* MainWindow::ownerOf(const TopoDS_Shape& shape, int& index) const {
     for (const auto& up : myParts)
         if (!up->shape.IsNull() && up->shape.IsPartner(shape)) return up.get();
     for (const auto& up : myParts) {
-        if (up->kind == PrimKind::Measure || up->shape.IsNull()) continue;
+        if (isViewAid(up->kind) || up->shape.IsNull()) continue;
         const TopTools_IndexedMapOfShape& map = subShapeMap(up.get(), shape.ShapeType());
         for (int i = 1; i <= map.Extent(); ++i)
             if (map(i).IsPartner(shape)) {

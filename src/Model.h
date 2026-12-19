@@ -26,13 +26,16 @@ enum class PrimKind {
     Edge, Wire, Face, Shell, Solid, CompSolid, Compound,
     Imported,
     Measure,  // a dimension (distance, dX / dY / dZ, angle, radius) of the measured shapes
-    Sketch    // 2D elements on a plane (Part::sketch), making faces / wires
+    Sketch,   // 2D elements on a plane (Part::sketch), making faces / wires
+    CutPlane  // a cutting plane (issue 173): shown, it cuts the views; its shape is the plane (a square face)
 };
 constexpr PrimKind kAllKinds[] = {
     PrimKind::Point, PrimKind::Vector, PrimKind::Box,   PrimKind::Cylinder, PrimKind::Sphere,
     PrimKind::Cone,  PrimKind::Torus,  PrimKind::Edge,  PrimKind::Wire,     PrimKind::Face,
     PrimKind::Shell, PrimKind::Solid,  PrimKind::CompSolid, PrimKind::Compound, PrimKind::Imported,
-    PrimKind::Measure, PrimKind::Sketch};
+    PrimKind::Measure, PrimKind::Sketch, PrimKind::CutPlane};
+/// Measures and cutting planes: seen in the views, not shapes of the scene (no faces to show, pick, export...).
+inline bool isViewAid(PrimKind k) { return k == PrimKind::Measure || k == PrimKind::CutPlane; }
 
 /// What an object (or a face / solid) shows: points, edges, faces, cumulative
 /// flags (`Part::display`).

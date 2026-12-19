@@ -95,7 +95,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QCheckBox>
-#include <QSlider>
 #include <QComboBox>
 #include <QDir>
 #include <QRadioButton>
@@ -404,7 +403,7 @@ bool isEmptyShape(const TopoDS_Shape& shape) {
 QIcon treeIcon(const Part& part, int state = 0) {
     static std::map<std::pair<PrimKind, bool>, QIcon> cache;
     PrimKind kind = part.kind;
-    if (kind != PrimKind::Measure && kind != PrimKind::Sketch && !part.shape.IsNull()) {  // its shape type
+    if (!isViewAid(kind) && kind != PrimKind::Sketch && !part.shape.IsNull()) {  // its shape type
         switch (part.shape.ShapeType()) {
             case TopAbs_VERTEX: kind = PrimKind::Point; break;
             case TopAbs_EDGE: kind = PrimKind::Edge; break;
@@ -417,7 +416,7 @@ QIcon treeIcon(const Part& part, int state = 0) {
         }
     }
     // An empty object (no vertex): its icon grayed.
-    const bool empty = kind != PrimKind::Measure && isEmptyShape(part.shape);
+    const bool empty = !isViewAid(kind) && isEmptyShape(part.shape);
     auto it = cache.find({kind, false});
     if (it == cache.end()) it = cache.emplace(std::make_pair(kind, false), icons::shapeType(kind)).first;
     // Out of date (or its Update failed): orange while shown and active; otherwise the usual blue.
@@ -5249,7 +5248,7 @@ Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
             return const_cast<Part*>(g);
         }
     for (const auto& up : myParts) {
-        if (up->kind == PrimKind::Measure || up->shape.IsNull()) continue;
+        if (isViewAid(up->kind) || up->shape.IsNull()) continue;
         if (const int i = subShapeMap(up.get(), sub.ShapeType()).FindIndex(sub)) {
             index = i;
             return up.get();
@@ -6235,7 +6234,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
         {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
         {Op::Ellipse, "New ellipse"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
-        {Op::Helix, "Helical extrusion"}};
+        {Op::Helix, "Helical extrusion"}, {Op::CutPlane, "Cutting plane"}};
     return titles;
 }
 
@@ -8008,9 +8007,13 @@ void MainWindow::updateVisibility() {
         }
         setIconIfNew(it, kColLock, icons::lock(p->locked ? icons::EyeState::Visible
                                                : isLocked(p) ? icons::EyeState::HiddenByParent : icons::EyeState::Hidden));
-        const bool empty = p->kind != PrimKind::Measure && isEmptyShape(p->shape);
+        const bool empty = !isViewAid(p->kind) && isEmptyShape(p->shape);
         if (it->data(kColName, kRoleEmpty).toBool() != empty) it->setData(kColName, kRoleEmpty, empty);
         const bool interactive = isSelectableInView(p);
+        if (p->kind == PrimKind::CutPlane) {  // nothing drawn: it cuts the views where it is shown (updateCutPlanes)
+            if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
+            continue;
+        }
         if (p->kind == PrimKind::Measure) {  // only its dimension is shown
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
             if (p->dimension.IsNull()) continue;
@@ -8060,8 +8063,51 @@ void MainWindow::updateVisibility() {
         applySelectionModes(p);
     }
     reviveKeptSelection();
+    updateCutPlanes();
     ctx->UpdateCurrentViewer();
     scheduleStatusCounts();
+}
+
+/// A cutting plane's plane: through the middle of its square face, its normal the side kept.
+static bool cutPlaneOf(const TopoDS_Shape& shape, gp_Pln& plane) {
+    TopExp_Explorer faces(shape, TopAbs_FACE);
+    if (!faces.More()) return false;
+    const TopoDS_Face face = TopoDS::Face(faces.Current());
+    const BRepAdaptor_Surface surface(face, Standard_False);
+    if (surface.GetType() != GeomAbs_Plane) return false;
+    double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    gp_Dir normal = surface.Plane().Axis().Direction();
+    if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+    plane = gp_Pln(surface.Value((u0 + u1) / 2, (v0 + v1) / 2), normal);
+    return true;
+}
+
+/// A value of an object's recipe (its operation's options: a cutting plane's Fill).
+static bool recipeOption(const Part& p, const QString& name, bool fallback) {
+    for (const QJsonValue& v : p.remake["values"].toArray())
+        if (v.toObject()["name"].toString() == name) return v.toObject()["value"].toBool(fallback);
+    return fallback;
+}
+
+void MainWindow::updateCutPlanes() {
+    std::map<int, std::vector<Viewer::Cut>> cuts;
+    for (QTreeWidgetItem* it : partItems()) {
+        const Part* p = partOf(it);
+        if (!p || p->kind != PrimKind::CutPlane || p->ghost) continue;
+        Viewer::Cut cut;
+        if (!cutPlaneOf(p->shape, cut.plane)) continue;
+        cut.filled = recipeOption(*p, "fill", true);
+        for (Viewer* v : myViews)  // (being edited: its preview instead, in the active view)
+            if (p->lookIn(v->id()).visible && ancestorsVisibleIn(it, v->id()) && !hiddenForOp(p, v->id()))
+                cuts[v->id()].push_back(cut);
+    }
+    if (myOpPanel && myOp == Op::CutPlane && myOpResult && myOpResult->kind == PrimKind::CutPlane && !unseenOperation()) {
+        Viewer::Cut cut;
+        cut.filled = myOpPanel->option("fill");
+        if (cutPlaneOf(myOpResult->shape, cut.plane)) cuts[activeViewId()].push_back(cut);
+    }
+    for (Viewer* v : myViews) v->setCutPlanes(cuts[v->id()]);
 }
 
 // ---------------------------------------------------------------------------
@@ -8305,7 +8351,9 @@ void MainWindow::clearOpResult() {
     for (const Handle(AIS_Shape)& obj : myOpResult->presentations())
         if (!obj.IsNull()) ctx->Remove(obj, Standard_False);
     if (!myOpResult->dimension.IsNull()) ctx->Remove(myOpResult->dimension, Standard_False);
+    const bool wasCut = myOpResult->kind == PrimKind::CutPlane;
     myOpResult.reset();
+    if (wasCut) updateCutPlanes();  // (its cut gone)
     ctx->UpdateCurrentViewer();
 }
 
@@ -8354,6 +8402,28 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     updatePresentation(*myOpResult);
     meshForDisplay(*myOpResult);  // (OpenCascade's own meshing is off)
     tint(*myOpResult, true);  // in the preview color until the operation is validated
+    if (myOpResult->kind == PrimKind::CutPlane) {  // the cut itself (updateCutPlanes); the plane in magenta, or nothing
+        for (const Handle(AIS_Shape)& o : myOpResult->presentations())
+            if (!o.IsNull() && o != myOpResult->ais && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);
+        if (myCutPlaneShown) {
+            Quantity_Color magenta;
+            Quantity_Color::ColorFromHex("#e04cb8", magenta);
+            myOpResult->ais->SetColor(magenta);
+            myOpResult->ais->SetTransparency(0.6);
+            Viewer::keepUncut(myOpResult->ais);  // (the plane itself never cut)
+            if (!ctx->IsDisplayed(myOpResult->ais)) ctx->Display(myOpResult->ais, AIS_Shaded, -1, Standard_False);
+            else {
+                if (myOpResult->ais->DisplayMode() != AIS_Shaded) ctx->SetDisplayMode(myOpResult->ais, AIS_Shaded, Standard_False);
+                ctx->Redisplay(myOpResult->ais, Standard_False);
+            }
+            myViewer->showOnlyHere(myOpResult->ais);
+        } else if (ctx->IsDisplayed(myOpResult->ais)) {
+            ctx->Erase(myOpResult->ais, Standard_False);
+        }
+        updateCutPlanes();
+        ctx->UpdateCurrentViewer();
+        return;
+    }
     if (myOpResult->kind == PrimKind::Measure) {
         updateDimension(*myOpResult, previewColor());
         if (!myOpResult->dimension.IsNull()) {
@@ -8434,6 +8504,7 @@ void MainWindow::operationFollowsActiveView() {
     updateInputMarker();
     for (Part* part : std::vector<Part*>(myTinted.begin(), myTinted.end())) updateDrawings(part);
     if (transformInProgress()) previewTransform(myTransformDelta);
+    updateCutPlanes();  // (a cutting plane's preview: in the active view)
     myViewer->context()->UpdateCurrentViewer();
 }
 
@@ -9073,6 +9144,28 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, single("xdir", "X direction", "optional", TopAbs_EDGE));
             p->addField(-1, single("ydir", "Y direction", "optional", TopAbs_EDGE));
             break;
+        case Op::CutPlane: {  // (issue 173) a plane cutting the views where it is shown
+            p->addField(-1, single("plane", "Plane", "click a planar face", TopAbs_FACE));
+            p->addField(-1, single("point", "Point", "optional: the face's center", TopAbs_VERTEX));
+            p->addNumber(-1, "shift", "Shift", 0, -1e12, 1e12, 6, prim::baseSize() / 20);
+            p->addNumber(-1, "angleU", "Rotation U (°)", 0, -1e6, 1e6, 4, 5);
+            p->addNumber(-1, "angleV", "Rotation V (°)", 0, -1e6, 1e6, 4, 5);
+            p->addOption(-1, "reversed", "Reversed (cut the other side)", false);
+            p->addOption(-1, "fill", "Fill (close the cut solids)", true);
+            auto* show = new QToolButton;
+            show->setObjectName("showCutPlane");
+            show->setIcon(icons::cutPlane());
+            show->setText("Show the plane");
+            show->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            show->setCheckable(true);
+            show->setChecked(myCutPlaneShown);
+            connect(show, &QToolButton::toggled, this, [this](bool on) {
+                myCutPlaneShown = on;
+                updateOp();
+            });
+            p->addRow(-1, QString(), show, "showCutPlane");
+            break;
+        }
         case Op::Tangent: {  // (issue 205) a unit vector along an edge: at a position along it, or at a point
             p->addField(-1, single("edge", "Edge", "click an edge", TopAbs_EDGE));
             const int along = p->addTab("At a position");
@@ -9507,7 +9600,7 @@ void MainWindow::startOp(Op op) {
     // white wireframe is Show original's, apart); objects moving themselves (no copy): unchecked, drawn at their start too.
     // (the sources: the first field's shapes, whatever its name: Shapes, Edges of fillets / chamfers...)
     if (!p->mainFieldName().isEmpty() && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
-        op != Op::Triangulate)
+        op != Op::Triangulate && op != Op::CutPlane)
         // Checked by default where the result lies over its sources (the same place).
         p->addOption(-1, "hideSources", "Hide sources",
                      op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
@@ -9524,7 +9617,8 @@ void MainWindow::startOp(Op op) {
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
     // The preview drawn over everything (not hidden by other objects): by
     // default for points and lines, not for surfaces and volumes (setOpResult).
-    const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate;
+    const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate ||
+                          op == Op::CutPlane;  // (a cutting plane: its own preview, the cut)
     // The inputs drawn in thick white (updateInputMarker): every operation but
     // Change color (its colors are the feedback); this box hides them.
     if (!lookOnly)  // (not for the looks: color, transparency, precision, triangulation; issue 180)
@@ -10237,6 +10331,45 @@ void MainWindow::updateOp() {
                     baseName = "Sketch";
                 }
             }
+            break;
+        }
+        case Op::CutPlane: {
+            // Through the point (by default the face's center, at the middle of its parameters), shifted along
+            // the normal, turned about its lines U = 0.5 and V = 0.5; its normal: the side kept.
+            const TopoDS_Shape planeShape = p->shape("plane");
+            if (planeShape.IsNull()) {
+                need = "Click a planar face.";
+                break;
+            }
+            TopExp_Explorer faces(planeShape, TopAbs_FACE);
+            const TopoDS_Face face = faces.More() ? TopoDS::Face(faces.Current()) : TopoDS_Face();
+            if (face.IsNull() || BRepAdaptor_Surface(face, Standard_False).GetType() != GeomAbs_Plane) {
+                error = "The plane must be a planar face.";
+                break;
+            }
+            const BRepAdaptor_Surface surface(face, Standard_False);
+            double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            const gp_Ax3 frame = surface.Plane().Position();
+            gp_Dir normal = frame.Direction();
+            if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+            const gp_Pnt at = p->shape("point").IsNull() ? surface.Value((u0 + u1) / 2, (v0 + v1) / 2)
+                                                         : pointOf(p->shape("point"));
+            gp_Ax3 cut(at.Translated(gp_Vec(normal) * p->number("shift")), normal, frame.XDirection());
+            const double toRad = M_PI / 180;
+            cut.Rotate(gp_Ax1(cut.Location(), cut.YDirection()), p->number("angleU") * toRad);  // about U = 0.5 (along V)
+            cut.Rotate(gp_Ax1(cut.Location(), cut.XDirection()), p->number("angleV") * toRad);  // about V = 0.5 (along U)
+            if (p->option("reversed")) cut.ZReverse();
+            // Drawn as a square the size of the face.
+            Bnd_Box box;
+            BRepBndLib::Add(face, box);
+            const double half = box.IsVoid() ? prim::baseSize() : std::max(1e-6, std::sqrt(box.SquareExtent()) / 2);
+            const TopoDS_Shape square = BRepBuilderAPI_MakeFace(gp_Pln(cut), -half, half, -half, half).Shape();
+            custom = std::make_unique<Part>();
+            custom->kind = PrimKind::CutPlane;
+            Quantity_Color::ColorFromHex("#e04cb8", custom->color);
+            custom->setShape(square);
+            baseName = "CuttingPlane";
             break;
         }
         case Op::Tangent: {
@@ -12268,7 +12401,7 @@ void MainWindow::toggleOrientation() {
     const int view = activeViewId();
     const bool on = !(parts.front()->lookIn(view).display & kShowOrientation);
     for (Part* p : parts) {
-        if (p->kind == PrimKind::Measure || p->ais.IsNull()) continue;
+        if (isViewAid(p->kind) || p->ais.IsNull()) continue;
         Part::ViewLook look = p->lookIn(view);
         const int flags = on ? look.display | kShowOrientation : look.display & ~kShowOrientation;
         if (flags == look.display) continue;
@@ -12291,7 +12424,7 @@ void MainWindow::toggleConnections() {
     const int view = activeViewId();
     const bool on = !(parts.front()->lookIn(view).display & kShowConnections);
     for (Part* p : parts) {
-        if (p->kind == PrimKind::Measure || p->ais.IsNull()) continue;
+        if (isViewAid(p->kind) || p->ais.IsNull()) continue;
         Part::ViewLook look = p->lookIn(view);
         const int flags = on ? look.display | kShowConnections : look.display & ~kShowConnections;
         if (flags == look.display) continue;
@@ -12312,7 +12445,7 @@ void MainWindow::syncCarrierConnections() {
     const int view = activeViewId();
     for (const auto& up : myParts) {
         Part* p = up.get();
-        if (p->ais.IsNull() || p->kind == PrimKind::Measure) continue;
+        if (p->ais.IsNull() || isViewAid(p->kind)) continue;
         const bool want = p->lookIn(view).display & kShowConnections;
         const Handle(Prs3d_Drawer)& drawer = p->ais->Attributes();
         const Handle(Prs3d_LineAspect) shared = drawer->UnFreeBoundaryAspect();
@@ -13719,12 +13852,12 @@ std::vector<MainWindow::ExportItem> MainWindow::exportItems() const {
                 builder.MakeCompound(compound);
                 bool any = false;
                 for (const Part* p : partsBelow(it))
-                    if (!p->shape.IsNull() && p->kind != PrimKind::Measure) {
+                    if (!p->shape.IsNull() && !isViewAid(p->kind)) {
                         builder.Add(compound, p->shape);
                         any = true;
                     }
                 if (any) e.shape = compound;
-            } else if (const Part* p = partOf(it); p && p->kind != PrimKind::Measure) {
+            } else if (const Part* p = partOf(it); p && !isViewAid(p->kind)) {
                 e.shape = p->shape;
             }
             items.push_back(e);
@@ -14256,7 +14389,7 @@ QJsonObject MainWindow::agentExport(const QJsonObject& args, QString& error) {
         BRep_Builder builder;
         builder.MakeCompound(all);
         std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
-            if (const Part* p = partOf(it); p && p->kind != PrimKind::Measure && !p->shape.IsNull()) builder.Add(all, p->shape);
+            if (const Part* p = partOf(it); p && !isViewAid(p->kind) && !p->shape.IsNull()) builder.Add(all, p->shape);
             for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
         };
         walk(f);
@@ -14607,7 +14740,6 @@ Viewer* MainWindow::addView(int wantedId) {
     applyBackground(view);
     borderLayout->addWidget(view);
     frameLayout->addWidget(createViewBar(view, frame));
-    frameLayout->addWidget(createCutRow(view, frame));
     frameLayout->addWidget(holder);
     dock->setWidget(frame);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable |
@@ -14649,7 +14781,6 @@ Viewer* MainWindow::addView(int wantedId) {
             myViews.erase(std::remove(myViews.begin(), myViews.end(), view), myViews.end());
             myViewBars.erase(view);
             myCameraHistory.erase(view);
-            myCutPlanes.erase(view);
             myViewBackgrounds.erase(number);
             myViewSizes.erase(number);
             for (auto it = mySyncPairs.begin(); it != mySyncPairs.end();)
@@ -14752,7 +14883,7 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
     if (!item)
         for (QTreeWidgetItem* it : partItems())
             if (partOf(it) == p) item = it;
-    if (!item || p->kind == PrimKind::Measure) return;
+    if (!item || isViewAid(p->kind)) return;
     auto& drawings = myDrawings[p->id];
     for (Drawing& d : drawings) d.views.clear();
     MeshState* mesh = freshMesh(p);
@@ -14944,7 +15075,7 @@ void MainWindow::connectViewer(Viewer* view) {
         if (box.IsVoid())  // nothing active: what is shown (a new study: the Origin)
             for (QTreeWidgetItem* it : partItems()) {
                 const Part* p = partOf(it);
-                if (p && !p->shape.IsNull() && p->kind != PrimKind::Measure && p->lookIn(view->id()).visible &&
+                if (p && !p->shape.IsNull() && !isViewAid(p->kind) && p->lookIn(view->id()).visible &&
                     ancestorsVisibleIn(it, view->id()))
                     BRepBndLib::Add(p->shape, box);
             }
@@ -15140,14 +15271,12 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
         });
         aa->setObjectName("antialiasing");
     }
-    {  // cutting plane (issue 173): a plane selected in the tree first
-        QAction* cut = bar->addAction(icons::cutPlane(), "Cutting plane (a plane selected in the tree)");
-        cut->setCheckable(true);
-        connect(cut, &QAction::toggled, this, [this, view](bool on) {
+    {  // a new cutting plane (issue 173): an object of the tree, cutting the views where it is shown
+        QAction* cut = bar->addAction(icons::cutPlane(), "Cutting plane", this, [this, view] {
             setActiveView(view);
-            setCutPlaneOn(view, on);
+            startOp(Op::CutPlane);
         });
-        myCutPlanes[view].button = cut;
+        cut->setObjectName("cutPlane");
     }
     bar->addSeparator();
     ViewBar vb;
@@ -15200,125 +15329,6 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     myViewBars[view] = vb;
     QTimer::singleShot(0, this, &MainWindow::updateCenterActions);  // its rotation mode pressed (the menu's too)
     return bar;
-}
-
-/// The cutting plane's sliders, under the view's bar (shown while the plane cuts).
-QWidget* MainWindow::createCutRow(Viewer* view, QWidget* parent) {
-    CutPlane& c = myCutPlanes[view];
-    auto* row = new QWidget(parent);
-    row->setObjectName("cutRow");
-    row->setAutoFillBackground(true);
-    row->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);  // (the view takes the height)
-    auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(6, 2, 6, 2);
-    auto slider = [this, view, row, layout](const QString& label, const QString& tip, int range, QLabel*& value) {
-        auto* name = new QLabel(label, row);
-        name->setToolTip(tip);
-        auto* s = new QSlider(Qt::Horizontal, row);
-        s->setRange(-range, range);
-        s->setToolTip(tip);
-        value = new QLabel(row);
-        value->setMinimumWidth(QFontMetrics(value->font()).horizontalAdvance("-0.0000"));
-        s->setMinimumWidth(80);
-        layout->addWidget(name);
-        layout->addWidget(s, 1);
-        layout->addWidget(value);
-        connect(s, &QSlider::valueChanged, this, [this, view] { updateCutPlane(view); });
-        return s;
-    };
-    c.shift = slider("Shift", "Moves the plane along its normal", 1000, c.shiftValue);
-    c.turnU = slider("Pivot U=0.5", "Turns the plane about its line U = 0.5", 90, c.turnUValue);
-    c.turnV = slider("Pivot V=0.5", "Turns the plane about its line V = 0.5", 90, c.turnVValue);
-    auto* flip = new QToolButton(row);
-    flip->setText("Flip");
-    flip->setToolTip("The other side cut away");
-    connect(flip, &QToolButton::clicked, this, [this, view] {
-        myCutPlanes[view].flipped = !myCutPlanes[view].flipped;
-        updateCutPlane(view);
-    });
-    layout->addWidget(flip);
-    c.filled = new QCheckBox("Fill", row);
-    c.filled->setToolTip("The cut solids closed by flat faces");
-    c.filled->setChecked(true);
-    connect(c.filled, &QCheckBox::toggled, this, [this, view] { updateCutPlane(view); });
-    layout->addWidget(c.filled);
-    row->hide();
-    c.row = row;
-    return row;
-}
-
-/// Cutting plane on: from the planar face object selected in the tree (its point at U = V = 0.5);
-/// off: no cut.
-void MainWindow::setCutPlaneOn(Viewer* view, bool on) {
-    DLOG_SLOW("MainWindow::setCutPlaneOn");
-    CutPlane& c = myCutPlanes[view];
-    if (!on) {
-        view->setCutPlane(std::nullopt);
-        if (c.row) c.row->hide();
-        return;
-    }
-    // The plane: the first selected object whose shape is (or starts with) a planar face.
-    TopoDS_Face face;
-    for (Part* p : selectedObjects()) {
-        if (p->shape.IsNull() || p->kind == PrimKind::Measure) continue;
-        TopExp_Explorer e(p->shape, TopAbs_FACE);
-        if (!e.More()) continue;
-        const TopoDS_Face f = TopoDS::Face(e.Current());
-        if (BRepAdaptor_Surface(f).GetType() != GeomAbs_Plane) continue;
-        face = f;
-        break;
-    }
-    if (face.IsNull()) {
-        statusBar()->showMessage("Cutting plane: select a plane (a planar face object) in the tree first.", 5000);
-        const QSignalBlocker blocker(c.button);
-        c.button->setChecked(false);
-        return;
-    }
-    BRepAdaptor_Surface surface(face);
-    double u0, u1, v0, v1;
-    BRepTools::UVBounds(face, u0, u1, v0, v1);
-    gp_Pnt center;
-    gp_Vec du, dv;
-    surface.D1((u0 + u1) / 2, (v0 + v1) / 2, center, du, dv);
-    gp_Dir normal = surface.Plane().Axis().Direction();
-    if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
-    gp_Dir u = du.Magnitude() > 1e-12 ? gp_Dir(du) : surface.Plane().XAxis().Direction();
-    if (std::abs(gp_Vec(u).Dot(gp_Vec(normal))) > 1e-9) u = surface.Plane().XAxis().Direction();
-    c.center = center;
-    c.normal = normal;
-    c.u = u;
-    c.v = normal.Crossed(u);
-    // The shift's range: the scene's size.
-    Bnd_Box box;
-    for (const auto& up : myParts)
-        if (!up->shape.IsNull() && up->kind != PrimKind::Measure && !up->ghost) BRepBndLib::Add(up->shape, box);
-    c.size = box.IsVoid() ? 1 : std::max(1e-9, std::sqrt(box.SquareExtent()) / 2);
-    c.flipped = false;
-    for (QSlider* s : {c.shift, c.turnU, c.turnV}) {
-        const QSignalBlocker blocker(s);
-        s->setValue(0);
-    }
-    c.row->show();
-    updateCutPlane(view);
-}
-
-void MainWindow::updateCutPlane(Viewer* view) {
-    CutPlane& c = myCutPlanes[view];
-    if (!c.button || !c.button->isChecked()) return;
-    const double offset = c.shift->value() / 1000.0 * c.size;
-    const double a = c.turnU->value() * M_PI / 180, b = c.turnV->value() * M_PI / 180;
-    // About the line U = 0.5 (along V), then about the line V = 0.5 (along U, turned too).
-    gp_Trsf first;
-    first.SetRotation(gp_Ax1(c.center, c.v), a);
-    const gp_Dir u1 = c.u.Transformed(first);
-    gp_Trsf second;
-    second.SetRotation(gp_Ax1(c.center, u1), b);
-    const gp_Dir normal = c.normal.Transformed(first).Transformed(second);
-    const gp_Pnt origin = c.center.Translated(gp_Vec(normal) * offset);
-    view->setCutPlane(gp_Pln(origin, c.flipped ? normal.Reversed() : normal), c.filled->isChecked());
-    c.shiftValue->setText(QString::number(offset, 'g', 4));
-    c.turnUValue->setText(QString::number(c.turnU->value()) + QString::fromUtf8("°"));
-    c.turnVValue->setText(QString::number(c.turnV->value()) + QString::fromUtf8("°"));
 }
 
 /// Each view's camera history (issue 186): a camera remembered as soon as it stops moving (the button released after
@@ -15767,7 +15777,7 @@ void MainWindow::updateStatusCounts() {
     const int view = activeViewId();
     for (QTreeWidgetItem* it : partItems()) {
         const Part* p = partOf(it);
-        if (!p || p->kind == PrimKind::Measure || p->shape.IsNull()) continue;
+        if (!p || isViewAid(p->kind) || p->shape.IsNull()) continue;
         if (!p->lookIn(view).visible || !ancestorsVisibleIn(it, view)) continue;
         ++shown;
         for (int i = 0; i < 4; ++i) totals[i] += subShapeMap(p, types[i]).Extent();
@@ -15776,7 +15786,7 @@ void MainWindow::updateStatusCounts() {
     for (int i = 0; i < 4; ++i) what << count(int(totals[i]), names[i][0], names[i][1]);
     // Published: the objects of the tree; ghosts: what they are made from, out of the tree (issue 209).
     int published = 0, ghosts = 0;
-    for (const auto& up : myParts) (up->ghost ? ghosts : published) += up->kind != PrimKind::Measure || up->ghost;
+    for (const auto& up : myParts) (up->ghost ? ghosts : published) += !isViewAid(up->kind) || up->ghost;
     myStatusCounts->setText(QString("Selected: %1  |  Shown: %2 (%3)  |  Published: %4  |  Ghosts: %5")
                                 .arg(selection.isEmpty() ? QString("nothing") : selection.join(", "),
                                      count(shown, "object", "objects"), what.join(", "))
@@ -18485,7 +18495,7 @@ bool MainWindow::meshedTriangles(QTreeWidgetItem* item, const meshview::Settings
     else if (isCollection(item)) walk(item, [&](QTreeWidgetItem* it) { if (Part* p = partOf(it)) parts.push_back(p); });
     bool any = false;
     for (Part* p : parts) {
-        if (p->kind == PrimKind::Measure || isEmptyShape(p->shape)) continue;
+        if (isViewAid(p->kind) || isEmptyShape(p->shape)) continue;
         std::shared_ptr<const meshview::Mesh> mesh;
         if (MeshState* m = freshMesh(p)) {
             mesh = m->mesh;

@@ -47,6 +47,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <StdSelect_BRepOwner.hxx>
 #include <cmath>
+#include <Graphic3d_SequenceOfHClipPlane.hxx>
 #include <QCursor>
 #include <Prs3d_PointAspect.hxx>
 #include <Geom_CartesianPoint.hxx>
@@ -373,22 +374,34 @@ void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Colo
     myView->Redraw();
 }
 
-void Viewer::setCutPlane(const std::optional<gp_Pln>& plane, bool filled) {
-    DLOG_SLOW("Viewer::setCutPlane");
-    if (!plane) {
-        if (!myCut.IsNull()) myView->RemoveClipPlane(myCut);
-        myCut.Nullify();
-    } else {
-        if (myCut.IsNull()) {
-            myCut = new Graphic3d_ClipPlane(*plane);
-            myCut->SetUseObjectMaterial(true);  // the caps in each object's color
-            myView->AddClipPlane(myCut);
-        } else {
-            myCut->SetEquation(*plane);
-        }
-        myCut->SetCapping(filled);
+void Viewer::setCutPlanes(const std::vector<Cut>& cuts) {
+    DLOG_SLOW("Viewer::setCutPlanes");
+    bool same = cuts.size() == myCuts.size();
+    for (size_t i = 0; same && i < cuts.size(); ++i) {
+        const Graphic3d_ClipPlane::Equation e = myCuts[i]->GetEquation();
+        double a, b, c, d;
+        cuts[i].plane.Coefficients(a, b, c, d);
+        same = std::abs(e.x() - a) + std::abs(e.y() - b) + std::abs(e.z() - c) + std::abs(e.w() - d) < 1e-12 &&
+               bool(myCuts[i]->IsCapping()) == cuts[i].filled;
+    }
+    if (same) return;
+    for (const Handle(Graphic3d_ClipPlane)& cut : myCuts) myView->RemoveClipPlane(cut);
+    myCuts.clear();
+    for (const Cut& c : cuts) {
+        Handle(Graphic3d_ClipPlane) cut = new Graphic3d_ClipPlane(c.plane);
+        cut->SetUseObjectMaterial(true);  // the caps in each object's color
+        cut->SetCapping(c.filled);
+        myView->AddClipPlane(cut);
+        myCuts.push_back(cut);
     }
     myView->Redraw();
+}
+
+void Viewer::keepUncut(const Handle(PrsMgr_PresentableObject)& object) {
+    if (object.IsNull()) return;
+    Handle(Graphic3d_SequenceOfHClipPlane) none = new Graphic3d_SequenceOfHClipPlane();
+    none->SetOverrideGlobal(true);  // (the views' planes ignored)
+    object->SetClipPlanes(none);
 }
 
 void Viewer::fitAll() {

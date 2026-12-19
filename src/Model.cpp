@@ -212,6 +212,7 @@ QString kindName(PrimKind k) {
         case PrimKind::Imported: return "Imported shape";
         case PrimKind::Measure: return "Measure";
         case PrimKind::Sketch: return "Sketch";
+        case PrimKind::CutPlane: return "Cutting plane";
     }
     return {};
 }
@@ -235,6 +236,7 @@ QString kindId(PrimKind k) {
         case PrimKind::Imported: return "imported";
         case PrimKind::Measure: return "measure";
         case PrimKind::Sketch: return "sketch";
+        case PrimKind::CutPlane: return "cutplane";
     }
     return {};
 }

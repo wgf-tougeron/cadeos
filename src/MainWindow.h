@@ -32,8 +32,6 @@
 
 class QAction;
 class QLabel;
-class QSlider;
-class QCheckBox;
 class QScrollArea;
 class OperationPanel;
 class OpPanel;
@@ -213,6 +211,9 @@ private:
     void refreshGeometry(Part* part, const std::function<void()>& change, bool updateView = true);
     void recolor(Part* part);
     void updateVisibility();
+    /// The cutting planes shown in each view cut it (and the one being made or edited, in the active view).
+    void updateCutPlanes();
+    bool myCutPlaneShown = true;  // Cutting plane: the plane drawn in magenta while it is made or edited
     void clearScene();
     std::vector<Part*> selectedParts() const;    // objects selected directly in the tree
     std::vector<Part*> selectedObjects() const;  // ...plus the content of selected collections
@@ -348,7 +349,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -673,27 +674,6 @@ private:
     void recordCameras();
     void stepCamera(Viewer* view, int step);
     QToolBar* createViewBar(Viewer* view, QWidget* parent);
-    // Cutting plane of a view (issue 173): a plane chosen in the tree (a planar face object), shifted
-    // along its normal and turned about its lines U = 0.5 and V = 0.5 by sliders under the view's bar.
-    struct CutPlane {
-        QAction* button = nullptr;
-        QWidget* row = nullptr;
-        QSlider* shift = nullptr;
-        QSlider* turnU = nullptr;  // about the line U = 0.5 (along V)
-        QSlider* turnV = nullptr;  // about the line V = 0.5 (along U)
-        QLabel* shiftValue = nullptr;
-        QLabel* turnUValue = nullptr;
-        QLabel* turnVValue = nullptr;
-        QCheckBox* filled = nullptr;
-        bool flipped = false;
-        gp_Pnt center;  // the face's point at U = V = 0.5
-        gp_Dir normal, u, v;
-        double size = 1;  // the scene's: the shift's range
-    };
-    std::map<Viewer*, CutPlane> myCutPlanes;
-    QWidget* createCutRow(Viewer* view, QWidget* parent);
-    void setCutPlaneOn(Viewer* view, bool on);
-    void updateCutPlane(Viewer* view);
     // Synchronized views (view numbers, smaller first): moved together.
     std::set<std::pair<int, int>> mySyncPairs;
     std::map<int, std::array<double, 10>> mySyncKeys;  // cameras last seen

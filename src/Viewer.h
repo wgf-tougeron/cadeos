@@ -186,10 +186,16 @@ public:
     /// Antialiasing (multisampling, 4 samples) of this view.
     void setAntialiasing(bool on);
     bool antialiasing() const;
-    /// Cutting plane (issue 173): what lies behind the plane (against its normal) is cut away; `filled`: the
-    /// cut solids closed by flat caps. Null: none.
-    void setCutPlane(const std::optional<gp_Pln>& plane, bool filled = true);
-    bool hasCutPlane() const { return !myCut.IsNull(); }
+    /// Cutting planes (issue 173): what lies behind each plane (against its normal) is cut away; `filled`: the
+    /// cut solids closed by flat caps. Empty: none.
+    struct Cut {
+        gp_Pln plane;
+        bool filled = true;
+    };
+    void setCutPlanes(const std::vector<Cut>& cuts);
+    int cutPlaneCount() const { return int(myCuts.size()); }
+    /// This object never cut (the cutting plane drawn in the preview).
+    static void keepUncut(const Handle(PrsMgr_PresentableObject)& object);
     /// What clicks, boxes and polygons do to the selection: Replace (Shift:
     /// toggle), Add or Remove.
     void setSelectionScheme(AIS_SelectionScheme scheme) { myScheme = scheme; }
@@ -369,7 +375,7 @@ private:
 
     Handle(V3d_Viewer) myViewer;
     Handle(V3d_View) myView;
-    Handle(Graphic3d_ClipPlane) myCut;
+    std::vector<Handle(Graphic3d_ClipPlane)> myCuts;
     Handle(AIS_InteractiveContext) myContext;
     static inline Handle(AIS_InteractiveObject) theViewCube;  // shared by the views (one scene)
     bool clickedViewCube();
