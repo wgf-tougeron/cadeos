@@ -9140,9 +9140,13 @@ void MainWindow::startOp(Op op) {
         }
         case Op::Sketch:
             p->addField(-1, single("plane", "Plane", "click a planar face", TopAbs_FACE));
-            p->addField(-1, single("origin", "Origin", "click a point", TopAbs_VERTEX));
-            p->addField(-1, single("xdir", "X direction", "optional", TopAbs_EDGE));
-            p->addField(-1, single("ydir", "Y direction", "optional", TopAbs_EDGE));
+            // Optional: the origin (by default the face's center, at the middle of its parameters), the directions.
+            for (F f : {single("origin", "Origin", "optional: the face's center", TopAbs_VERTEX),
+                        single("xdir", "X direction", "optional", TopAbs_EDGE),
+                        single("ydir", "Y direction", "optional", TopAbs_EDGE)}) {
+                f.secondary = true;
+                p->addField(-1, f);
+            }
             break;
         case Op::CutPlane: {  // (issue 173) a plane cutting the views where it is shown
             p->addField(-1, single("plane", "Plane", "click a planar face", TopAbs_FACE));
@@ -10313,7 +10317,6 @@ void MainWindow::updateOp() {
             const TopoDS_Shape face = p->shape("plane");
             const TopoDS_Shape origin = p->shape("origin");
             if (face.IsNull()) need = "Click a planar face.";
-            else if (origin.IsNull()) need = "Click the origin.";
             else {
                 gp_Ax3 plane;
                 if (!sketchPlaneFrom(face, origin, p->shape("xdir"), p->shape("ydir"), plane, error)) break;
@@ -15936,22 +15939,19 @@ void MainWindow::createSketchBar() {
     mySketchBar->hide();
 }
 
-/// New sketch: its plane and origin are chosen first (an operation panel: by
-/// default the plane OXY and the point O of the Origin folder; a planar face
-/// selected before is taken); OK starts drawing.
+/// New sketch: its plane chosen first, an origin if wanted (an operation panel: by default the plane OXY of
+/// the Origin folder, no origin: the plane's center; a planar face selected before is taken); OK starts drawing.
 void MainWindow::startSketch() {
     DLOG_SLOW("MainWindow::startSketch");
     if (mySketching) return;
     startOp(Op::Sketch);
     if (!myOpPanel) return;
-    // The defaults: OXY and O of the Origin folder, if they are still there.
+    // The default plane: OXY of the Origin folder, if it is still there (no origin: the plane's center).
     for (QTreeWidgetItem* it : partItems()) {
         const Part* part = partOf(it);
         if (!part || !it->parent() || it->parent()->text(kColName) != "Origin") continue;
         if (part->name == "OXY" && myOpPanel->shape("plane").IsNull())
             myOpPanel->setFieldShape("plane", part->shape, part->name);
-        if (part->name == "O" && myOpPanel->shape("origin").IsNull())
-            myOpPanel->setFieldShape("origin", part->shape, part->name);
     }
     myOpPanel->activateField("plane");  // the plane first, even given (not the optional directions)
     applyPanelSelectionMode();
@@ -17928,8 +17928,16 @@ bool MainWindow::sketchPlaneFrom(const TopoDS_Shape& face, const TopoDS_Shape& o
     }
     const gp_Ax3 position = surface.Plane().Position();
     const gp_Dir normal = face.Orientation() == TopAbs_REVERSED ? -position.Direction() : position.Direction();
-    // The origin gives the plane's position, the face only its orientation (issue 183).
-    const gp_Pnt onPlane = origin.IsNull() ? position.Location() : pointOf(origin);
+    // The origin gives the plane's position, the face only its orientation (issue 183); no origin: the face's
+    // center (at the middle of its parameters).
+    gp_Pnt onPlane;
+    if (origin.IsNull()) {
+        double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+        BRepTools::UVBounds(TopoDS::Face(face), u0, u1, v0, v1);
+        onPlane = surface.Value((u0 + u1) / 2, (v0 + v1) / 2);
+    } else {
+        onPlane = pointOf(origin);
+    }
     gp_Vec xdir, ydir;
     gp_Pnt start;
     const bool hasX = !xEdge.IsNull(), hasY = !yEdge.IsNull();
