@@ -214,6 +214,7 @@ private:
     /// The cutting planes shown in each view cut it (and the one being made or edited, in the active view).
     void updateCutPlanes();
     bool myCutPlaneShown = true;  // Cutting plane: the plane drawn in magenta while it is made or edited
+    Handle(AIS_Shape) myCutPreview;  // that plane, as wide as the scene many times over
     void clearScene();
     std::vector<Part*> selectedParts() const;    // objects selected directly in the tree
     std::vector<Part*> selectedObjects() const;  // ...plus the content of selected collections

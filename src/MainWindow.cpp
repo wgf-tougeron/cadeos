@@ -1497,7 +1497,8 @@ void MainWindow::createActions() {
         // fly where the cursor is (like New point: Ctrl a vertex, Shift an edge), as ghosts (issues 226, 227).
         const int tab = myOpPanel->currentTab();
         const bool moves = myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::Extrusion ||
-                           myOp == Op::Revolution || myOp == Op::Scale || (myOp == Op::Edge && tab == 1);
+                           myOp == Op::Revolution || myOp == Op::Scale || (myOp == Op::Edge && tab == 1) ||
+                           (myOp == Op::CutPlane && myOpPanel->activeField() != "point");  // (its Point: made on the fly)
         if (myPointPick || (!moves && myOpPanel->expectedInput() == TopAbs_VERTEX)) {
             setPointPick(!myPointPick);
             return;
@@ -6427,6 +6428,10 @@ void MainWindow::finishOperation(bool accept) {
     myPanelBox = nullptr;
     myPanel = nullptr;
     myOpPanel = nullptr;
+    if (!myCutPreview.IsNull()) {  // (a cutting plane's: its object made, the preview goes)
+        myViewer->context()->Remove(myCutPreview, Standard_False);
+        myCutPreview.Nullify();
+    }
     updateInputMarker();  // removes it
     updateVisibility();
     setSubShapeTypes({});  // back to "no filter": whole objects
@@ -6769,6 +6774,9 @@ void MainWindow::onUserSelectionChanged() {
 // Interactive translation ("grab")
 // ---------------------------------------------------------------------------
 
+static bool cutPlaneStart(const TopoDS_Shape& planeShape, const TopoDS_Shape& point, gp_Pnt& at, gp_Ax3& frame,
+                          double& half);
+
 void MainWindow::tryStartMouseMode() {
     DLOG_SLOW("MainWindow::tryStartMouseMode");
     if (!myOpPanel || myGrabbing || myMouseModeDone || !myMouseModeWanted || unseenOperation()) return;  // (never for agents)
@@ -6776,8 +6784,24 @@ void MainWindow::tryStartMouseMode() {
     // New edge from a face (issue 225): the iso-line goes through the cursor's point on the face.
     const bool iso = op == Op::Edge && myOpPanel->currentTab() == 1;
     if (!iso && op != Op::Translation && op != Op::Rotation && op != Op::Extrusion && op != Op::Revolution &&
-        op != Op::Scale)
+        op != Op::Scale && op != Op::CutPlane)
         return;
+    if (op == Op::CutPlane) {  // the shift: the plane goes where the cursor is, along its normal
+        gp_Ax3 frame;
+        double half = 0;
+        if (!cutPlaneStart(myOpPanel->shape("plane"), myOpPanel->shape("point"), myGrabCenter, frame, half)) return;
+        myGrabNormal = frame.Direction();
+        myGrabAxis = -1;
+        myGrabRotation = myGrabRevolve = myGrabExtrude = myGrabScale = myGrabIso = false;
+        myGrabStarted = false;
+        myGrabHasAngle = false;
+        myGrabPassClick = false;
+        myGrabStartValues = myOpPanel->values();
+        myGrabbing = true;
+        myViewer->context()->ClearDetected(Standard_True);
+        scheduleKeyHints();
+        return;
+    }
     const auto shapes = myOpPanel->shapes(iso ? "faces" : "shapes");
     if (shapes.empty()) return;
     // Shapes above the preview limit: no mouse mode at all (issue 151): the values are typed.
@@ -7061,6 +7085,7 @@ bool MainWindow::grabPosition(const QPoint& pixel, gp_Vec& position, bool free) 
 }
 
 std::optional<gp_Vec> MainWindow::grabConstraint() const {
+    if (myOpPanel && myOp == Op::CutPlane) return gp_Vec(myGrabNormal);  // (its shift: along its normal)
     if (!myOpPanel || (myOp != Op::Translation && myOp != Op::Extrusion)) return std::nullopt;
     const int tab = myOpPanel->currentTab();
     if (tab == 0 && myGrabAxis >= 0 && myGrabAxis <= 2) return gp_Vec(myGrabAxis == 0, myGrabAxis == 1, myGrabAxis == 2);
@@ -7251,6 +7276,11 @@ void MainWindow::updateGrab(const QPoint& pixel, bool snap) {
     if (tab == 2) return;  // Two points: clicked, not moved
     if (tab == 1 && !grabConstraint()) return;  // Vector: its edge first
     if (!snapped && !grabPosition(pixel, delta)) return;
+    if (myOp == Op::CutPlane) {
+        myOpPanel->setNumber("shift", delta.Dot(gp_Vec(myGrabNormal)));
+        updateOp();
+        return;
+    }
     if (tab == 3 && myGrabExtrude) {  // along the normal: the "Normal" tab
         myOpPanel->setNumber("normalDistance", delta.Dot(gp_Vec(myGrabNormal)));
         updateOp();
@@ -8068,6 +8098,27 @@ void MainWindow::updateVisibility() {
     scheduleStatusCounts();
 }
 
+/// Where a cutting plane starts (before its shift and rotations): the point (by default the face's center, at the
+/// middle of its parameters), the face's frame (its normal: its outer side), half the face's size.
+static bool cutPlaneStart(const TopoDS_Shape& planeShape, const TopoDS_Shape& point, gp_Pnt& at, gp_Ax3& frame, double& half) {
+    TopExp_Explorer faces(planeShape, TopAbs_FACE);
+    if (!faces.More()) return false;
+    const TopoDS_Face face = TopoDS::Face(faces.Current());
+    const BRepAdaptor_Surface surface(face, Standard_False);
+    if (surface.GetType() != GeomAbs_Plane) return false;
+    double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    const gp_Ax3 position = surface.Plane().Position();
+    gp_Dir normal = position.Direction();
+    if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+    at = point.IsNull() ? surface.Value((u0 + u1) / 2, (v0 + v1) / 2) : pointOf(point);
+    frame = gp_Ax3(at, normal, position.XDirection());
+    Bnd_Box box;
+    BRepBndLib::Add(face, box);
+    half = box.IsVoid() ? prim::baseSize() : std::max(1e-6, std::sqrt(box.SquareExtent()) / 2);
+    return true;
+}
+
 /// A cutting plane's plane: through the middle of its square face, its normal the side kept.
 static bool cutPlaneOf(const TopoDS_Shape& shape, gp_Pln& plane) {
     TopExp_Explorer faces(shape, TopAbs_FACE);
@@ -8352,6 +8403,8 @@ void MainWindow::clearOpResult() {
         if (!obj.IsNull()) ctx->Remove(obj, Standard_False);
     if (!myOpResult->dimension.IsNull()) ctx->Remove(myOpResult->dimension, Standard_False);
     const bool wasCut = myOpResult->kind == PrimKind::CutPlane;
+    if (!myCutPreview.IsNull()) ctx->Remove(myCutPreview, Standard_False);
+    myCutPreview.Nullify();
     myOpResult.reset();
     if (wasCut) updateCutPlanes();  // (its cut gone)
     ctx->UpdateCurrentViewer();
@@ -8404,21 +8457,30 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     tint(*myOpResult, true);  // in the preview color until the operation is validated
     if (myOpResult->kind == PrimKind::CutPlane) {  // the cut itself (updateCutPlanes); the plane in magenta, or nothing
         for (const Handle(AIS_Shape)& o : myOpResult->presentations())
-            if (!o.IsNull() && o != myOpResult->ais && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);
-        if (myCutPlaneShown) {
+            if (!o.IsNull() && ctx->IsDisplayed(o)) ctx->Erase(o, Standard_False);
+        if (!myCutPreview.IsNull()) ctx->Remove(myCutPreview, Standard_False);
+        myCutPreview.Nullify();
+        gp_Pln plane;
+        if (myCutPlaneShown && cutPlaneOf(myOpResult->shape, plane)) {
+            // As good as infinite: many times the scene's size (Fit all frames the objects only).
+            Bnd_Box box;
+            for (const auto& up : myParts)
+                if (!up->shape.IsNull() && !isViewAid(up->kind) && !up->ghost) BRepBndLib::Add(up->shape, box);
+            const double half = 50 * (box.IsVoid() ? prim::baseSize() : std::max(prim::baseSize(), std::sqrt(box.SquareExtent())));
+            gp_Ax3 frame = plane.Position();
+            frame.SetLocation(plane.Location());
+            myCutPreview = new AIS_Shape(BRepBuilderAPI_MakeFace(gp_Pln(frame), -half, half, -half, half).Shape());
             Quantity_Color magenta;
             Quantity_Color::ColorFromHex("#e04cb8", magenta);
-            myOpResult->ais->SetColor(magenta);
-            myOpResult->ais->SetTransparency(0.6);
-            Viewer::keepUncut(myOpResult->ais);  // (the plane itself never cut)
-            if (!ctx->IsDisplayed(myOpResult->ais)) ctx->Display(myOpResult->ais, AIS_Shaded, -1, Standard_False);
-            else {
-                if (myOpResult->ais->DisplayMode() != AIS_Shaded) ctx->SetDisplayMode(myOpResult->ais, AIS_Shaded, Standard_False);
-                ctx->Redisplay(myOpResult->ais, Standard_False);
-            }
-            myViewer->showOnlyHere(myOpResult->ais);
-        } else if (ctx->IsDisplayed(myOpResult->ais)) {
-            ctx->Erase(myOpResult->ais, Standard_False);
+            myCutPreview->SetColor(magenta);
+            myCutPreview->SetTransparency(0.6);
+            myCutPreview->Attributes()->SetupOwnShadingAspect();
+            myCutPreview->Attributes()->ShadingAspect()->Aspect()->SetShadingModel(Graphic3d_TOSM_UNLIT);  // flat: no glare
+            myCutPreview->Attributes()->ShadingAspect()->SetColor(magenta);
+            myCutPreview->Attributes()->ShadingAspect()->SetTransparency(0.6);
+            Viewer::keepUncut(myCutPreview);  // (the plane itself never cut)
+            ctx->Display(myCutPreview, AIS_Shaded, -1, Standard_False);
+            myViewer->showOnlyHere(myCutPreview);
         }
         updateCutPlanes();
         ctx->UpdateCurrentViewer();
@@ -8500,6 +8562,7 @@ void MainWindow::operationFollowsActiveView() {
             if (!o.IsNull() && myViewer->context()->IsDisplayed(o)) myViewer->showOnlyHere(o);
         if (!myOpResult->dimension.IsNull() && myViewer->context()->IsDisplayed(myOpResult->dimension))
             myViewer->showOnlyHere(myOpResult->dimension);
+        if (!myCutPreview.IsNull() && myViewer->context()->IsDisplayed(myCutPreview)) myViewer->showOnlyHere(myCutPreview);
     }
     updateInputMarker();
     for (Part* part : std::vector<Part*>(myTinted.begin(), myTinted.end())) updateDrawings(part);
@@ -9150,7 +9213,11 @@ void MainWindow::startOp(Op op) {
             break;
         case Op::CutPlane: {  // (issue 173) a plane cutting the views where it is shown
             p->addField(-1, single("plane", "Plane", "click a planar face", TopAbs_FACE));
-            p->addField(-1, single("point", "Point", "optional: the face's center", TopAbs_VERTEX));
+            {
+                F point = single("point", "Point", "optional: the face's center", TopAbs_VERTEX);
+                point.secondary = true;
+                p->addField(-1, point);
+            }
             p->addNumber(-1, "shift", "Shift", 0, -1e12, 1e12, 6, prim::baseSize() / 20);
             p->addNumber(-1, "angleU", "Rotation U (°)", 0, -1e6, 1e6, 4, 5);
             p->addNumber(-1, "angleV", "Rotation V (°)", 0, -1e6, 1e6, 4, 5);
@@ -10339,34 +10406,23 @@ void MainWindow::updateOp() {
         case Op::CutPlane: {
             // Through the point (by default the face's center, at the middle of its parameters), shifted along
             // the normal, turned about its lines U = 0.5 and V = 0.5; its normal: the side kept.
-            const TopoDS_Shape planeShape = p->shape("plane");
-            if (planeShape.IsNull()) {
+            if (p->shape("plane").IsNull()) {
                 need = "Click a planar face.";
                 break;
             }
-            TopExp_Explorer faces(planeShape, TopAbs_FACE);
-            const TopoDS_Face face = faces.More() ? TopoDS::Face(faces.Current()) : TopoDS_Face();
-            if (face.IsNull() || BRepAdaptor_Surface(face, Standard_False).GetType() != GeomAbs_Plane) {
+            gp_Pnt at;
+            gp_Ax3 frame;
+            double half = 0;
+            if (!cutPlaneStart(p->shape("plane"), p->shape("point"), at, frame, half)) {
                 error = "The plane must be a planar face.";
                 break;
             }
-            const BRepAdaptor_Surface surface(face, Standard_False);
-            double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
-            BRepTools::UVBounds(face, u0, u1, v0, v1);
-            const gp_Ax3 frame = surface.Plane().Position();
-            gp_Dir normal = frame.Direction();
-            if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
-            const gp_Pnt at = p->shape("point").IsNull() ? surface.Value((u0 + u1) / 2, (v0 + v1) / 2)
-                                                         : pointOf(p->shape("point"));
+            const gp_Dir normal = frame.Direction();
             gp_Ax3 cut(at.Translated(gp_Vec(normal) * p->number("shift")), normal, frame.XDirection());
             const double toRad = M_PI / 180;
             cut.Rotate(gp_Ax1(cut.Location(), cut.YDirection()), p->number("angleU") * toRad);  // about U = 0.5 (along V)
             cut.Rotate(gp_Ax1(cut.Location(), cut.XDirection()), p->number("angleV") * toRad);  // about V = 0.5 (along U)
             if (p->option("reversed")) cut.ZReverse();
-            // Drawn as a square the size of the face.
-            Bnd_Box box;
-            BRepBndLib::Add(face, box);
-            const double half = box.IsVoid() ? prim::baseSize() : std::max(1e-6, std::sqrt(box.SquareExtent()) / 2);
             const TopoDS_Shape square = BRepBuilderAPI_MakeFace(gp_Pln(cut), -half, half, -half, half).Shape();
             custom = std::make_unique<Part>();
             custom->kind = PrimKind::CutPlane;
