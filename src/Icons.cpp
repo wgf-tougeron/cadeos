@@ -485,6 +485,37 @@ QIcon smoothTreeIcon(const std::function<void(QPainter&)>& draw) {
 const QColor kTreeInk("#1E2430");
 const QColor kTreeTop("#E6E6E6"), kTreeLeft("#C8C8C8"), kTreeRight("#A6A6A6");
 
+/// A cube cut in two (its back half left), its cut face hatched, the cutting plane (transparent magenta) on that
+/// face; drawn on 64 x 64 (`line`: the outlines' width).
+static void paintCutCube(QPainter& p, double line) {
+    const QColor ink(30, 36, 48);
+    const QPen outline(ink, line, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    const QRectF front(8, 30, 28, 28);
+    const QPointF back(17, -17);  // the half cube's depth
+    p.setPen(outline);
+    p.setBrush(QColor(230, 232, 236));  // top
+    p.drawPolygon(QPolygonF({front.topLeft(), front.topRight(), front.topRight() + back, front.topLeft() + back}));
+    p.setBrush(QColor(176, 182, 192));  // right side
+    p.drawPolygon(QPolygonF({front.topRight(), front.topRight() + back, front.bottomRight() + back, front.bottomRight()}));
+    // The plane, larger than the face, in front of what goes back.
+    p.setPen(QPen(QColor(0xC0, 0x39, 0x9A), line * 0.8));
+    p.setBrush(QColor(0xE0, 0x4C, 0xB8, 130));
+    p.drawRect(QRectF(1, 22, 43, 41));
+    // The cut face: hatched.
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(206, 210, 218));
+    p.drawRect(front);
+    p.save();
+    p.setClipRect(front);
+    p.setPen(QPen(ink, line * 0.6));
+    for (double x = front.left() - front.height(); x < front.right(); x += 7)
+        p.drawLine(QPointF(x, front.bottom()), QPointF(x + front.height(), front.top()));
+    p.restore();
+    p.setPen(outline);
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(front);
+}
+
 QPen treePen(double width = 1.0) {
     QPen pen(kTreeInk, width);
     pen.setJoinStyle(Qt::RoundJoin);
@@ -584,13 +615,9 @@ QIcon treeIcon(PrimKind kind) {
                 p.drawPolygon(QPolygonF({{8, 4.25}, {12, 6.25}, {8, 8.25}, {4, 6.25}}));
             });
         case PrimKind::CutPlane:
-            return smoothTreeIcon([](QPainter& p) {  // a block, its far half gone, a slanted plane through it
-                p.setPen(treePen(0.9));
-                p.setBrush(QColor("#E3E7EE"));
-                p.drawRect(QRectF(1.5, 5.5, 7, 9));
-                p.setPen(QPen(QColor("#C0399A"), 1));
-                p.setBrush(QColor(0xE0, 0x4C, 0xB8, 140));
-                p.drawPolygon(QPolygonF({{7, 1}, {11, 3.5}, {11, 15}, {7, 12.5}}));
+            return smoothTreeIcon([](QPainter& p) {  // (the Cutting plane button's, smaller)
+                p.scale(0.25, 0.25);
+                paintCutCube(p, 4);
             });
         case PrimKind::Compound:
         case PrimKind::Imported:
@@ -1146,19 +1173,7 @@ QIcon meshState(int state, bool trouble) {
 }
 
 QIcon cutPlane() {
-    // A cube cut by a slanted plane: its far half gone (dashed), the plane in magenta.
-    return render([](QPainter& p) {
-        const QColor ink(30, 36, 48);
-        p.setPen(QPen(ink, 3, Qt::DashLine));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(QRectF(22, 8, 34, 34));
-        p.setPen(QPen(ink, 4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        p.setBrush(QColor(214, 218, 224));
-        p.drawPolygon(QPolygonF({QPointF(8, 22), QPointF(36, 22), QPointF(36, 56), QPointF(8, 56)}));
-        p.setPen(QPen(QColor(0xC0, 0x39, 0x9A), 3));
-        p.setBrush(QColor(0xE0, 0x4C, 0xB8, 150));
-        p.drawPolygon(QPolygonF({QPointF(30, 4), QPointF(44, 14), QPointF(44, 60), QPointF(30, 50)}));
-    }, true);
+    return render([](QPainter& p) { paintCutCube(p, 3); }, true);
 }
 
 QIcon antialiasing() {
