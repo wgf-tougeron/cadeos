@@ -9765,10 +9765,12 @@ void MainWindow::startOp(Op op) {
     // The preview drawn over everything (not hidden by other objects): by
     // default for points and lines, not for surfaces and volumes (setOpResult).
     const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate ||
-                          op == Op::CutPlane || sketchPlane;  // (a cutting plane: its own preview, the cut)
+                          op == Op::CutPlane;  // (a cutting plane: its own preview, the cut)
     // The inputs drawn in thick white (updateInputMarker): every operation but
     // Change color (its colors are the feedback); this box hides them.
-    if (!lookOnly)  // (not for the looks: color, transparency, precision, triangulation; issue 180)
+    // (not for the looks: color, transparency, precision, triangulation, issue 180; nor the primitives: nothing they are
+    // made from to show)
+    if (!lookOnly && op != Op::Primitive)
         p->addOption(-1, "showOriginal", "Show original", gOptions.showOriginal);
     if (!lookOnly) {
         // Preview: off by itself when the inputs are big (Preferences: Preview limit);
@@ -9959,6 +9961,7 @@ void MainWindow::updateOp() {
     {
         std::set<int> hidden, ghosts;
         if (const Part* edited = partByUid(myRemakeEdited)) hidden.insert(edited->id);  // Edit: the preview instead
+        if (const Part* edited = partByUid(mySketchPlaneEdited)) hidden.insert(edited->id);  // (a sketch's plane too)
         const bool quiet = myQuietRemake;  // Update: nothing hidden or shown
         const bool movesThemselves = (myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo) &&
                                      !(p->hasOption("copy") && p->option("copy"));
@@ -10470,8 +10473,21 @@ void MainWindow::updateOp() {
                 gp_Ax3 plane;
                 if (!sketchPlaneFrom(face, origin, p->shape("xdir"), p->shape("ydir"), plane, error)) break;
                 const gp_Pnt onPlane = plane.Location();
+                mySketchPlaneChoice = plane;
+                if (const Part* edited = partByUid(mySketchPlaneEdited)) {  // Edit: the sketch itself, on the new plane
+                    sketch::Sketch moved;
+                    if (sketch::fromJson(edited->sketch, moved) && !moved.elements.empty()) {
+                        moved.plane = plane;
+                        QString why;
+                        shape = sketch::build(moved, &why);
+                        if (!shape.IsNull()) {
+                            kind = PrimKind::Compound;
+                            baseName = "Sketch";
+                            break;
+                        }
+                    }
+                }
                 {
-                    mySketchPlaneChoice = plane;
                     const double length = prim::baseSize() * 0.4;
                     TopoDS_Compound axes;
                     BRep_Builder b;
