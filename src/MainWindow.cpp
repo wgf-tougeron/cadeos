@@ -11275,6 +11275,41 @@ void MainWindow::updateOp() {
                 break;
             }
             myInPlace.clear();
+            const auto selected = p->shapes("shapes");
+            const bool anySub = std::any_of(selected.begin(), selected.end(), [this](const TopoDS_Shape& s) { return !wholePartOf(s); });
+            if (tab == 1 && selected.size() > 1 && anySub) {
+                // Sub-shapes (and objects): cut where they meet one another; each object split there, in place.
+                std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> owners;  // no sub-shape: the whole object
+                for (const TopoDS_Shape& src : selected) {
+                    Part* part = wholePartOf(src);
+                    int index = 0;
+                    const bool whole = part != nullptr;
+                    if (!part) part = subShapeOwner(src, index);
+                    if (!part) continue;
+                    auto it = std::find_if(owners.begin(), owners.end(), [&](const auto& o) { return o.first == part; });
+                    if (it == owners.end()) it = owners.insert(owners.end(), {part, {}});
+                    if (whole) it->second = {TopoDS_Shape()};
+                    else if (it->second.empty() || !it->second.front().IsNull()) it->second.push_back(src);
+                }
+                std::vector<TopoDS_Shape> results;
+                for (const auto& [part, subs] : owners) {
+                    const bool whole = !subs.empty() && subs.front().IsNull();
+                    std::vector<TopoDS_Shape> others;  // what cuts it: every other shape given
+                    for (const auto& [other, otherSubs] : owners) {
+                        if (other == part) continue;
+                        if (!otherSubs.empty() && otherSubs.front().IsNull()) others.push_back(other->shape);
+                        else others.insert(others.end(), otherSubs.begin(), otherSubs.end());
+                    }
+                    const TopoDS_Shape result = whole ? build::split(part->shape, others, &error)
+                                                      : build::splitSubShapesTogether(part->shape, subs, others, &error);
+                    if (result.IsNull()) break;
+                    myInPlace.emplace_back(part, result);
+                    results.push_back(result);
+                }
+                if (!error.isEmpty()) myInPlace.clear();
+                else shape = oneOrCompound(results);
+                break;
+            }
             if (tab == 1 && p->shapes("shapes").size() > 1) {
                 // Several objects: cut by one another, as the parts of one compound (issue 222); each its pieces.
                 std::vector<Part*> objects;

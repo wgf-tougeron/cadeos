@@ -142,6 +142,10 @@ TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error);
 /// Shapes cut by one another, as the parts of one compound (issue 222); `pieces`: each one's pieces, in order.
 bool splitTogether(const std::vector<TopoDS_Shape>& shapes, std::vector<TopoDS_Shape>& pieces, QString* error);
 /// `pieces` (optional): what the sub-shapes became (a compound of their pieces).
+/// Between their parts, sub-shapes (issue 222): the sub-shapes `subShapes` of `shape` cut where they meet one another
+/// and the `others` (other objects' sub-shapes or objects); the whole shape split there. `pieces`: the sub-shapes'.
+TopoDS_Shape splitSubShapesTogether(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
+                                    const std::vector<TopoDS_Shape>& others, QString* error, TopoDS_Shape* pieces = nullptr);
 TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
                             const std::vector<TopoDS_Shape>& tools, QString* error, TopoDS_Shape* pieces = nullptr);
 

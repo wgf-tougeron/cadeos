@@ -1654,6 +1654,55 @@ bool splitTogether(const std::vector<TopoDS_Shape>& shapes, std::vector<TopoDS_S
     }
 }
 
+TopoDS_Shape splitSubShapesTogether(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
+                                    const std::vector<TopoDS_Shape>& others, QString* error, TopoDS_Shape* pieces) {
+    if (subShapes.size() + others.size() < 2) return fail(error, "Between their parts: two shapes or more.");
+    try {
+        BRep_Builder b;
+        TopoDS_Compound cuts;
+        b.MakeCompound(cuts);
+        bool any = false;
+        for (size_t i = 0; i < subShapes.size(); ++i) {
+            TopoDS_Compound tools;  // every other shape given
+            b.MakeCompound(tools);
+            for (size_t j = 0; j < subShapes.size(); ++j)
+                if (j != i) b.Add(tools, subShapes[j]);
+            for (const TopoDS_Shape& o : others) b.Add(tools, o);
+            const TopoDS_Shape& sub = subShapes[i];
+            TopoDS_Shape cut;
+            if (sub.ShapeType() <= TopAbs_SHELL && TopExp_Explorer(sub, TopAbs_SOLID).More()) {
+                BRepAlgoAPI_Common common(tools, sub);  // the others' part inside the solid
+                if (common.IsDone()) cut = common.Shape();
+            } else {
+                BRepAlgoAPI_Section section(sub, tools);  // the curves / points where they meet
+                if (section.IsDone()) cut = section.Shape();
+            }
+            if (cut.IsNull() || !TopExp_Explorer(cut, TopAbs_VERTEX).More()) continue;
+            b.Add(cuts, cut);
+            any = true;
+        }
+        if (!any) return fail(error, "These shapes do not meet.");
+        BRepAlgoAPI_Splitter splitter;
+        splitter.SetArguments(listOf({shape}));
+        splitter.SetTools(listOf({cuts}));
+        splitter.Build();
+        if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The shape cannot be split.");
+        if (pieces) {
+            TopoDS_Compound all;
+            b.MakeCompound(all);
+            for (const TopoDS_Shape& sub : subShapes) {
+                const TopTools_ListOfShape& made = splitter.Modified(sub);
+                if (made.IsEmpty()) b.Add(all, sub);
+                for (const TopoDS_Shape& m : made) b.Add(all, m);
+            }
+            *pieces = all;
+        }
+        return splitter.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
 TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& subShapes,
                             const std::vector<TopoDS_Shape>& tools, QString* error, TopoDS_Shape* pieces) {
     if (tools.empty()) return fail(error, "Select the cutting tools.");
