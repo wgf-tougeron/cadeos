@@ -1334,6 +1334,13 @@ private:
     QPoint mySketchFirstPixel;  // a rectangle's first corner (a drag makes it too)
     // A path being drawn (Bezier): each clicked node's handle (dragged from it; null: a corner node).
     std::vector<gp_Vec2d> mySketchHandles;
+    // The sketch's plane while it is drawn: New sketch's panel kept open (its plane, origin, directions can change);
+    // a field active: the clicks in the view go to it, not to the drawing.
+    bool mySketchPlaneOp = false, mySketchPlaneClosing = false;
+    void openSketchPlanePanel();
+    void updateSketchPicking();
+    void applySketchPlane(const gp_Ax3& plane);
+    bool sketchPicking() const;
     /// A node (a point) added to the spline or path under the pixel (on an end: one more beyond it), selected; false:
     /// no spline there.
     bool addSplineNode(const QPoint& pixel);

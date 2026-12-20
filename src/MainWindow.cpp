@@ -6236,6 +6236,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
 
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
+    if (mySketchPlaneOp && !mySketchPlaneClosing) return;  // the sketch's plane: open until the sketch ends
     scheduleKeyHints();
     clearOpMarks();
     myFilletTables = nullptr;  // deleted with the panel
@@ -6738,6 +6739,11 @@ void MainWindow::onUserSelectionChanged() {
             const QString key = myOpPanel->activeFieldKey();
             if (!myOpPanel->fillActive(picks))
                 showError("This cannot go into the active field of the operation.");
+            if (mySketchPlaneOp) {  // the sketch's plane: given, back to drawing
+                clearSelectionQuietly();
+                myOpPanel->deactivate();
+                return;
+            }
             if (myOpPanel->activeFieldKey() == key) syncPanelField(true);  // the selection: the field's shape
             tryStartMouseMode();
             return;
@@ -9669,8 +9675,9 @@ void MainWindow::startOp(Op op) {
     // given (translation / rotation: copies of sub-shapes; Detach: the detached
     // object). Only those changing objects in place have none.
     // (In-place operations too: with "Make a copy" they make a new object.)
+    const bool sketchPlane = op == Op::Sketch && mySketching;  // (the plane of the sketch being drawn)
     const bool onlyChangesObjects =
-        op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate;
+        op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane;
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -9697,7 +9704,7 @@ void MainWindow::startOp(Op op) {
     // white wireframe is Show original's, apart); objects moving themselves (no copy): unchecked, drawn at their start too.
     // (the sources: the first field's shapes, whatever its name: Shapes, Edges of fillets / chamfers...)
     if (!p->mainFieldName().isEmpty() && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
-        op != Op::Triangulate && op != Op::CutPlane)
+        op != Op::Triangulate && op != Op::CutPlane && !sketchPlane)
         // Checked by default where the result lies over its sources (the same place).
         p->addOption(-1, "hideSources", "Hide sources",
                      op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
@@ -9715,7 +9722,7 @@ void MainWindow::startOp(Op op) {
     // The preview drawn over everything (not hidden by other objects): by
     // default for points and lines, not for surfaces and volumes (setOpResult).
     const bool lookOnly = op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate ||
-                          op == Op::CutPlane;  // (a cutting plane: its own preview, the cut)
+                          op == Op::CutPlane || sketchPlane;  // (a cutting plane: its own preview, the cut)
     // The inputs drawn in thick white (updateInputMarker): every operation but
     // Change color (its colors are the feedback); this box hides them.
     if (!lookOnly)  // (not for the looks: color, transparency, precision, triangulation; issue 180)
@@ -10419,6 +10426,10 @@ void MainWindow::updateOp() {
             else {
                 gp_Ax3 plane;
                 if (!sketchPlaneFrom(face, origin, p->shape("xdir"), p->shape("ydir"), plane, error)) break;
+                if (mySketchPlaneOp) {  // the sketch being drawn moves onto it (no preview)
+                    applySketchPlane(plane);
+                    break;
+                }
                 const gp_Pnt onPlane = plane.Location();
                 {
                     mySketchPlaneChoice = plane;
@@ -16076,6 +16087,7 @@ void MainWindow::editSelectedSketch() {
     enterSketch(loaded.plane, part);
     mySketch = loaded;
     sketchChanged();
+    openSketchPlanePanel();  // its plane (from its source) can change
 }
 
 /// The sketch mode, on a plane: the toolbars give way to the sketch's; the
@@ -16137,6 +16149,84 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     if (edited) updateVisibility();  // the object hidden while it is edited
     dlog::write("sketch", edited ? "edit " + edited->name : QString("start"));
     sketchChanged();
+    if (!edited) openSketchPlanePanel();  // (an edited sketch: once its own plane source is read, editSelectedSketch)
+}
+
+void MainWindow::openSketchPlanePanel() {
+    DLOG_SLOW("MainWindow::openSketchPlanePanel");
+    if (!mySketching || mySketchPlaneOp) return;
+    const QJsonObject source = mySketch.planeSource;
+    {
+        const QScopedValueRollback quiet(myAgentStart, true);  // (no initial selection taken, no mouse mode)
+        startOp(Op::Sketch);
+    }
+    if (!myOpPanel) return;
+    mySketchPlaneOp = true;
+    for (const char* key : {"plane", "origin", "xdir", "ydir"}) {
+        if (!source.contains(key)) continue;
+        const QJsonObject ref = source[key].toObject();
+        QString error;
+        const TopoDS_Shape shape = shapeOfRef(ref, error);
+        const Part* owner = partByUid(ref["uid"].toInteger());
+        if (shape.IsNull() || !owner) continue;
+        const int index = ref["index"].toInt(0);
+        const QString name = index > 0 ? QString("%1:%2_%3").arg(owner->name, typeName(TopAbs_ShapeEnum(ref["type"].toInt()))).arg(index)
+                                       : owner->name;
+        myOpPanel->setFieldShape(key, shape, name);
+    }
+    if (auto* heading = myOpPanel->findChild<QLabel*>("opTitle")) heading->setText("<b>Sketch plane</b>");
+    if (myPanelBox)  // (Finish / Cancel sketch end it)
+        for (const char* name : {"cancel", "ok", "okContinue"})
+            if (auto* b = myPanelBox->findChild<QPushButton*>(name)) b->hide();
+    connect(myOpPanel, &OperationPanel::expectedInputChanged, this, [this] { updateSketchPicking(); });
+    myOpPanel->deactivate();  // drawing first; a click in a field picks for it
+    updateSketchPicking();
+    updateOp();  // (the same plane: nothing changes)
+}
+
+bool MainWindow::sketchPicking() const {
+    if (!mySketching || !mySketchPlaneOp || !myOpPanel) return false;
+    const QString key = myOpPanel->activeFieldKey();
+    return !key.isEmpty() && key != "folder";
+}
+
+/// The views draw (sketch mode), or pick for the active field of the sketch's plane.
+void MainWindow::updateSketchPicking() {
+    if (!mySketching) return;
+    const bool picking = sketchPicking();
+    for (Viewer* v : myViews) {
+        v->setSketchMode(!picking);
+        v->setHoverEnabled(picking && myHoverAct->isChecked());
+    }
+    if (picking) {
+        statusBar()->showMessage("Sketch plane: click it in the view (Esc: back to drawing).");
+    } else {
+        setSubShapeTypes({});
+        myViewer->context()->ClearDetected(Standard_False);
+        updateSketchStatus();
+    }
+    updateSketchDisplay();
+}
+
+/// The sketch moves onto another plane (its elements keep their coordinates in it); one undo step. Turned: the view
+/// faces it again.
+void MainWindow::applySketchPlane(const gp_Ax3& plane) {
+    QJsonObject source;  // where it comes from (made again on Update)
+    for (const char* field : {"plane", "origin", "xdir", "ydir"}) {
+        int index = 0;
+        const TopoDS_Shape shape = myOpPanel ? myOpPanel->shape(field) : TopoDS_Shape();
+        if (const Part* owner = shape.IsNull() ? nullptr : ownerOf(shape, index))
+            source[field] = QJsonObject{{"uid", owner->uid}, {"type", int(shape.ShapeType())}, {"index", index}};
+    }
+    const gp_Ax3& now = mySketch.plane;
+    const bool turned = !now.Direction().IsEqual(plane.Direction(), 1e-9) || !now.XDirection().IsEqual(plane.XDirection(), 1e-9);
+    if (!turned && now.Location().Distance(plane.Location()) < 1e-12 && source == mySketch.planeSource) return;
+    pushSketchUndo();
+    mySketch.plane = plane;
+    mySketch.planeSource = source;
+    dlog::write("sketch", "plane changed");
+    sketchChanged();
+    if (turned) faceSketchPlane();
 }
 
 void MainWindow::setSketchTool(SketchTool tool) {
@@ -17429,14 +17519,24 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         event->accept();
         return true;
     }
-    if (k == Qt::Key_Escape) {
+    if (k == Qt::Key_Escape && sketchPicking()) {
+        myOpPanel->deactivate();  // back to drawing
+    } else if (k == Qt::Key_Escape) {
         sketchEscape();
     } else if (k == Qt::Key_Return || k == Qt::Key_Enter) {
         // Ends what is being drawn (a spline is made, a chain of segments stops), never the sketch
         // (Finish does).
         if ((mySketchTool == SketchTool::Spline || mySketchTool == SketchTool::BSpline || mySketchTool == SketchTool::Bezier) &&
-            !mySketchClicks.empty())
+            !mySketchClicks.empty()) {
+            // The point under the cursor is the last one (Esc / a right click: without it); then made, and a new
+            // one can start.
+            if (mySketchCursor && myViewer->rect().contains(myViewer->mapFromGlobal(QCursor::pos()))) {
+                sketchClicked(cursorPixel());
+                sketchReleased(cursorPixel());
+            }
             finishSketchSpline();
+            sketchEndChain();
+        }
         else if (!mySketchClicks.empty() || !mySketchPicks.empty())
             sketchEscape();
     } else if (k == Qt::Key_Delete) {
@@ -17771,6 +17871,11 @@ void MainWindow::finishSketch(bool accept) {
     scheduleKeyHints();
     if (!mySketching) return;
     if (accept) finishSketchSpline();  // a spline being drawn is kept
+    if (mySketchPlaneOp) {  // the plane's panel closes with it
+        const QScopedValueRollback closing(mySketchPlaneClosing, true);
+        mySketchPlaneOp = false;
+        finishOperation(false);
+    }
     if (mySketchTool == SketchTool::Project) {
         setSubShapeTypes({});
         myViewer->context()->SetPixelTolerance(3);

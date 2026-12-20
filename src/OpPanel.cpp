@@ -40,7 +40,9 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
     : OperationPanel(parent), myPick(std::move(pick)) {
     myLayout = new QVBoxLayout(this);
     myLayout->setContentsMargins(0, 0, 0, 0);
-    myLayout->addWidget(new QLabel("<b>" + title.toHtmlEscaped() + "</b>"));
+    auto* heading = new QLabel("<b>" + title.toHtmlEscaped() + "</b>");
+    heading->setObjectName("opTitle");
+    myLayout->addWidget(heading);
 
     myCommon = new QWidget;
     auto* commonForm = new QFormLayout(myCommon);
