@@ -887,6 +887,7 @@ private:
     void endUndoGroup();
     void resetUndo();
     void undo();
+    bool myLastUndoChangedContent = false;  // the last undo changed more than the selection
     void redo();
     void updateUndoActions();
     SceneState myUndoBase;  // state after the last committed step
@@ -1314,6 +1315,8 @@ private:
     class QTabBar* mySketchTabs = nullptr;
     QWidget* myTreePage = nullptr;
     void showSketchTab(bool sketch);
+    bool projectSelectionIntoSketch();
+    bool projectEdgeIntoSketch(const TopoDS_Edge& edge, const Part* owner, QString& why);
     // While sketching, Ctrl+Z undoes the last change, the sketch's or the study's (an eye, a deletion...): their order
     // ('S' a step of the sketch, 'T' one of the study).
     std::vector<char> mySketchUndoOrder;

@@ -16315,6 +16315,10 @@ void MainWindow::setSketchTool(SketchTool tool) {
     DLOG_SLOW("MainWindow::setSketchTool");
     // Projecting: the other objects' edges can be picked meanwhile, within the
     // snap distance (not the 3 pixels of ordinary clicks), highlighted under the cursor.
+    if (tool == SketchTool::Project && projectSelectionIntoSketch()) {  // objects selected in the tree: projected at once
+        for (const auto& [t, a] : mySketchToolActs) a->setChecked(t == mySketchTool);
+        return;
+    }
     if (tool == SketchTool::Project) {
         setSubShapeTypes({TopAbs_EDGE});
         myViewer->context()->SetPixelTolerance(int(gSnapPixels * myViewer->devicePixelRatioF()));
@@ -17630,7 +17634,10 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         // The study's last change (made while sketching): undone; the sketch as it is.
         mySketchUndoOrder.pop_back();
         const qint64 edited = mySketchEdited ? mySketchEdited->uid : 0;
-        MainWindow::undo();
+        do {  // (the selections made since: undone with it)
+            myLastUndoChangedContent = false;
+            MainWindow::undo();
+        } while (!myLastUndoChangedContent && !myUndoSteps.empty());
         mySketchEdited = edited ? partByUid(edited) : nullptr;
         if (QTreeWidgetItem* it = mySketchEdited ? itemFor(mySketchEdited) : nullptr) {  // (the tree was made again)
             it->setData(0, Qt::UserRole + 41, true);
@@ -18594,8 +18601,59 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
         showError("Project an edge: click an edge of another object.");
         return;
     }
+    QString why;
+    const sketch::Sketch before = mySketch;
+    if (!projectEdgeIntoSketch(TopoDS::Edge(picked), partOf(itemOf(ctx->DetectedInteractive())), why)) {
+        showError("Project an edge: " + why + ".");
+        return;
+    }
+    mySketchUndo.push_back(before);
+    mySketchUndoOrder.push_back('S');
+    sketch::solve(mySketch);
+    dlog::write("sketch", "edge projected");
+    sketchChanged();
+}
+
+/// Every edge of the objects selected in the study's tree projected into the sketch (one undo step); false: nothing
+/// selected.
+bool MainWindow::projectSelectionIntoSketch() {
+    DLOG_SLOW("MainWindow::projectSelectionIntoSketch");
+    std::vector<Part*> parts;
+    for (Part* p : selectedObjects())
+        if (p != mySketchEdited && !isViewAid(p->kind) && !p->shape.IsNull()) parts.push_back(p);
+    if (parts.empty()) return false;
+    const sketch::Sketch before = mySketch;
+    int made = 0, refused = 0;
+    QString why;
+    for (Part* p : parts) {
+        const TopTools_IndexedMapOfShape& edges = subShapeMap(p, TopAbs_EDGE);
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            if (BRep_Tool::Degenerated(TopoDS::Edge(edges(i)))) continue;
+            if (projectEdgeIntoSketch(TopoDS::Edge(edges(i)), p, why)) ++made;
+            else ++refused;
+        }
+    }
+    if (made == 0) {
+        showError("Project: none of their edges can be projected (" + why + ").");
+        return true;
+    }
+    mySketchUndo.push_back(before);
+    mySketchUndoOrder.push_back('S');
+    sketch::solve(mySketch);
+    {  // projected: the selection has been used (emptied without an undo step of its own)
+        const QScopedValueRollback quiet(myLoading, true);
+        myTree->clearSelection();
+    }
+    dlog::write("sketch", QString("selection projected: %1 edge(s), %2 not").arg(made).arg(refused));
+    sketchChanged();
+    statusBar()->showMessage(QString("Projected: %1 edge(s)%2.").arg(made).arg(refused ? QString(", %1 seen end on (points)").arg(refused) : QString()), 4000);
+    return true;
+}
+
+/// An edge of another object becomes a fixed curve of the sketch (its exact projection), anchored; false with `why`.
+bool MainWindow::projectEdgeIntoSketch(const TopoDS_Edge& edge, const Part* owner, QString& why) {
     {  // the projected edge: journaled with the sketch, its object a parent of it
-        const QJsonObject ref = shapeRef(partOf(itemOf(ctx->DetectedInteractive())), picked);
+        const QJsonObject ref = shapeRef(owner, edge);
         if (!ref.isEmpty() && !mySketchSnapRefs.contains(ref)) mySketchSnapRefs.append(ref);
     }
     using E = sketch::Element;
@@ -18603,15 +18661,10 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
     E e;
     std::vector<P> anchored;
     bool radius = false;
-    QString why;
-    if (!edgeToSketchElement(mySketch, TopoDS::Edge(picked), e, anchored, radius, why)) {
-        showError("Project an edge: " + why + ".");
-        return;
-    }
+    if (!edgeToSketchElement(mySketch, edge, e, anchored, radius, why)) return false;
     // Where it comes from: made again from it on Update (a parametric sketch).
-    if (const QJsonObject ref = shapeRef(partOf(itemOf(ctx->DetectedInteractive())), picked); !ref.isEmpty())
+    if (const QJsonObject ref = shapeRef(owner, edge); !ref.isEmpty())
         e.source = QJsonObject{{"uid", ref["uid"]}, {"type", ref["type"]}, {"index", ref["index"]}};
-    pushSketchUndo();
     mySketch.elements.push_back(e);
     const int index = int(mySketch.elements.size()) - 1;
     for (P part : anchored) {
@@ -18628,9 +18681,7 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
         c.value = e.r;
         mySketch.constraints.push_back(c);
     }
-    sketch::solve(mySketch);
-    dlog::write("sketch", "edge projected");
-    sketchChanged();
+    return true;
 }
 
 // ---------------------------------------------------------------------------
