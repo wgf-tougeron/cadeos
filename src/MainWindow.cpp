@@ -7798,7 +7798,7 @@ void MainWindow::setSelectionFlags(bool setVisible, bool visible, bool setSelect
 }
 
 /// Look at face (view bar): the view turns about its rotation center to face the selected face (the normal at
-/// its parametric center, its orientation counted); no pan, no zoom.
+/// its parametric center, its orientation counted), from the side of it the view is on; no pan, no zoom.
 void MainWindow::lookAtSelectedFace(Viewer* view) {
     DLOG_SLOW("MainWindow::lookAtSelectedFace");
     if (myLookAtView == view) {  // the button down: up again
@@ -7835,7 +7835,7 @@ bool MainWindow::lookAtFace(Viewer* view, const TopoDS_Face& face) {
         if (!props.IsNormalDefined()) return false;
         gp_Dir normal = props.Normal();
         if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
-        view->lookAt(normal);
+        view->lookAtNearSide(normal);  // (from the side the view is on)
         return true;
     } catch (const Standard_Failure&) {
         return false;
@@ -8135,6 +8135,22 @@ static bool recipeOption(const Part& p, const QString& name, bool fallback) {
         if (v.toObject()["name"].toString() == name) return v.toObject()["value"].toBool(fallback);
     return fallback;
 }
+/// The same for a number (its text: a value or an expression) and a choice (its index).
+static double recipeNumber(const Part& p, const QString& name, double fallback) {
+    for (const QJsonValue& v : p.remake["values"].toArray())
+        if (v.toObject()["name"].toString() == name) {
+            double value = fallback;
+            return NumberEdit::evaluate(v.toObject()["value"].toString(), value) ? value : fallback;
+        }
+    return fallback;
+}
+static int recipeChoice(const Part& p, const QString& name, int fallback) {
+    for (const QJsonValue& v : p.remake["values"].toArray())
+        if (v.toObject()["name"].toString() == name) return v.toObject()["index"].toInt(fallback);
+    return fallback;
+}
+/// The hatching of the Hatching choice (Lines, Crossed, Plain) for the views.
+static int hatchKind(int choice) { return choice == 0 ? 1 : choice == 1 ? 2 : 0; }
 
 void MainWindow::updateCutPlanes() {
     std::map<int, std::vector<Viewer::Cut>> cuts;
@@ -8144,6 +8160,9 @@ void MainWindow::updateCutPlanes() {
         Viewer::Cut cut;
         if (!cutPlaneOf(p->shape, cut.plane)) continue;
         cut.filled = recipeOption(*p, "fill", true);
+        cut.hatch = hatchKind(recipeChoice(*p, "hatch", 0));
+        cut.spacing = recipeNumber(*p, "spacing", prim::baseSize() / 20);
+        cut.angle = recipeNumber(*p, "hatchAngle", 45);
         for (Viewer* v : myViews)  // (being edited: its preview instead, in the active view)
             if (p->lookIn(v->id()).visible && ancestorsVisibleIn(it, v->id()) && !hiddenForOp(p, v->id()))
                 cuts[v->id()].push_back(cut);
@@ -8151,6 +8170,9 @@ void MainWindow::updateCutPlanes() {
     if (myOpPanel && myOp == Op::CutPlane && myOpResult && myOpResult->kind == PrimKind::CutPlane && !unseenOperation()) {
         Viewer::Cut cut;
         cut.filled = myOpPanel->option("fill");
+        cut.hatch = hatchKind(myOpPanel->choice("hatch"));
+        cut.spacing = myOpPanel->number("spacing");
+        cut.angle = myOpPanel->number("hatchAngle");
         if (cutPlaneOf(myOpResult->shape, cut.plane)) cuts[activeViewId()].push_back(cut);
     }
     for (Viewer* v : myViews) v->setCutPlanes(cuts[v->id()]);
@@ -9221,8 +9243,12 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "shift", "Shift", 0, -1e12, 1e12, 6, prim::baseSize() / 20);
             p->addNumber(-1, "angleU", "Rotation U (°)", 0, -1e6, 1e6, 4, 5);
             p->addNumber(-1, "angleV", "Rotation V (°)", 0, -1e6, 1e6, 4, 5);
-            p->addOption(-1, "reversed", "Reversed (cut the other side)", false);
-            p->addOption(-1, "fill", "Fill (close the cut solids)", true);
+            p->addOption(-1, "reversed", "Reversed", false);
+            p->addOption(-1, "fill", "Fill", true);
+            // The caps: hatched (lines in model units: they follow the zoom), or plain.
+            p->addChoice(-1, "hatch", "Hatching", {"Lines", "Crossed", "Plain"});
+            p->addNumber(-1, "spacing", "Hatch spacing", prim::baseSize() / 20, 1e-12, 1e12, 6, prim::baseSize() / 100);
+            p->addNumber(-1, "hatchAngle", "Hatch angle (\u00b0)", 45, -1e6, 1e6, 4, 15);
             auto* show = new QToolButton;
             show->setObjectName("showCutPlane");
             show->setIcon(icons::cutPlane());
@@ -15964,6 +15990,7 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::BSpline, icons::sketchTool(3), "B-spline (poles)");
     addTool(SketchTool::Bezier, icons::bezierPath(), "Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)");
     addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
+    mySketchBar->addSeparator();  // (apart from the drawing tools)
     // Auxiliary: like the constraint tools, it takes the selection (all become
     // references "---- - ----", or all plain again if they all were), then each
     // clicked element changes.
@@ -16104,7 +16131,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
         v->setSketchMode(true);
         v->setHoverEnabled(false);
     }
-    setSketchTool(edited ? SketchTool::None : SketchTool::Segment);
+    setSketchTool(SketchTool::None);  // no tool at first: the user picks one
     faceSketchPlane();  // new or edited: the view turns to face it
     if (edited) updateVisibility();  // the object hidden while it is edited
     dlog::write("sketch", edited ? "edit " + edited->name : QString("start"));
@@ -16157,8 +16184,8 @@ void MainWindow::faceSketchPlane() {
     DLOG_SLOW("MainWindow::faceSketchPlane");
     if (!mySketching) return;
     // Like Look at face: the shortest smooth turn about the rotation center, no pan, no zoom (the view's up is not
-    // imposed).
-    myViewer->lookAt(mySketch.plane.Direction());
+    // imposed), from the side of the plane the view is on now (seen from below: it stays below).
+    myViewer->lookAtNearSide(mySketch.plane.Direction());
     updateSketchDisplay();
 }
 

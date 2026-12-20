@@ -48,6 +48,9 @@
 #include <StdSelect_BRepOwner.hxx>
 #include <cmath>
 #include <Graphic3d_SequenceOfHClipPlane.hxx>
+#include <Graphic3d_Texture2Dmanual.hxx>
+#include <Image_PixMap.hxx>
+#include <algorithm>
 #include <QCursor>
 #include <Prs3d_PointAspect.hxx>
 #include <Geom_CartesianPoint.hxx>
@@ -374,6 +377,33 @@ void Viewer::setHighlightColors(const Quantity_Color& hover, const Quantity_Colo
     myView->Redraw();
 }
 
+/// Hatch lines for the caps of a cut: a tile (one line, or two crossed) repeated every `spacing` model units, turned
+/// by `angle`; dark lines on white, multiplied by the object's color.
+static Handle(Graphic3d_Texture2D) hatchTexture(int kind, double spacing, double angle) {
+    const int n = 64;
+    Handle(Image_PixMap) image = new Image_PixMap();
+    image->InitZero(Image_Format_RGBA, n, n);
+    auto ink = [n](int k) {  // how dark at row / column k: a line one eighth of the tile thick, its edges soft
+        const double d = std::abs((k + 0.5) - n / 2.0) - n / 16.0;
+        return std::clamp(0.5 - d, 0.0, 1.0);
+    };
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            const double dark = kind == 2 ? std::max(ink(y), ink(x)) : ink(y);
+            const auto v = Standard_Byte(255 - 200 * dark);
+            Image_ColorRGBA& px = image->ChangeValue<Image_ColorRGBA>(y, x);
+            px.r() = px.g() = px.b() = v;
+            px.a() = 255;
+        }
+    Handle(Graphic3d_Texture2Dmanual) texture = new Graphic3d_Texture2Dmanual(image);
+    texture->EnableModulate();
+    texture->EnableRepeat();
+    texture->GetParams()->SetFilter(Graphic3d_TOTF_TRILINEAR);
+    texture->GetParams()->SetScale(Graphic3d_Vec2(float(1 / spacing)));
+    texture->GetParams()->SetRotation(float(angle));
+    return texture;
+}
+
 void Viewer::setCutPlanes(const std::vector<Cut>& cuts) {
     DLOG_SLOW("Viewer::setCutPlanes");
     bool same = cuts.size() == myCuts.size();
@@ -382,17 +412,21 @@ void Viewer::setCutPlanes(const std::vector<Cut>& cuts) {
         double a, b, c, d;
         cuts[i].plane.Coefficients(a, b, c, d);
         same = std::abs(e.x() - a) + std::abs(e.y() - b) + std::abs(e.z() - c) + std::abs(e.w() - d) < 1e-12 &&
-               bool(myCuts[i]->IsCapping()) == cuts[i].filled;
+               bool(myCuts[i]->IsCapping()) == cuts[i].filled && i < myCutLooks.size() &&
+               myCutLooks[i] == std::array<double, 3>{double(cuts[i].hatch), cuts[i].spacing, cuts[i].angle};
     }
     if (same) return;
+    myCutLooks.clear();
     for (const Handle(Graphic3d_ClipPlane)& cut : myCuts) myView->RemoveClipPlane(cut);
     myCuts.clear();
     for (const Cut& c : cuts) {
         Handle(Graphic3d_ClipPlane) cut = new Graphic3d_ClipPlane(c.plane);
         cut->SetUseObjectMaterial(true);  // the caps in each object's color
         cut->SetCapping(c.filled);
+        if (c.filled && c.hatch > 0 && c.spacing > 0) cut->SetCappingTexture(hatchTexture(c.hatch, c.spacing, c.angle));
         myView->AddClipPlane(cut);
         myCuts.push_back(cut);
+        myCutLooks.push_back({double(c.hatch), c.spacing, c.angle});
     }
     myView->Redraw();
 }

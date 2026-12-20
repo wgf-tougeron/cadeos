@@ -155,6 +155,11 @@ public:
     /// Z, projected on the face's plane, either way) nearest to the present up: the least turning.
     /// `ups`: the directions the up may take (either way); none: the world's X, Y, Z.
     /// `exactUp`: the first of `ups` is the up, as it is (a sketch: its Y up, its X to the right).
+    /// lookAt from the side of the plane the view is on now: the normal or its opposite, whichever turns the least
+    /// (seen from below, it stays below).
+    void lookAtNearSide(const gp_Dir& normal) {
+        lookAt(myView->Camera()->Direction().Dot(normal) > 0 ? normal.Reversed() : normal);
+    }
     void lookAt(const gp_Dir& normal, const std::vector<gp_Dir>& ups = {}, bool exactUp = false);
     /// A camera change (a standard view, a fit) made smoothly: the camera goes from where it is to where
     /// `change` puts it in 0.3 s.
@@ -191,6 +196,9 @@ public:
     struct Cut {
         gp_Pln plane;
         bool filled = true;
+        int hatch = 0;         // the caps: 0 plain, 1 lines, 2 crossed lines
+        double spacing = 1;    // between the lines (model units: they follow the zoom)
+        double angle = 45;     // of the lines, degrees
     };
     void setCutPlanes(const std::vector<Cut>& cuts);
     int cutPlaneCount() const { return int(myCuts.size()); }
@@ -376,6 +384,7 @@ private:
     Handle(V3d_Viewer) myViewer;
     Handle(V3d_View) myView;
     std::vector<Handle(Graphic3d_ClipPlane)> myCuts;
+    std::vector<std::array<double, 3>> myCutLooks;  // each cut's hatching (kind, spacing, angle)
     Handle(AIS_InteractiveContext) myContext;
     static inline Handle(AIS_InteractiveObject) theViewCube;  // shared by the views (one scene)
     bool clickedViewCube();
