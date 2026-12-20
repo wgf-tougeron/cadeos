@@ -1,5 +1,7 @@
 #include "Sketch.h"
 
+#include <functional>
+
 #include <Geom2dAPI_ProjectPointOnCurve.hxx>
 
 #include <BRepAlgoAPI_Cut.hxx>
@@ -104,6 +106,24 @@ Handle(Geom2d_Curve) curve2dOf(const Element& e) {
             case Element::Type::Spline: {
                 const int n = int(e.points.size());
                 if (n < 2) return nullptr;
+                if (e.bezier) {  // cubic pieces end to end: a degree 3 B-spline, its nodes as triple knots
+                    if (n < 4 || (n - 1) % 3 != 0) return nullptr;
+                    const int pieces = (n - 1) / 3;
+                    for (int k = 0; k < pieces; ++k) {
+                        double extent = 0;
+                        for (int j = 1; j <= 3; ++j) extent = std::max(extent, e.points[3 * k].Distance(e.points[3 * k + j]));
+                        if (extent < tiny) return nullptr;  // a piece of no length
+                    }
+                    TColgp_Array1OfPnt2d poles(1, n);
+                    for (int i = 0; i < n; ++i) poles(i + 1) = e.points[i];
+                    TColStd_Array1OfReal knots(1, pieces + 1);
+                    TColStd_Array1OfInteger mults(1, pieces + 1);
+                    for (int k = 0; k <= pieces; ++k) {
+                        knots(k + 1) = k;
+                        mults(k + 1) = k == 0 || k == pieces ? 4 : 3;
+                    }
+                    return new Geom2d_BSplineCurve(poles, knots, mults, 3);
+                }
                 for (int i = 1; i < n; ++i)
                     if (e.points[i].Distance(e.points[i - 1]) < tiny) return nullptr;
                 Handle(TColgp_HArray1OfPnt2d) pts = new TColgp_HArray1OfPnt2d(1, n);
@@ -530,6 +550,24 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
     const Eval e{s, l, x};
     for (int i = 0; i < int(s.elements.size()); ++i)  // an arc's end stays on its circle
         if (s.elements[i].type == T::Arc) f.push_back((e.b(i) - e.c(i)).Modulus() - (e.a(i) - e.c(i)).Modulus());
+    for (int i = 0; i < int(s.elements.size()); ++i) {  // a path's smooth nodes: their handles aligned (and as long)
+        const Element& el = s.elements[i];
+        if (el.type != T::Spline || !el.bezier) continue;
+        const double* p = x.data() + l.offset[i];
+        auto at = [p](int k) { return gp_XY(p[2 * k], p[2 * k + 1]); };
+        const int nodes = (int(el.points.size()) - 1) / 3;
+        for (int j = 1; j < nodes && j < int(el.nodes.size()); ++j) {
+            if (el.nodes[j] == Element::Node::Corner) continue;
+            const gp_XY in = at(3 * j - 1), node = at(3 * j), out = at(3 * j + 1);
+            const gp_XY u = node - in, v = out - node;
+            if (el.nodes[j] == Element::Node::Symmetric) {
+                f.push_back(v.X() - u.X());
+                f.push_back(v.Y() - u.Y());
+            } else {
+                f.push_back(u.Crossed(v) / safe(u.Modulus() + v.Modulus()));
+            }
+        }
+    }
     for (const Constraint& c : s.constraints) {
         const int i = c.first.element, j = c.second.element;
         switch (c.type) {
@@ -1068,6 +1106,100 @@ bool removeSplinePoint(Sketch& s, int element, int index) {
     return true;
 }
 
+int bezierNode(const Element& e, int index) {
+    if (e.type != T::Spline || !e.bezier || index < 0 || index >= int(e.points.size()) || index % 3 != 0) return -1;
+    return index / 3;
+}
+
+namespace {
+/// A spline's point numbers changed: `map(old number)` -> its new number (-1: gone, with its constraints).
+void renumberSpline(Sketch& s, int element, int oldCount, int newCount, const std::function<int(int)>& map) {
+    auto gone = [&](const Ref& r) {
+        return r.element == element && r.part != P::Curve && splinePointIndex(s, r) >= 0 && map(splinePointIndex(s, r)) < 0;
+    };
+    s.constraints.erase(std::remove_if(s.constraints.begin(), s.constraints.end(),
+                                       [&](const Constraint& c) { return gone(c.first) || (arity(c.type) == 2 && gone(c.second)); }),
+                        s.constraints.end());
+    auto renumber = [&](Ref& r) {
+        if (r.element != element || r.part == P::Curve) return;
+        const int at = splinePointIndex(s, r);
+        if (at >= 0) r = splineRef(element, map(at), newCount);
+    };
+    (void)oldCount;
+    for (Constraint& c : s.constraints) {
+        renumber(c.first);
+        renumber(c.second);
+    }
+}
+}  // namespace
+
+int insertBezierNode(Sketch& s, int element, const gp_Pnt2d& point, int atEnd) {
+    if (element < 0 || element >= int(s.elements.size())) return -1;
+    Element& e = s.elements[element];
+    if (e.type != T::Spline || !e.bezier || e.points.size() < 4) return -1;
+    const int n = int(e.points.size());
+    e.nodes.resize(size_t((n - 1) / 3 + 1), Element::Node::Corner);
+    if (atEnd == 0 || atEnd == 1) {  // a straight piece out of an end, its handles at its thirds
+        const gp_Pnt2d end = atEnd == 0 ? e.points.front() : e.points.back();
+        const gp_Vec2d d(end, point);
+        const std::vector<gp_Pnt2d> added = {end.Translated(d / 3), end.Translated(d * 2 / 3), point};
+        if (atEnd == 1) {
+            renumberSpline(s, element, n, n + 3, [](int k) { return k; });
+            e.points.insert(e.points.end(), added.begin(), added.end());
+            e.nodes.push_back(Element::Node::Corner);
+            return n + 2;
+        }
+        renumberSpline(s, element, n, n + 3, [](int k) { return k + 3; });
+        e.points.insert(e.points.begin(), added.rbegin(), added.rend());
+        e.nodes.insert(e.nodes.begin(), Element::Node::Corner);
+        return 0;
+    }
+    // The piece and its parameter nearest to the point (sampled, then refined), split there (de Casteljau).
+    auto bez = [&](int k, double t) {
+        const gp_XY p0 = e.points[3 * k].XY(), p1 = e.points[3 * k + 1].XY(), p2 = e.points[3 * k + 2].XY(),
+                    p3 = e.points[3 * k + 3].XY();
+        const double u = 1 - t;
+        return gp_XY(p0 * (u * u * u) + p1 * (3 * u * u * t) + p2 * (3 * u * t * t) + p3 * (t * t * t));
+    };
+    int piece = 0;
+    double best = 1e300, bestT = 0.5;
+    for (int k = 0; 3 * k + 3 < n; ++k)
+        for (int i = 1; i < 64; ++i) {
+            const double t = i / 64.0, d = (bez(k, t) - point.XY()).SquareModulus();
+            if (d < best) best = d, piece = k, bestT = t;
+        }
+    for (double step = 1 / 128.0; step > 1e-9; step /= 2)
+        for (double t : {bestT - step, bestT + step})
+            if (t > 0 && t < 1)
+                if (const double d = (bez(piece, t) - point.XY()).SquareModulus(); d < best) best = d, bestT = t;
+    const double t = bestT;
+    const gp_XY p0 = e.points[3 * piece].XY(), p1 = e.points[3 * piece + 1].XY(), p2 = e.points[3 * piece + 2].XY(),
+                p3 = e.points[3 * piece + 3].XY();
+    const gp_XY a = p0 + (p1 - p0) * t, b = p1 + (p2 - p1) * t, c = p2 + (p3 - p2) * t;
+    const gp_XY ab = a + (b - a) * t, bc = b + (c - b) * t, m = ab + (bc - ab) * t;
+    const int first = 3 * piece + 1;  // its two handles (first, first + 1) become five points
+    renumberSpline(s, element, n, n + 3, [first](int k) { return k < first ? k : k == first ? k : k == first + 1 ? first + 4 : k + 3; });
+    e.points[size_t(first)] = gp_Pnt2d(a);
+    e.points[size_t(first + 1)] = gp_Pnt2d(c);
+    e.points.insert(e.points.begin() + first + 1, {gp_Pnt2d(ab), gp_Pnt2d(m), gp_Pnt2d(bc)});
+    e.nodes.insert(e.nodes.begin() + piece + 1, Element::Node::Smooth);
+    return first + 2;
+}
+
+bool removeBezierNode(Sketch& s, int element, int index) {
+    if (element < 0 || element >= int(s.elements.size())) return false;
+    Element& e = s.elements[element];
+    const int node = bezierNode(e, index), n = int(e.points.size());
+    if (node < 0 || n < 7) return false;  // two nodes at least are left
+    e.nodes.resize(size_t((n - 1) / 3 + 1), Element::Node::Corner);
+    // The node and its handles: an end, its handle and the next node's handle on its side.
+    const int from = index == 0 ? 0 : index == n - 1 ? n - 3 : index - 1;
+    renumberSpline(s, element, n, n - 3, [from](int k) { return k < from ? k : k < from + 3 ? -1 : k - 3; });
+    e.points.erase(e.points.begin() + from, e.points.begin() + from + 3);
+    e.nodes.erase(e.nodes.begin() + node);
+    return true;
+}
+
 int splineInsertIndex(const Sketch& s, int element, const gp_Pnt2d& point) {
     const Element& e = s.elements[element];
     const int n = int(e.points.size());
@@ -1178,6 +1310,13 @@ QJsonObject toJson(const Sketch& s) {
         } else if (e.type == Element::Type::Spline) {
             o["type"] = "spline";
             o["interpolate"] = e.interpolate;
+            if (e.bezier) {
+                o["bezier"] = true;
+                QJsonArray nodes;
+                for (Element::Node k : e.nodes)
+                    nodes.append(k == Element::Node::Smooth ? "smooth" : k == Element::Node::Symmetric ? "symmetric" : "corner");
+                o["nodes"] = nodes;
+            }
             if (e.hasStartTangent) o["startTangent"] = QJsonArray{e.startTangent.X(), e.startTangent.Y()};
             if (e.hasEndTangent) o["endTangent"] = QJsonArray{e.endTangent.X(), e.endTangent.Y()};
             QJsonArray points;
@@ -1274,6 +1413,15 @@ bool fromJson(const QJsonObject& json, Sketch& s) {
                 }
             for (const QJsonValue& q : o["points"].toArray()) e.points.push_back(uvOf(q));
             if (e.points.size() < 2) continue;
+            e.bezier = o["bezier"].toBool(false);
+            if (e.bezier) {
+                e.interpolate = false;
+                if (e.points.size() < 4 || (e.points.size() - 1) % 3 != 0) continue;
+                for (const QJsonValue& k : o["nodes"].toArray())
+                    e.nodes.push_back(k.toString() == "smooth" ? Element::Node::Smooth
+                                      : k.toString() == "symmetric" ? Element::Node::Symmetric : Element::Node::Corner);
+                e.nodes.resize((e.points.size() - 1) / 3 + 1, Element::Node::Corner);
+            }
         } else if (type == "curve") {
             const QJsonArray poles = o["poles"].toArray(), weights = o["weights"].toArray(), knots = o["knots"].toArray(),
                              mults = o["multiplicities"].toArray();

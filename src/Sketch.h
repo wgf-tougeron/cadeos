@@ -32,6 +32,12 @@ struct Element {
     double r = 0;
     std::vector<gp_Pnt2d> points;
     bool interpolate = true;
+    // A path (Bezier, as in Inkscape): `points` are node, handle, handle, node... (3k + 1 of them: k cubic
+    // pieces, a node's handles on each side of it); each node Corner (its handles free), Smooth (aligned) or
+    // Symmetric (aligned and as long). `interpolate` is false.
+    enum class Node { Corner, Smooth, Symmetric };
+    bool bezier = false;
+    std::vector<Node> nodes;  // one per node
     // An interpolated spline's tangent imposed at its start / end (a direction; its length does not matter).
     bool hasStartTangent = false, hasEndTangent = false;
     gp_Vec2d startTangent, endTangent;
@@ -168,6 +174,15 @@ bool removeSplinePoint(Sketch& sketch, int element, int index);
 /// Where a point clicked on a spline goes among its points (through points: by its place along the curve; poles:
 /// in the nearest side of the control polygon).
 int splineInsertIndex(const Sketch& sketch, int element, const gp_Pnt2d& point);
+
+/// A path's node at a point number (every third: 0, 3, 6...); -1 for a handle (or not a path).
+int bezierNode(const Element& element, int index);
+/// A node added to a path where it is nearest to `point` (the piece split there, its shape kept: a smooth node), or,
+/// `atEnd` 0 / 1, a straight piece added before its start / after its end, to `point`. The constraints keep their
+/// points. Returns the new node's point number (-1: not a path).
+int insertBezierNode(Sketch& sketch, int element, const gp_Pnt2d& point, int atEnd = -1);
+/// A path's node removed with its two handles (two nodes at least are left), and the constraints on them.
+bool removeBezierNode(Sketch& sketch, int element, int index);
 
 QJsonObject toJson(const Sketch& sketch);
 bool fromJson(const QJsonObject& json, Sketch& sketch);

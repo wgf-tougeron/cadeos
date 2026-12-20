@@ -1176,7 +1176,7 @@ private:
     // the toolbars; the left button draws, picks or drags on the sketch's plane.
     // The constraint tools are in the order of sketch::Constraint::Type.
     enum class SketchTool {
-        None, Point, Segment, Arc, Circle, Rectangle, Ellipse, Spline, BSpline,  // drawing tools
+        None, Point, Segment, Arc, Circle, Rectangle, Ellipse, Spline, BSpline, Bezier,  // drawing tools
         Project, Auxiliary,
         Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal,
         Distance, HorizontalDistance, VerticalDistance, Radius, Angle, Anchor
@@ -1332,6 +1332,10 @@ private:
     std::optional<SketchPress> mySketchPress;
     bool mySketchDragging = false;
     QPoint mySketchFirstPixel;  // a rectangle's first corner (a drag makes it too)
+    // A path being drawn (Bezier): each clicked node's handle (dragged from it; null: a corner node).
+    std::vector<gp_Vec2d> mySketchHandles;
+    /// The path of these nodes and handles (straight pieces where a node has no handle).
+    static sketch::Element bezierPath(const std::vector<gp_Pnt2d>& nodes, const std::vector<gp_Vec2d>& handles);
     void finishSketchSpline();  // the spline being drawn becomes an element
     std::vector<sketch::Ref> mySketchSelection;  // selected points and curves (no tool)
     std::set<int> mySketchSelectedConstraints;

@@ -15752,9 +15752,16 @@ void MainWindow::updateKeyHints() {
     if (myPolygonSelecting) {
         h << (mySketching ? "Right click: vertex" : "Click: vertex") << (mySketching ? "Release: close" : "Release right: close");
     } else if (mySketching) {
-        if (mySketchTool >= T::Point && mySketchTool <= T::BSpline) h << "Ctrl: point" << "Shift: curve";
-        if (mySketchTool == T::Spline || mySketchTool == T::BSpline) h << "Return: end";
+        if (mySketchTool >= T::Point && mySketchTool <= T::Bezier) h << "Ctrl: point" << "Shift: curve";
+        if (mySketchTool == T::Bezier) h << "Drag: smooth node";
+        if (mySketchTool == T::Spline || mySketchTool == T::BSpline || mySketchTool == T::Bezier) h << "Return: end";
         if (mySketchTool == T::None) h << "Shift: add" << "Double click a spline: a point";
+        if (mySketchTool == T::None &&
+            std::any_of(mySketchSelection.begin(), mySketchSelection.end(), [this](const sketch::Ref& r) {
+                return r.element >= 0 && r.part != sketch::Ref::Part::Curve &&
+                       sketch::bezierNode(mySketch.elements[size_t(r.element)], sketch::splinePointIndex(mySketch, r)) >= 0;
+            }))
+            h << "Shift+C: corner" << "Shift+S: smooth" << "Shift+Y: symmetric";
     } else if (myOpPanel) {
         if (myOp == Op::Point && myPointLive && tab == 0) h << "Shift: edge" << "Ctrl: vertex" << "Click: fix";
         if (myPointPick) h << "Click: point" << "Ctrl: vertex" << "Shift: edge";
@@ -15955,6 +15962,7 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::Ellipse, icons::sketchTool(1), "Ellipse");
     addTool(SketchTool::Spline, icons::sketchTool(2), "Spline (through points)");
     addTool(SketchTool::BSpline, icons::sketchTool(3), "B-spline (poles)");
+    addTool(SketchTool::Bezier, icons::bezierPath(), "Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)");
     addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
     // Auxiliary: like the constraint tools, it takes the selection (all become
     // references "---- - ----", or all plain again if they all were), then each
@@ -15984,6 +15992,7 @@ void MainWindow::createSketchBar() {
     static const std::map<QString, QString> shortLabels = {
         {"Point", "Point"}, {"Segment", "Seg."}, {"Arc", "Arc"}, {"Circle", "Circle"}, {"Rectangle", "Rect."},
         {"Ellipse", "Ellipse"}, {"Spline (through points)", "Spline"}, {"B-spline (poles)", "B-spl."},
+        {"Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)", "Path"},
         {"Project an edge", "Proj."}, {"Auxiliary", "Aux."}, {"Coincident", "Coinc."}, {"Horizontal", "Horiz."},
         {"Vertical", "Vert."}, {"Parallel", "Para."}, {"Perpendicular", "Perp."}, {"Tangent", "Tang."},
         {"Equal", "Equal"}, {"Distance", "Dist."}, {"Horizontal distance", "H dist."},
@@ -16515,6 +16524,29 @@ void MainWindow::dragSketch(const QPoint& pixel) {
             }
             break;
     }
+    // A path: a node carries its handles; a handle of a smooth node turns the other one (kept as long), of a
+    // symmetric node mirrors it.
+    if (spline && e.bezier && ref.part != P::Curve) {
+        const int n = int(e.points.size());
+        const int at = sketch::splinePointIndex(start, ref);
+        if (at >= 0 && at % 3 == 0) {
+            const gp_Vec2d moved(before.points[size_t(at)], e.points[size_t(at)]);
+            for (int h : {at - 1, at + 1})
+                if (h >= 0 && h < n && h < int(before.points.size())) e.points[size_t(h)] = before.points[size_t(h)].Translated(moved);
+        } else if (at > 0 && at < n - 1) {
+            const int node = at % 3 == 1 ? at - 1 : at + 1, other = at % 3 == 1 ? at - 2 : at + 2;
+            const int j = node / 3;
+            if (other >= 0 && other < n && j < int(e.nodes.size()) && e.nodes[size_t(j)] != sketch::Element::Node::Corner) {
+                const gp_Vec2d mine(e.points[size_t(node)], e.points[size_t(at)]);
+                if (mine.Magnitude() > 1e-12) {
+                    const double length = e.nodes[size_t(j)] == sketch::Element::Node::Symmetric
+                                              ? mine.Magnitude()
+                                              : e.points[size_t(node)].Distance(e.points[size_t(other)]);
+                    e.points[size_t(other)] = e.points[size_t(node)].Translated(-mine.Normalized() * length);
+                }
+            }
+        }
+    }
     if (sketch::solve(start, {ref})) {
         mySketch = start;
         updateSketchDisplay();
@@ -16789,12 +16821,20 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
             break;
         case SketchTool::Spline:
         case SketchTool::BSpline:
-            // Points until Esc, a right click or Return: then the spline is made.
+        case SketchTool::Bezier:
+            // Points until Esc, a right click or Return: then the spline is made. A path: each node's handle
+            // given by dragging from it (sketchReleased).
+            if (mySketchTool == SketchTool::Bezier) {
+                if (mySketchClicks.size() == 1) mySketchHandles.clear();
+                mySketchHandles.resize(mySketchClicks.size(), gp_Vec2d(0, 0));
+                mySketchFirstPixel = pixel;
+            }
             if (mySketchClicks.size() >= 2 && mySketchClicks.back().Distance(mySketchClicks[mySketchClicks.size() - 2]) < 1e-12) {
                 mySketchClicks.pop_back();  // the same point again (a double click)
                 mySketchClickRefs.pop_back();
                 mySketchClickExternal.pop_back();
                 mySketchClickSources.pop_back();
+                if (mySketchTool == SketchTool::Bezier) mySketchHandles.resize(mySketchClicks.size());
             }
             break;
         default: break;
@@ -16802,16 +16842,45 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     updateSketchDisplay();
 }
 
+sketch::Element MainWindow::bezierPath(const std::vector<gp_Pnt2d>& nodes, const std::vector<gp_Vec2d>& handles) {
+    using E = sketch::Element;
+    E e;
+    e.type = E::Type::Spline;
+    e.interpolate = false;
+    e.bezier = true;
+    auto handle = [&](size_t k) { return k < handles.size() ? handles[k] : gp_Vec2d(0, 0); };
+    for (size_t k = 0; k < nodes.size(); ++k) {
+        e.nodes.push_back(handle(k).Magnitude() > 1e-12 ? E::Node::Smooth : E::Node::Corner);
+        if (k > 0) {  // the piece from the node before: its handles (dragged, or at the thirds of a straight piece)
+            const gp_Vec2d third(nodes[k - 1], nodes[k]);
+            const gp_Vec2d out = handle(k - 1).Magnitude() > 1e-12 ? handle(k - 1) : third / 3;
+            const gp_Vec2d in = handle(k).Magnitude() > 1e-12 ? handle(k) : third / 3;
+            e.points.push_back(nodes[k - 1].Translated(out));
+            e.points.push_back(nodes[k].Translated(-in));
+        }
+        e.points.push_back(nodes[k]);
+    }
+    return e;
+}
+
 /// The spline being drawn (its points clicked so far) becomes an element.
 void MainWindow::finishSketchSpline() {
     DLOG_SLOW("MainWindow::finishSketchSpline");
-    if ((mySketchTool != SketchTool::Spline && mySketchTool != SketchTool::BSpline) || mySketchClicks.size() < 2) return;
+    if ((mySketchTool != SketchTool::Spline && mySketchTool != SketchTool::BSpline && mySketchTool != SketchTool::Bezier) ||
+        mySketchClicks.size() < 2)
+        return;
     using E = sketch::Element;
     using P = sketch::Ref::Part;
+    const bool path = mySketchTool == SketchTool::Bezier;
     E e;
-    e.type = E::Type::Spline;
-    e.interpolate = mySketchTool == SketchTool::Spline;
-    e.points = mySketchClicks;
+    if (path) {
+        mySketchHandles.resize(mySketchClicks.size(), gp_Vec2d(0, 0));
+        e = bezierPath(mySketchClicks, mySketchHandles);
+    } else {
+        e.type = E::Type::Spline;
+        e.interpolate = mySketchTool == SketchTool::Spline;
+        e.points = mySketchClicks;
+    }
     if (sketch::curve2dOf(e).IsNull()) {
         showError("Not drawn: the spline cannot be made through these points.");
         return;
@@ -16820,20 +16889,21 @@ void MainWindow::finishSketchSpline() {
     mySketch.elements.push_back(e);
     const int index = int(mySketch.elements.size()) - 1;
     const int n = int(e.points.size());
-    for (int k = 0; k < n; ++k) {
+    for (int click = 0; click < int(mySketchClicks.size()); ++click) {
+        const int k = path ? 3 * click : click;  // (a path's nodes: every third point)
         const sketch::Ref here = k == 0 ? sketch::Ref{index, P::Start} : k == n - 1 ? sketch::Ref{index, P::End}
                                                                            : sketch::Ref{index, P::Pole, k};
         sketch::Constraint c;
-        if (mySketchClickRefs[k]) {
+        if (mySketchClickRefs[click]) {
             c.type = sketch::Constraint::Type::Coincident;
             c.first = here;
-            c.second = *mySketchClickRefs[k];
+            c.second = *mySketchClickRefs[click];
             if (sketch::fits(mySketch, c)) mySketch.constraints.push_back(c);
-        } else if (mySketchClickExternal[k]) {
+        } else if (mySketchClickExternal[click]) {
             c.type = sketch::Constraint::Type::Anchor;
             c.first = here;
             c.target = e.points[k];
-            if (k < int(mySketchClickSources.size())) c.source = mySketchClickSources[k];
+            if (click < int(mySketchClickSources.size())) c.source = mySketchClickSources[click];
             mySketch.constraints.push_back(c);
         }
     }
@@ -16850,6 +16920,16 @@ void MainWindow::sketchReleased(const QPoint& pixel) {
     if (mySketchTool == SketchTool::Rectangle && mySketchClicks.size() == 1 &&
         (pixel - mySketchFirstPixel).manhattanLength() > 8) {
         sketchClicked(pixel);
+        return;
+    }
+    // Path: dragged from the node just clicked = its handle (a smooth node).
+    if (mySketchTool == SketchTool::Bezier && !mySketchClicks.empty() && (pixel - mySketchFirstPixel).manhattanLength() > 8) {
+        gp_Pnt2d to;
+        if (sketchPlanePoint(pixel, to)) {
+            mySketchHandles.resize(mySketchClicks.size(), gp_Vec2d(0, 0));
+            mySketchHandles.back() = gp_Vec2d(mySketchClicks.back(), to);
+        }
+        updateSketchDisplay();
         return;
     }
     if (!mySketchPress) return;
@@ -16934,6 +17014,36 @@ void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
         const int element = pick.ref->element;
         const sketch::Element& e = mySketch.elements[element];
         const int n = int(e.points.size()), at = sketch::splinePointIndex(mySketch, *pick.ref);
+        if (e.bezier) {  // a path: a node where the curve is double-clicked (its shape kept), or a piece out of an end
+            gp_Pnt2d point;
+            int atEnd = -1;
+            if (pick.ref->part == sketch::Ref::Part::Curve) {
+                if (!sketchPlanePoint(pixel, point)) return;
+            } else if (at == 0 || at == n - 1) {
+                const gp_Pnt2d end = e.points[size_t(at)], handle = e.points[size_t(at == 0 ? 1 : n - 2)];
+                const gp_Pnt2d next = e.points[size_t(at == 0 ? 3 : n - 4)];
+                gp_Vec2d away(handle, end);
+                if (away.Magnitude() < 1e-12) away = gp_Vec2d(next, end);
+                if (away.Magnitude() < 1e-12) return;
+                point = end.Translated(away.Normalized() * end.Distance(next) * 0.5);
+                atEnd = at == 0 ? 0 : 1;
+            } else {
+                return;
+            }
+            pushSketchUndo();
+            const int index = sketch::insertBezierNode(mySketch, element, point, atEnd);
+            if (index < 0) return;
+            sketch::solve(mySketch);
+            const int count = int(mySketch.elements[element].points.size());
+            sketch::Ref added{element, index == 0 ? sketch::Ref::Part::Start : index == count - 1 ? sketch::Ref::Part::End
+                                                                                                  : sketch::Ref::Part::Pole};
+            if (added.part == sketch::Ref::Part::Pole) added.index = index;
+            mySketchSelection = {added};
+            mySketchSelectedConstraints.clear();
+            dlog::write("sketch", QString("path node added at %1").arg(index));
+            sketchChanged();
+            return;
+        }
         int index = -1;
         gp_Pnt2d point;
         if (pick.ref->part == sketch::Ref::Part::Curve) {
@@ -16986,7 +17096,9 @@ QString MainWindow::sketchElementName(int element) const {
         case T::Curve: name = "Projected curve"; break;
         case T::Point: name = "Point"; break;
         case T::Ellipse: name = "Ellipse"; break;
-        case T::Spline: name = mySketch.elements[element].interpolate ? "Spline" : "B-spline"; break;
+        case T::Spline:
+            name = mySketch.elements[element].bezier ? "Path" : mySketch.elements[element].interpolate ? "Spline" : "B-spline";
+            break;
     }
     return QString("%1 %2").arg(name).arg(number);
 }
@@ -17003,7 +17115,11 @@ QString MainWindow::sketchRefName(const sketch::Ref& ref) const {
                                                                           sketch::Element::Type::Ellipse ? " vertex" : " start");
         case sketch::Ref::Part::End: return element + " end";
         case sketch::Ref::Part::Center: return element + " center";
-        case sketch::Ref::Part::Pole: return element + QString(" point %1").arg(ref.index + 1);
+        case sketch::Ref::Part::Pole:
+            if (mySketch.elements[ref.element].bezier)  // a path: its nodes, and their handles
+                return ref.index % 3 == 0 ? element + QString(" node %1").arg(ref.index / 3 + 1)
+                                          : element + QString(" handle of node %1").arg((ref.index % 3 == 1 ? ref.index - 1 : ref.index + 1) / 3 + 1);
+            return element + QString(" point %1").arg(ref.index + 1);
     }
     return element;
 }
@@ -17180,7 +17296,9 @@ void MainWindow::deleteSketchSelection() {
                 if (const int at = sketch::splinePointIndex(mySketch, r); at >= 0) splinePoints.emplace_back(r.element, at);
         std::sort(splinePoints.rbegin(), splinePoints.rend());
         bool any = false;
-        for (const auto& [element, at] : splinePoints) any = sketch::removeSplinePoint(mySketch, element, at) || any;
+        for (const auto& [element, at] : splinePoints)
+            if (mySketch.elements[size_t(element)].bezier) any = sketch::removeBezierNode(mySketch, element, at) || any;  // (a handle: not)
+            else any = sketch::removeSplinePoint(mySketch, element, at) || any;
         if (any) {
             sketch::solve(mySketch);
             mySketchSelection.clear();
@@ -17222,6 +17340,48 @@ bool MainWindow::handleSketchKey(QEvent* event) {
     const QKeyCombination combo = key->keyCombination();
     const int k = key->key();
     const bool undo = combo == QKeyCombination(Qt::ControlModifier, Qt::Key_Z);
+    // Shift+C / Shift+S / Shift+Y (as in Inkscape): the selected path nodes made corner / smooth / symmetric.
+    const bool nodeKind = key->modifiers() == Qt::ShiftModifier && (k == Qt::Key_C || k == Qt::Key_S || k == Qt::Key_Y) &&
+                          std::any_of(mySketchSelection.begin(), mySketchSelection.end(), [this](const sketch::Ref& r) {
+                              return r.element >= 0 && r.part != sketch::Ref::Part::Curve &&
+                                     sketch::bezierNode(mySketch.elements[size_t(r.element)], sketch::splinePointIndex(mySketch, r)) >= 0;
+                          });
+    if (nodeKind) {
+        if (event->type() == QEvent::ShortcutOverride) {
+            event->accept();
+            return true;
+        }
+        using N = sketch::Element::Node;
+        const N kind = k == Qt::Key_C ? N::Corner : k == Qt::Key_S ? N::Smooth : N::Symmetric;
+        pushSketchUndo();
+        for (const sketch::Ref& r : mySketchSelection) {
+            if (r.element < 0 || r.part == sketch::Ref::Part::Curve) continue;
+            sketch::Element& e = mySketch.elements[size_t(r.element)];
+            const int at = sketch::splinePointIndex(mySketch, r), node = sketch::bezierNode(e, at);
+            if (node < 0) continue;
+            e.nodes.resize((e.points.size() - 1) / 3 + 1, N::Corner);
+            e.nodes[size_t(node)] = kind;
+            // Its handles aligned at once (through the node, each its own length; symmetric: their mean).
+            const int n = int(e.points.size());
+            if (kind != N::Corner && at > 0 && at < n - 1) {
+                const gp_Pnt2d p = e.points[size_t(at)];
+                gp_Vec2d in(e.points[size_t(at - 1)], p), out(p, e.points[size_t(at + 1)]);
+                gp_Vec2d dir = in.Magnitude() > 1e-12 ? in.Normalized() : gp_Vec2d(0, 0);
+                if (out.Magnitude() > 1e-12) dir += out.Normalized();
+                if (dir.Magnitude() > 1e-12) {
+                    dir.Normalize();
+                    double a = in.Magnitude(), b = out.Magnitude();
+                    if (kind == N::Symmetric) a = b = (a + b) / 2;
+                    e.points[size_t(at - 1)] = p.Translated(-dir * a);
+                    e.points[size_t(at + 1)] = p.Translated(dir * b);
+                }
+            }
+        }
+        sketch::solve(mySketch);
+        dlog::write("sketch", QString("path nodes made %1").arg(k == Qt::Key_C ? "corner" : k == Qt::Key_S ? "smooth" : "symmetric"));
+        sketchChanged();
+        return true;
+    }
     const bool ours = k == Qt::Key_Escape || k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Delete || undo;
     if (!ours) return false;
     if (event->type() == QEvent::ShortcutOverride) {  // the key comes as a key press
@@ -17233,7 +17393,8 @@ bool MainWindow::handleSketchKey(QEvent* event) {
     } else if (k == Qt::Key_Return || k == Qt::Key_Enter) {
         // Ends what is being drawn (a spline is made, a chain of segments stops), never the sketch
         // (Finish does).
-        if ((mySketchTool == SketchTool::Spline || mySketchTool == SketchTool::BSpline) && !mySketchClicks.empty())
+        if ((mySketchTool == SketchTool::Spline || mySketchTool == SketchTool::BSpline || mySketchTool == SketchTool::Bezier) &&
+            !mySketchClicks.empty())
             finishSketchSpline();
         else if (!mySketchClicks.empty() || !mySketchPicks.empty())
             sketchEscape();
@@ -17335,9 +17496,38 @@ void MainWindow::updateSketchDisplay() {
         const bool aux = mySketch.elements[i].auxiliary, isFixed = known && mySketchFixed.elements[i];
         if (!edge.IsNull()) builder.Add(isFixed ? (aux ? fixedAux : fixed) : (aux ? drawingAux : drawing), edge);
     }
-    for (const auto& [ref, p] : sketch::snapPoints(mySketch))
+    for (const auto& [ref, p] : sketch::snapPoints(mySketch)) {
+        if (ref.element >= 0 && ref.part == sketch::Ref::Part::Pole && mySketch.elements[size_t(ref.element)].bezier &&
+            ref.index % 3 != 0)
+            continue;  // a path's handle: a ring at the end of its line (below)
         builder.Add(known && mySketchFixed.point(ref) ? fixed : drawing,
                     BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, p)).Shape());
+    }
+    // Paths: each node's handles, a gray line from the node ending in a ring.
+    {
+        TopoDS_Compound handles = compound(), knobs = compound();
+        for (const sketch::Element& e : mySketch.elements) {
+            if (e.type != sketch::Element::Type::Spline || !e.bezier) continue;
+            for (int k = 0; k < int(e.points.size()); ++k) {
+                if (k % 3 == 0) continue;
+                const int node = k % 3 == 1 ? k - 1 : k + 1;
+                if (node >= int(e.points.size()) || e.points[size_t(k)].Distance(e.points[size_t(node)]) < 1e-12) continue;
+                builder.Add(handles, BRepBuilderAPI_MakeEdge(sketch::toSpace(mySketch, e.points[size_t(node)]),
+                                                             sketch::toSpace(mySketch, e.points[size_t(k)])).Shape());
+                builder.Add(knobs, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, e.points[size_t(k)])).Shape());
+            }
+        }
+        const Quantity_Color gray(0.36, 0.39, 0.46, Quantity_TOC_RGB);
+        show(handles, gray, 0);
+        if (TopoDS_Iterator(knobs).More()) {
+            Handle(AIS_Shape) rings = new AIS_Shape(knobs);
+            rings->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O, gray, 2.5));
+            ctx->Display(rings, AIS_WireFrame, -1, Standard_False);
+            ctx->SetZLayer(rings, Graphic3d_ZLayerId_Topmost);
+            myViewer->showOnlyHere(rings);
+            mySketchShown.push_back(rings);
+        }
+    }
     show(drawing, occColor(gTheme.lines), 0.5);
     show(fixed, kSketchFixedColor, 0.5);
     show(drawingAux, occColor(gTheme.lines), 0.5, true);
@@ -17478,6 +17668,35 @@ void MainWindow::updateSketchDisplay() {
             const gp_Vec2d axis(e.c, e.a);
             if (axis.Magnitude() > 1e-12) e.r = std::abs(axis.Normalized().Crossed(gp_Vec2d(e.c, c)));
             element = true;
+        } else if (mySketchTool == SketchTool::Bezier && !mySketchClicks.empty()) {
+            // The path so far; dragging from the last node: its handle (both sides shown), else a piece to the cursor.
+            std::vector<gp_Pnt2d> nodes = mySketchClicks;
+            std::vector<gp_Vec2d> handles = mySketchHandles;
+            handles.resize(nodes.size(), gp_Vec2d(0, 0));
+            const bool dragging = (QGuiApplication::mouseButtons() & Qt::LeftButton) &&
+                                  (cursorPixel() - mySketchFirstPixel).manhattanLength() > 8;
+            if (dragging) handles.back() = gp_Vec2d(nodes.back(), c);
+            else if (c.Distance(nodes.back()) > 1e-12) {
+                nodes.push_back(c);
+                handles.push_back(gp_Vec2d(0, 0));
+            }
+            if (nodes.size() >= 2) {
+                e = bezierPath(nodes, handles);
+                element = true;
+            }
+            for (size_t k = 0; k < mySketchClicks.size(); ++k) {
+                const gp_Pnt2d q = mySketchClicks[k];
+                builder.Add(rubber, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, q)).Shape());
+                if (handles[k].Magnitude() > 1e-12)
+                    for (double side : {1.0, -1.0}) {
+                        E line;
+                        line.a = q;
+                        line.b = q.Translated(handles[k] * side);
+                        const TopoDS_Shape edge = sketch::edgeOf(mySketch, line);
+                        if (!edge.IsNull()) builder.Add(rubber, edge);
+                        builder.Add(rubber, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, line.b)).Shape());
+                    }
+            }
         } else if ((mySketchTool == SketchTool::Spline || mySketchTool == SketchTool::BSpline) && !mySketchClicks.empty()) {
             e.type = E::Type::Spline;
             e.interpolate = mySketchTool == SketchTool::Spline;

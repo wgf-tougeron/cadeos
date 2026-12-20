@@ -1172,6 +1172,27 @@ QIcon meshState(int state, bool trouble) {
     }
 }
 
+QIcon bezierPath() {
+    // An S curve between two square nodes, each with its handle (a line ending in a round knob).
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48), blue(0x2F, 0x5F, 0xD0);
+        const QPointF a(8, 52), b(56, 12), ha(36, 54), hb(28, 10);
+        p.setPen(QPen(QColor(120, 128, 140), 2.5));
+        p.drawLine(a, ha);
+        p.drawLine(b, hb);
+        QPainterPath path(a);
+        path.cubicTo(ha, hb, b);
+        p.setPen(QPen(blue, 4.5, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(path);
+        p.setPen(QPen(ink, 2.5));
+        p.setBrush(Qt::white);
+        for (const QPointF& h : {ha, hb}) p.drawEllipse(h, 4.5, 4.5);
+        p.setBrush(ink);
+        for (const QPointF& n : {a, b}) p.drawRect(QRectF(n.x() - 5, n.y() - 5, 10, 10));
+    }, true);
+}
+
 QIcon cutPlane() {
     return render([](QPainter& p) { paintCutCube(p, 3); }, true);
 }
