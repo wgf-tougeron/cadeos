@@ -9047,6 +9047,11 @@ void MainWindow::startOp(Op op) {
                 });
             });
             p->addRow(tangent, QString(), myTangentTable);
+            // On a face (issue 119): its surface, bounded by new contours (edges / wires; not exactly on it: projected).
+            const int onFace = p->addTab("On a face");
+            p->addField(onFace, single("surfaceFace", "Face", "click the face (its surface)", TopAbs_FACE));
+            p->addField(onFace, {"boundary", "Contour", "click edges or wires (closed; several: holes)", K::List,
+                                 {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
             break;
         }
         case Op::Shell:
@@ -10101,6 +10106,12 @@ void MainWindow::updateOp() {
                         myTangentTable->setItem(i, 2, strength);
                     }
                 }
+                break;
+            }
+            if (tab == 3) {  // on a face
+                if (p->shape("surfaceFace").IsNull()) need = "Click the face (its surface).";
+                else if (p->shapes("boundary").empty()) need = "Click the edges or wires of the contour.";
+                else shape = build::faceOnFace(p->shape("surfaceFace"), p->shapes("boundary"), &error);
                 break;
             }
             if (tab == 0 && p->shapes("edges").empty())

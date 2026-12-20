@@ -94,6 +94,8 @@
 #include <BRepTools.hxx>
 #include <Geom_Plane.hxx>
 #include <ShapeFix_Face.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <ShapeFix_Shape.hxx>
 #include <gp_Pln.hxx>
 #include <algorithm>
 #include <TopoDS_Solid.hxx>
@@ -2556,6 +2558,55 @@ TopoDS_Shape restoreEdge(const TopoDS_Shape& shape, double tMin, double tMax, QS
         return make.Edge();
     } catch (const Standard_Failure& e) {
         return fail(error, QString("The edge could not be made: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape faceOnFace(const TopoDS_Shape& faceShape, const std::vector<TopoDS_Shape>& contour, QString* error) {
+    TopExp_Explorer faces(faceShape, TopAbs_FACE);
+    if (!faces.More()) return fail(error, "Click a face (its surface is used).");
+    const TopoDS_Face source = TopoDS::Face(faces.Current());
+    if (contour.empty()) return fail(error, "Click the edges or wires of the contour.");
+    if (!allOfTypes(contour, {TopAbs_EDGE, TopAbs_WIRE})) return fail(error, "The contour: edges or wires.");
+    try {
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(source);  // placed
+        if (surface.IsNull()) return fail(error, "The face has no surface.");
+        Bnd_Box box;
+        for (const TopoDS_Shape& c : contour) BRepBndLib::Add(c, box);
+        const double size = box.IsVoid() ? 1 : std::sqrt(box.SquareExtent());
+        const double gap = std::max(kTolerance, 1e-5 * size);  // ends this close: joined
+        const auto wires = connectEdges(collect(contour, TopAbs_EDGE), gap);
+        if (wires.IsNull() || wires->IsEmpty()) return fail(error, "The contour has no edges.");
+        for (int i = 1; i <= wires->Length(); ++i) {
+            TopoDS_Vertex first, last;
+            TopExp::Vertices(TopoDS::Wire(wires->Value(i)), first, last);
+            if (!first.IsNull() && !last.IsNull() && !first.IsSame(last) &&
+                BRep_Tool::Pnt(first).Distance(BRep_Tool::Pnt(last)) > gap)
+                return fail(error, "A contour is not closed.");
+        }
+        // As Salome does: the wires on the surface, their curves on it (pcurves) made by projection and their
+        // tolerances fitted by the shape healing.
+        BRepBuilderAPI_MakeFace make(surface, TopoDS::Wire(wires->Value(1)), Standard_True);
+        if (!make.IsDone()) return fail(error, "No face could be made on this surface.");
+        for (int i = 2; i <= wires->Length(); ++i) make.Add(TopoDS::Wire(wires->Value(i)));
+        Handle(ShapeFix_Face) fix = new ShapeFix_Face(make.Face());
+        fix->SetPrecision(gap);
+        fix->SetMaxTolerance(std::max(gap, 0.1 * size));
+        fix->FixOrientationMode() = 1;  // the outer contour outside, the holes inside
+        fix->Perform();
+        TopoDS_Shape result = fix->Result();
+        if (!BRepCheck_Analyzer(result).IsValid()) {
+            Handle(ShapeFix_Shape) more = new ShapeFix_Shape(result);
+            more->SetPrecision(gap);
+            more->SetMaxTolerance(std::max(gap, 0.1 * size));
+            more->Perform();
+            result = more->Shape();
+        }
+        if (result.IsNull() || !TopExp_Explorer(result, TopAbs_FACE).More() || !BRepCheck_Analyzer(result).IsValid())
+            return fail(error, "The contour does not fit on this face's surface.");
+        if (source.Orientation() == TopAbs_REVERSED) result.Reverse();  // (its normal: the source face's)
+        return result;
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("No face on this surface (OpenCascade: %1).").arg(e.GetMessageString()));
     }
 }
 

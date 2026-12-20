@@ -240,6 +240,10 @@ TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& edges, QString* error);
 TopoDS_Shape reverse(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
                      const std::vector<TopoDS_Shape>& faces, int* kept,
                      TopTools_DataMapOfShapeShape* history = nullptr);
+/// A face on another face's surface (the whole surface, untrimmed), bounded by closed contours of edges / wires
+/// (several: the outer one and holes). The edges need not lie exactly on the surface: they are projected onto it,
+/// their tolerance grows to how far off they are (ends a little apart are joined). Null with `error` otherwise.
+TopoDS_Shape faceOnFace(const TopoDS_Shape& face, const std::vector<TopoDS_Shape>& contour, QString* error);
 /// The face's surface over the relative U / V bounds of the face's UV box (0..1: the face
 /// without its trimming and holes; beyond: the surface extended if it ends there).
 TopoDS_Shape restoreFace(const TopoDS_Shape& face, double uMin, double uMax, double vMin, double vMax,
