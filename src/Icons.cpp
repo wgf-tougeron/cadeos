@@ -491,7 +491,7 @@ static void paintCutCube(QPainter& p, double line) {
     const QColor ink(30, 36, 48);
     const QPen outline(ink, line, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     const QRectF front(8, 30, 28, 28);
-    const QPointF back(17, -17);  // the half cube's depth
+    const QPointF back(8, -8);  // the half cube's depth (half its width, receding)
     p.setPen(outline);
     p.setBrush(QColor(230, 232, 236));  // top
     p.drawPolygon(QPolygonF({front.topLeft(), front.topRight(), front.topRight() + back, front.topLeft() + back}));
@@ -500,7 +500,7 @@ static void paintCutCube(QPainter& p, double line) {
     // The plane, larger than the face, in front of what goes back.
     p.setPen(QPen(QColor(0xC0, 0x39, 0x9A), line * 0.8));
     p.setBrush(QColor(0xE0, 0x4C, 0xB8, 130));
-    p.drawRect(QRectF(1, 22, 43, 41));
+    p.drawRect(QRectF(2, 26, 38, 37));
     // The cut face: hatched.
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(206, 210, 218));
