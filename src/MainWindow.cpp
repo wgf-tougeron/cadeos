@@ -1462,12 +1462,12 @@ void MainWindow::createActions() {
     myParametricAct->setVisible(false);
     myMakeParametricAct->setVisible(false);
     myDissociateAct->setVisible(false);
-    // Edit: the selected parametric object's operation again, its inputs and values to change (a sketch:
-    // Edit sketch).
+    // Edit: the selected parametric object's operation again, its inputs and values to change (a sketch: its plane;
+    // Edit sketch, next to it: its drawing).
     myEditAct = editMenu->addAction(icons::editParametric(), "Edit", this, [this] {
         for (Part* p : selectedObjects()) {
-            if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {
-                editSelectedSketch();
+            if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {  // its plane (Edit sketch: its drawing)
+                editSketchPlane(p);
                 return;
             }
             if (p->hasRemake()) {
@@ -1478,6 +1478,11 @@ void MainWindow::createActions() {
         showError("Edit: select a parametric object or a sketch.");
     });
     editMenu->insertAction(myUpdateAct, myEditAct);  // second, after Parametric (as in its toolbar)
+    // Edit sketch: the selected sketch's drawing (enabled while one sketch is selected, updateDisplayActions).
+    myEditSketchAct = new QAction(icons::editSketch(), "Edit sketch", this);
+    connect(myEditSketchAct, &QAction::triggered, this, [this] { editSelectedSketch(); });
+    myEditSketchAct->setEnabled(false);
+    editMenu->insertAction(myUpdateAct, myEditSketchAct);
     editMenu->addSeparator();
     editMenu->addAction(icons::newFolder(), "New &folder",
                         this, [this] { newCollection(); });
@@ -1746,7 +1751,8 @@ void MainWindow::createActions() {
             for (const auto& [from, to] : {std::pair{"New/Box", "Primitives/Box"}, {"New/Cylinder", "Primitives/Cylinder"},
                                            {"New/Sphere", "Primitives/Sphere"}, {"New/Cone", "Primitives/Cone"},
                                            {"New/Torus", "Primitives/Torus"}, {"Sketch/New sketch", "New/New sketch"},
-                                           {"Sketch/Edit sketch", "New/Edit sketch"}}) {
+                                           {"Sketch/Edit sketch", "Edit/Edit sketch"}, {"New/Edit sketch", "Edit/Edit sketch"},
+                                           {"New/Cutting plane", "New/New cutting plane"}}) {
                 const QString oldKey = group + "/menu/" + from, newKey = group + "/menu/" + to;
                 if (settings->contains(oldKey) && !settings->contains(newKey)) {
                     settings->setValue(newKey, settings->value(oldKey));
@@ -1785,12 +1791,9 @@ void MainWindow::createActions() {
     addNew(icons::newSolid(), "New solid", [this] { startOp(Op::Solid); });
     addNew(icons::primitive(PrimKind::CompSolid), "New compsolid", [this] { startOp(Op::CompSolid); });
     addNew(icons::primitive(PrimKind::Compound), "New compound", [this] { startOp(Op::Compound); });
+    newActs.push_back(newMenu->addSeparator());  // (sketches and cutting planes apart)
     addNew(icons::sketch(), "New sketch", [this] { startSketch(); });
-    // Edit sketch: enabled while one sketch is selected (updateDisplayActions).
-    myEditSketchAct = addNew(icons::editSketch(), "Edit sketch", [this] { editSelectedSketch(); });
-    myEditSketchAct->setEnabled(false);
-    myEditSketchAct->setVisible(false);  // (Edit does it)
-    addNew(icons::cutPlane(), "Cutting plane", [this] { startOp(Op::CutPlane); });  // (issue 173)
+    addNew(icons::cutPlane(), "New cutting plane", [this] { startOp(Op::CutPlane); });  // (issue 173)
     newMenu->addSeparator();  // (New folder: the tree's button)
     newMenu->addAction("To folder", this, &MainWindow::compoundToCollection);
     newMenu->addAction("To wire", this, [this] { collectionTo(PrimKind::Wire); });
@@ -2104,6 +2107,7 @@ void MainWindow::createActions() {
     parametricBar->setObjectName("ParametricToolbar");
     parametricBar->setIconSize(iconSize);
     parametricBar->addAction(myEditAct);  // Edit
+    parametricBar->addAction(myEditSketchAct);
     parametricBar->addAction(myUpdateAct);
     parametricBar->addAction(myUpdateAllAct);
 
@@ -2206,7 +2210,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/New/New ellipse", "Ellipse"},
     {"menu/New/New ellipse arc", "Ell. Arc"},
     {"menu/Generate/Filling", "Filling"},
-    {"menu/New/Edit sketch", "Edit"},
+    {"menu/Edit/Edit sketch", "Sketch"},
     {"menu/New/New compound", "Comp."},
     {"menu/New/New compsolid", "Comps."},
     {"menu/New/New edge", "Edge"},
@@ -2215,7 +2219,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/New/New point", "Point"},
     {"menu/New/New shell", "Shell"},
     {"menu/New/New sketch", "Sketch"},
-    {"menu/New/Cutting plane", "Cut"},
+    {"menu/New/New cutting plane", "Cut"},
     {"menu/New/New solid", "Solid"},
     {"menu/New/New vector", "Vector"},
     {"menu/New/New wire", "Wire"},
@@ -6238,7 +6242,6 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
 
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
-    if (mySketchPlaneOp && !mySketchPlaneClosing) return;  // the sketch's plane: open until the sketch ends
     if (accept && myOp == Op::CutPlane && myOpPanel) {  // its hatching: the next cutting plane's
         auto settings = openSettings();
         const QStringList hatchings = {"Lines", "Crossed", "Plain"};
@@ -6273,9 +6276,37 @@ void MainWindow::finishOperation(bool accept) {
                     myPendingPlaneSource[field] = QJsonObject{{"uid", owner->uid}, {"type", int(shape.ShapeType())}, {"index", index}};
             }
             const gp_Ax3 plane = *mySketchPlaneChoice;
-            QTimer::singleShot(0, this, [this, plane] { enterSketch(plane, nullptr); });
+            if (const qint64 uid = mySketchPlaneEdited) {  // Edit: the sketch moves onto it (one undo step), after the panel
+                const QJsonObject source = myPendingPlaneSource;
+                myPendingPlaneSource = QJsonObject();
+                QTimer::singleShot(0, this, [this, uid, plane, source] {
+                    Part* part = partByUid(uid);
+                    sketch::Sketch s;
+                    if (!part || !sketch::fromJson(part->sketch, s)) return;
+                    s.plane = plane;
+                    s.planeSource = source;
+                    QString error;
+                    std::vector<int> auxiliary;
+                    TopoDS_Compound empty;
+                    BRep_Builder().MakeCompound(empty);
+                    const TopoDS_Shape shape = s.elements.empty() ? TopoDS_Shape(empty) : sketch::build(s, &error, &auxiliary);
+                    if (shape.IsNull()) {
+                        showError("Sketch plane: the sketch makes no shape there: " + error);
+                        return;
+                    }
+                    beginUndoGroup();
+                    updateSketchObject(part, s, shape, auxiliary);
+                    addJournal({{"kind", "edit"}, {"title", "Sketch plane"}, {"changed", QJsonArray{journalRef(part)}}});
+                    setModified(true);
+                    endUndoGroup();
+                    statusBar()->showMessage(part->name + ": on its new plane.", 4000);
+                });
+            } else {
+                QTimer::singleShot(0, this, [this, plane] { enterSketch(plane, nullptr); });
+            }
         }
         mySketchPlaneChoice.reset();
+        mySketchPlaneEdited = 0;
         accept = false;
     }
     dlog::write("operation", QString("finish (%1)").arg(accept ? "OK" : "Cancel"));
@@ -6748,11 +6779,6 @@ void MainWindow::onUserSelectionChanged() {
             const QString key = myOpPanel->activeFieldKey();
             if (!myOpPanel->fillActive(picks))
                 showError("This cannot go into the active field of the operation.");
-            if (mySketchPlaneOp) {  // the sketch's plane: given, back to drawing
-                clearSelectionQuietly();
-                myOpPanel->deactivate();
-                return;
-            }
             if (myOpPanel->activeFieldKey() == key) syncPanelField(true);  // the selection: the field's shape
             tryStartMouseMode();
             return;
@@ -9692,7 +9718,7 @@ void MainWindow::startOp(Op op) {
     // given (translation / rotation: copies of sub-shapes; Detach: the detached
     // object). Only those changing objects in place have none.
     // (In-place operations too: with "Make a copy" they make a new object.)
-    const bool sketchPlane = op == Op::Sketch && mySketching;  // (the plane of the sketch being drawn)
+    const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane;
     myOpFolder = nullptr;
@@ -10443,10 +10469,6 @@ void MainWindow::updateOp() {
             else {
                 gp_Ax3 plane;
                 if (!sketchPlaneFrom(face, origin, p->shape("xdir"), p->shape("ydir"), plane, error)) break;
-                if (mySketchPlaneOp) {  // the sketch being drawn moves onto it (no preview)
-                    applySketchPlane(plane);
-                    break;
-                }
                 const gp_Pnt onPlane = plane.Location();
                 {
                     mySketchPlaneChoice = plane;
@@ -16105,7 +16127,6 @@ void MainWindow::editSelectedSketch() {
     enterSketch(loaded.plane, part);
     mySketch = loaded;
     sketchChanged();
-    openSketchPlanePanel();  // its plane (from its source) can change
 }
 
 /// The sketch mode, on a plane: the toolbars give way to the sketch's; the
@@ -16167,22 +16188,24 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     if (edited) updateVisibility();  // the object hidden while it is edited
     dlog::write("sketch", edited ? "edit " + edited->name : QString("start"));
     sketchChanged();
-    if (!edited) openSketchPlanePanel();  // (an edited sketch: once its own plane source is read, editSelectedSketch)
 }
 
-void MainWindow::openSketchPlanePanel() {
-    DLOG_SLOW("MainWindow::openSketchPlanePanel");
-    if (!mySketching || mySketchPlaneOp) return;
-    const QJsonObject source = mySketch.planeSource;
-    {
-        const QScopedValueRollback quiet(myAgentStart, true);  // (no initial selection taken, no mouse mode)
-        startOp(Op::Sketch);
+/// Edit on a sketch: New sketch's panel, filled from where its plane comes from; OK puts the sketch on the plane given
+/// (its elements keep their coordinates in it).
+void MainWindow::editSketchPlane(Part* part) {
+    DLOG_SLOW("MainWindow::editSketchPlane");
+    sketch::Sketch s;
+    if (!part || mySketching || !sketch::fromJson(part->sketch, s)) return;
+    clearSelectionNow();  // (the sketch itself is no plane)
+    mySketchPlaneEdited = part->uid;
+    startOp(Op::Sketch);
+    if (!myOpPanel) {
+        mySketchPlaneEdited = 0;
+        return;
     }
-    if (!myOpPanel) return;
-    mySketchPlaneOp = true;
     for (const char* key : {"plane", "origin", "xdir", "ydir"}) {
-        if (!source.contains(key)) continue;
-        const QJsonObject ref = source[key].toObject();
+        if (!s.planeSource.contains(key)) continue;
+        const QJsonObject ref = s.planeSource[key].toObject();
         QString error;
         const TopoDS_Shape shape = shapeOfRef(ref, error);
         const Part* owner = partByUid(ref["uid"].toInteger());
@@ -16192,59 +16215,11 @@ void MainWindow::openSketchPlanePanel() {
                                        : owner->name;
         myOpPanel->setFieldShape(key, shape, name);
     }
-    if (auto* heading = myOpPanel->findChild<QLabel*>("opTitle")) heading->setText("<b>Sketch plane</b>");
-    if (myPanelBox)  // (Finish / Cancel sketch end it)
-        for (const char* name : {"cancel", "ok", "okContinue"})
-            if (auto* b = myPanelBox->findChild<QPushButton*>(name)) b->hide();
-    connect(myOpPanel, &OperationPanel::expectedInputChanged, this, [this] { updateSketchPicking(); });
-    myOpPanel->deactivate();  // drawing first; a click in a field picks for it
-    updateSketchPicking();
-    updateOp();  // (the same plane: nothing changes)
-}
-
-bool MainWindow::sketchPicking() const {
-    if (!mySketching || !mySketchPlaneOp || !myOpPanel) return false;
-    const QString key = myOpPanel->activeFieldKey();
-    return !key.isEmpty() && key != "folder";
-}
-
-/// The views draw (sketch mode), or pick for the active field of the sketch's plane.
-void MainWindow::updateSketchPicking() {
-    if (!mySketching) return;
-    const bool picking = sketchPicking();
-    for (Viewer* v : myViews) {
-        v->setSketchMode(!picking);
-        v->setHoverEnabled(picking && myHoverAct->isChecked());
-    }
-    if (picking) {
-        statusBar()->showMessage("Sketch plane: click it in the view (Esc: back to drawing).");
-    } else {
-        setSubShapeTypes({});
-        myViewer->context()->ClearDetected(Standard_False);
-        updateSketchStatus();
-    }
-    updateSketchDisplay();
-}
-
-/// The sketch moves onto another plane (its elements keep their coordinates in it); one undo step. Turned: the view
-/// faces it again.
-void MainWindow::applySketchPlane(const gp_Ax3& plane) {
-    QJsonObject source;  // where it comes from (made again on Update)
-    for (const char* field : {"plane", "origin", "xdir", "ydir"}) {
-        int index = 0;
-        const TopoDS_Shape shape = myOpPanel ? myOpPanel->shape(field) : TopoDS_Shape();
-        if (const Part* owner = shape.IsNull() ? nullptr : ownerOf(shape, index))
-            source[field] = QJsonObject{{"uid", owner->uid}, {"type", int(shape.ShapeType())}, {"index", index}};
-    }
-    const gp_Ax3& now = mySketch.plane;
-    const bool turned = !now.Direction().IsEqual(plane.Direction(), 1e-9) || !now.XDirection().IsEqual(plane.XDirection(), 1e-9);
-    if (!turned && now.Location().Distance(plane.Location()) < 1e-12 && source == mySketch.planeSource) return;
-    pushSketchUndo();
-    mySketch.plane = plane;
-    mySketch.planeSource = source;
-    dlog::write("sketch", "plane changed");
-    sketchChanged();
-    if (turned) faceSketchPlane();
+    if (auto* heading = myOpPanel->findChild<QLabel*>("opTitle")) heading->setText("<b>Sketch plane: " + part->name.toHtmlEscaped() + "</b>");
+    myOpPanel->activateField("plane");
+    applyPanelSelectionMode();
+    updateOp();
+    statusBar()->showMessage("Edit " + part->name + ": its plane, origin and directions; OK moves it there.");
 }
 
 void MainWindow::setSketchTool(SketchTool tool) {
@@ -17536,9 +17511,7 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         event->accept();
         return true;
     }
-    if (k == Qt::Key_Escape && sketchPicking()) {
-        myOpPanel->deactivate();  // back to drawing
-    } else if (k == Qt::Key_Escape) {
+    if (k == Qt::Key_Escape) {
         sketchEscape();
     } else if (k == Qt::Key_Return || k == Qt::Key_Enter) {
         // Ends what is being drawn (a spline is made, a chain of segments stops), never the sketch
@@ -17888,11 +17861,6 @@ void MainWindow::finishSketch(bool accept) {
     scheduleKeyHints();
     if (!mySketching) return;
     if (accept) finishSketchSpline();  // a spline being drawn is kept
-    if (mySketchPlaneOp) {  // the plane's panel closes with it
-        const QScopedValueRollback closing(mySketchPlaneClosing, true);
-        mySketchPlaneOp = false;
-        finishOperation(false);
-    }
     if (mySketchTool == SketchTool::Project) {
         setSubShapeTypes({});
         myViewer->context()->SetPixelTolerance(3);
