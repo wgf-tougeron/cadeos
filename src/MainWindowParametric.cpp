@@ -696,6 +696,33 @@ void MainWindow::makeSelectionParametric() {
     else showError("Not made parametric (not made by an operation, or before Cadeos kept it): " + refused.join(", "));
 }
 
+/// Whether a sketch refers to an object (its plane's source, its projected edges, its anchors' sources: {uid...}).
+static bool sketchRefersTo(const QJsonValue& v, qint64 uid) {
+    if (v.isArray()) {
+        for (const QJsonValue& x : v.toArray())
+            if (sketchRefersTo(x, uid)) return true;
+        return false;
+    }
+    if (!v.isObject()) return false;
+    const QJsonObject o = v.toObject();
+    if (o.contains("uid") && o["uid"].toInteger() == uid) return true;
+    for (auto it = o.begin(); it != o.end(); ++it)
+        if ((it.value().isObject() || it.value().isArray()) && sketchRefersTo(it.value(), uid)) return true;
+    return false;
+}
+
+/// Every object a sketch refers to (the uids in its plane's source, projected edges, anchors).
+static void sketchUids(const QJsonValue& v, std::vector<qint64>& uids) {
+    if (v.isArray()) {
+        for (const QJsonValue& x : v.toArray()) sketchUids(x, uids);
+    } else if (v.isObject()) {
+        const QJsonObject o = v.toObject();
+        if (o.contains("uid")) uids.push_back(o["uid"].toInteger());
+        for (auto it = o.begin(); it != o.end(); ++it)
+            if (it.value().isObject() || it.value().isArray()) sketchUids(it.value(), uids);
+    }
+}
+
 bool MainWindow::isRemakeInput(qint64 uid) const {
     for (const auto& up : myParts) {
         if (up->uid == uid || !up->hasRemake()) continue;
@@ -703,7 +730,12 @@ bool MainWindow::isRemakeInput(qint64 uid) const {
         for (auto it = inputs.begin(); it != inputs.end(); ++it)
             for (const QJsonValue& v : it.value().toArray())
                 if (v.toObject()["uid"].toInteger() == uid) return true;
+        // A parametric sketch: what it is made again from (its plane, projected edges, anchors).
+        if (up->kind == PrimKind::Sketch && !up->sketch.isEmpty() && up.get() != mySketchEdited && sketchRefersTo(up->sketch, uid))
+            return true;
     }
+    // The sketch being drawn: its sources too (they stay, as ghosts, if deleted meanwhile).
+    if (mySketching && sketchRefersTo(sketch::toJson(mySketch), uid)) return true;
     return false;
 }
 
@@ -723,11 +755,18 @@ void MainWindow::pruneGhosts() {
         const QJsonObject inputs = p.remake["inputs"].toObject();
         for (auto it = inputs.begin(); it != inputs.end(); ++it)
             for (const QJsonValue& v : it.value().toArray()) uids.push_back(v.toObject()["uid"].toInteger());
+        if (p.kind == PrimKind::Sketch && !p.sketch.isEmpty()) sketchUids(p.sketch, uids);  // (its plane, projections...)
         for (qint64 u : uids)
             if (needed.insert(u).second) todo.push_back(u);
     };
     for (const auto& up : myParts)
         if (!up->ghost) from(*up);
+    if (mySketching) {  // the sketch being drawn: what it refers to stays
+        std::vector<qint64> uids;
+        sketchUids(sketch::toJson(mySketch), uids);
+        for (qint64 u : uids)
+            if (needed.insert(u).second) todo.push_back(u);
+    }
     while (!todo.empty()) {
         const qint64 u = todo.back();
         todo.pop_back();
