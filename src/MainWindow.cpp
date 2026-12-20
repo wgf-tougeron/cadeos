@@ -108,6 +108,7 @@
 #include <QTableWidget>
 #include <QLabel>
 #include <QToolButton>
+#include <QTabBar>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScreen>
@@ -2862,6 +2863,19 @@ void MainWindow::createSidePanel() {
     auto* treeBox = new QWidget;
     auto* treeLayout = new QVBoxLayout(treeBox);
     treeLayout->setContentsMargins(0, 0, 0, 0);
+    // While sketching, two tabs: the study's tree (its buttons, find field, tree) and the sketch's.
+    mySketchTabs = new QTabBar;
+    mySketchTabs->addTab("Tree");
+    mySketchTabs->addTab("Sketch");
+    mySketchTabs->setExpanding(false);
+    mySketchTabs->setDrawBase(false);
+    mySketchTabs->hide();
+    treeLayout->addWidget(mySketchTabs);
+    connect(mySketchTabs, &QTabBar::currentChanged, this, [this](int index) { showSketchTab(index == 1); });
+    myTreePage = new QWidget;
+    auto* pageLayout = new QVBoxLayout(myTreePage);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    treeLayout->addWidget(myTreePage);
     myTreeButtons = new QWidget;
     auto* treeButtons = new QHBoxLayout(myTreeButtons);
     treeButtons->setContentsMargins(0, 0, 0, 0);
@@ -2890,7 +2904,7 @@ void MainWindow::createSidePanel() {
         if (any) setModified(true);
     });
     treeButtons->addWidget(myGhostsButton);
-    treeLayout->addWidget(myTreeButtons);
+    pageLayout->addWidget(myTreeButtons);
     // A narrow tree: the buttons show their icon only (their name stays the tooltip).
     myFitTreeButtons = iconsWhenNarrow(myTreeButtons, {newColl, newLabelButton, myGhostsButton});
     // Saved cameras: a panel of their own (issue 187), above the tree: Save camera, New folder, New label; the cameras
@@ -2997,7 +3011,7 @@ void MainWindow::createSidePanel() {
         myTree->scrollToItem(next);
         statusBar()->showMessage(QString("%1 / %2 found").arg(rank).arg(count), 3000);
     });
-    treeLayout->addWidget(myTreeFind);
+    pageLayout->addWidget(myTreeFind);
     // The lineage of the selected object: arrows inside the tree, on its right.
     static_cast<SceneTree*>(myTree)->setLineage([this] {
         lineage::Links links;
@@ -3034,8 +3048,8 @@ void MainWindow::createSidePanel() {
         onTreeSelectionChanged();
         myTree->viewport()->update();
     });
-    treeLayout->addWidget(myTree);
-    // While sketching, the sketch's own tree takes the place of the study's.
+    pageLayout->addWidget(myTree, 1);
+    // While sketching, the sketch's own tree (a tab over the study's).
     auto* sketchTree = new SketchTreeWidget;
     mySketchTree = sketchTree;
     mySketchTree->setHeaderHidden(true);
@@ -3933,6 +3947,16 @@ void MainWindow::deleteSelection() {
     // Sub-shapes selected: removed from their objects at once (no confirmation:
     // Ctrl+Z gives them back).
     if (removeSelectedSubShapes()) return;
+    // The sketch being edited (and a folder holding it) is not deleted.
+    if (mySketching && mySketchEdited)
+        for (QTreeWidgetItem* it : myTree->selectedItems()) {
+            bool holds = partOf(it) == mySketchEdited;
+            walk(it, [&](QTreeWidgetItem* inside) { holds = holds || partOf(inside) == mySketchEdited; });
+            if (holds) {
+                it->setSelected(false);
+                showError(mySketchEdited->name + " is being edited: not deleted.");
+            }
+        }
     // Locked objects (and the folders holding one) are not deleted.
     QStringList locked;
     for (QTreeWidgetItem* it : myTree->selectedItems()) {
@@ -16145,6 +16169,11 @@ void MainWindow::editSelectedSketch() {
     sketchChanged();
 }
 
+void MainWindow::showSketchTab(bool sketch) {
+    myTreePage->setVisible(!sketch);
+    mySketchTree->setVisible(sketch);
+}
+
 /// The sketch mode, on a plane: the toolbars give way to the sketch's; the
 /// active view faces the plane; the left button draws.
 void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
@@ -16190,11 +16219,18 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
         a->setEnabled(false);
         mySketchDisabledActs.push_back(a);
     }
-    myTree->hide();
-    myTreeButtons->hide();
+    {  // the edited sketch: blue in the tree (it can be selected and moved, not deleted nor edited meanwhile)
+        QSignalBlocker block(myTree);
+        if (QTreeWidgetItem* it = edited ? itemFor(edited) : nullptr) {
+            it->setData(0, Qt::UserRole + 41, true);
+            applyRemakeStyle(it, edited);
+        }
+    }
     mySketchTreeKey.clear();
     mySketchTree->setPalette(myTree->palette());  // the selection in the active channel's color
-    mySketchTree->show();
+    mySketchTabs->show();
+    if (mySketchTabs->currentIndex() == 1) showSketchTab(true);
+    else mySketchTabs->setCurrentIndex(1);  // (the sketch's tab first)
     for (Viewer* v : myViews) {
         v->setSketchMode(true);
         v->setHoverEnabled(false);
@@ -17546,7 +17582,10 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         else if (!mySketchClicks.empty() || !mySketchPicks.empty())
             sketchEscape();
     } else if (k == Qt::Key_Delete) {
-        deleteSketchSelection();
+        // In the study's tree: its selected objects (not the sketch being edited); elsewhere the sketch's selection.
+        QWidget* focus = QApplication::focusWidget();
+        if (focus && (focus == myTree || myTree->isAncestorOf(focus))) deleteSelection();
+        else deleteSketchSelection();
     } else if (undo && !mySketchUndo.empty()) {
         mySketch = mySketchUndo.back();
         mySketchUndo.pop_back();
@@ -17906,10 +17945,14 @@ void MainWindow::finishSketch(bool accept) {
     mySketchHiddenBars.clear();
     for (QAction* a : mySketchDisabledActs) a->setEnabled(true);
     mySketchDisabledActs.clear();
+    mySketchTabs->hide();
     mySketchTree->hide();
     mySketchTree->clear();
-    myTree->show();
-    myTreeButtons->show();
+    myTreePage->show();
+    if (QTreeWidgetItem* it = mySketchEdited ? itemFor(mySketchEdited) : nullptr) {
+        it->setData(0, Qt::UserRole + 41, QVariant());  // (its own look again)
+        applyRemakeStyle(it, mySketchEdited);
+    }
     updateDisplayActions();
     statusBar()->clearMessage();
     dlog::write("sketch", QString("finish (%1, %2 elements, %3 constraints)")
@@ -18123,7 +18166,10 @@ void applyRemakeStyle(QTreeWidgetItem* it, const Part* p) {
         f.setItalic(false);
         it->setFont(kColName, f);
     }
-    const QBrush brush = p->ghost ? QBrush(QColor(0x90, 0x90, 0x90)) : QBrush();  // (a ghost: gray)
+    // (a ghost: gray; the sketch being edited: blue)
+    const QBrush brush = it->data(0, Qt::UserRole + 41).toBool() ? QBrush(QColor(0x2F, 0x5F, 0xD0))
+                         : p->ghost                              ? QBrush(QColor(0x90, 0x90, 0x90))
+                                                                 : QBrush();
     if (f.bold() != p->ghost) {
         f.setBold(p->ghost);
         it->setFont(kColName, f);

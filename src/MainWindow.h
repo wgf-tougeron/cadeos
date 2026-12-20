@@ -1310,6 +1310,10 @@ private:
     bool mySketching = false;
     sketch::Sketch mySketch;
     QTreeWidget* mySketchTree = nullptr;  // the sketch's elements and constraints, while sketching
+    // While sketching: tabs over the trees, the study's (Tree: its buttons, find field and tree) and the sketch's.
+    class QTabBar* mySketchTabs = nullptr;
+    QWidget* myTreePage = nullptr;
+    void showSketchTab(bool sketch);
     QWidget* myTreeButtons = nullptr;     // New folder, New label (hidden while sketching)
     QString mySketchTreeKey;              // what the sketch's tree shows (rebuilt when it changes)
     void syncSketchTree();
