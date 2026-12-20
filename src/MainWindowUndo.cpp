@@ -294,6 +294,7 @@ void MainWindow::commitUndoStep() {
     if (!merge) {
         myUndoSteps.push_back(std::move(myUndoBase));
         if (myUndoSteps.size() > kMaxUndoSteps) myUndoSteps.erase(myUndoSteps.begin());
+        if (mySketching) mySketchUndoOrder.push_back('T');  // (Ctrl+Z while sketching: in their order)
     }
     myUndoBase = std::move(now);
     myLastMergeKey = myMergeKey;

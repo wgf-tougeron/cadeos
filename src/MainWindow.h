@@ -1314,6 +1314,9 @@ private:
     class QTabBar* mySketchTabs = nullptr;
     QWidget* myTreePage = nullptr;
     void showSketchTab(bool sketch);
+    // While sketching, Ctrl+Z undoes the last change, the sketch's or the study's (an eye, a deletion...): their order
+    // ('S' a step of the sketch, 'T' one of the study).
+    std::vector<char> mySketchUndoOrder;
     QWidget* myTreeButtons = nullptr;     // New folder, New label (hidden while sketching)
     QString mySketchTreeKey;              // what the sketch's tree shows (rebuilt when it changes)
     void syncSketchTree();

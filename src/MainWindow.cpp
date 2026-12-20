@@ -16190,6 +16190,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     if (!edited) mySketch.planeSource = myPendingPlaneSource;  // (New sketch: where its plane comes from)
     myPendingPlaneSource = QJsonObject();
     mySketchUndo.clear();
+    mySketchUndoOrder.clear();
     mySketchSelection.clear();
     mySketchSelectedConstraints.clear();
     mySketchClicks.clear();
@@ -16511,6 +16512,7 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
 void MainWindow::pushSketchUndo() {
     DLOG_SLOW("MainWindow::pushSketchUndo");
     mySketchUndo.push_back(mySketch);
+    mySketchUndoOrder.push_back('S');
 }
 
 /// After a change of the sketch: the degrees of freedom in the status line.
@@ -17586,7 +17588,23 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         QWidget* focus = QApplication::focusWidget();
         if (focus && (focus == myTree || myTree->isAncestorOf(focus))) deleteSelection();
         else deleteSketchSelection();
+    } else if (undo && [this] {
+                   if (myCommitPending) commitUndoStep();  // (an eye just clicked: its step first)
+                   return !mySketchUndoOrder.empty() && mySketchUndoOrder.back() == 'T';
+               }()) {
+        // The study's last change (made while sketching): undone; the sketch as it is.
+        mySketchUndoOrder.pop_back();
+        const qint64 edited = mySketchEdited ? mySketchEdited->uid : 0;
+        MainWindow::undo();
+        mySketchEdited = edited ? partByUid(edited) : nullptr;
+        if (QTreeWidgetItem* it = mySketchEdited ? itemFor(mySketchEdited) : nullptr) {  // (the tree was made again)
+            it->setData(0, Qt::UserRole + 41, true);
+            applyRemakeStyle(it, mySketchEdited);
+        }
+        updateVisibility();
+        updateSketchDisplay();
     } else if (undo && !mySketchUndo.empty()) {
+        if (!mySketchUndoOrder.empty()) mySketchUndoOrder.pop_back();
         mySketch = mySketchUndo.back();
         mySketchUndo.pop_back();
         mySketchClicks.clear();
