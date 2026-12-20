@@ -485,35 +485,26 @@ QIcon smoothTreeIcon(const std::function<void(QPainter&)>& draw) {
 const QColor kTreeInk("#1E2430");
 const QColor kTreeTop("#E6E6E6"), kTreeLeft("#C8C8C8"), kTreeRight("#A6A6A6");
 
-/// A cube cut in two (its back half left), its cut face hatched, the cutting plane (transparent magenta) on that
-/// face; drawn on 64 x 64 (`line`: the outlines' width).
+/// A cutting plane seen face on: a big transparent blue square, the section in its middle (a hatched square);
+/// drawn on 64 x 64 (`line`: the outlines' width).
 static void paintCutCube(QPainter& p, double line) {
-    const QColor ink(30, 36, 48);
-    const QPen outline(ink, line, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    const QRectF front(8, 30, 28, 28);
-    const QPointF back(8, -8);  // the half cube's depth (half its width, receding)
-    p.setPen(outline);
-    p.setBrush(QColor(230, 232, 236));  // top
-    p.drawPolygon(QPolygonF({front.topLeft(), front.topRight(), front.topRight() + back, front.topLeft() + back}));
-    p.setBrush(QColor(176, 182, 192));  // right side
-    p.drawPolygon(QPolygonF({front.topRight(), front.topRight() + back, front.bottomRight() + back, front.bottomRight()}));
-    // The plane, larger than the face, in front of what goes back.
-    p.setPen(QPen(QColor(0xC0, 0x39, 0x9A), line * 0.8));
-    p.setBrush(QColor(0xE0, 0x4C, 0xB8, 130));
-    p.drawRect(QRectF(2, 26, 38, 37));
-    // The cut face: hatched.
+    const QColor ink(30, 36, 48), blue(0x2F, 0x5F, 0xD0);
+    p.setPen(QPen(blue, line * 0.8));
+    p.setBrush(QColor(0x5B, 0x86, 0xF0, 90));
+    p.drawRect(QRectF(4, 4, 56, 56));
+    const QRectF section(18, 18, 28, 28);
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(206, 210, 218));
-    p.drawRect(front);
+    p.drawRect(section);
     p.save();
-    p.setClipRect(front);
+    p.setClipRect(section);
     p.setPen(QPen(ink, line * 0.6));
-    for (double x = front.left() - front.height(); x < front.right(); x += 7)
-        p.drawLine(QPointF(x, front.bottom()), QPointF(x + front.height(), front.top()));
+    for (double x = section.left() - section.height(); x < section.right(); x += 7)
+        p.drawLine(QPointF(x, section.bottom()), QPointF(x + section.height(), section.top()));
     p.restore();
-    p.setPen(outline);
+    p.setPen(QPen(ink, line, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
-    p.drawRect(front);
+    p.drawRect(section);
 }
 
 QPen treePen(double width = 1.0) {
@@ -783,7 +774,7 @@ QIcon tangent() {
         const QPointF at = curve.pointAtPercent(0.45);
         const double angle = curve.angleAtPercent(0.45) * M_PI / 180;
         const QPointF dir(std::cos(angle), -std::sin(angle));
-        const QPointF tip = at + dir * 30;
+        const QPointF tip = at + dir * 36;  // (about 2 px longer at the toolbar size)
         p.setPen(QPen(QColor(91, 134, 240), 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawLine(at, tip);
         const QPointF side(-dir.y(), dir.x());

@@ -535,6 +535,15 @@ std::vector<OpPanel::FieldInputs> OpPanel::visibleInputs() const {
     return inputs;
 }
 
+/// The placeholders of optional fields (they have a default): those, or any starting with "optional" ("optional: the
+/// face's center").
+struct OptionalPlaceholders {
+    bool contains(const QString& p) const {
+        static const QStringList list = {"optional", "geometric center", "origin", "Z", "X"};
+        return list.contains(p) || p.startsWith("optional");
+    }
+};
+
 QJsonArray OpPanel::values() const {
     // How the preview is shown is not part of the operation.
     static const QStringList ignored = {"preview", "onTop", "showOriginal", "hideParents"};
@@ -575,7 +584,7 @@ QJsonObject OpPanel::describe() const {
         {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"},   {TopAbs_WIRE, "wire"},     {TopAbs_FACE, "face"},
         {TopAbs_SHELL, "shell"},   {TopAbs_SOLID, "solid"}, {TopAbs_COMPSOLID, "compsolid"},
         {TopAbs_COMPOUND, "compound"}, {TopAbs_SHAPE, "shape"}};
-    static const QStringList optional = {"optional", "geometric center", "origin", "Z", "X"};
+    static const OptionalPlaceholders optional;
     static const QStringList ignored = {"preview", "onTop", "showOriginal"};
     QJsonArray tabs;
     for (int i = 0; i < myTabs->count(); ++i) tabs.append(myTabs->tabText(i).remove('&'));
@@ -1034,7 +1043,7 @@ TopoDS_Shape OpPanel::markedShape(bool main, bool withActive) const {
 }
 
 void OpPanel::updateTabOrder() {
-    static const QStringList optional = {"optional", "geometric center", "origin", "Z", "X"};
+    static const OptionalPlaceholders optional;
     static const QStringList general = {"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools",
                                         "hideTools", "hideSources", "hideParents"};
     std::vector<QWidget*> primary, common, secondary;
@@ -1098,7 +1107,7 @@ void OpPanel::activateFirstEmpty() {
 /// A required field (not "optional", no default) on the blue of the main values; the
 /// active one outlined.
 QString OpPanel::fieldStyle(const Field* f, bool active) const {
-    static const QStringList optional = {"optional", "geometric center", "origin", "Z", "X"};
+    static const OptionalPlaceholders optional;
     QStringList parts;
     if (f->spec.primary || !optional.contains(f->spec.placeholder)) parts << "background-color: #cfe0ff; color: black";
     if (active) parts << kOutline;
@@ -1264,7 +1273,7 @@ void OpPanel::initialSelectionTaken() {
         return;
     }
     if (!f->shapes.empty()) {
-        static const QStringList optional = {"optional", "geometric center", "origin", "Z", "X"};
+        static const OptionalPlaceholders optional;
         const std::vector<Field*> fields = visibleFields();
         auto after = std::find(fields.begin(), fields.end(), f);
         for (auto it = after == fields.end() ? fields.end() : after + 1; it != fields.end(); ++it) {
