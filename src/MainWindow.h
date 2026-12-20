@@ -1177,7 +1177,7 @@ private:
     // The constraint tools are in the order of sketch::Constraint::Type.
     enum class SketchTool {
         None, Point, Segment, Arc, Circle, Rectangle, Ellipse, Spline, BSpline, Bezier,  // drawing tools
-        Project, Auxiliary,
+        Project, Node, Auxiliary,  // Node: a click on a spline / path adds a node there
         Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal,
         Distance, HorizontalDistance, VerticalDistance, Radius, Angle, Anchor
     };
@@ -1334,6 +1334,9 @@ private:
     QPoint mySketchFirstPixel;  // a rectangle's first corner (a drag makes it too)
     // A path being drawn (Bezier): each clicked node's handle (dragged from it; null: a corner node).
     std::vector<gp_Vec2d> mySketchHandles;
+    /// A node (a point) added to the spline or path under the pixel (on an end: one more beyond it), selected; false:
+    /// no spline there.
+    bool addSplineNode(const QPoint& pixel);
     /// The path of these nodes and handles (straight pieces where a node has no handle).
     static sketch::Element bezierPath(const std::vector<gp_Pnt2d>& nodes, const std::vector<gp_Vec2d>& handles);
     void finishSketchSpline();  // the spline being drawn becomes an element

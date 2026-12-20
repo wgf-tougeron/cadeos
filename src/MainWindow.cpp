@@ -15991,6 +15991,7 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::Bezier, icons::bezierPath(), "Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)");
     addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
     mySketchBar->addSeparator();  // (apart from the drawing tools)
+    addTool(SketchTool::Node, icons::newNode(), "New node (click a spline or a path; on an end: extended)");
     // Auxiliary: like the constraint tools, it takes the selection (all become
     // references "---- - ----", or all plain again if they all were), then each
     // clicked element changes.
@@ -16020,7 +16021,7 @@ void MainWindow::createSketchBar() {
         {"Point", "Point"}, {"Segment", "Seg."}, {"Arc", "Arc"}, {"Circle", "Circle"}, {"Rectangle", "Rect."},
         {"Ellipse", "Ellipse"}, {"Spline (through points)", "Spline"}, {"B-spline (poles)", "B-spl."},
         {"Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)", "Path"},
-        {"Project an edge", "Proj."}, {"Auxiliary", "Aux."}, {"Coincident", "Coinc."}, {"Horizontal", "Horiz."},
+        {"Project an edge", "Proj."}, {"New node (click a spline or a path; on an end: extended)", "Node"}, {"Auxiliary", "Aux."}, {"Coincident", "Coinc."}, {"Horizontal", "Horiz."},
         {"Vertical", "Vert."}, {"Parallel", "Para."}, {"Perpendicular", "Perp."}, {"Tangent", "Tang."},
         {"Equal", "Equal"}, {"Distance", "Dist."}, {"Horizontal distance", "H dist."},
         {"Vertical distance", "V dist."}, {"Radius", "Radius"}, {"Angle", "Angle"}, {"Measure only", "Meas."},
@@ -16397,6 +16398,7 @@ void MainWindow::updateSketchStatus() {
         const auto type = sketch::Constraint::Type(int(mySketchTool) - int(SketchTool::Coincident));
         text += QString(" | %1: %2").arg(constraintName(type), constraintHint(type));
     }
+    if (mySketchTool == SketchTool::Node) text += " | New node: click a spline or a path where the node goes (on an end: one more piece)";
     statusBar()->showMessage(text);
 }
 
@@ -16588,6 +16590,10 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
     gp_Pnt2d p;
     if (mySketchTool == SketchTool::Project) {
         projectIntoSketch(pixel);
+        return;
+    }
+    if (mySketchTool == SketchTool::Node) {  // a node where the spline / path is clicked
+        if (!addSplineNode(pixel)) statusBar()->showMessage("New node: click a spline or a path (on it, or on an end to extend it).", 4000);
         return;
     }
     // Select / drag, or a constraint's picks: what is under the cursor.
@@ -17025,17 +17031,9 @@ void MainWindow::sketchRegion(const std::vector<QPoint>& corners, bool box) {
     updateSketchDisplay();
 }
 
-/// Double click (no tool) on a dimension's value or an anchor's symbol: edited.
-void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
-    DLOG_SLOW("MainWindow::sketchDoubleClicked");
-    if (!mySketching || mySketchTool != SketchTool::None) {
-        sketchClicked(pixel);  // a click like the others for the tools
-        return;
-    }
-    mySketchPress.reset();
+bool MainWindow::addSplineNode(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::addSplineNode");
     const SketchPick pick = sketchPick(pixel);
-    // A spline: a point added where the curve is double-clicked, or after the end double-clicked (then selected,
-    // to be dragged).
     if (pick.constraint < 0 && pick.ref && pick.ref->element >= 0 &&
         mySketch.elements[pick.ref->element].type == sketch::Element::Type::Spline) {
         const int element = pick.ref->element;
@@ -17045,21 +17043,21 @@ void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
             gp_Pnt2d point;
             int atEnd = -1;
             if (pick.ref->part == sketch::Ref::Part::Curve) {
-                if (!sketchPlanePoint(pixel, point)) return;
+                if (!sketchPlanePoint(pixel, point)) return false;
             } else if (at == 0 || at == n - 1) {
                 const gp_Pnt2d end = e.points[size_t(at)], handle = e.points[size_t(at == 0 ? 1 : n - 2)];
                 const gp_Pnt2d next = e.points[size_t(at == 0 ? 3 : n - 4)];
                 gp_Vec2d away(handle, end);
                 if (away.Magnitude() < 1e-12) away = gp_Vec2d(next, end);
-                if (away.Magnitude() < 1e-12) return;
+                if (away.Magnitude() < 1e-12) return false;
                 point = end.Translated(away.Normalized() * end.Distance(next) * 0.5);
                 atEnd = at == 0 ? 0 : 1;
             } else {
-                return;
+                return false;
             }
             pushSketchUndo();
             const int index = sketch::insertBezierNode(mySketch, element, point, atEnd);
-            if (index < 0) return;
+            if (index < 0) return false;
             sketch::solve(mySketch);
             const int count = int(mySketch.elements[element].points.size());
             sketch::Ref added{element, index == 0 ? sketch::Ref::Part::Start : index == count - 1 ? sketch::Ref::Part::End
@@ -17069,12 +17067,12 @@ void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
             mySketchSelectedConstraints.clear();
             dlog::write("sketch", QString("path node added at %1").arg(index));
             sketchChanged();
-            return;
+            return true;
         }
         int index = -1;
         gp_Pnt2d point;
         if (pick.ref->part == sketch::Ref::Part::Curve) {
-            if (!sketchPlanePoint(pixel, point)) return;
+            if (!sketchPlanePoint(pixel, point)) return false;
             if (const Handle(Geom2d_Curve) c = sketch::curve2dOf(e); !c.IsNull()) {  // on the curve itself
                 Geom2dAPI_ProjectPointOnCurve foot(point, c);
                 if (foot.NbPoints() > 0) point = foot.NearestPoint();
@@ -17085,7 +17083,7 @@ void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
             point = end.Translated(gp_Vec2d(next, end) * 0.5);
             index = at == 0 ? 0 : n;
         }
-        if (index < 0) return;
+        if (index < 0) return false;
         pushSketchUndo();
         sketch::insertSplinePoint(mySketch, element, index, point);
         sketch::solve(mySketch);
@@ -17096,8 +17094,24 @@ void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
         mySketchSelectedConstraints.clear();
         dlog::write("sketch", QString("spline point added at %1").arg(index));
         sketchChanged();
+        return true;
+    }
+    return false;
+}
+
+/// Double click (no tool) on a dimension's value or an anchor's symbol: edited.
+void MainWindow::sketchDoubleClicked(const QPoint& pixel) {
+    DLOG_SLOW("MainWindow::sketchDoubleClicked");
+    if (mySketchTool == SketchTool::Node) return;  // (its press added the node already)
+    if (!mySketching || mySketchTool != SketchTool::None) {
+        sketchClicked(pixel);  // a click like the others for the tools
         return;
     }
+    mySketchPress.reset();
+    const SketchPick pick = sketchPick(pixel);
+    // A spline: a point added where the curve is double-clicked, or after the end double-clicked (then selected,
+    // to be dragged).
+    if (addSplineNode(pixel)) return;
     if (pick.constraint < 0) return;
     mySketchSelectedConstraints.clear();
     dlog::write("sketch", QString("double click on constraint %1").arg(pick.constraint));

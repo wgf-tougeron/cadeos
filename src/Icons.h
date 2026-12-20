@@ -130,6 +130,7 @@ QIcon lock(EyeState state);
 /// here), 3 its mesh shown in the active view.
 QIcon meshState(int state, bool trouble = false);  // trouble: a red "!" (faces not meshed)
 QIcon bezierPath();  // sketch: a curve, its nodes and handles
+QIcon newNode();  // sketch: a curve, a node added on it (a green plus)
 QIcon cutPlane();  // a cube cut by a slanted plane (magenta)
 QIcon antialiasing();  // 3D view bar: a slanted line, stair-stepped on one half, smooth on the other
 QIcon newSolid();

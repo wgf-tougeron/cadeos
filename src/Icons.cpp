@@ -1163,6 +1163,25 @@ QIcon meshState(int state, bool trouble) {
     }
 }
 
+QIcon newNode() {
+    // A curve with a square node on it and a green plus above.
+    return render([](QPainter& p) {
+        const QColor ink(30, 36, 48), blue(0x2F, 0x5F, 0xD0), green(0x2E, 0x9E, 0x44);
+        QPainterPath path(QPointF(4, 56));
+        path.cubicTo(QPointF(16, 24), QPointF(40, 60), QPointF(60, 30));
+        p.setPen(QPen(blue, 4.5, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(path);
+        const QPointF at = path.pointAtPercent(0.5);
+        p.setPen(QPen(ink, 2.5));
+        p.setBrush(Qt::white);
+        p.drawRect(QRectF(at.x() - 6, at.y() - 6, 12, 12));
+        p.setPen(QPen(green, 6, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(44, 6), QPointF(44, 26));
+        p.drawLine(QPointF(34, 16), QPointF(54, 16));
+    }, true);
+}
+
 QIcon bezierPath() {
     // An S curve between two square nodes, each with its handle (a line ending in a round knob).
     return render([](QPainter& p) {
