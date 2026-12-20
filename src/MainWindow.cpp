@@ -3837,6 +3837,8 @@ QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable |
                    Qt::ItemIsDragEnabled);
     applyRemakeStyle(item, part);
+    // A ghost (read with a study, or restored): its row hidden unless Show ghosts is down (issue 240).
+    if (part->ghost && !(myGhostsButton && myGhostsButton->isChecked())) item->setHidden(true);
     // Never unfolds its folder: folders open only when the user opens them.
     return item;
 }
@@ -6237,6 +6239,13 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
     if (mySketchPlaneOp && !mySketchPlaneClosing) return;  // the sketch's plane: open until the sketch ends
+    if (accept && myOp == Op::CutPlane && myOpPanel) {  // its hatching: the next cutting plane's
+        auto settings = openSettings();
+        const QStringList hatchings = {"Lines", "Crossed", "Plain"};
+        settings->setValue("cutPlane/hatch", hatchings.value(myOpPanel->choice("hatch"), "Lines"));
+        settings->setValue("cutPlane/spacing", myOpPanel->number("spacing"));
+        settings->setValue("cutPlane/hatchAngle", myOpPanel->number("hatchAngle"));
+    }
     scheduleKeyHints();
     clearOpMarks();
     myFilletTables = nullptr;  // deleted with the panel
@@ -9255,6 +9264,14 @@ void MainWindow::startOp(Op op) {
             p->addChoice(-1, "hatch", "Hatching", {"Lines", "Crossed", "Plain"});
             p->addNumber(-1, "spacing", "Hatch spacing", prim::baseSize() / 20, 1e-12, 1e12, 6, prim::baseSize() / 100);
             p->addNumber(-1, "hatchAngle", "Hatch angle (\u00b0)", 45, -1e6, 1e6, 4, 15);
+            {  // the hatching last used (a new cutting plane starts with it; Edit gives the plane's own)
+                auto settings = openSettings();
+                QString ignored;
+                if (settings->contains("cutPlane/hatch"))
+                    p->setValues(QJsonObject{{"hatch", settings->value("cutPlane/hatch").toString()}}, &ignored);
+                if (settings->contains("cutPlane/spacing")) p->setNumber("spacing", settings->value("cutPlane/spacing").toDouble());
+                if (settings->contains("cutPlane/hatchAngle")) p->setNumber("hatchAngle", settings->value("cutPlane/hatchAngle").toDouble());
+            }
             auto* show = new QToolButton;
             show->setObjectName("showCutPlane");
             show->setIcon(icons::cutPlane());
@@ -12097,6 +12114,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     scheduleJournal();
     flattenFolderFlags();  // older studies: what their folders hid, deactivated or locked
     updateVisibility();
+    refreshGhostTree();  // the ghosts' rows hidden (issue 240)
     myTree->clearSelection();
     myLoading = false;
 
@@ -16420,27 +16438,25 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
             }
         }
     if (pick.constraint >= 0) return pick;
-    // The constraints' symbols and the dimensions' values first: drawn over the
-    // rest, they are picked first (a value is wider than a point: a larger reach).
-    double best = std::max(reach, 16 * ratio);
+    // Otherwise the nearest thing under the cursor wins: a constraint's symbol only when the cursor is on it (it lies
+    // next to its curve: it must not take the curve's place), a point within the snap distance (counted half the snap
+    // distance nearer: close to it, it wins over the curves through it), a curve within the snap distance.
+    double best = std::numeric_limits<double>::max();
     for (const auto& [index, at] : mySketchLabelPixels) {
         const double d = std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
-        if (d <= best) {
+        if (d <= 10 * ratio && d < best) {
             best = d;
             pick.constraint = index;
         }
     }
-    if (pick.constraint >= 0) return pick;
-    best = reach;
     for (const auto& [ref, p] : sketch::snapPoints(mySketch)) {
         const double d = sketchPixelDistance(p, pixel);
-        if (d <= best) {
-            best = d;
+        if (d <= reach && d - 0.5 * reach < best) {  // (within half the reach: before any curve)
+            best = d - 0.5 * reach;
             pick.ref = ref;
+            pick.constraint = -1;
         }
     }
-    if (pick.ref) return pick;
-    best = reach;
     for (int i = 0; i < int(mySketch.elements.size()); ++i) {
         const sketch::Element& e = mySketch.elements[i];
         if (e.type == sketch::Element::Type::Point) continue;  // picked as a point
@@ -16454,9 +16470,10 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
             const double t = length2 > 0 ? std::clamp(QPointF::dotProduct(v, d) / length2, 0.0, 1.0) : 0.0;
             const QPointF closest = previous + d * t;
             const double dist = std::hypot(closest.x() - pixel.x(), closest.y() - pixel.y());
-            if (dist <= best) {
+            if (dist <= reach && dist < best) {
                 best = dist;
                 pick.ref = sketch::Ref{i, sketch::Ref::Part::Curve};
+                pick.constraint = -1;
             }
             previous = next;
         }
