@@ -16041,8 +16041,8 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::BSpline, icons::sketchTool(3), "B-spline (poles)");
     addTool(SketchTool::Bezier, icons::bezierPath(), "Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)");
     addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
-    mySketchBar->addSeparator();  // (apart from the drawing tools)
     addTool(SketchTool::Node, icons::newNode(), "New node (click a spline or a path; on an end: extended)");
+    mySketchBar->addSeparator();  // (Auxiliary apart from the drawing tools)
     // Auxiliary: like the constraint tools, it takes the selection (all become
     // references "---- - ----", or all plain again if they all were), then each
     // clicked element changes.
