@@ -861,18 +861,16 @@ QIcon newView() {
 }
 
 QIcon mirror() {
-    // A shape and its mirror image across a dashed plane.
+    // Two triangles mirrored about a dashed line (flat green).
     return render([](QPainter& p) {
-        const QColor ink(30, 36, 48);
-        p.setPen(QPen(ink, 3, Qt::DashLine, Qt::FlatCap));
-        p.drawLine(QPointF(32, 4), QPointF(32, 60));
-        p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(QColor(150, 155, 165));
-        const QPointF left[] = {{26, 14}, {26, 50}, {6, 50}};
-        p.drawPolygon(left, 3);
-        p.setBrush(QColor(210, 63, 210));
-        const QPointF right[] = {{38, 14}, {38, 50}, {58, 50}};
-        p.drawPolygon(right, 3);
+    const QColor green(0x3F, 0xA3, 0x4D), dark(0x23, 0x70, 0x2F), light(0xBF, 0xE3, 0xC4);
+        p.setPen(QPen(dark, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(green);
+        p.drawPolygon(QPolygonF({{27, 8}, {27, 56}, {4, 56}}));
+        p.setBrush(light);
+        p.drawPolygon(QPolygonF({{37, 8}, {37, 56}, {60, 56}}));
+        p.setPen(QPen(dark, 2.5, Qt::DashLine));
+        p.drawLine(QPointF(32, 2), QPointF(32, 62));
     }, true);
 }
 
@@ -1030,7 +1028,13 @@ QIcon subShapeType(TopAbs_ShapeEnum type) {
 }
 
 QIcon translation() {
-    return renderPixels(pixelicons::icon(pixelicons::Icon::Translation));
+    // Transformations: flat green. A big arrow.
+    return render([](QPainter& p) {
+    const QColor green(0x3F, 0xA3, 0x4D), dark(0x23, 0x70, 0x2F), light(0xBF, 0xE3, 0xC4);
+        p.setPen(QPen(dark, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(green);
+        p.drawPolygon(QPolygonF({{6, 24}, {36, 24}, {36, 10}, {60, 32}, {36, 54}, {36, 40}, {6, 40}}));
+    }, true);
 }
 
 QIcon moveTo() {
@@ -1038,7 +1042,24 @@ QIcon moveTo() {
 }
 
 QIcon rotation() {
-    return renderPixels(pixelicons::icon(pixelicons::Icon::Rotation));
+    // A big curled arrow (flat green).
+    return render([](QPainter& p) {
+    const QColor green(0x3F, 0xA3, 0x4D), dark(0x23, 0x70, 0x2F), light(0xBF, 0xE3, 0xC4);
+        QPainterPath arc;
+        arc.arcMoveTo(QRectF(10, 10, 44, 44), 120);
+        arc.arcTo(QRectF(10, 10, 44, 44), 120, 270);
+        p.setPen(QPen(dark, 15, Qt::SolidLine, Qt::FlatCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(arc);
+        p.setPen(QPen(green, 9, Qt::SolidLine, Qt::FlatCap));
+        p.drawPath(arc);
+        const QPointF end = arc.currentPosition();  // at 30 degrees: the head, pointing along the turn
+        const double a = (120.0 + 270.0) * M_PI / 180, tx = -std::sin(a), ty = -std::cos(a);  // (screen y down)
+        const QPointF dir(tx, ty), side(-ty, tx);
+        p.setPen(QPen(dark, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(green);
+        p.drawPolygon(QPolygonF({end + side * 13, end - side * 13, end + dir * 16}));
+    }, true);
 }
 
 QIcon fitSelected() {
@@ -1337,7 +1358,15 @@ QIcon revolution() {
 }
 
 QIcon scale() {
-    return renderPixels(pixelicons::icon(pixelicons::Icon::Scale));
+    // A square in a bigger square (flat green).
+    return render([](QPainter& p) {
+    const QColor green(0x3F, 0xA3, 0x4D), dark(0x23, 0x70, 0x2F), light(0xBF, 0xE3, 0xC4);
+        p.setPen(QPen(dark, 3, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.setBrush(light);
+        p.drawRect(QRectF(6, 6, 52, 52));
+        p.setBrush(green);
+        p.drawRect(QRectF(6, 30, 28, 28));
+    }, true);
 }
 
 QIcon removeSubShapes() {
@@ -1368,7 +1397,19 @@ QIcon cut() {
 }
 
 QIcon projection() {
-    return renderPixels(pixelicons::icon(pixelicons::Icon::Projection));
+    // A shape above a plane, its projection on it (flat green).
+    return render([](QPainter& p) {
+    const QColor green(0x3F, 0xA3, 0x4D), dark(0x23, 0x70, 0x2F), light(0xBF, 0xE3, 0xC4);
+        p.setPen(QPen(dark, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(light);
+        p.drawPolygon(QPolygonF({{2, 50}, {42, 50}, {62, 36}, {22, 36}}));  // the plane
+        p.setBrush(green);
+        p.drawPolygon(QPolygonF({{20, 46}, {38, 46}, {44, 40}, {26, 40}}));  // the projection
+        p.drawPolygon(QPolygonF({{20, 16}, {38, 16}, {44, 6}, {26, 6}}));    // the shape
+        p.setPen(QPen(dark, 2.5, Qt::DashLine));
+        p.drawLine(QPointF(20, 18), QPointF(20, 44));
+        p.drawLine(QPointF(38, 18), QPointF(38, 44));
+    }, true);
 }
 
 QIcon normal() {
