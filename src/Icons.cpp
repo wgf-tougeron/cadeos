@@ -871,7 +871,7 @@ QIcon mirror() {
         p.drawPolygon(QPolygonF({{37, 8}, {37, 56}, {60, 56}}));
         p.setPen(QPen(dark, 2.5, Qt::DashLine));
         p.drawLine(QPointF(32, 2), QPointF(32, 62));
-    }, true);
+    });  // (crisp when the icons are pixelated)
 }
 
 QIcon sew() {
@@ -1034,7 +1034,7 @@ QIcon translation() {
         p.setPen(QPen(dark, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(green);
         p.drawPolygon(QPolygonF({{6, 24}, {36, 24}, {36, 10}, {60, 32}, {36, 54}, {36, 40}, {6, 40}}));
-    }, true);
+    });  // (crisp when the icons are pixelated)
 }
 
 QIcon moveTo() {
@@ -1042,24 +1042,26 @@ QIcon moveTo() {
 }
 
 QIcon rotation() {
-    // A big curled arrow (flat green).
+    // A big curled arrow (flat green): its body and head one outline.
     return render([](QPainter& p) {
     const QColor green(0x3F, 0xA3, 0x4D), dark(0x23, 0x70, 0x2F), light(0xBF, 0xE3, 0xC4);
         QPainterPath arc;
         arc.arcMoveTo(QRectF(10, 10, 44, 44), 120);
-        arc.arcTo(QRectF(10, 10, 44, 44), 120, 270);
-        p.setPen(QPen(dark, 15, Qt::SolidLine, Qt::FlatCap));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(arc);
-        p.setPen(QPen(green, 9, Qt::SolidLine, Qt::FlatCap));
-        p.drawPath(arc);
-        const QPointF end = arc.currentPosition();  // at 30 degrees: the head, pointing along the turn
-        const double a = (120.0 + 270.0) * M_PI / 180, tx = -std::sin(a), ty = -std::cos(a);  // (screen y down)
-        const QPointF dir(tx, ty), side(-ty, tx);
+        arc.arcTo(QRectF(10, 10, 44, 44), 120, 260);
+        QPainterPathStroker stroker;
+        stroker.setWidth(11);
+        stroker.setCapStyle(Qt::FlatCap);
+        QPainterPath shape = stroker.createStroke(arc);
+        const QPointF end = arc.pointAtPercent(1);
+        const double a = arc.angleAtPercent(1) * M_PI / 180;
+        const QPointF dir(std::cos(a), -std::sin(a)), side(-dir.y(), dir.x());
+        QPainterPath head;
+        head.addPolygon(QPolygonF({end + side * 13 - dir, end - side * 13 - dir, end + dir * 15, end + side * 13 - dir}));
+        shape = shape.united(head).simplified();
         p.setPen(QPen(dark, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(green);
-        p.drawPolygon(QPolygonF({end + side * 13, end - side * 13, end + dir * 16}));
-    }, true);
+        p.drawPath(shape);
+    });  // (crisp when the icons are pixelated)
 }
 
 QIcon fitSelected() {
@@ -1200,7 +1202,7 @@ QIcon newNode() {
         p.setPen(QPen(green, 6, Qt::SolidLine, Qt::RoundCap));
         p.drawLine(QPointF(44, 6), QPointF(44, 26));
         p.drawLine(QPointF(34, 16), QPointF(54, 16));
-    }, true);
+    });  // (crisp when the icons are pixelated)
 }
 
 QIcon bezierPath() {
@@ -1221,11 +1223,11 @@ QIcon bezierPath() {
         for (const QPointF& h : {ha, hb}) p.drawEllipse(h, 4.5, 4.5);
         p.setBrush(ink);
         for (const QPointF& n : {a, b}) p.drawRect(QRectF(n.x() - 5, n.y() - 5, 10, 10));
-    }, true);
+    });  // (crisp when the icons are pixelated)
 }
 
 QIcon cutPlane() {
-    return render([](QPainter& p) { paintCutCube(p, 3); }, true);
+    return render([](QPainter& p) { paintCutCube(p, 3); });  // (crisp when the icons are pixelated)
 }
 
 QIcon antialiasing() {
@@ -1366,7 +1368,7 @@ QIcon scale() {
         p.drawRect(QRectF(6, 6, 52, 52));
         p.setBrush(green);
         p.drawRect(QRectF(6, 30, 28, 28));
-    }, true);
+    });  // (crisp when the icons are pixelated)
 }
 
 QIcon removeSubShapes() {
@@ -1397,19 +1399,19 @@ QIcon cut() {
 }
 
 QIcon projection() {
-    // A shape above a plane, its projection on it (flat green).
+    // A point above a plane, projected on it (flat green).
     return render([](QPainter& p) {
     const QColor green(0x3F, 0xA3, 0x4D), dark(0x23, 0x70, 0x2F), light(0xBF, 0xE3, 0xC4);
         p.setPen(QPen(dark, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(light);
-        p.drawPolygon(QPolygonF({{2, 50}, {42, 50}, {62, 36}, {22, 36}}));  // the plane
-        p.setBrush(green);
-        p.drawPolygon(QPolygonF({{20, 46}, {38, 46}, {44, 40}, {26, 40}}));  // the projection
-        p.drawPolygon(QPolygonF({{20, 16}, {38, 16}, {44, 6}, {26, 6}}));    // the shape
+        p.drawPolygon(QPolygonF({{2, 52}, {42, 52}, {62, 36}, {22, 36}}));  // the plane
         p.setPen(QPen(dark, 2.5, Qt::DashLine));
-        p.drawLine(QPointF(20, 18), QPointF(20, 44));
-        p.drawLine(QPointF(38, 18), QPointF(38, 44));
-    }, true);
+        p.drawLine(QPointF(32, 15), QPointF(32, 42));
+        p.setPen(QPen(dark, 3));
+        p.setBrush(green);
+        p.drawEllipse(QPointF(32, 10), 7, 7);  // the point
+        p.drawEllipse(QPointF(32, 44), 5, 4);  // its projection
+    });  // (crisp when the icons are pixelated)
 }
 
 QIcon normal() {
