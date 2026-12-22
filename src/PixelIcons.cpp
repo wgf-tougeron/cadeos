@@ -1272,31 +1272,32 @@ QImage icon(Icon which) {
 
         // --- Modify ----------------------------------------------------------------------
         case Icon::Chamfer: {
-            // A cavalier cube, its front top edge cut flat: the chamfer in red.
-            const double x0 = 1, y0 = 22, w = 13, h = 12, d = 9, c = 4;
-            cavalier(im, {{QPolygonF({cav(x0, y0, 0, 0, 0), cav(x0, y0, w, 0, 0), cav(x0, y0, w, 0, h - c), cav(x0, y0, 0, 0, h - c)}), kGrayLeft},
-                          {QPolygonF({cav(x0, y0, 0, 0, h - c), cav(x0, y0, w, 0, h - c), cav(x0, y0, w, c, h), cav(x0, y0, 0, c, h)}), kRed},
-                          {QPolygonF({cav(x0, y0, 0, c, h), cav(x0, y0, w, c, h), cav(x0, y0, w, d, h), cav(x0, y0, 0, d, h)}), kGrayTop},
-                          {QPolygonF({cav(x0, y0, w, 0, 0), cav(x0, y0, w, d, 0), cav(x0, y0, w, d, h), cav(x0, y0, w, c, h), cav(x0, y0, w, 0, h - c)}), kGrayRight}});
+            // The front view (a block, its top right corner cut at 45 degrees) extruded in cavalier: the chamfer in red.
+            const double x0 = 1, y0 = 22, w = 13, h = 13, d = 8, c = 6;
+            cavalier(im, {{QPolygonF({cav(x0, y0, w, 0, 0), cav(x0, y0, w, d, 0), cav(x0, y0, w, d, h - c), cav(x0, y0, w, 0, h - c)}), kGrayRight},
+                          {QPolygonF({cav(x0, y0, 0, 0, h), cav(x0, y0, w - c, 0, h), cav(x0, y0, w - c, d, h), cav(x0, y0, 0, d, h)}), kGrayTop},
+                          {QPolygonF({cav(x0, y0, w, 0, h - c), cav(x0, y0, w, d, h - c), cav(x0, y0, w - c, d, h), cav(x0, y0, w - c, 0, h)}), kRed},
+                          {QPolygonF({cav(x0, y0, 0, 0, 0), cav(x0, y0, w, 0, 0), cav(x0, y0, w, 0, h - c), cav(x0, y0, w - c, 0, h), cav(x0, y0, 0, 0, h)}), kGrayLeft}});
             break;
         }
         case Icon::Fillet: {
-            // A cavalier cube, its front top edge rounded: the fillet in red.
-            const double x0 = 1, y0 = 22, w = 13, h = 12, d = 9, r = 5;
-            QPolygonF band, side;
-            std::vector<std::pair<double, double>> arc;  // (depth, height) along the rounding
-            for (int k = 0; k <= 8; ++k) {
-                const double a = M_PI - k * (M_PI / 2) / 8;  // from the front face up to the top
-                arc.push_back({r + r * std::cos(a), h - r + r * std::sin(a)});
+            // The front view (a block, its top right corner rounded) extruded in cavalier: the fillet in red.
+            const double x0 = 1, y0 = 22, w = 13, h = 13, d = 8, r = 6;
+            std::vector<std::pair<double, double>> arc;  // (X, Z) along the rounding, from the right side to the top
+            for (int k = 0; k <= 12; ++k) {
+                const double a = k * (M_PI / 2) / 12;
+                arc.push_back({w - r + r * std::cos(a), h - r + r * std::sin(a)});
             }
-            for (const auto& [Y, Z] : arc) band << cav(x0, y0, 0, Y, Z);
-            for (auto it = arc.rbegin(); it != arc.rend(); ++it) band << cav(x0, y0, w, it->first, it->second);
-            side << cav(x0, y0, w, 0, 0) << cav(x0, y0, w, d, 0) << cav(x0, y0, w, d, h);
-            for (auto it = arc.rbegin(); it != arc.rend(); ++it) side << cav(x0, y0, w, it->first, it->second);
-            cavalier(im, {{QPolygonF({cav(x0, y0, 0, 0, 0), cav(x0, y0, w, 0, 0), cav(x0, y0, w, 0, h - r), cav(x0, y0, 0, 0, h - r)}), kGrayLeft},
+            QPolygonF front, band;
+            front << cav(x0, y0, 0, 0, 0) << cav(x0, y0, w, 0, 0);
+            for (const auto& [X, Z] : arc) front << cav(x0, y0, X, 0, Z);
+            front << cav(x0, y0, 0, 0, h);
+            for (const auto& [X, Z] : arc) band << cav(x0, y0, X, 0, Z);
+            for (auto it = arc.rbegin(); it != arc.rend(); ++it) band << cav(x0, y0, it->first, d, it->second);
+            cavalier(im, {{QPolygonF({cav(x0, y0, w, 0, 0), cav(x0, y0, w, d, 0), cav(x0, y0, w, d, h - r), cav(x0, y0, w, 0, h - r)}), kGrayRight},
+                          {QPolygonF({cav(x0, y0, 0, 0, h), cav(x0, y0, w - r, 0, h), cav(x0, y0, w - r, d, h), cav(x0, y0, 0, d, h)}), kGrayTop},
                           {band, kRed},
-                          {QPolygonF({cav(x0, y0, 0, r, h), cav(x0, y0, w, r, h), cav(x0, y0, w, d, h), cav(x0, y0, 0, d, h)}), kGrayTop},
-                          {side, kGrayRight}});
+                          {front, kGrayLeft}});
             break;
         }
         case Icon::Split: {
