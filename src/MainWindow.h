@@ -1312,9 +1312,8 @@ private:
     sketch::Sketch mySketch;
     QTreeWidget* mySketchTree = nullptr;  // the sketch's elements and constraints, while sketching
     // While sketching: tabs over the trees, the study's (Tree: its buttons, find field and tree) and the sketch's.
-    class QTabBar* mySketchTabs = nullptr;
+    QDockWidget* mySketchDock = nullptr;
     QWidget* myTreePage = nullptr;
-    void showSketchTab(bool sketch);
     bool projectSelectionIntoSketch();
     bool projectEdgeIntoSketch(const TopoDS_Edge& edge, const Part* owner, QString& why);
     // While sketching, Ctrl+Z undoes the last change, the sketch's or the study's (an eye, a deletion...): their order

@@ -2863,15 +2863,6 @@ void MainWindow::createSidePanel() {
     auto* treeBox = new QWidget;
     auto* treeLayout = new QVBoxLayout(treeBox);
     treeLayout->setContentsMargins(0, 0, 0, 0);
-    // While sketching, two tabs: the study's tree (its buttons, find field, tree) and the sketch's.
-    mySketchTabs = new QTabBar;
-    mySketchTabs->addTab("Tree");
-    mySketchTabs->addTab("Sketch");
-    mySketchTabs->setExpanding(false);
-    mySketchTabs->setDrawBase(false);
-    mySketchTabs->hide();
-    treeLayout->addWidget(mySketchTabs);
-    connect(mySketchTabs, &QTabBar::currentChanged, this, [this](int index) { showSketchTab(index == 1); });
     myTreePage = new QWidget;
     auto* pageLayout = new QVBoxLayout(myTreePage);
     pageLayout->setContentsMargins(0, 0, 0, 0);
@@ -3056,8 +3047,7 @@ void MainWindow::createSidePanel() {
     mySketchTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     mySketchTree->setMouseTracking(true);
     mySketchTree->setExpandsOnDoubleClick(false);
-    mySketchTree->hide();
-    treeLayout->addWidget(mySketchTree);
+    // (its own panel, Sketch, over the tree's while sketching: below)
     connect(mySketchTree, &QTreeWidget::itemSelectionChanged, this, &MainWindow::sketchTreeSelectionChanged);
     connect(mySketchTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item) { sketchTreeClicked(item); });
     connect(mySketchTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
@@ -3100,6 +3090,15 @@ void MainWindow::createSidePanel() {
     myDock->setWidget(treeBox);
     myDock->setMinimumWidth(120);  // narrow: the buttons above show their icon only
     addDockWidget(Qt::RightDockWidgetArea, myDock);  // the tree on the right, Operation / Info on the left
+    // While sketching: the sketch's elements and constraints, a panel over the tree's (their tabs).
+    mySketchDock = new QDockWidget("Sketch", this);
+    mySketchDock->setObjectName("SketchDock");
+    mySketchDock->setFeatures(features);
+    mySketchDock->setWidget(mySketchTree);
+    mySketchDock->setMinimumWidth(120);
+    addDockWidget(Qt::RightDockWidgetArea, mySketchDock);
+    tabifyDockWidget(myDock, mySketchDock);
+    mySketchDock->hide();
     // The saved cameras: their own panel, above the tree (issue 187).
     myCamerasDock = new QDockWidget("Cameras", this);
     myCamerasDock->setObjectName("CamerasDock");
@@ -12432,6 +12431,7 @@ void MainWindow::restoreLayout() {
     const auto s = openSettings();
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
+    if (mySketchDock && !mySketching) mySketchDock->hide();  // (saved while sketching: only while sketching)
     // (Restoring a dock gives it its content's minimum width: the tree can be narrow.)
     myDock->setMinimumWidth(120);
     // A layout saved before the Cameras panel existed: above the tree.
@@ -16204,11 +16204,6 @@ void MainWindow::editSelectedSketch() {
     sketchChanged();
 }
 
-void MainWindow::showSketchTab(bool sketch) {
-    myTreePage->setVisible(!sketch);
-    mySketchTree->setVisible(sketch);
-}
-
 /// The sketch mode, on a plane: the toolbars give way to the sketch's; the
 /// active view faces the plane; the left button draws.
 void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
@@ -16264,9 +16259,10 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     }
     mySketchTreeKey.clear();
     mySketchTree->setPalette(myTree->palette());  // the selection in the active channel's color
-    mySketchTabs->show();
-    if (mySketchTabs->currentIndex() == 1) showSketchTab(true);
-    else mySketchTabs->setCurrentIndex(1);  // (the sketch's tab first)
+    mySketchTree->show();
+    if (!tabifiedDockWidgets(myDock).contains(mySketchDock)) tabifyDockWidget(myDock, mySketchDock);
+    mySketchDock->show();  // over the tree's panel (their tabs), in front
+    mySketchDock->raise();
     for (Viewer* v : myViews) {
         v->setSketchMode(true);
         v->setHoverEnabled(false);
@@ -18005,8 +18001,8 @@ void MainWindow::finishSketch(bool accept) {
     mySketchHiddenBars.clear();
     for (QAction* a : mySketchDisabledActs) a->setEnabled(true);
     mySketchDisabledActs.clear();
-    mySketchTabs->hide();
-    mySketchTree->hide();
+    mySketchDock->hide();
+    // (the sketch's tree stays in its panel, hidden with it)
     mySketchTree->clear();
     myTreePage->show();
     if (QTreeWidgetItem* it = mySketchEdited ? itemFor(mySketchEdited) : nullptr) {
