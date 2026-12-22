@@ -4642,7 +4642,10 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
     myPanel = panel;
     connect(panel, &OperationPanel::expectedInputChanged, this,
             &MainWindow::applyPanelSelectionMode);
-    connect(panel, &OperationPanel::expectedInputChanged, this, [this] { syncPanelField(); });
+    connect(panel, &OperationPanel::expectedInputChanged, this, [this] {
+        syncPanelField();
+        updateBlindSources();  // (their carriers clickable or not)
+    });
     if (auto* op = qobject_cast<OpPanel*>(panel)) connect(op, &OpPanel::channelChosen, this, &MainWindow::panelChannelChosen);
     myPanelFieldKey.clear();
     connect(panel, &OperationPanel::inputsChanged, this, &MainWindow::updateInputMarker);
@@ -6311,6 +6314,10 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
 
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
+    if (accept && mySourcePreview && myOpPanel) {  // nothing done yet: its sources only
+        showError(myOpPanel->statusText().isEmpty() ? QString("Nothing done yet.") : myOpPanel->statusText());
+        return;
+    }
     if (accept && myOp == Op::CutPlane && myOpPanel) {  // its hatching: the next cutting plane's
         auto settings = openSettings();
         const QStringList hatchings = {"Lines", "Crossed", "Plain"};
@@ -6701,10 +6708,12 @@ void MainWindow::finishOperation(bool accept) {
         myChannels[size_t(start)] = Channel();  // it lives in the view and the tree
     }
     myActiveChannelAtStart = -1;
-    if (!myOpHiddenParts.empty()) {  // the hidden tools come back
+    if (!myOpHiddenParts.empty() || !myOpBlindParts.empty()) {  // the hidden tools / blind sources come back
         myOpHiddenParts.clear();
+        myOpBlindParts.clear();
         updateVisibility();
     }
+    mySourcePreview = false;
     showStartGhosts({});
     myPropsScroll->show();
     refreshProperties();
@@ -6768,7 +6777,9 @@ void MainWindow::updateInputMarker() {
     };
     // Change color: the colors themselves are the feedback (no white over them);
     // the panel's "Show original" unchecked: none either.
-    const bool show = myOpPanel && myOp != Op::ChangeColor && myOpPanel->option("showOriginal");
+    const bool lookOnly = myOp == Op::ChangeColor || myOp == Op::Transparency || myOp == Op::Deflection ||
+                          myOp == Op::Triangulate || myOp == Op::CutPlane;
+    const bool show = myOpPanel && !lookOnly && !(myOpPanel->hasOption("hideSources") && myOpPanel->option("hideSources"));
     // The main field (the shapes processed): the original, in white, always (Reverse: with its
     // orientation, the start). The other fields (axis, tools...) in red when frozen: the active one is the
     // selection itself (in its channel's color), unless its channel is not the active one.
@@ -8116,7 +8127,8 @@ void MainWindow::updateVisibility() {
         // Shown in a view: itself and every folder above it, in that view.
         auto shownIn = [&](int view) {
             // (a ghost: only while Show ghosts is down, issue 240)
-            return p != mySketchEdited && !hiddenForOp(p, view) && p->lookIn(view).visible && ancestorsVisibleIn(it, view) &&
+            return p != mySketchEdited && !hiddenForOp(p, view) && !(blindForOp(p, view) && !myBlindPickable) &&
+                   p->lookIn(view).visible && ancestorsVisibleIn(it, view) &&
                    (!p->ghost || (myGhostsButton && myGhostsButton->isChecked()));
         };
         const bool parentVisible = ancestorsVisibleIn(it, activeViewId());
@@ -9821,10 +9833,8 @@ void MainWindow::startOp(Op op) {
     // (the sources: the first field's shapes, whatever its name: Shapes, Edges of fillets / chamfers...)
     if (!p->mainFieldName().isEmpty() && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
         op != Op::Triangulate && op != Op::CutPlane && !sketchPlane)
-        // Checked by default where the result lies over its sources (the same place).
-        p->addOption(-1, "hideSources", "Hide sources",
-                     op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
-                         op == Op::Chamfer || op == Op::Fuse || op == Op::Cut || op == Op::MergeEdges);  // (not Duplicate / Detach: issue 198)
+        // Unchecked by default: where the result lies over its sources, they are blind meanwhile (updateBlindSources).
+        p->addOption(-1, "hideSources", "Hide sources", false);
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
     // Hide parents (issue 234): the sources (not the tools) hidden once the result is made, when they stay (a new
     // object: Make a copy, Fuse...). Always checked where the result lies over them, else as in the Preferences.
@@ -9843,8 +9853,7 @@ void MainWindow::startOp(Op op) {
     // Change color (its colors are the feedback); this box hides them.
     // (not for the looks: color, transparency, precision, triangulation, issue 180; nor the primitives: nothing they are
     // made from to show)
-    if (!lookOnly && op != Op::Primitive)
-        p->addOption(-1, "showOriginal", "Show original", gOptions.showOriginal);
+    // (Show original is gone: the white inputs are drawn unless Hide sources is checked.)
     if (!lookOnly) {
         // Preview: off by itself when the inputs are big (Preferences: Preview limit);
         // OK computes the result anyway.
@@ -10115,8 +10124,29 @@ void MainWindow::updateOp() {
     }
     {
         ComputeScope scope(this);
+        mySourcePreview = false;
         updateOpNow();
+        // Result over the sources: no result yet (or an error), the preview is the sources themselves.
+        if (!myStopAsked && myOpPanel && resultOverSources() && !myOpResult && myOpPanel->hasOption("preview") &&
+            myOpPanel->option("preview")) {
+            std::vector<TopoDS_Shape> sources;
+            std::set<const Part*> seen;
+            for (const TopoDS_Shape& s : myOpPanel->shapes(myOpPanel->mainFieldName())) {
+                int index = 0;
+                const Part* owner = wholePartOf(s);
+                if (!owner) owner = subShapeOwner(s, index);
+                if (owner && seen.insert(owner).second) sources.push_back(owner->shape);
+            }
+            if (!sources.empty()) {
+                const QString status = myOpPanel->statusText();
+                const bool isError = myOpPanel->statusIsError();
+                setOpResult(PrimKind::Compound, "Preview", oneOrCompound(sources), {});
+                myOpPanel->setStatus(status, isError);
+                mySourcePreview = true;
+            }
+        }
     }
+    updateBlindSources();
     if (myStopAsked) {  // stopped: no preview (it would be as slow again); OK computes the result
         myStopAsked = false;
         myRecomputeWanted = false;
@@ -10135,6 +10165,33 @@ void MainWindow::updateOp() {
         QTimer::singleShot(0, this, &MainWindow::updateOp);
     }
     syncPanelProxies();
+}
+
+bool MainWindow::resultOverSources() const {
+    const Op op = myOp;
+    return op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
+           op == Op::Chamfer || op == Op::Fuse || op == Op::Cut || op == Op::MergeEdges;
+}
+
+void MainWindow::updateBlindSources() {
+    std::set<int> blind;
+    bool pickable = false;
+    if (myOpPanel && resultOverSources() && myOpResult && !myQuietRemake &&
+        !(myOpPanel->hasOption("hideSources") && myOpPanel->option("hideSources"))) {
+        const QString main = myOpPanel->mainFieldName();
+        for (const TopoDS_Shape& s : myOpPanel->shapes(main)) {
+            int index = 0;
+            const Part* owner = wholePartOf(s);
+            if (!owner) owner = subShapeOwner(s, index);
+            if (owner) blind.insert(owner->id);
+        }
+        // Clicks "blind" on them only while their sub-shapes are asked for: otherwise they let the clicks through.
+        pickable = myOpPanel->activeFieldKey().startsWith(main + ":");
+    }
+    if (blind == myOpBlindParts && pickable == myBlindPickable) return;
+    myOpBlindParts = blind;
+    myBlindPickable = pickable;
+    updateVisibility();
 }
 
 void MainWindow::syncPanelProxies() {
@@ -10157,8 +10214,9 @@ void MainWindow::updateOpNow() {
     myOpWarning.clear();
     scheduleKeyHints();
     // "Show original" toggled: the white inputs shown / hidden.
-    if (myOpPanel && myOpPanel->option("showOriginal") != myShowOriginal) {
-        myShowOriginal = myOpPanel->option("showOriginal");
+    // Hide sources toggled: the white inputs hidden / shown with them.
+    if (myOpPanel && (myOpPanel->hasOption("hideSources") && myOpPanel->option("hideSources")) != !myShowOriginal) {
+        myShowOriginal = !(myOpPanel->hasOption("hideSources") && myOpPanel->option("hideSources"));
         updateInputMarker();
     }
     OpPanel* p = myOpPanel;
@@ -13245,7 +13303,6 @@ void MainWindow::showPreferences(const QString& openTab) {
     optionBox("Delete the sources", gOptions.deleteSources, "operations/deleteSources");
     optionBox("Hide parents (always where the result lies over them: fillet, split, fuse...)", gOptions.hideParents,
               "operations/hideParents");
-    optionBox("Show original", gOptions.showOriginal, "operations/showOriginal");
     optionBox("Preview", gOptions.preview, "operations/preview");
     auto* onTop = new QComboBox;
     onTop->addItems({"Without faces only", "Always", "Never"});
@@ -15312,7 +15369,9 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
     std::set<int> meshViews;  // its mesh drawn there instead
     for (Viewer* v : myViews) {
         const Part::ViewLook look = p->lookIn(v->id());
-        if (p == mySketchEdited || hiddenForOp(p, v->id()) || !look.visible || !ancestorsVisibleIn(item, v->id())) continue;
+        if (p == mySketchEdited || hiddenForOp(p, v->id()) || blindForOp(p, v->id()) || !look.visible ||
+            !ancestorsVisibleIn(item, v->id()))
+            continue;
         if (mesh && mesh->views.count(v->id())) {
             meshViews.insert(v->id());
             continue;

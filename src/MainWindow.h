@@ -315,6 +315,15 @@ private:
     // The channels when the operation started: given back by Cancel (issue 166).
     std::set<int> myOpHiddenParts;  // Hide tools: not drawn in the active view during the operation
     bool hiddenForOp(const Part* p, int view) const { return myOpHiddenParts.count(p->id) && view == activeViewId(); }
+    // Operations whose result lies over their sources (split, fillet...): the preview always shown (the sources
+    // themselves until there is a result); meanwhile the sources are blind: not drawn in the active view, their
+    // carriers there clickable only while the main field (their sub-shapes) is active.
+    bool resultOverSources() const;  // (the operation open)
+    std::set<int> myOpBlindParts;
+    bool myBlindPickable = false;
+    bool mySourcePreview = false;  // the preview is only the sources (nothing done yet): OK refused
+    bool blindForOp(const Part* p, int view) const { return myOpBlindParts.count(p->id) && view == activeViewId(); }
+    void updateBlindSources();
     // Objects moving themselves (translation... without copy), Hide sources unchecked: drawn at their start
     // too (active view, not selectable), by object id.
     std::map<int, Handle(AIS_Shape)> myStartGhosts;
