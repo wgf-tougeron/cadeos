@@ -5251,9 +5251,11 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     for (Part* p : parts)
         if (p->hasHiddenSubShapes()) ownerHasHidden = true;
     using ES = icons::EyeState;
-    if (myEditAct && myEditAct->isEnabled()) {
-        menu.addAction(myEditAct);
-        if (myEditSketchAct && myEditSketchAct->isEnabled()) menu.addAction(myEditSketchAct);  // (a sketch: its drawing)
+    const bool oneSketch = myEditSketchAct && !mySketching && selectedSketch();
+    if (oneSketch) myEditSketchAct->setEnabled(true);  // (the selection just made by this click)
+    if ((myEditAct && myEditAct->isEnabled()) || oneSketch) {
+        if (myEditAct && myEditAct->isEnabled()) menu.addAction(myEditAct);
+        if (oneSketch) menu.addAction(myEditSketchAct);  // (a sketch: its drawing)
         menu.addSeparator();
     }
     if (!parts.empty() || facesOrSolids)

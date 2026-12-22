@@ -329,7 +329,10 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
         else emit changed();
     });
     static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "hideTools", "hideSources", "hideParents"};
-    if (tab < 0 && general.contains(name)) {  // the general options side by side, two per row
+    if (name == "onTop" || name == "hideParents") {  // shown by commands of their own (Above all, under OK): no place here
+        box->setParent(this);
+        box->hide();
+    } else if (tab < 0 && general.contains(name)) {  // the general options side by side, two per row
         if (!myGeneral) {
             auto* grid = new QWidget;
             myGeneral = new QGridLayout(grid);
