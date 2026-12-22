@@ -302,6 +302,7 @@ constexpr int kKeySpace = 4;     // held: left / right orbit instead of panning
 // Shortcut registry roles of the operation panel's buttons.
 constexpr int kRolePanelOk = -3;
 constexpr int kRolePanelAgain = -4;
+constexpr int kRolePanelOk2 = -6, kRolePanelAgain2 = -7;  // (their second keys)
 constexpr int kRolePanelCancel = -5;
 // M ("mouse"): the left click, by the letter it types (its place differs between
 // QWERTY and AZERTY). N is the normal constraint of the E extrusion.
@@ -2211,9 +2212,13 @@ void MainWindow::buildShortcutRegistry() {
         myShortcuts.push_back({QString("key/nav%1").arg(role), keys, label, QKeySequence(), nullptr, role});
     // Operation panels: keys of their buttons (Cancel is Esc, fixed).
     const QString panel = "Operation panel";
-    myShortcuts.push_back({"panel/ok", panel, "OK", QKeySequence(Qt::Key_Return), nullptr, kRolePanelOk});
-    myShortcuts.push_back({"panel/again", panel, "OK & Continue", QKeySequence(Qt::CTRL | Qt::Key_Return), nullptr,
+    // (Alt+A: under the fingers, as Salome's Apply and Close; Return / Ctrl+Return as well)
+    myShortcuts.push_back({"panel/ok", panel, "OK", QKeySequence(Qt::ALT | Qt::Key_A), nullptr, kRolePanelOk});
+    myShortcuts.push_back({"panel/ok2", panel, "OK (another key)", QKeySequence(Qt::Key_Return), nullptr, kRolePanelOk2});
+    myShortcuts.push_back({"panel/again", panel, "OK & Continue", QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_A), nullptr,
                            kRolePanelAgain});
+    myShortcuts.push_back({"panel/again2", panel, "OK & Continue (another key)", QKeySequence(Qt::CTRL | Qt::Key_Return),
+                           nullptr, kRolePanelAgain2});
     myShortcuts.push_back({"panel/cancel", panel, "Cancel", QKeySequence(Qt::Key_Escape), nullptr, kRolePanelCancel});
 }
 
@@ -2395,6 +2400,8 @@ void MainWindow::applyShortcuts() {
         else if (e.role == -2) myClickKey = key;
         else if (e.role == kRolePanelOk) myPanelOkKey = key;
         else if (e.role == kRolePanelAgain) myPanelAgainKey = key;
+        else if (e.role == kRolePanelOk2) myPanelOkKey2 = key;
+        else if (e.role == kRolePanelAgain2) myPanelAgainKey2 = key;
         else if (e.role == kRolePanelCancel) continue;  // Esc, fixed
         else myNavKeys[e.role] = key;
     }
@@ -2465,6 +2472,8 @@ void MainWindow::showShortcuts() {
                        : e.role == -2                 ? myClickKey
                        : e.role == kRolePanelOk       ? myPanelOkKey
                        : e.role == kRolePanelAgain    ? myPanelAgainKey
+                       : e.role == kRolePanelOk2      ? myPanelOkKey2
+                       : e.role == kRolePanelAgain2   ? myPanelAgainKey2
                        : e.role == kRolePanelCancel   ? QKeySequence(Qt::Key_Escape)
                                                       : myNavKeys[e.role]);
     std::vector<QKeySequenceEdit*> edits;
@@ -2487,6 +2496,8 @@ void MainWindow::showShortcuts() {
                                     std::any_of(users.begin(), users.end(), [&](size_t i) {
                                         return myShortcuts[i].role != kRolePanelOk &&
                                                myShortcuts[i].role != kRolePanelAgain &&
+                                               myShortcuts[i].role != kRolePanelOk2 &&
+                                               myShortcuts[i].role != kRolePanelAgain2 &&
                                                myShortcuts[i].role != kRolePanelCancel;
                                     });
             if (users.size() < 2 && !isReserved) continue;
@@ -4671,15 +4682,16 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
         connect(cancel, &QPushButton::clicked, this, [this] { finishOperation(false); });
         buttons->addWidget(cancel);
         if (qobject_cast<OpPanel*>(panel)) {
-            auto* again = new QPushButton(style()->standardIcon(QStyle::SP_BrowserReload), "OK && &Continue");
+            auto* again = new QPushButton(style()->standardIcon(QStyle::SP_BrowserReload), "OK && Continue");
             again->setObjectName("okContinue");
-            again->setToolTip(QString("OK & Continue (%1, Alt+C)").arg(myPanelAgainKey.toString(QKeySequence::NativeText)));
+            again->setToolTip(QString("OK & Continue (%1, %2)")
+                                  .arg(myPanelAgainKey.toString(QKeySequence::NativeText), myPanelAgainKey2.toString(QKeySequence::NativeText)));
             connect(again, &QPushButton::clicked, this, &MainWindow::okAndContinue);
             buttons->addWidget(again);
         }
-        auto* ok = new QPushButton(style()->standardIcon(QStyle::SP_DialogOkButton), "&OK");
+        auto* ok = new QPushButton(style()->standardIcon(QStyle::SP_DialogOkButton), "OK");
         ok->setObjectName("ok");
-        ok->setToolTip(QString("OK (%1, Alt+O)").arg(myPanelOkKey.toString(QKeySequence::NativeText)));
+        ok->setToolTip(QString("OK (%1, %2)").arg(myPanelOkKey.toString(QKeySequence::NativeText), myPanelOkKey2.toString(QKeySequence::NativeText)));
         connect(ok, &QPushButton::clicked, this, [this] { finishOperation(true); });
         buttons->addWidget(ok);
         boxLayout->addLayout(buttons);
@@ -13967,8 +13979,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         // Typing in a field or a table of the panel: Return only ends that value.
         const bool typing = focus && myPanelBox && myPanelBox->isAncestorOf(focus) &&
                             (qobject_cast<QLineEdit*>(focus) || qobject_cast<QAbstractItemView*>(focus));
-        const bool isOk = !myPanelOkKey.isEmpty() && pressed == myPanelOkKey && !typing;
-        const bool isAgain = !myPanelAgainKey.isEmpty() && pressed == myPanelAgainKey;
+        // (a key with Alt or Ctrl works while typing too; Return alone ends the value typed)
+        const bool isOk = ((!myPanelOkKey.isEmpty() && pressed == myPanelOkKey) || (!myPanelOkKey2.isEmpty() && pressed == myPanelOkKey2)) &&
+                          (!typing || (key->modifiers() & (Qt::AltModifier | Qt::ControlModifier)));
+        const bool isAgain = (!myPanelAgainKey.isEmpty() && pressed == myPanelAgainKey) ||
+                             (!myPanelAgainKey2.isEmpty() && pressed == myPanelAgainKey2);
         if ((isOk || isAgain) && !renaming && !QApplication::activeModalWidget() &&
             QApplication::activeWindow() == this && watched == (focus ? focus : static_cast<QWidget*>(this))) {
             const bool again = isAgain;

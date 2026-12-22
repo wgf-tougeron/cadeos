@@ -1120,6 +1120,7 @@ private:
     std::map<int, QKeySequence> myNavKeys;  // navigation role -> key (none by default)
     QKeySequence myClickKey;                // key acting as the left mouse button
     QKeySequence myPanelOkKey, myPanelAgainKey;  // operation panel: OK, OK & Continue
+    QKeySequence myPanelOkKey2, myPanelAgainKey2;  // (their second keys)
     /// Keyboard shortcuts: every menu entry, plus keys without menu entries.
     struct ShortcutEntry {
         QString id;        // stable key in the preferences
