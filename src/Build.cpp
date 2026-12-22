@@ -36,6 +36,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <Message_ProgressIndicator.hxx>
 #include <BRepAlgoAPI_BuilderAlgo.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
@@ -161,7 +162,7 @@ TopoDS_Shell sewIntoShell(const TopTools_IndexedMapOfShape& faces, int* pieces) 
     }
     BRepBuilderAPI_Sewing sewing(kTolerance);
     for (int i = 1; i <= faces.Extent(); ++i) sewing.Add(faces(i));
-    sewing.Perform();
+    sewing.Perform(build::progress());
     const TopoDS_Shape sewn = sewing.SewedShape();
     TopoDS_Shell shell;
     for (TopExp_Explorer ex(sewn, TopAbs_SHELL); ex.More(); ex.Next()) {
@@ -179,7 +180,7 @@ std::vector<TopoDS_Shape> shellsOf(const TopTools_IndexedMapOfShape& faces, doub
     if (faces.Extent() > 1) {
         BRepBuilderAPI_Sewing sewing(tolerance);
         for (int i = 1; i <= faces.Extent(); ++i) sewing.Add(faces(i));
-        sewing.Perform();
+        sewing.Perform(build::progress());
         sewn = sewing.SewedShape();
     }
     std::vector<TopoDS_Shape> shells;
@@ -652,7 +653,7 @@ TopoDS_Shape extrusion(const TopoDS_Shape& shape, const gp_Vec& vector, QString*
             along = vector * 2;
         }
         BRepPrimAPI_MakePrism prism(base, along, Standard_True);  // copies the base
-        prism.Build();
+        prism.Build(progress());
         if (!prism.IsDone()) return fail(error, "This shape cannot be extruded.");
         return prism.Shape();
     } catch (const Standard_Failure& e) {
@@ -685,7 +686,7 @@ TopoDS_Shape loft(const TopoDS_Wire& a, const TopoDS_Wire& b, bool solid) {
     sections.CheckCompatibility(Standard_False);  // same topology: keep the correspondence
     sections.AddWire(a);
     sections.AddWire(b);
-    sections.Build();
+    sections.Build(progress());
     return sections.IsDone() ? sections.Shape() : TopoDS_Shape();
 }
 
@@ -1068,7 +1069,7 @@ TopoDS_Shape twistedWire(const TopoDS_Wire& wire, const gp_Pnt& from, const gp_V
     } else {
         pipe.Add(wire, Standard_False, Standard_False);
     }
-    pipe.Build();
+    pipe.Build(progress());
     if (!pipe.IsDone()) {
         fail(error, "The turning extrusion failed.");
         return TopoDS_Shape();
@@ -1143,7 +1144,7 @@ TopoDS_Shape pipeWire(const TopoDS_Wire& wire, const TopoDS_Wire& spine, const T
     if (!auxiliary.IsNull()) pipe.SetMode(auxiliary, Standard_False, BRepFill_NoContact);
     if (!law.IsNull()) pipe.SetLaw(wire, law, Standard_False, Standard_False);
     else pipe.Add(wire, Standard_False, Standard_False);
-    pipe.Build();
+    pipe.Build(progress());
     if (!pipe.IsDone()) return TopoDS_Shape();
     if (solid && !pipe.MakeSolid()) return TopoDS_Shape();
     return pipe.Shape();
@@ -1288,7 +1289,7 @@ TopoDS_Shape revolution(const TopoDS_Shape& shape, const TopoDS_Shape& axis, dou
             angle = std::min(2 * angle, 2 * M_PI);
         }
         BRepPrimAPI_MakeRevol revol(base, ax, angle, Standard_True);
-        revol.Build();
+        revol.Build(progress());
         if (!revol.IsDone()) return fail(error, "This shape cannot be revolved around this axis.");
         return revol.Shape();
     } catch (const Standard_Failure& e) {
@@ -1347,7 +1348,7 @@ TopoDS_Shape split(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& t
         BRepAlgoAPI_Splitter splitter;
         splitter.SetArguments(listOf({shape}));
         splitter.SetTools(listOf(tools));
-        splitter.Build();
+        splitter.Build(progress());
         if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The shape cannot be split.");
         return splitter.Shape();
     } catch (const Standard_Failure& e) {
@@ -1520,7 +1521,7 @@ TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<FilletContour>&
                 maker.SetRadius(uAndR, ic, j);
             }
         }
-        maker.Build();
+        maker.Build(progress());
         if (!maker.IsDone()) {
             if (maker.NbFaultyContours() > 0)
                 return fail(error, QString("The fillet fails on contour %1 (radius too big?).").arg(maker.FaultyContour(1)));
@@ -1580,7 +1581,7 @@ TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<FilletContour>
             if (mode == 1) maker.Add(a, b, edge, face);
             else maker.AddDA(a, b * M_PI / 180.0, edge, face);
         }
-        maker.Build();
+        maker.Build(progress());
         if (!maker.IsDone()) return fail(error, "The chamfer cannot be made (distance too big?).");
         return maker.Shape();
     } catch (const Standard_Failure& e) {
@@ -1606,7 +1607,7 @@ TopoDS_Shape splitBetweenParts(const TopoDS_Shape& compound, QString* error) {
     try {
         BRepAlgoAPI_Splitter splitter;
         splitter.SetArguments(listOf(parts));  // the arguments split one another
-        splitter.Build();
+        splitter.Build(progress());
         if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The parts cannot be split.");
         return splitter.Shape();
     } catch (const Standard_Failure& e) {
@@ -1623,7 +1624,7 @@ bool splitTogether(const std::vector<TopoDS_Shape>& shapes, std::vector<TopoDS_S
     try {
         BRepAlgoAPI_Splitter splitter;
         splitter.SetArguments(listOf(shapes));  // the arguments split one another
-        splitter.Build();
+        splitter.Build(progress());
         if (!splitter.IsDone() || splitter.HasErrors()) {
             if (error) *error = "The shapes cannot be split.";
             return false;
@@ -1685,7 +1686,7 @@ TopoDS_Shape splitSubShapesTogether(const TopoDS_Shape& shape, const std::vector
         BRepAlgoAPI_Splitter splitter;
         splitter.SetArguments(listOf({shape}));
         splitter.SetTools(listOf({cuts}));
-        splitter.Build();
+        splitter.Build(progress());
         if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The shape cannot be split.");
         if (pieces) {
             TopoDS_Compound all;
@@ -1730,7 +1731,7 @@ TopoDS_Shape splitSubShapes(const TopoDS_Shape& shape, const std::vector<TopoDS_
         BRepAlgoAPI_Splitter splitter;
         splitter.SetArguments(listOf({shape}));
         splitter.SetTools(listOf({cuts}));
-        splitter.Build();
+        splitter.Build(progress());
         if (!splitter.IsDone() || splitter.HasErrors()) return fail(error, "The shape cannot be split.");
         if (pieces) {  // each sub-shape's pieces (itself when not cut)
             TopoDS_Compound all;
@@ -1792,7 +1793,7 @@ TopoDS_Shape commonOfTwo(const TopoDS_Shape& a, const TopoDS_Shape& b, QString* 
     const TopoDS_Shape inside = common.Shape();
     BRepAlgoAPI_BuilderAlgo fuse;  // general fuse: each split by the other
     fuse.SetArguments(listOf({a, b}));
-    fuse.Build();
+    fuse.Build(progress());
     if (!fuse.IsDone() || fuse.HasErrors()) return fail(error, "The common operation failed.");
     // The pieces of each after the split (and all their sub-shapes).
     auto pieces = [&fuse](const TopoDS_Shape& shape) {
@@ -1863,7 +1864,7 @@ TopoDS_Shape boolean(BooleanOp op, const std::vector<TopoDS_Shape>& shapes,
         }
         algo->SetArguments(listOf(arguments));
         algo->SetTools(listOf(others));
-        algo->Build();
+        algo->Build(progress());
         if (!algo->IsDone() || algo->HasErrors()) return fail(error, "The boolean operation failed.");
         if (op == BooleanOp::Fuse) algo->SimplifyResult();  // no seams between fused faces
         const TopoDS_Shape result = algo->Shape();
@@ -1954,7 +1955,7 @@ TopoDS_Shape assemble(const Cells& cells, TopAbs_ShapeEnum original, QString* er
         } else {
             BRepBuilderAPI_Sewing sewing(kTolerance);
             for (const TopoDS_Shape& f : cells.faces) sewing.Add(f);
-            sewing.Perform();
+            sewing.Perform(progress());
             sewn = sewing.SewedShape();
         }
         TopTools_IndexedMapOfShape inShells;
@@ -2149,7 +2150,7 @@ TopoDS_Shape projection(const TopoDS_Shape& shape, const TopoDS_Shape& target, Q
             return fail(error, "Edges and wires are projected onto a face.");
         BRepOffsetAPI_NormalProjection projector(target);
         projector.Add(shape);
-        projector.Build();
+        projector.Build(progress());
         if (!projector.IsDone()) return fail(error, "The projection failed.");
         const TopoDS_Shape result = simplest(projector.Shape());
         if (result.IsNull() || !TopExp_Explorer(result, TopAbs_EDGE).More())
@@ -2299,7 +2300,7 @@ TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, bool k
                 BRepOffsetAPI_MakePipeShell pipe(spine);
                 pipe.SetMode(gp_Ax2(gp::Origin(), gp::DZ(), gp::DX()));
                 pipe.Add(wire, Standard_False, Standard_False);
-                pipe.Build();
+                pipe.Build(progress());
                 if (!pipe.IsDone()) return TopoDS_Shape();
                 if (solid && !pipe.MakeSolid()) return TopoDS_Shape();
                 return pipe.Shape();
@@ -2329,7 +2330,7 @@ TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, bool k
             return piecesOf(pieces);
         }
         BRepOffsetAPI_MakePipe pipe(spine, profile);
-        pipe.Build();
+        pipe.Build(progress());
         if (!pipe.IsDone() || pipe.Shape().IsNull()) return fail(error, "The sweep failed.");
         return pipe.Shape();
     } catch (const Standard_Failure& f) {
@@ -2371,7 +2372,7 @@ TopoDS_Shape helicalWire(const TopoDS_Wire& wire, const gp_Ax1& axis, double pit
             BRepOffsetAPI_MakePipeShell pipe(BRepBuilderAPI_MakeWire(spine).Wire());
             pipe.SetMode(BRepBuilderAPI_MakeWire(guide).Wire(), Standard_True, BRepFill_NoContact);
             pipe.Add(wire, Standard_False, Standard_False);
-            pipe.Build();
+            pipe.Build(progress());
             if (pipe.IsDone() && (!solid || pipe.MakeSolid())) return pipe.Shape();
         }
     }
@@ -2388,7 +2389,7 @@ TopoDS_Shape helicalWire(const TopoDS_Wire& wire, const gp_Ax1& axis, double pit
     BRepOffsetAPI_MakePipeShell pipe(BRepBuilderAPI_MakeWire(line).Wire());
     pipe.SetMode(BRepBuilderAPI_MakeWire(helix).Wire(), Standard_False, BRepFill_NoContact);
     pipe.Add(wire, Standard_False, Standard_False);
-    pipe.Build();
+    pipe.Build(progress());
     if (!pipe.IsDone()) {
         fail(error, "The helical sweep failed.");
         return TopoDS_Shape();
@@ -2523,13 +2524,19 @@ static TopoDS_Shape faceOnContour(const TopoDS_Wire& wire, QString* error) {
         BRepOffsetAPI_MakeFilling filling;
         for (TopExp_Explorer e(wire, TopAbs_EDGE); e.More(); e.Next())
             filling.Add(TopoDS::Edge(e.Current()), GeomAbs_C0, Standard_True);
-        filling.Build();
+        filling.Build(progress());
         if (filling.IsDone() && !filling.Shape().IsNull()) return filling.Shape();
     } catch (const Standard_Failure& e) {
         return fail(error, QString("No surface over this contour (OpenCascade: %1).").arg(e.GetMessageString()));
     }
     return fail(error, "No surface over this contour.");
 }
+
+namespace {
+Handle(Message_ProgressIndicator) gProgress;  // the running computation's (its Stop), or none
+}
+void setProgress(const Handle(Message_ProgressIndicator)& indicator) { gProgress = indicator; }
+Message_ProgressRange progress() { return gProgress.IsNull() ? Message_ProgressRange() : gProgress->Start(); }
 
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error) {
     try {
@@ -2741,7 +2748,7 @@ TopoDS_Shape sew(const std::vector<TopoDS_Shape>& shapes, double tolerance, bool
     if (shapes.empty()) return fail(error, "Nothing to sew.");
     BRepBuilderAPI_Sewing sewing(tolerance, Standard_True, Standard_True, Standard_True, nonManifold);
     for (const TopoDS_Shape& s : shapes) sewing.Add(s);
-    sewing.Perform();
+    sewing.Perform(progress());
     const TopoDS_Shape result = sewing.SewedShape();
     if (result.IsNull()) return fail(error, "The sewing failed.");
     if (freeEdges) *freeEdges = sewing.NbFreeEdges();
@@ -2833,7 +2840,7 @@ TopoDS_Shape filling(const std::vector<TopoDS_Shape>& profiles, bool smooth, QSt
         BRepOffsetAPI_ThruSections sections(Standard_False, smooth ? Standard_False : Standard_True);
         sections.CheckCompatibility(Standard_False);  // already aligned
         for (const TopoDS_Wire& w : wires) sections.AddWire(w);
-        sections.Build();
+        sections.Build(progress());
         if (!sections.IsDone()) return fail(error, "No surface goes through these profiles.");
         return sections.Shape();
     } catch (const Standard_Failure& e) {
@@ -2861,7 +2868,7 @@ TopoDS_Shape block(const TopoDS_Shape& face1, const TopoDS_Shape& face2, QString
         sides.CheckCompatibility(Standard_False);
         sides.AddWire(wires[0]);
         sides.AddWire(wires[1]);
-        sides.Build();
+        sides.Build(progress());
         if (!sides.IsDone()) return fail(error, "The side faces cannot be built.");
         TopTools_IndexedMapOfShape faces;
         faces.Add(face1);

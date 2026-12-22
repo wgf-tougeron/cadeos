@@ -109,6 +109,8 @@
 #include <QTableWidget>
 #include <QLabel>
 #include <QToolButton>
+#include <Message_ProgressScope.hxx>
+#include <Message_ProgressIndicator.hxx>
 #include <QTabBar>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
@@ -1352,6 +1354,17 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     myKeyHints->setObjectName("keyHints");
     statusBar()->addWidget(myKeyHints, 1);
     // Right of the status bar: the selection and what the active view shows.
+    // Stop (issue 116): shown while a long computation runs.
+    myStopButton = new QToolButton;
+    myStopButton->setObjectName("stopComputation");
+    myStopButton->setIcon(style()->standardIcon(QStyle::SP_BrowserStop));
+    myStopButton->setText("Stop");
+    myStopButton->setToolTip("Stop the computation (Esc)");
+    myStopButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    myStopButton->setAutoRaise(true);
+    myStopButton->hide();
+    connect(myStopButton, &QToolButton::clicked, this, [this] { myStopAsked = true; });
+    statusBar()->addPermanentWidget(myStopButton);
     myStatusCounts = new QLabel;
     myStatusCounts->setObjectName("statusCounts");
     statusBar()->addPermanentWidget(myStatusCounts);
@@ -9953,7 +9966,126 @@ void MainWindow::startOp(Op op) {
 }
 
 /// Recomputes the result of the operation from the panel's inputs and values.
+/// What Stop does to a computation (issue 116): the long OpenCascade algorithms ask it whether to go on; while one
+/// runs, the window shows Stop (after a moment) and takes its clicks and Esc, nothing else.
+class StopProgress : public Message_ProgressIndicator {
+public:
+    explicit StopProgress(MainWindow* window) : myWindow(window) {}
+    Standard_Boolean UserBreak() override { return myWindow->myStopAsked; }
+    void Show(const Message_ProgressScope&, const Standard_Boolean) override {
+        if (QThread::currentThread() == qApp->thread()) myWindow->pollStop();  // (never from OpenCascade's threads)
+    }
+
+private:
+    MainWindow* myWindow;
+};
+
+/// A computation that Stop can interrupt (the outermost one only).
+struct ComputeScope {
+    MainWindow* window;
+    bool outer;
+    explicit ComputeScope(MainWindow* w) : window(w), outer(!w->myComputing) {
+        if (!outer) return;
+        w->myComputing = true;
+        w->myStopAsked = false;
+        w->myLastStopPoll = 0;
+        w->myComputeClock.start();
+        build::setProgress(new StopProgress(w));
+    }
+    ~ComputeScope() {
+        if (!outer) return;
+        build::setProgress(nullptr);
+        window->myComputing = false;
+        if (window->myStopButton) window->myStopButton->hide();
+    }
+};
+
+namespace {
+/// While a computation runs: only Stop's clicks and Esc go through (Esc asks it to stop).
+class StopFilter : public QObject {
+public:
+    StopFilter(QWidget* button, bool* stop) : myButton(button), myStop(stop) {}
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        switch (event->type()) {
+            case QEvent::KeyPress:
+                if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) *myStop = true;
+                return true;
+            case QEvent::MouseButtonPress:
+            case QEvent::MouseButtonRelease:
+            case QEvent::MouseButtonDblClick:
+            case QEvent::MouseMove:
+            case QEvent::Enter:
+            case QEvent::Leave:
+            case QEvent::HoverMove: {
+                auto* w = qobject_cast<QWidget*>(watched);
+                return !(w && (w == myButton || myButton->isAncestorOf(w)));
+            }
+            case QEvent::KeyRelease:
+            case QEvent::ShortcutOverride:
+            case QEvent::Shortcut:
+            case QEvent::Wheel:
+            case QEvent::ContextMenu:
+            case QEvent::Drop:
+            case QEvent::DragEnter:
+            case QEvent::DragMove:
+            case QEvent::Close:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+private:
+    QWidget* myButton;
+    bool* myStop;
+};
+}  // namespace
+
+void MainWindow::pollStop() {
+    if (!myComputing || !myStopButton) return;
+    const qint64 now = myComputeClock.elapsed();
+    if (now - myLastStopPoll < 40) return;
+    myLastStopPoll = now;
+    if (now < 300) return;  // (short computations: nothing shown)
+    if (myStopButton->isHidden()) {
+        myStopButton->show();
+        statusBar()->showMessage("Computing... (Stop or Esc: stop it)");
+    }
+    StopFilter filter(myStopButton, &myStopAsked);
+    qApp->installEventFilter(&filter);
+    QCoreApplication::processEvents();
+    qApp->removeEventFilter(&filter);
+}
+
 void MainWindow::updateOp() {
+    if (myComputing) {  // (asked again meanwhile: once it is done)
+        myRecomputeWanted = true;
+        return;
+    }
+    {
+        ComputeScope scope(this);
+        updateOpNow();
+    }
+    if (myStopAsked) {  // stopped: no preview (it would be as slow again); OK computes the result
+        myStopAsked = false;
+        myRecomputeWanted = false;
+        clearOpResult();
+        if (myOpPanel && myOpPanel->hasOption("preview") && myOpPanel->option("preview"))
+            myOpPanel->setOption("preview", false, true);
+        QTimer::singleShot(0, this, [this] {  // (after the panel's own update for its Preview unchecked)
+            if (myOpPanel) myOpPanel->setStatus("Stopped: the preview is off (OK computes the result).", true);
+        });
+        statusBar()->showMessage("Stopped.", 4000);
+        dlog::write("operation", "stopped by the user");
+        return;
+    }
+    if (myRecomputeWanted) {
+        myRecomputeWanted = false;
+        QTimer::singleShot(0, this, &MainWindow::updateOp);
+    }
+}
+
+void MainWindow::updateOpNow() {
     DLOG_SLOW("MainWindow::updateOp");
     if (myDescribing) return;  // (operationCatalog: no preview)
     myOpWarning.clear();

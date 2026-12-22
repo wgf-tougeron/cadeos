@@ -1,6 +1,9 @@
 // Building shapes from other shapes: edge, wire, face, shell, solid, compound.
 #pragma once
 
+#include <Message_ProgressIndicator.hxx>
+#include <Message_ProgressRange.hxx>
+
 #include "Model.h"
 
 #include <TopTools_DataMapOfShapeShape.hxx>
@@ -218,6 +221,10 @@ TopoDS_Shape helicalSweep(const TopoDS_Shape& profile, const gp_Ax1& axis, doubl
 TopoDS_Shape arc3(const gp_Pnt& start, const gp_Pnt& middle, const gp_Pnt& end, QString* error);
 TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& end, QString* error);
 /// The face inside a closed edge or wire (a disk from a circle).
+/// The running computation's progress: the long OpenCascade algorithms report to it, and stop when it asks (the
+/// status bar's Stop, Esc). Null: none (nothing can stop them).
+void setProgress(const Handle(Message_ProgressIndicator)& indicator);
+Message_ProgressRange progress();
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
 /// Rectangle face in a plane (0: XY, 1: YZ, 2: ZX) from a corner (or its center).
 /// A square face of side `size` centered on a point, normal to a vector.

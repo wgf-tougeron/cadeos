@@ -31,6 +31,7 @@
 #include <vector>
 
 class QAction;
+class QToolButton;
 class QLabel;
 class QScrollArea;
 class OperationPanel;
@@ -603,6 +604,15 @@ private:
     Part* wholePartOf(const TopoDS_Shape& shape) const;  // the object whose shape it is, if any
     void startOp(Op op);
     void updateOp();
+    void updateOpNow();  // (updateOp's computation, which Stop can interrupt)
+    // Stop (issue 116): long computations interrupted by the status bar's Stop button or Esc.
+    friend class StopProgress;
+    friend struct ComputeScope;
+    QToolButton* myStopButton = nullptr;
+    bool myComputing = false, myStopAsked = false, myRecomputeWanted = false;
+    QElapsedTimer myComputeClock;
+    qint64 myLastStopPoll = 0;
+    void pollStop();  // during a computation: Stop shown after a moment, its clicks (and Esc) taken, nothing else
     void updateTransformOp();  // translation / rotation
     OpPanel* myOpPanel = nullptr;
     Op myOp = Op::Point;
