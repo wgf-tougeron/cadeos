@@ -16096,6 +16096,7 @@ void MainWindow::createSketchBar() {
     mySketchBar = new QToolBar("Sketch", this);
     mySketchBar->setObjectName("SketchToolbar");
     mySketchBar->setIconSize(QSize(myIconSize, myIconSize));
+    mySketchBar->setFloatable(false);  // (moved from edge to edge, never a window of its own)
     addToolBar(mySketchBar);
     auto* tools = new QActionGroup(this);
     tools->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);  // none = select and drag
@@ -16236,6 +16237,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
             mySketchHiddenBars.push_back(bar);
             bar->hide();
         }
+    if (mySketchBar->isFloating()) addToolBar(Qt::TopToolBarArea, mySketchBar);  // (left floating before: back in)
     mySketchBar->show();
     // Only the camera stays available: the other commands (and their keys) and
     // the tree wait for the end of the sketch.

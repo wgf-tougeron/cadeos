@@ -948,6 +948,32 @@ QImage small(Small which, const QColor& color) {
     return im.copy(0, 0, 16, 16);
 }
 
+/// A cavalier picture (depth one pixel right and one up per pixel: 45-degree steps): faces as polygons in the
+/// picture, painted in order (a later one over an earlier one); each pixel the color of the face over it, the
+/// silhouette and the lines where two faces meet in ink, one pixel wide.
+struct CavalierFace {
+    QPolygonF outline;
+    QColor color;
+};
+void cavalier(QImage& im, const std::vector<CavalierFace>& faces) {
+    int label[kSize][kSize] = {};
+    for (size_t f = 0; f < faces.size(); ++f)
+        for (int y = 0; y < kSize; ++y)
+            for (int x = 0; x < kSize; ++x)
+                if (faces[f].outline.containsPoint(QPointF(x + 0.5, y + 0.5), Qt::OddEvenFill)) label[y][x] = int(f) + 1;
+    auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= kSize || y >= kSize ? 0 : label[y][x]; };
+    for (int y = 0; y < kSize; ++y)
+        for (int x = 0; x < kSize; ++x) {
+            const int a = label[y][x];
+            if (!a) continue;
+            const bool silhouette = !at(x - 1, y) || !at(x + 1, y) || !at(x, y - 1) || !at(x, y + 1);
+            const bool seam = (at(x + 1, y) && at(x + 1, y) != a) || (at(x, y + 1) && at(x, y + 1) != a);
+            px(im, x, y, silhouette || seam ? kInk : faces[size_t(a - 1)].color);
+        }
+}
+/// A point (X right, Y depth, Z up) in a cavalier picture whose origin (X = Y = Z = 0) is at (x0, y0).
+QPointF cav(double x0, double y0, double X, double Y, double Z) { return QPointF(x0 + X + Y, y0 - Z - Y); }
+
 QImage icon(Icon which, const QColor& accent) {
     const QColor keep = kConstraint;
     kConstraint = accent;
@@ -1246,40 +1272,47 @@ QImage icon(Icon which) {
 
         // --- Modify ----------------------------------------------------------------------
         case Icon::Chamfer: {
-            // A block seen from the front, its top right corner cut at 45 degrees: the chamfer in red.
-            Pix block, cut;
-            for (int y = 3; y <= 20; ++y)
-                for (int x = 3; x <= 20; ++x) {
-                    const int over = (x - 10) - (y - 3);  // beyond the 45-degree cut from (10, 3) to (20, 13)
-                    if (over <= 0) block.insert({x, y});
-                    if (over >= -1 && over <= 0) cut.insert({x, y});
-                }
-            put(im, block, kGrayLeft);
-            put(im, minus(block, erode(block)), kInk);
-            put(im, cut, kRed);
+            // A cavalier cube, its front top edge cut flat: the chamfer in red.
+            const double x0 = 1, y0 = 22, w = 13, h = 12, d = 9, c = 4;
+            cavalier(im, {{QPolygonF({cav(x0, y0, 0, 0, 0), cav(x0, y0, w, 0, 0), cav(x0, y0, w, 0, h - c), cav(x0, y0, 0, 0, h - c)}), kGrayLeft},
+                          {QPolygonF({cav(x0, y0, 0, 0, h - c), cav(x0, y0, w, 0, h - c), cav(x0, y0, w, c, h), cav(x0, y0, 0, c, h)}), kRed},
+                          {QPolygonF({cav(x0, y0, 0, c, h), cav(x0, y0, w, c, h), cav(x0, y0, w, d, h), cav(x0, y0, 0, d, h)}), kGrayTop},
+                          {QPolygonF({cav(x0, y0, w, 0, 0), cav(x0, y0, w, d, 0), cav(x0, y0, w, d, h), cav(x0, y0, w, c, h), cav(x0, y0, w, 0, h - c)}), kGrayRight}});
             break;
         }
         case Icon::Fillet: {
-            // A block seen from the front, its top right corner rounded: the fillet in red.
-            Pix block, arc;
-            const double cx = 9.5, cy = 14.5, radius = 11;
-            for (int y = 3; y <= 20; ++y)
-                for (int x = 3; x <= 20; ++x) {
-                    const bool corner = x > cx && y < cy;
-                    const double d = std::hypot(x + 0.5 - (cx + 0.5), y + 0.5 - (cy + 0.5));
-                    if (!corner || d <= radius) block.insert({x, y});
-                    if (corner && d <= radius && d > radius - 2) arc.insert({x, y});
-                }
-            put(im, block, kGrayLeft);
-            put(im, minus(block, erode(block)), kInk);
-            put(im, arc, kRed);
+            // A cavalier cube, its front top edge rounded: the fillet in red.
+            const double x0 = 1, y0 = 22, w = 13, h = 12, d = 9, r = 5;
+            QPolygonF band, side;
+            std::vector<std::pair<double, double>> arc;  // (depth, height) along the rounding
+            for (int k = 0; k <= 8; ++k) {
+                const double a = M_PI - k * (M_PI / 2) / 8;  // from the front face up to the top
+                arc.push_back({r + r * std::cos(a), h - r + r * std::sin(a)});
+            }
+            for (const auto& [Y, Z] : arc) band << cav(x0, y0, 0, Y, Z);
+            for (auto it = arc.rbegin(); it != arc.rend(); ++it) band << cav(x0, y0, w, it->first, it->second);
+            side << cav(x0, y0, w, 0, 0) << cav(x0, y0, w, d, 0) << cav(x0, y0, w, d, h);
+            for (auto it = arc.rbegin(); it != arc.rend(); ++it) side << cav(x0, y0, w, it->first, it->second);
+            cavalier(im, {{QPolygonF({cav(x0, y0, 0, 0, 0), cav(x0, y0, w, 0, 0), cav(x0, y0, w, 0, h - r), cav(x0, y0, 0, 0, h - r)}), kGrayLeft},
+                          {band, kRed},
+                          {QPolygonF({cav(x0, y0, 0, r, h), cav(x0, y0, w, r, h), cav(x0, y0, w, d, h), cav(x0, y0, 0, d, h)}), kGrayTop},
+                          {side, kGrayRight}});
             break;
         }
-        case Icon::Split:
-            rect(im, 1, 5, 22, 18, kGrayLeft);
-            frame(im, 1, 5, 22, 18, kInk);
-            put(im, rectPix(11, 1, 12, 22), kRed);
+        case Icon::Split: {
+            // A cavalier cube cut in two, its halves apart: the cut face in red.
+            const double x0 = 1, y0 = 22, w = 6, h = 13, d = 7, gap = 2;
+            auto box = [&](double X, const QColor& side) {
+                return std::vector<CavalierFace>{
+                    {QPolygonF({cav(x0, y0, X, 0, 0), cav(x0, y0, X + w, 0, 0), cav(x0, y0, X + w, 0, h), cav(x0, y0, X, 0, h)}), kGrayLeft},
+                    {QPolygonF({cav(x0, y0, X, 0, h), cav(x0, y0, X + w, 0, h), cav(x0, y0, X + w, d, h), cav(x0, y0, X, d, h)}), kGrayTop},
+                    {QPolygonF({cav(x0, y0, X + w, 0, 0), cav(x0, y0, X + w, d, 0), cav(x0, y0, X + w, d, h), cav(x0, y0, X + w, 0, h)}), side}};
+            };
+            std::vector<CavalierFace> faces = box(0, kRed);  // (its cut face seen through the gap)
+            for (const CavalierFace& f : box(w + gap, kGrayRight)) faces.push_back(f);
+            cavalier(im, faces);
             break;
+        }
         case Icon::Scale:
             rect(im, 1, 1, 22, 22, QColor("#C8D8F2"));
             frame(im, 1, 1, 22, 22, kInk);
