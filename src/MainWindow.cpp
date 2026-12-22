@@ -61,6 +61,7 @@
 #include "Viewer.h"
 
 #include <BRepBndLib.hxx>
+#include <BRepAlgoAPI_Section.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
 #include <Graphic3d_Camera.hxx>
@@ -16319,7 +16320,7 @@ void MainWindow::setSketchTool(SketchTool tool) {
         return;
     }
     if (tool == SketchTool::Project) {
-        setSubShapeTypes({TopAbs_EDGE});
+        setSubShapeTypes({TopAbs_EDGE, TopAbs_FACE});  // (a face: where it meets the sketch's plane)
         myViewer->context()->SetPixelTolerance(int(gSnapPixels * myViewer->devicePixelRatioF()));
     } else if (mySketchTool == SketchTool::Project) {
         setSubShapeTypes({});
@@ -18596,13 +18597,29 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
             picked = brep->Shape();
     dlog::write("sketch", QString("project at %1,%2: %3").arg(pixel.x()).arg(pixel.y())
                               .arg(picked.IsNull() ? QString("nothing") : QString("shape type %1").arg(int(picked.ShapeType()))));
-    if (picked.IsNull() || picked.ShapeType() != TopAbs_EDGE) {
-        showError("Project an edge: click an edge of another object.");
+    if (picked.IsNull() || (picked.ShapeType() != TopAbs_EDGE && picked.ShapeType() != TopAbs_FACE)) {
+        showError("Project: click an edge or a face of another object.");
         return;
     }
     QString why;
     const sketch::Sketch before = mySketch;
-    if (!projectEdgeIntoSketch(TopoDS::Edge(picked), partOf(itemOf(ctx->DetectedInteractive())), why)) {
+    const Part* owner = partOf(itemOf(ctx->DetectedInteractive()));
+    if (picked.ShapeType() == TopAbs_FACE) {  // a face: its intersection with the sketch's plane
+        TopoDS_Shape section;
+        try {
+            BRepAlgoAPI_Section cut(picked, gp_Pln(mySketch.plane));
+            if (cut.IsDone()) section = cut.Shape();
+        } catch (const Standard_Failure&) {
+        }
+        int made = 0;
+        for (TopExp_Explorer e(section, TopAbs_EDGE); e.More(); e.Next())
+            if (projectEdgeIntoSketch(TopoDS::Edge(e.Current()), owner, why)) ++made;
+        if (made == 0) {
+            showError("Project: this face does not meet the sketch's plane.");
+            mySketch = before;
+            return;
+        }
+    } else if (!projectEdgeIntoSketch(TopoDS::Edge(picked), owner, why)) {
         showError("Project an edge: " + why + ".");
         return;
     }
