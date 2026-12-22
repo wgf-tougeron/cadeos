@@ -4680,6 +4680,29 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
         connect(ok, &QPushButton::clicked, this, [this] { finishOperation(true); });
         buttons->addWidget(ok);
         boxLayout->addLayout(buttons);
+        if (auto* op = qobject_cast<OpPanel*>(panel)) {
+            // Preview on top: the preview row's Above all button instead.
+            if (auto* box = op->findChild<QCheckBox*>("onTop")) box->hide();
+            // Hide parents: under OK (what happens once it is done), away from the options.
+            if (auto* box = op->findChild<QCheckBox*>("hideParents")) {
+                box->hide();
+                auto* below = new QCheckBox("Hide parents");
+                below->setObjectName("hideParentsBelow");
+                below->setToolTip("Once done: the objects it was made from hidden");
+                below->setChecked(box->isChecked());
+                below->setEnabled(box->isEnabled());
+                connect(below, &QCheckBox::toggled, this, [this](bool on) {
+                    if (myOpPanel) myOpPanel->setOption("hideParents", on, true);
+                });
+                auto* row = new QHBoxLayout;
+                row->addStretch();
+                row->addWidget(below);
+                boxLayout->addLayout(row);
+                myHideParentsBox = below;
+            }
+        }
+        // (Hide parents under OK is the margin above the tabs below; without it, a little space instead)
+        if (!(qobject_cast<OpPanel*>(panel) && qobject_cast<OpPanel*>(panel)->findChild<QCheckBox*>("hideParents"))) boxLayout->addSpacing(8);
     }
     myOperationLayout->addWidget(myPanelBox);
     if (!myQuietRemake) myOperationDock->show();  // the panel must be visible (it may have been closed)
@@ -9859,6 +9882,22 @@ void MainWindow::startOp(Op op) {
             });
             h->addWidget(b);
         }
+        // Above all (the former Preview on top): the preview drawn over everything else.
+        {
+            auto* above = new QToolButton;
+            above->setObjectName("previewAboveAll");
+            above->setIcon(icons::bringToFront());
+            above->setToolTip("Above all: the preview drawn over everything");
+            above->setCheckable(true);
+            above->setChecked(p->option("onTop"));
+            connect(above, &QToolButton::toggled, this, [this](bool on) {
+                if (!myOpPanel || myOpPanel->option("onTop") == on) return;
+                myOpPanel->setOption("onTop", on, true);
+                emit myOpPanel->lookChanged("onTop");
+            });
+            h->addWidget(above);
+            myPreviewAboveAll = above;
+        }
         // Its level of detail (like Display precision: level n = coefficient
         // 10^-n, 3 = the default), for the preview only.
         myPreviewLevel = gOptions.previewLevel;
@@ -9867,7 +9906,7 @@ void MainWindow::startOp(Op op) {
         auto* level = new NumberEdit(myPreviewLevel);
         level->setObjectName("previewLevel");
         level->setStep(0.5);
-        level->setMaximumWidth(34);
+        level->setFixedWidth(level->fontMetrics().horizontalAdvance("8.8") + 12);  // (#.#: no blank)
         connect(level, &NumberEdit::edited, this, [this, level] {
             bool ok = false;
             const double v = level->value(&ok);
@@ -10095,6 +10134,21 @@ void MainWindow::updateOp() {
         myRecomputeWanted = false;
         QTimer::singleShot(0, this, &MainWindow::updateOp);
     }
+    syncPanelProxies();
+}
+
+void MainWindow::syncPanelProxies() {
+    if (!myOpPanel) return;
+    if (myPreviewAboveAll) {
+        QSignalBlocker block(myPreviewAboveAll);
+        myPreviewAboveAll->setChecked(myOpPanel->option("onTop"));
+    }
+    if (myHideParentsBox)
+        if (auto* box = myOpPanel->findChild<QCheckBox*>("hideParents")) {
+            QSignalBlocker block(myHideParentsBox);
+            myHideParentsBox->setChecked(box->isChecked());
+            myHideParentsBox->setEnabled(box->isEnabled());
+        }
 }
 
 void MainWindow::updateOpNow() {

@@ -32,6 +32,7 @@
 
 class QAction;
 class QToolButton;
+class QCheckBox;
 class QLabel;
 class QScrollArea;
 class OperationPanel;
@@ -605,6 +606,10 @@ private:
     void startOp(Op op);
     void updateOp();
     void updateOpNow();  // (updateOp's computation, which Stop can interrupt)
+    // Commands standing for options of the panel: Above all (onTop) in the preview's row, Hide parents under OK.
+    QPointer<QToolButton> myPreviewAboveAll;
+    QPointer<QCheckBox> myHideParentsBox;
+    void syncPanelProxies();
     // Stop (issue 116): long computations interrupted by the status bar's Stop button or Esc.
     friend class StopProgress;
     friend struct ComputeScope;
