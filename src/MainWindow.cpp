@@ -16518,7 +16518,9 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
             mySketchHiddenBars.push_back(bar);
             bar->hide();
         }
-    if (mySketchBar->isFloating()) addToolBar(Qt::TopToolBarArea, mySketchBar);  // (left floating before: back in)
+    // Always at the top, whatever the saved layout made of it (floating, squeezed into a row of hidden bars).
+    removeToolBar(mySketchBar);
+    addToolBar(Qt::TopToolBarArea, mySketchBar);
     mySketchBar->show();
     // Only the camera stays available: the other commands (and their keys) and
     // the tree wait for the end of the sketch.
