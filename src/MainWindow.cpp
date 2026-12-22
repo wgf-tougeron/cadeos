@@ -5193,6 +5193,7 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     using ES = icons::EyeState;
     if (myEditAct && myEditAct->isEnabled()) {
         menu.addAction(myEditAct);
+        if (myEditSketchAct && myEditSketchAct->isEnabled()) menu.addAction(myEditSketchAct);  // (a sketch: its drawing)
         menu.addSeparator();
     }
     if (!parts.empty() || facesOrSolids)
