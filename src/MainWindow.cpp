@@ -23,6 +23,7 @@
 #include "Palette.h"
 #include "OpPanel.h"
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <IMeshTools_Parameters.hxx>
 #include <StdPrs_ToolTriangulatedShape.hxx>
 #include <Prs3d.hxx>
 #include <TopTools_MapOfShape.hxx>
@@ -672,8 +673,11 @@ void meshSubDeflection(Part& part) {
     BRepBndLib::Add(part.shape, box);
     const double chord = part.ais.IsNull() ? 0.1 : part.ais->Attributes()->MaximalChordialDeviation();
     for (const auto& [coef, compound] : groups) {
-        const BRepMesh_IncrementalMesh mesh(compound, Prs3d::GetDeflection(box, coef, chord), Standard_False,
-                                            deviationAngle(coef), Standard_True);  // on every core
+        IMeshTools_Parameters params;  // on every core; Stop can interrupt it
+        params.Deflection = Prs3d::GetDeflection(box, coef, chord);
+        params.Angle = deviationAngle(coef);
+        params.InParallel = Standard_True;
+        const BRepMesh_IncrementalMesh mesh(compound, params, build::progress());
         if (mesh.IsModified()) part.meshChanged = true;
     }
 }
@@ -693,7 +697,11 @@ void meshForDisplay(Part& part) {
     if (part.meshDeflection > 0 && std::abs(part.meshDeflection - deflection) <= 1e-9 * deflection &&
         BRepTools::Triangulation(part.shape, Precision::Infinite()))
         return;
-    const BRepMesh_IncrementalMesh mesh(part.shape, deflection, Standard_False, drawer->DeviationAngle(), Standard_True);
+    IMeshTools_Parameters params;  // on every core; Stop can interrupt it
+    params.Deflection = deflection;
+    params.Angle = drawer->DeviationAngle();
+    params.InParallel = Standard_True;
+    const BRepMesh_IncrementalMesh mesh(part.shape, params, build::progress());
     if (mesh.IsModified() || part.meshDeflection != deflection) part.meshChanged = true;
     part.meshDeflection = deflection;
 }
@@ -8550,6 +8558,10 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     myOpResult->deflection = std::pow(10.0, -myPreviewLevel);
     updatePresentation(*myOpResult);
     meshForDisplay(*myOpResult);  // (OpenCascade's own meshing is off)
+    if (myStopAsked) {  // stopped while meshing: not drawn (the presentations would mesh it all again, unstoppable)
+        clearOpResult();
+        return;
+    }
     tint(*myOpResult, true);  // in the preview color until the operation is validated
     if (myOpResult->kind == PrimKind::CutPlane) {  // the cut itself (updateCutPlanes); the plane in magenta, or nothing
         for (const Handle(AIS_Shape)& o : myOpResult->presentations())
@@ -11798,6 +11810,11 @@ void MainWindow::updateTransformOp() {
     } else {
         std::vector<TopoDS_Shape> moved;
         for (int k = 1; k <= repetitions; ++k) {
+            pollStop();  // (thousands of copies: Stop)
+            if (myStopAsked) {
+                clearOpResult();
+                return;
+            }
             const gp_Trsf t = trsf.Powered(k);
             for (const TopoDS_Shape& s : subShapes) moved.push_back(BRepBuilderAPI_Transform(s, t, Standard_True).Shape());
             if (k > 1)
