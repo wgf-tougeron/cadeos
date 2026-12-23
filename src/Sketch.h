@@ -49,14 +49,15 @@ struct Element {
 /// A point or a curve of the sketch: an element's start (a), end (b) or center
 /// (c), or the element itself. Element -1 is the plane's origin (a fixed point).
 struct Ref {
-    // Pole: a spline's point `index` (its first is also Start, its last End).
-    enum class Part { Start, End, Center, Curve, Pole };
+    // Pole: a spline's point `index` (its first is also Start, its last End). Handle: a path's handle seen as a line,
+    // from its node to its point `index` (constrained like a segment: horizontal, parallel, an angle...).
+    enum class Part { Start, End, Center, Curve, Pole, Handle };
     int element = -1;
     Part part = Part::Start;
     int index = 0;
-    bool isPoint() const { return part != Part::Curve; }
+    bool isPoint() const { return part != Part::Curve && part != Part::Handle; }
     bool operator==(const Ref& o) const {
-        return element == o.element && part == o.part && (part != Part::Pole || index == o.index);
+        return element == o.element && part == o.part && ((part != Part::Pole && part != Part::Handle) || index == o.index);
     }
     bool operator!=(const Ref& o) const { return !(*this == o); }
 };
@@ -175,6 +176,8 @@ bool removeSplinePoint(Sketch& sketch, int element, int index);
 /// in the nearest side of the control polygon).
 int splineInsertIndex(const Sketch& sketch, int element, const gp_Pnt2d& point);
 
+/// A line of the sketch (a segment, or a path's handle line): its two ends; false if the reference is neither.
+bool lineEnds(const Sketch& sketch, const Ref& ref, gp_Pnt2d& a, gp_Pnt2d& b);
 /// A path's node at a point number (every third: 0, 3, 6...); -1 for a handle (or not a path).
 int bezierNode(const Element& element, int index);
 /// A node added to a path where it is nearest to `point` (the piece split there, its shape kept: a smooth node), or,

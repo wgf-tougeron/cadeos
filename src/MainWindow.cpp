@@ -16890,6 +16890,25 @@ MainWindow::SketchPick MainWindow::sketchPick(const QPoint& pixel) const {
             }
             previous = next;
         }
+        // A path's handles: lines too (constrained like segments).
+        if (e.type == sketch::Element::Type::Spline && e.bezier)
+            for (int k = 1; k + 1 < int(e.points.size()); ++k) {
+                if (k % 3 == 0) continue;
+                const sketch::Ref handle{i, sketch::Ref::Part::Handle, k};
+                gp_Pnt2d a, b;
+                if (!sketch::lineEnds(mySketch, handle, a, b) || a.Distance(b) < 1e-12) continue;
+                const QPointF pa = myViewer->pixelOf(sketch::toSpace(mySketch, a)), pb = myViewer->pixelOf(sketch::toSpace(mySketch, b));
+                const QPointF d = pb - pa, v = QPointF(pixel) - pa;
+                const double length2 = QPointF::dotProduct(d, d);
+                const double t = length2 > 0 ? std::clamp(QPointF::dotProduct(v, d) / length2, 0.0, 1.0) : 0.0;
+                const QPointF closest = pa + d * t;
+                const double dist = std::hypot(closest.x() - pixel.x(), closest.y() - pixel.y());
+                if (dist <= reach && dist < best) {
+                    best = dist;
+                    pick.ref = handle;
+                    pick.constraint = -1;
+                }
+            }
     }
     return pick;
 }
@@ -16985,7 +17004,17 @@ void MainWindow::tryConstraint() {
     }
     const sketch::Sketch before = mySketch;
     mySketch.constraints.push_back(c);
-    if (!sketch::solve(mySketch)) {
+    // A path's handle line constrained: its node stays, the handle turns about it.
+    std::vector<sketch::Ref> held;
+    for (const sketch::Ref* r : {&c.first, &c.second})
+        if (r->part == sketch::Ref::Part::Handle && r->element >= 0) {
+            const int node = r->index % 3 == 1 ? r->index - 1 : r->index + 1;
+            const int n = int(mySketch.elements[size_t(r->element)].points.size());
+            sketch::Ref h{r->element, node == 0 ? sketch::Ref::Part::Start : node == n - 1 ? sketch::Ref::Part::End : sketch::Ref::Part::Pole};
+            if (h.part == sketch::Ref::Part::Pole) h.index = node;
+            held.push_back(h);
+        }
+    if (!sketch::solve(mySketch, held)) {
         mySketch = before;
         showError(QString("%1: not added, it conflicts with the other constraints.").arg(constraintName(c.type)));
         return;
@@ -17689,6 +17718,8 @@ QString MainWindow::sketchRefName(const sketch::Ref& ref) const {
                                                                           sketch::Element::Type::Ellipse ? " vertex" : " start");
         case sketch::Ref::Part::End: return element + " end";
         case sketch::Ref::Part::Center: return element + " center";
+        case sketch::Ref::Part::Handle:
+            return element + QString(" handle line of node %1").arg((ref.index % 3 == 1 ? ref.index - 1 : ref.index + 1) / 3 + 1);
         case sketch::Ref::Part::Pole:
             if (mySketch.elements[ref.element].bezier)  // a path: its nodes, and their handles
                 return ref.index % 3 == 0 ? element + QString(" node %1").arg(ref.index / 3 + 1)
@@ -18130,6 +18161,11 @@ void MainWindow::updateSketchDisplay() {
     };
     auto shapeOf = [&](const sketch::Ref& r) -> TopoDS_Shape {
         if (r.part == sketch::Ref::Part::Curve) return sketch::edgeOf(mySketch, mySketch.elements[r.element]);
+        if (r.part == sketch::Ref::Part::Handle) {  // a handle line
+            gp_Pnt2d a, b;
+            if (!sketch::lineEnds(mySketch, r, a, b) || a.Distance(b) < 1e-12) return TopoDS_Shape();
+            return BRepBuilderAPI_MakeEdge(sketch::toSpace(mySketch, a), sketch::toSpace(mySketch, b)).Shape();
+        }
         return BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, sketch::pointOf(mySketch, r))).Shape();
     };
     // The elements and their points: green once the constraints fix them
@@ -18252,6 +18288,17 @@ void MainWindow::updateSketchDisplay() {
             label(i, gp_Pnt2d(p.X() + step * 0.7, p.Y() + step * 0.7), symbol, selected);
             continue;
         }
+        // On a handle line: its symbol at its middle, off to its left.
+        bool onHandle = false;
+        for (const sketch::Ref* r : {&c.first, &c.second}) {
+            if (r->part != sketch::Ref::Part::Handle || (r == &c.second && constraintArity(c.type) != 2)) continue;
+            gp_Pnt2d a, b;
+            if (!sketch::lineEnds(mySketch, *r, a, b) || a.Distance(b) < 1e-12) continue;
+            const gp_Vec2d along = gp_Vec2d(a, b).Normalized();
+            label(i, gp_Pnt2d((a.XY() + b.XY()) / 2).Translated(gp_Vec2d(-along.Y(), along.X()) * step), symbol, selected);
+            onHandle = true;
+        }
+        if (onHandle) continue;
         std::vector<int> elements{c.first.element};
         if (constraintArity(c.type) == 2) elements.push_back(c.second.element);
         for (int index : elements) {

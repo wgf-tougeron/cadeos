@@ -377,7 +377,15 @@ using P = Ref::Part;
 bool isRound(const Sketch& s, const Ref& r) {
     return r.part == P::Curve && r.element >= 0 && (s.elements[r.element].type == T::Arc || s.elements[r.element].type == T::Circle);
 }
+bool isHandleLine(const Sketch& s, const Ref& r) {
+    if (r.part != P::Handle || r.element < 0 || r.element >= int(s.elements.size())) return false;
+    const Element& e = s.elements[size_t(r.element)];
+    return e.type == T::Spline && e.bezier && r.index > 0 && r.index < int(e.points.size()) - 1 && r.index % 3 != 0;
+}
+/// A handle's node (point number): the node next to it.
+int handleNode(int index) { return index % 3 == 1 ? index - 1 : index + 1; }
 bool isSegment(const Sketch& s, const Ref& r) {
+    if (isHandleLine(s, r)) return true;  // (a path's handle: a line too)
     return r.part == P::Curve && r.element >= 0 && s.elements[r.element].type == T::Segment;
 }
 /// A free-form curve: a fixed curve (a projected edge neither a line nor a circle in the plane), a spline or an
@@ -503,6 +511,11 @@ std::vector<int> unknownsOf(const Sketch& s, const Layout& l, const Ref& r) {
         for (int k = 0; k < sizeOf(e); ++k) all.push_back(o + k);
         return all;
     }
+    if (r.part == P::Handle) {  // its node and its point
+        const int a = slotOf(e, P::Pole, handleNode(r.index)), b = slotOf(e, P::Pole, r.index);
+        if (a < 0 || b < 0) return {};
+        return {o + a, o + a + 1, o + b, o + b + 1};
+    }
     const int slot = slotOf(e, r.part, r.index);
     if (slot < 0) return {};
     return {o + slot, o + slot + 1};
@@ -521,6 +534,21 @@ struct Eval {
         return gp_XY(x[o + slot], x[o + slot + 1]);
     }
     gp_XY a(int i) const { return point(Ref{i, P::Start}); }
+    /// The ends of a line: a segment's, or a path's handle line (its node, then its point).
+    gp_XY lineA(const Ref& r) const {
+        if (r.part != P::Handle) return a(r.element);
+        Ref node{r.element, P::Pole};
+        node.index = handleNode(r.index);
+        if (node.index == 0) node.part = P::Start;
+        else if (node.index == int(s.elements[size_t(r.element)].points.size()) - 1) node.part = P::End;
+        return point(node);
+    }
+    gp_XY lineB(const Ref& r) const {
+        if (r.part != P::Handle) return b(r.element);
+        Ref h{r.element, P::Pole};
+        h.index = r.index;
+        return point(h);
+    }
     gp_XY b(int i) const { return point(Ref{i, P::End}); }
     gp_XY c(int i) const { return point(Ref{i, P::Center}); }
     double radius(int i) const {
@@ -564,7 +592,11 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                 f.push_back(v.X() - u.X());
                 f.push_back(v.Y() - u.Y());
             } else {
-                f.push_back(u.Crossed(v) / safe(u.Modulus() + v.Modulus()));
+                // Aligned: the sine of their angle, times their lengths as they were (shortening a handle to
+                // nothing does not satisfy it: they turn).
+                const double scale = (el.points[size_t(3 * j)].Distance(el.points[size_t(3 * j - 1)]) +
+                                      el.points[size_t(3 * j)].Distance(el.points[size_t(3 * j + 1)])) / 2;
+                f.push_back(u.Crossed(v) / safe(u.Modulus() * v.Modulus()) * safe(scale));
             }
         }
     }
@@ -589,14 +621,14 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     const double n = tangent.Magnitude();
                     f.push_back(n > 1e-12 ? tangent.XY().Crossed(p - foot.XY()) / n : (p - foot.XY()).Modulus());
                 } else if (s.elements[j].type == T::Segment) {  // the point on the line
-                    const gp_XY d = e.b(j) - e.a(j);
-                    f.push_back(d.Crossed(e.point(c.first) - e.a(j)) / safe(d.Modulus()));
+                    const gp_XY d = e.lineB(c.second) - e.lineA(c.second);
+                    f.push_back(d.Crossed(e.point(c.first) - e.lineA(c.second)) / safe(d.Modulus()));
                 } else {  // on the circle
                     f.push_back((e.point(c.first) - e.c(j)).Modulus() - e.radius(j));
                 }
                 break;
-            case Constraint::Type::Horizontal: f.push_back(e.a(i).Y() - e.b(i).Y()); break;
-            case Constraint::Type::Vertical: f.push_back(e.a(i).X() - e.b(i).X()); break;
+            case Constraint::Type::Horizontal: f.push_back(e.lineA(c.first).Y() - e.lineB(c.first).Y()); break;
+            case Constraint::Type::Vertical: f.push_back(e.lineA(c.first).X() - e.lineB(c.first).X()); break;
             case Constraint::Type::Perpendicular:
                 if (isFreeForm(s.elements[j].type)) {
                     // A free-form curve: the segment perpendicular to it at the foot of its nearer end.
@@ -605,7 +637,7 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                         f.push_back(0);
                         break;
                     }
-                    const gp_XY end = c.reversed ? e.b(i) : e.a(i), d1 = e.b(i) - e.a(i);
+                    const gp_XY end = c.reversed ? e.lineB(c.first) : e.lineA(c.first), d1 = e.lineB(c.first) - e.lineA(c.first);
                     gp_Pnt2d foot;
                     gp_Vec2d tangent;
                     curve->D1(footOn(curve, end), foot, tangent);
@@ -614,14 +646,14 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                 }
                 [[fallthrough]];
             case Constraint::Type::Parallel: {
-                const gp_XY d1 = e.b(i) - e.a(i), d2 = e.b(j) - e.a(j);
+                const gp_XY d1 = e.lineB(c.first) - e.lineA(c.first), d2 = e.lineB(c.second) - e.lineA(c.second);
                 const double n = safe(d1.Modulus() * d2.Modulus());
                 f.push_back((c.type == Constraint::Type::Parallel ? d1.Crossed(d2) : d1.Dot(d2)) / n);
                 break;
             }
             case Constraint::Type::Equal:
                 if (s.elements[i].type == T::Segment)
-                    f.push_back((e.b(i) - e.a(i)).Modulus() - (e.b(j) - e.a(j)).Modulus());
+                    f.push_back((e.lineB(c.first) - e.lineA(c.first)).Modulus() - (e.lineB(c.second) - e.lineA(c.second)).Modulus());
                 else
                     f.push_back(e.radius(i) - e.radius(j));
                 break;
@@ -635,12 +667,12 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     }
                     if (s.elements[i].type == T::Segment) {
                         // The segment's nearer end on the curve, the segment along the curve's tangent there.
-                        const gp_XY end = c.reversed ? e.b(i) : e.a(i), d = e.b(i) - e.a(i);
+                        const gp_XY end = c.reversed ? e.lineB(c.first) : e.lineA(c.first), d = e.lineB(c.first) - e.lineA(c.first);
                         gp_Pnt2d foot;
                         gp_Vec2d tangent;
                         curve->D1(footOn(curve, end), foot, tangent);
                         f.push_back(d.Crossed(tangent.XY()) / safe(d.Modulus() * tangent.Magnitude()));
-                        f.push_back(d.Crossed(foot.XY() - e.a(i)) / safe(d.Modulus()));
+                        f.push_back(d.Crossed(foot.XY() - e.lineA(c.first)) / safe(d.Modulus()));
                     } else {  // an arc / circle: its center at its radius from the curve
                         const gp_XY center = e.c(i);
                         f.push_back((curve->Value(footOn(curve, center)).XY() - center).Modulus() - e.radius(i));
@@ -648,8 +680,8 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     break;
                 }
                 if (s.elements[i].type == T::Segment) {  // the line at the radius from the center
-                    const gp_XY d = e.b(i) - e.a(i);
-                    f.push_back(c.sign * d.Crossed(e.c(j) - e.a(i)) / safe(d.Modulus()) - e.radius(j));
+                    const gp_XY d = e.lineB(c.first) - e.lineA(c.first);
+                    f.push_back(c.sign * d.Crossed(e.c(j) - e.lineA(c.first)) / safe(d.Modulus()) - e.radius(j));
                 } else {
                     const double d = (e.c(i) - e.c(j)).Modulus();
                     f.push_back(c.sign > 0 ? d - (e.radius(i) + e.radius(j)) : d - std::abs(e.radius(i) - e.radius(j)));
@@ -660,8 +692,8 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                 if (c.second.isPoint()) {
                     f.push_back((e.point(c.first) - e.point(c.second)).Modulus() - c.value);
                 } else {  // from the point to the segment's line, on its side
-                    const gp_XY d = e.b(j) - e.a(j);
-                    f.push_back(c.sign * d.Crossed(e.point(c.first) - e.a(j)) / safe(d.Modulus()) - c.value);
+                    const gp_XY d = e.lineB(c.second) - e.lineA(c.second);
+                    f.push_back(c.sign * d.Crossed(e.point(c.first) - e.lineA(c.second)) / safe(d.Modulus()) - c.value);
                 }
                 break;
             case Constraint::Type::HorizontalDistance:
@@ -675,7 +707,7 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                 break;
             case Constraint::Type::Angle: {
                 if (c.measure) break;
-                const gp_XY d1 = e.b(i) - e.a(i), d2 = (e.b(j) - e.a(j)) * (c.reversed ? -1 : 1);
+                const gp_XY d1 = e.lineB(c.first) - e.lineA(c.first), d2 = (e.lineB(c.second) - e.lineA(c.second)) * (c.reversed ? -1 : 1);
                 double r = std::atan2(d1.Crossed(d2), d1.Dot(d2)) - c.sign * c.value * M_PI / 180;
                 while (r > M_PI) r -= 2 * M_PI;
                 while (r < -M_PI) r += 2 * M_PI;
@@ -1024,21 +1056,38 @@ double measured(const Sketch& s, const Constraint& c) {
         case C::Distance:
             if (c.second.isPoint()) return pointOf(s, c.first).Distance(pointOf(s, c.second));
             {
-                const Element& l = element(c.second);
-                const gp_XY d = l.b.XY() - l.a.XY();
-                return std::abs(d.Crossed(pointOf(s, c.first).XY() - l.a.XY())) / safe(d.Modulus());
+                gp_Pnt2d la, lb;
+                lineEnds(s, c.second, la, lb);
+                const gp_XY d = lb.XY() - la.XY();
+                return std::abs(d.Crossed(pointOf(s, c.first).XY() - la.XY())) / safe(d.Modulus());
             }
         case C::HorizontalDistance: return std::abs(pointOf(s, c.second).X() - pointOf(s, c.first).X());
         case C::VerticalDistance: return std::abs(pointOf(s, c.second).Y() - pointOf(s, c.first).Y());
         case C::Radius: return radiusOf(element(c.first));
         case C::Angle: {
-            const Element& e1 = element(c.first);
-            const Element& e2 = element(c.second);
-            const gp_XY d1 = e1.b.XY() - e1.a.XY(), d2 = (e2.b.XY() - e2.a.XY()) * (c.reversed ? -1 : 1);
+            gp_Pnt2d a1, b1, a2, b2;
+            lineEnds(s, c.first, a1, b1);
+            lineEnds(s, c.second, a2, b2);
+            const gp_XY d1 = b1.XY() - a1.XY(), d2 = (b2.XY() - a2.XY()) * (c.reversed ? -1 : 1);
             return std::abs(std::atan2(d1.Crossed(d2), d1.Dot(d2))) * 180 / M_PI;
         }
         default: return 0;
     }
+}
+
+bool lineEnds(const Sketch& s, const Ref& r, gp_Pnt2d& a, gp_Pnt2d& b) {
+    if (r.element < 0 || r.element >= int(s.elements.size())) return false;
+    const Element& e = s.elements[size_t(r.element)];
+    if (r.part == P::Handle) {
+        if (!isHandleLine(s, r)) return false;
+        a = e.points[size_t(handleNode(r.index))];
+        b = e.points[size_t(r.index)];
+        return true;
+    }
+    if (r.part != P::Curve || e.type != T::Segment) return false;
+    a = e.a;
+    b = e.b;
+    return true;
 }
 
 int splinePointIndex(const Sketch& s, const Ref& r) {
@@ -1115,6 +1164,7 @@ namespace {
 /// A spline's point numbers changed: `map(old number)` -> its new number (-1: gone, with its constraints).
 void renumberSpline(Sketch& s, int element, int oldCount, int newCount, const std::function<int(int)>& map) {
     auto gone = [&](const Ref& r) {
+        if (r.element == element && r.part == P::Handle) return map(r.index) < 0 || map(handleNode(r.index)) < 0;
         return r.element == element && r.part != P::Curve && splinePointIndex(s, r) >= 0 && map(splinePointIndex(s, r)) < 0;
     };
     s.constraints.erase(std::remove_if(s.constraints.begin(), s.constraints.end(),
@@ -1122,6 +1172,10 @@ void renumberSpline(Sketch& s, int element, int oldCount, int newCount, const st
                         s.constraints.end());
     auto renumber = [&](Ref& r) {
         if (r.element != element || r.part == P::Curve) return;
+        if (r.part == P::Handle) {  // (a handle line: its point's new number)
+            r.index = map(r.index);
+            return;
+        }
         const int at = splinePointIndex(s, r);
         if (at >= 0) r = splineRef(element, map(at), newCount);
     };
@@ -1259,10 +1313,10 @@ gp_Pnt2d uvOf(const QJsonValue& v) {
 }
 const QStringList constraintIds{"coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal",
                                 "distance", "horizontalDistance", "verticalDistance", "radius", "angle", "anchor"};
-const QStringList partIds{"start", "end", "center", "curve", "point"};
+const QStringList partIds{"start", "end", "center", "curve", "point", "handle"};
 QJsonArray ref(const Ref& r) {
     QJsonArray a{r.element, partIds[int(r.part)]};
-    if (r.part == Ref::Part::Pole) a.append(r.index);
+    if (r.part == Ref::Part::Pole || r.part == Ref::Part::Handle) a.append(r.index);
     return a;
 }
 Ref refOf(const QJsonValue& v) {
