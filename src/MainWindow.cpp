@@ -2708,6 +2708,12 @@ void MainWindow::createSidePanel() {
                 it->setSelected(true);
                 myEditAct->trigger();
             });
+            if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty() && !mySketching)  // its drawing (Edit: its plane)
+                menu.addAction(icons::editSketch(), "Edit sketch", this, [this, it] {
+                    myTree->clearSelection();
+                    it->setSelected(true);
+                    editSelectedSketch();
+                });
             if (p->hasRemake()) {
                 const qint64 uid = p->uid;
                 menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
@@ -18287,6 +18293,7 @@ void MainWindow::finishSketch(bool accept) {
     for (QAction* a : mySketchDisabledActs) a->setEnabled(true);
     mySketchDisabledActs.clear();
     mySketchDock->hide();
+    myDock->raise();  // the Tree in front again (not another panel tabbed with it)
     // (the sketch's tree stays in its panel, hidden with it)
     mySketchTree->clear();
     myTreePage->show();

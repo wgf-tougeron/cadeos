@@ -974,6 +974,20 @@ void cavalier(QImage& im, const std::vector<CavalierFace>& faces) {
 /// A point (X right, Y depth, Z up) in a cavalier picture whose origin (X = Y = Z = 0) is at (x0, y0).
 QPointF cav(double x0, double y0, double X, double Y, double Z) { return QPointF(x0 + X + Y, y0 - Z - Y); }
 
+/// A picture drawn pixel by pixel: 24 rows of 24 characters, '.' nothing, 'k' the ink, 'g' the fill, 'l' the light
+/// fill (the transformations: flat greens).
+void ascii(QImage& im, const char* const rows[kSize]) {
+    const QColor ink("#23702F"), fill("#3FA34D"), light("#BFE3C4");
+    for (int y = 0; y < kSize; ++y)
+        for (int x = 0; x < kSize && rows[y][x]; ++x)
+            switch (rows[y][x]) {
+                case 'k': px(im, x, y, ink); break;
+                case 'g': px(im, x, y, fill); break;
+                case 'l': px(im, x, y, light); break;
+                default: break;
+            }
+}
+
 QImage icon(Icon which, const QColor& accent) {
     const QColor keep = kConstraint;
     kConstraint = accent;
@@ -1141,10 +1155,34 @@ QImage icon(Icon which) {
             put(im, plusSign(15, 15, 4), kGreen);
             break;
         case Icon::Projection: {
-            IsoBox{11, 13, 5, 5, 0}.draw(im, kGray);
-            for (int y = 4; y <= 16; y += 2) px(im, 11, y, kInk);  // dashed projection line
-            put(im, dot(11, 3, 3), kBlue);
-            put(im, dot(11, 18, 3), kRed);
+            // A point above a plane (its sides at 45 degrees), dashed down to its projection on it (flat greens).
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "...........kk...........",
+                "..........kggk..........",
+                "..........kggk..........",
+                "...........kk...........",
+                "........................",
+                "...........kk...........",
+                "...........kk...........",
+                "........................",
+                "...........kk...........",
+                "...........kk...........",
+                "........................",
+                "...........kk...........",
+                "........kkkkkkkkkkkkkkk.",
+                ".......klllllllllllllk..",
+                "......klllllllllllllk...",
+                ".....klllllkkllllllk....",
+                "....kllllllkklllllk.....",
+                "...klllllllllllllk......",
+                "..klllllllllllllk.......",
+                ".kkkkkkkkkkkkkkk........",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
             break;
         }
         case Icon::Normal:
@@ -1242,22 +1280,97 @@ QImage icon(Icon which) {
             break;
 
         // --- Transform -------------------------------------------------------------------
-        case Icon::Translation:
-            IsoBox{7, 10, 3, 3, 7}.draw(im, kGray);
-            put(im, diag(10, 13, 1, -1, 10, 2), kGreen);
-            put(im, headDiag(22, 1, 1, -1, 7), kGreen);
+        case Icon::Mirror: {
+            // Two right triangles (sides in steps of two), a dashed axis exactly between them (flat greens).
+            static const char* const rows[kSize] = {
+                "........................",
+                "...........kk...........",
+                "...........kk...........",
+                ".........k....k.........",
+                ".........k.kk.k.........",
+                "........kk.kk.kk........",
+                "........kk....kk........",
+                ".......kgk.kk.klk.......",
+                ".......kgk.kk.klk.......",
+                "......kggk....kllk......",
+                "......kggk.kk.kllk......",
+                ".....kgggk.kk.klllk.....",
+                ".....kgggk....klllk.....",
+                "....kggggk.kk.kllllk....",
+                "....kggggk.kk.kllllk....",
+                "...kgggggk....klllllk...",
+                "...kgggggk.kk.klllllk...",
+                "..kggggggk.kk.kllllllk..",
+                "..kggggggk....kllllllk..",
+                ".kgggggggk.kk.klllllllk.",
+                ".kkkkkkkkk.kk.kkkkkkkkk.",
+                "........................",
+                "...........kk...........",
+                "........................",
+            };
+            ascii(im, rows);
             break;
+        }
+        case Icon::Translation: {
+            // A big arrow, its head at 45 degrees (flat green).
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "............k...........",
+                "............kk..........",
+                "............kgk.........",
+                "............kggk........",
+                "............kgggk.......",
+                "............kggggk......",
+                "..kkkkkkkkkkggggggk.....",
+                "..kggggggggggggggggk....",
+                "..kgggggggggggggggggk...",
+                "..kgggggggggggggggggk...",
+                "..kggggggggggggggggk....",
+                "..kkkkkkkkkkggggggk.....",
+                "............kggggk......",
+                "............kgggk.......",
+                "............kggk........",
+                "............kgk.........",
+                "............kk..........",
+                "............k...........",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::Rotation: {
-            IsoBox{12, 7, 3, 3, 7}.draw(im, kGray);
-            const int cx = 12, cy = 13, d = 22;
-            for (auto [x, y] : outline(roundDisk(cx, cy, d))) {
-                const double a = std::atan2(cy - (y + 0.5), (x + 0.5) - cx) * 180 / M_PI;
-                if (x >= cx && a > 40 && a <= 90) continue;
-                px(im, x, y, kGreen);
-            }
-            const int top = cy - d / 2;
-            for (int y = top - 3; y <= top + 3; ++y)
-                for (int k = 0; k <= std::min(y - (top - 3), top + 3 - y); ++k) px(im, cx + k, y, kGreen);
+            // An octagonal ring (sides horizontal, vertical, at 45 degrees), its end an arrow head (flat green).
+            static const char* const rows[kSize] = {
+                "............k...........",
+                "............kk..........",
+                "............kgk.........",
+                "........kkkkgggk........",
+                ".......kggggggggk.......",
+                "......kgggggggggk.......",
+                ".....kggggggggggk.......",
+                "....kggggkkkgggk........",
+                "...kggggk...kgk.........",
+                "..kggggk....kk..kkkkkk..",
+                "..kgggk.....k....kgggk..",
+                "..kgggk..........kgggk..",
+                "..kgggk..........kgggk..",
+                "..kgggk..........kgggk..",
+                "..kgggk..........kgggk..",
+                "..kgggk..........kgggk..",
+                "..kggggk........kggggk..",
+                "...kggggk......kggggk...",
+                "....kggggkkkkkkggggk....",
+                ".....kggggggggggggk.....",
+                "......kggggggggggk......",
+                ".......kggggggggk.......",
+                "........kkkkkkkk........",
+                "........................",
+            };
+            ascii(im, rows);
             break;
         }
         case Icon::MoveTo: {
@@ -1314,13 +1427,37 @@ QImage icon(Icon which) {
             cavalier(im, faces);
             break;
         }
-        case Icon::Scale:
-            rect(im, 1, 1, 22, 22, QColor("#C8D8F2"));
-            frame(im, 1, 1, 22, 22, kInk);
-            dashedFrame(im, 1, 12, 11, 22, kInk);
-            put(im, diag(11, 12, 1, -1, 6, 2), kRed);
-            put(im, headDiag(19, 4, 1, -1, 6), kRed);
+        case Icon::Scale: {
+            // A small square in a big one, sharing a corner (flat greens).
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "..kllllllllllllllllllk..",
+                "..kllllllllllllllllllk..",
+                "..kllllllllllllllllllk..",
+                "..kllllllllllllllllllk..",
+                "..kllllllllllllllllllk..",
+                "..kllllllllllllllllllk..",
+                "..kllllllllllllllllllk..",
+                "..kllllllllllllllllllk..",
+                "..kllllllllllllllllllk..",
+                "..kkkkkkkkkklllllllllk..",
+                "..kggggggggklllllllllk..",
+                "..kggggggggklllllllllk..",
+                "..kggggggggklllllllllk..",
+                "..kggggggggklllllllllk..",
+                "..kggggggggklllllllllk..",
+                "..kggggggggklllllllllk..",
+                "..kggggggggklllllllllk..",
+                "..kggggggggklllllllllk..",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
             break;
+        }
         case Icon::Detach: {
             const IsoBox floor{13, 14, 4, 4, 0};
             const QPoint l = floor.left();

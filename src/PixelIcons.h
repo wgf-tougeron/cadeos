@@ -42,7 +42,7 @@ enum class Icon {
     Duplicate, Projection, Normal, ClosestPoints,
     Circle, Arc, Block, Filling,
     Extrusion, Revolution,
-    Translation, Rotation, MoveTo,
+    Translation, Rotation, MoveTo, Mirror,
     Split, Scale, RemoveSubShapes, Detach, AddSubShapes,
     Distance, Angle, Radius,
     Fuse, Common, Cut,
