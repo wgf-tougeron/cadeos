@@ -16566,6 +16566,8 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     myPendingPlaneSource = QJsonObject();
     mySketchUndo.clear();
     mySketchUndoOrder.clear();
+    mySketchRedo.clear();
+    mySketchRedoOrder.clear();
     mySketchSelection.clear();
     mySketchSelectedConstraints.clear();
     mySketchClicks.clear();
@@ -16896,6 +16898,8 @@ void MainWindow::pushSketchUndo() {
     DLOG_SLOW("MainWindow::pushSketchUndo");
     mySketchUndo.push_back(mySketch);
     mySketchUndoOrder.push_back('S');
+    mySketchRedo.clear();  // (a new change: nothing to redo)
+    mySketchRedoOrder.clear();
 }
 
 /// After a change of the sketch: the degrees of freedom in the status line.
@@ -17104,6 +17108,15 @@ void MainWindow::dragSketch(const QPoint& pixel) {
 void MainWindow::sketchClicked(const QPoint& pixel) {
     DLOG_SLOW("MainWindow::sketchClicked");
     if (!mySketching) return;
+    const size_t elementsBefore = mySketch.elements.size();
+    // An element made with a one-click tool: the tool is left (a constraint or another element comes next).
+    const auto releaseIfMade = qScopeGuard([this, elementsBefore] {
+        const SketchTool t = mySketchTool;
+        if ((t == SketchTool::Point || t == SketchTool::Arc || t == SketchTool::Circle || t == SketchTool::Rectangle ||
+             t == SketchTool::Ellipse) &&
+            mySketch.elements.size() > elementsBefore && mySketchClicks.empty())
+            QTimer::singleShot(0, this, [this] { setSketchTool(SketchTool::None); });
+    });
     mySketchDragging = false;
     mySketchPress.reset();
     gp_Pnt2d p;
@@ -17111,8 +17124,9 @@ void MainWindow::sketchClicked(const QPoint& pixel) {
         projectIntoSketch(pixel);
         return;
     }
-    if (mySketchTool == SketchTool::Node) {  // a node where the spline / path is clicked
+    if (mySketchTool == SketchTool::Node) {  // a node where the spline / path is clicked (then the tool is left)
         if (!addSplineNode(pixel)) statusBar()->showMessage("New node: click a spline or a path (on it, or on an end to extend it).", 4000);
+        else setSketchTool(SketchTool::None);
         return;
     }
     // Select / drag, or a constraint's picks: what is under the cursor.
@@ -17870,7 +17884,10 @@ void MainWindow::deleteSketchSelection() {
     }
     std::set<int> constraints = mySketchSelectedConstraints, elements;
     for (const sketch::Ref& r : mySketchSelection) {
-        if (r.part == sketch::Ref::Part::Curve) {
+        // A curve, or a point element (the Point tool's: its point is all of it): deleted.
+        if (r.part == sketch::Ref::Part::Curve ||
+            (r.element >= 0 && r.element < int(mySketch.elements.size()) &&
+             mySketch.elements[size_t(r.element)].type == sketch::Element::Type::Point)) {
             elements.insert(r.element);
             continue;
         }
@@ -17900,6 +17917,8 @@ bool MainWindow::handleSketchKey(QEvent* event) {
     const QKeyCombination combo = key->keyCombination();
     const int k = key->key();
     const bool undo = combo == QKeyCombination(Qt::ControlModifier, Qt::Key_Z);
+    const bool redo = combo == QKeyCombination(Qt::ControlModifier, Qt::Key_Y) ||
+                      combo == QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_Z);
     // Shift+C / Shift+S / Shift+Y (as in Inkscape): the selected path nodes made corner / smooth / symmetric.
     const bool nodeKind = key->modifiers() == Qt::ShiftModifier && (k == Qt::Key_C || k == Qt::Key_S || k == Qt::Key_Y) &&
                           std::any_of(mySketchSelection.begin(), mySketchSelection.end(), [this](const sketch::Ref& r) {
@@ -17942,7 +17961,7 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         sketchChanged();
         return true;
     }
-    const bool ours = k == Qt::Key_Escape || k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Delete || undo;
+    const bool ours = k == Qt::Key_Escape || k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Delete || undo || redo;
     if (!ours) return false;
     if (event->type() == QEvent::ShortcutOverride) {  // the key comes as a key press
         event->accept();
@@ -17963,13 +17982,14 @@ bool MainWindow::handleSketchKey(QEvent* event) {
             }
             finishSketchSpline();
             sketchEndChain();
+            setSketchTool(SketchTool::None);  // (made: the tool is left)
         }
         else if (!mySketchClicks.empty() || !mySketchPicks.empty())
             sketchEscape();
     } else if (k == Qt::Key_Delete) {
         // In the study's tree: its selected objects (not the sketch being edited); elsewhere the sketch's selection.
         QWidget* focus = QApplication::focusWidget();
-        if (focus && (focus == myTree || myTree->isAncestorOf(focus))) deleteSelection();
+        if (focus && (focus == myTree || myTree->isAncestorOf(focus)) && !myTree->visibleRegion().isEmpty()) deleteSelection();
         else deleteSketchSelection();
     } else if (undo && [this] {
                    if (myCommitPending) commitUndoStep();  // (an eye just clicked: its step first)
@@ -17977,6 +17997,7 @@ bool MainWindow::handleSketchKey(QEvent* event) {
                }()) {
         // The study's last change (made while sketching): undone; the sketch as it is.
         mySketchUndoOrder.pop_back();
+        mySketchRedoOrder.push_back('T');
         const qint64 edited = mySketchEdited ? mySketchEdited->uid : 0;
         do {  // (the selections made since: undone with it)
             myLastUndoChangedContent = false;
@@ -17989,8 +18010,40 @@ bool MainWindow::handleSketchKey(QEvent* event) {
         }
         updateVisibility();
         updateSketchDisplay();
+    } else if (redo) {  // what Ctrl+Z undid, in its order
+        if (myCommitPending) commitUndoStep();
+        if (mySketchRedoOrder.empty()) return true;
+        const char kind = mySketchRedoOrder.back();
+        mySketchRedoOrder.pop_back();
+        if (kind == 'T') {
+            const qint64 edited = mySketchEdited ? mySketchEdited->uid : 0;
+            do {
+                myLastRedoChangedContent = false;
+                MainWindow::redo();
+            } while (!myLastRedoChangedContent && !myRedoSteps.empty());
+            mySketchUndoOrder.push_back('T');
+            mySketchEdited = edited ? partByUid(edited) : nullptr;
+            if (QTreeWidgetItem* it = mySketchEdited ? itemFor(mySketchEdited) : nullptr) {
+                it->setData(0, Qt::UserRole + 41, true);
+                applyRemakeStyle(it, mySketchEdited);
+            }
+            updateVisibility();
+            updateSketchDisplay();
+        } else if (!mySketchRedo.empty()) {
+            mySketchUndo.push_back(mySketch);
+            mySketchUndoOrder.push_back('S');
+            mySketch = mySketchRedo.back();
+            mySketchRedo.pop_back();
+            mySketchClicks.clear();
+            mySketchSelection.clear();
+            mySketchSelectedConstraints.clear();
+            mySketchHover.reset();
+            sketchChanged();
+        }
     } else if (undo && !mySketchUndo.empty()) {
         if (!mySketchUndoOrder.empty()) mySketchUndoOrder.pop_back();
+        mySketchRedo.push_back(mySketch);
+        mySketchRedoOrder.push_back('S');
         mySketch = mySketchUndo.back();
         mySketchUndo.pop_back();
         mySketchClicks.clear();
@@ -18015,6 +18068,8 @@ void MainWindow::sketchEscape() {
     if (!mySketchClicks.empty() || !mySketchPicks.empty()) {
         finishSketchSpline();  // a spline: made with its points so far
         sketchEndChain();
+        // Something drawn ends (a chain of segments, a spline): the tool is left.
+        if (mySketchTool >= SketchTool::Point && mySketchTool <= SketchTool::Bezier) setSketchTool(SketchTool::None);
     }
     else if (mySketchTool != SketchTool::None) setSketchTool(SketchTool::None);
     else {
@@ -18973,6 +19028,7 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
     sketch::solve(mySketch);
     dlog::write("sketch", "edge projected");
     sketchChanged();
+    setSketchTool(SketchTool::None);  // (projected: the tool is left)
 }
 
 /// Every edge of the objects selected in the study's tree projected into the sketch (one undo step); false: nothing

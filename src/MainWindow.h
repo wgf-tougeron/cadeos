@@ -912,6 +912,7 @@ private:
     void resetUndo();
     void undo();
     bool myLastUndoChangedContent = false;  // the last undo changed more than the selection
+    bool myLastRedoChangedContent = false;  // (the same for a redo)
     void redo();
     void updateUndoActions();
     SceneState myUndoBase;  // state after the last committed step
@@ -1353,6 +1354,8 @@ private:
     QString sketchElementName(int element) const;
     QString sketchRefName(const sketch::Ref& ref) const;
     std::vector<sketch::Sketch> mySketchUndo;  // Ctrl+Z inside the sketch
+    std::vector<sketch::Sketch> mySketchRedo;  // Ctrl+Y: what Ctrl+Z undid
+    std::vector<char> mySketchRedoOrder;       // (like mySketchUndoOrder: 'S' the sketch's, 'T' the study's)
     int mySketchFreedom = 0;
     sketch::Fixedness mySketchFixed;  // what is drawn green
     SketchTool mySketchTool = SketchTool::Segment;

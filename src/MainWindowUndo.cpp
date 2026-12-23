@@ -295,7 +295,11 @@ void MainWindow::commitUndoStep() {
         myUndoSteps.push_back(std::move(myUndoBase));
         if (myUndoSteps.size() > kMaxUndoSteps) myUndoSteps.erase(myUndoSteps.begin());
         // (Ctrl+Z while sketching: in their order; a selection alone is not counted)
-        if (mySketching && !sameSceneContent(myUndoSteps.back(), now)) mySketchUndoOrder.push_back('T');
+        if (mySketching && !sameSceneContent(myUndoSteps.back(), now)) {
+            mySketchUndoOrder.push_back('T');
+            mySketchRedo.clear();  // (a new change: nothing to redo)
+            mySketchRedoOrder.clear();
+        }
     }
     myUndoBase = std::move(now);
     myLastMergeKey = myMergeKey;
@@ -381,6 +385,7 @@ void MainWindow::redo() {
     myLastMergeKey.clear();
     if (contentChanges) setModified(true);
     updateUndoActions();
+    myLastRedoChangedContent = contentChanges;
 }
 
 /// The actions stay enabled (a step may be pending); their text shows the counts.
