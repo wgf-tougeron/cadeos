@@ -456,7 +456,7 @@ void MainWindow::setupAgentServer() {
                 QJsonArray children;
                 for (int i = 0; i < it->childCount(); ++i)
                     if (const QJsonValue v = walk(it->child(i)); !v.isNull()) children.append(v);
-                return QJsonObject{{"folder", it->text(kColName)}, {"children", children}};
+                return QJsonObject{{"folder", it->text(kColName)}, {"uid", itemUid(it)}, {"children", children}};
             };
             QJsonArray tree;
             for (int i = 0; i < myTree->topLevelItemCount(); ++i)
@@ -663,7 +663,8 @@ void MainWindow::setupAgentServer() {
    result was made but looks wrong (a fusion still giving several solids: tangent or touching surfaces): check
    it (get_object counts) before going on. Operations that change
    objects in place (Fillet, Scale, Split, Sewing...) keep their uid; "copy": true makes a new object.
-   - folder: a folder path ("dice", "parts/dice") where the new objects go (made if missing)
+   - folder: a folder path ("dice", "parts/dice") where the new objects go (made if missing), or "#<uid>":
+     the folder with that unique id (list_objects gives each folder's uid; it stays when renamed or moved)
 5. delete_objects, rename_object, select (to show the user what you mean), create_folder, move_to_folder
    (folders are the tree's: list_objects shows them), set_visibility (per 3D view: list_views),
    set_selectable (active or not: an inactive object cannot be clicked), set_display (points, edges,
@@ -1853,6 +1854,14 @@ void MainWindow::showAgentHelp(int port, QWidget* parent) {
 }
 
 QTreeWidgetItem* MainWindow::agentFolder(const QString& path, bool create, QString& error) {
+    // "#<uid>": the folder with that unique id (list_objects gives it), wherever it is.
+    if (path.startsWith('#')) {
+        bool number = false;
+        const qint64 uid = path.mid(1).toLongLong(&number);
+        if (QTreeWidgetItem* found = number ? folderByUid(uid) : nullptr) return found;
+        error = "No folder with uid " + path.mid(1) + " (list_objects gives the folders' uids).";
+        return nullptr;
+    }
     QTreeWidgetItem* folder = nullptr;
     for (const QString& name : path.split('/', Qt::SkipEmptyParts)) {
         QTreeWidgetItem* found = nullptr;

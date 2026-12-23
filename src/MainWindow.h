@@ -896,6 +896,7 @@ private:
             bool locked = false;          // a folder locking its content
             bool expanded = true;         // unfolded in the tree
             QString highlight;            // its name framed in this color (issues 194, 218)
+            qint64 uid = 0;               // a folder's or a label's unique id
             std::vector<Part> parts;      // an object: itself (one part)
             std::vector<Entry> children;  // a collection: its content, any depth
         };
@@ -978,6 +979,11 @@ private:
     static bool isLabel(QTreeWidgetItem* item);
     void flattenFolderFlags();
     QTreeWidgetItem* addLabel(const QString& text, const QString& style, QTreeWidgetItem* parent, int index = -1);
+    /// A folder's or a label's unique id (the objects' counter, never used again; 0: none yet).
+    static qint64 itemUid(const QTreeWidgetItem* it);
+    static void setItemUid(QTreeWidgetItem* it, qint64 uid);
+    void giveItemUids();  // to the folders and labels without one (an older study)
+    QTreeWidgetItem* folderByUid(qint64 uid) const;
     QTreeWidgetItem* newLabel(QTreeWidgetItem* at, bool inside = false);
     bool askLabelStyle(QJsonObject& style, bool own);
     void editLabelStyle(QTreeWidgetItem* label);

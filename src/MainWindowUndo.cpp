@@ -73,6 +73,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
         SceneState::Entry entry;
         entry.active = it == myActiveCollection;  // the target (any item)
         if (isLabel(it)) {
+            entry.uid = itemUid(it);
             entry.isLabel = true;
             entry.name = it->text(kColName);
             entry.labelStyle = it->data(kColName, kRoleLabel).toString();
@@ -85,6 +86,7 @@ MainWindow::SceneState MainWindow::captureScene() const {
             return entry;
         }
         entry.isCollection = true;
+        entry.uid = itemUid(it);
         entry.name = it->text(kColName);
         entry.active = it == myActiveCollection;
         entry.visible = it->data(kColName, kRoleCollVisible).toBool();
@@ -145,11 +147,13 @@ void MainWindow::restoreScene(const SceneState& state) {
         QTreeWidgetItem* coll = parent;
         if (entry.isLabel) {
             QTreeWidgetItem* label = addLabel(entry.name, entry.labelStyle, parent);
+            setItemUid(label, entry.uid);
             if (entry.active) markTarget(label);
             return;
         }
         if (entry.isCollection) {
             coll = addCollection(entry.name, entry.visible, entry.selectable, parent);
+            setItemUid(coll, entry.uid);
             coll->setData(kColName, kRoleCollLocked, entry.locked);
             coll->setData(kColName, kRoleHighlighted, entry.highlight.isEmpty() ? QVariant() : QVariant(entry.highlight));
             setCollectionViews(coll, entry.views);

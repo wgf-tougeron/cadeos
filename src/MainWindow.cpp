@@ -171,6 +171,7 @@ constexpr int kRoleOwnerMark = Qt::UserRole + 7;  // its background marks an own
 constexpr int kRoleEmpty = Qt::UserRole + 8;  // an empty object (no vertex): its name grayed
 constexpr int kRoleCollLocked = Qt::UserRole + 9;  // collection: locked (its content too)
 constexpr int kRoleHighlighted = Qt::UserRole + 11;  // its name framed (issue 194; an object: Part::highlighted)
+constexpr int kRoleItemUid = Qt::UserRole + 12;  // a folder's or a label's unique id (objects: Part::uid)
 constexpr int kRoleLabel = Qt::UserRole + 10;  // a text label: its own style (JSON; empty: the default)
 
 // The default look of the labels of the tree (preference "Labels").
@@ -2609,7 +2610,7 @@ void MainWindow::createSidePanel() {
     myTree->setExpandsOnDoubleClick(false);  // a double click sets the target folder, never folds / unfolds it
     static_cast<SceneTree*>(myTree)->setUidOf([this](QTreeWidgetItem* it) -> qint64 {
         const Part* p = partOf(it);
-        return p ? p->uid : 0;
+        return p ? p->uid : itemUid(it);  // (a folder, a label: theirs)
     });
     myTree->setItemDelegate(new CutItemDelegate(myTree));
     myTree->setColumnCount(5);
@@ -3252,9 +3253,38 @@ bool MainWindow::isLabel(QTreeWidgetItem* item) {
 }
 
 /// A text label in the tree (at `index` in its parent, -1: at the end).
+qint64 MainWindow::itemUid(const QTreeWidgetItem* it) {
+    return it ? it->data(kColName, kRoleItemUid).toLongLong() : 0;
+}
+
+void MainWindow::setItemUid(QTreeWidgetItem* it, qint64 uid) {
+    if (it) it->setData(kColName, kRoleItemUid, uid ? QVariant(qlonglong(uid)) : QVariant());
+}
+
+void MainWindow::giveItemUids() {
+    std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+        if ((isCollection(it) || isLabel(it)) && !itemUid(it)) setItemUid(it, newUid());
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+    };
+    for (int i = 0; i < myTree->topLevelItemCount(); ++i) walk(myTree->topLevelItem(i));
+}
+
+QTreeWidgetItem* MainWindow::folderByUid(qint64 uid) const {
+    if (uid <= 0) return nullptr;
+    QTreeWidgetItem* found = nullptr;
+    std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+        if (found) return;
+        if (isCollection(it) && !isLabel(it) && itemUid(it) == uid) found = it;
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+    };
+    for (int i = 0; i < myTree->topLevelItemCount() && !found; ++i) walk(myTree->topLevelItem(i));
+    return found;
+}
+
 QTreeWidgetItem* MainWindow::addLabel(const QString& text, const QString& style, QTreeWidgetItem* parent, int index) {
     QSignalBlocker block(myTree);
     auto* item = new QTreeWidgetItem;
+    if (!myLoading) setItemUid(item, newUid());  // (loading, undo: the saved one, set by the caller)
     item->setText(kColName, text);
     item->setData(kColName, kRoleLabel, style);
     item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
@@ -3805,6 +3835,7 @@ QTreeWidgetItem* MainWindow::addCollection(const QString& name, bool visible, bo
     ++myCollectionCounter;
     QSignalBlocker block(myTree);
     auto* item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(myTree);
+    if (!myLoading) setItemUid(item, newUid());  // (loading, undo: the saved one, set by the caller)
     item->setText(kColName, name);
     item->setIcon(kColName, icons::folder());
     item->setData(kColName, kRoleIsColl, true);
@@ -12532,6 +12563,7 @@ bool MainWindow::writeStudy(const QString& path, const QJsonObject& extraAppData
     DLOG_SLOW("MainWindow::writeStudy");
     std::function<study::EntryToSave(QTreeWidgetItem*)> entryOf = [&](QTreeWidgetItem* it) {
         study::EntryToSave e;
+        e.uid = itemUid(it);
         if (isLabel(it)) {
             e.label = true;
             e.collection = it->text(kColName);
@@ -12603,11 +12635,12 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
             return;
         }
         if (entry.label) {
-            addLabel(entry.collection, entry.labelStyle, parent);
+            setItemUid(addLabel(entry.collection, entry.labelStyle, parent), entry.uid);
             return;
         }
         QTreeWidgetItem* item = addCollection(entry.collection, entry.collectionVisible,
                                               entry.collectionSelectable, parent);
+        setItemUid(item, entry.uid);
         item->setData(kColName, kRoleCollLocked, entry.collectionLocked);
         if (!entry.collectionHighlight.isEmpty()) item->setData(kColName, kRoleHighlighted, entry.collectionHighlight);
         setCollectionViews(item, entry.collectionViews);
@@ -12637,6 +12670,7 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     restoreViews(content.app["views"].toObject());
     restoreCameras(content.app["cameras"].toArray());
     myNextUid = std::max<qint64>(1, content.app["nextUid"].toInteger(1));
+    giveItemUids();  // (an older study: its folders and labels get theirs now, after the objects')
     myExportFolder = content.app["exportFolder"].toString();
     giveUids();
     myJournal = content.app["journal"].toArray();

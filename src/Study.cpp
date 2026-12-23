@@ -364,6 +364,9 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
     if (!hasColumn(db, "collections", "label") &&  // not NULL: a text label (its style), not a folder
         !exec(db, "ALTER TABLE collections ADD COLUMN label TEXT", error))
         return false;
+    if (!hasColumn(db, "collections", "uid") &&  // its unique id (the objects' counter)
+        !exec(db, "ALTER TABLE collections ADD COLUMN uid INTEGER", error))
+        return false;
 
     if (!db.transaction()) {
         if (error) *error = db.lastError().text();
@@ -454,7 +457,7 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
                                    QVariant(QMetaType::fromType<qlonglong>())) >= 0;
             QSqlQuery qc(db);
             qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable, views, locked, label,"
-                       " expanded, highlighted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                       " expanded, highlighted, uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             qc.addBindValue(parentId);
             qc.addBindValue(entryPos);
             qc.addBindValue(entry.collection);
@@ -468,6 +471,7 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
                                         : QVariant(QMetaType::fromType<QString>()));
             qc.addBindValue(entry.collectionExpanded ? 1 : 0);
             qc.addBindValue(entry.collectionHighlight.isEmpty() ? QVariant(QMetaType::fromType<QString>()) : QVariant(entry.collectionHighlight));
+            qc.addBindValue(entry.uid ? QVariant(qlonglong(entry.uid)) : QVariant(QMetaType::fromType<qlonglong>()));
             if (!exec(qc, error)) return false;
             const qlonglong collId = qc.lastInsertId().toLongLong();
             int position = 0;
@@ -587,14 +591,15 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
 
     const bool nested = hasColumn(db, "collections", "parent_id");
     QSqlQuery qc(db);
-    qc.prepare(QString("SELECT id, name, position, visible, %1, %2, %3, %4, %5, %6, %7 FROM collections")
+    qc.prepare(QString("SELECT id, name, position, visible, %1, %2, %3, %4, %5, %6, %7, %8 FROM collections")
                    .arg(hasColumn(db, "collections", "selectable") ? "selectable" : "NULL")
                    .arg(nested ? "parent_id" : "NULL")
                    .arg(hasColumn(db, "collections", "views") ? "views" : "NULL")
                    .arg(hasColumn(db, "collections", "locked") ? "locked" : "NULL")
                    .arg(hasColumn(db, "collections", "label") ? "label" : "NULL")
                    .arg(hasColumn(db, "collections", "expanded") ? "expanded" : "NULL")
-                   .arg(hasColumn(db, "collections", "highlighted") ? "highlighted" : "NULL"));
+                   .arg(hasColumn(db, "collections", "highlighted") ? "highlighted" : "NULL")
+                   .arg(hasColumn(db, "collections", "uid") ? "uid" : "NULL"));
     if (!exec(qc, error)) return false;
     std::vector<std::pair<qlonglong, qlonglong>> collIds;  // id, parent
     while (qc.next()) {
@@ -607,6 +612,7 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         // Its frame's color (an older "1" or "0": orange or none).
         const QString lit = qc.value(10).isNull() ? QString() : qc.value(10).toString();
         entry.collectionHighlight = lit == "1" ? QString("#ff8c00") : lit == "0" ? QString() : lit;
+        entry.uid = qc.value(11).isNull() ? 0 : qc.value(11).toLongLong();
         entry.label = !qc.value(8).isNull();
         if (entry.label) entry.labelStyle = qc.value(8).toString() == "{}" ? QString() : qc.value(8).toString();
         const QJsonObject views = QJsonDocument::fromJson(qc.value(6).toString().toUtf8()).object();

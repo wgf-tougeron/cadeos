@@ -45,6 +45,7 @@ struct EntryToSave {
     QString collectionHighlight;  // its name framed in this color (issues 194, 218)
     bool label = false;      // a text label (collection = its text)
     QString labelStyle;
+    qint64 uid = 0;          // a folder's or a label's unique id (the objects' counter)
     std::vector<EntryToSave> children;
 };
 
@@ -61,6 +62,7 @@ struct LoadedEntry {
     QString collectionHighlight;  // its name framed in this color (issues 194, 218)
     bool label = false;      // a text label (collection = its text)
     QString labelStyle;
+    qint64 uid = 0;          // a folder's or a label's unique id (0: an older study, one given on loading)
     std::vector<LoadedEntry> children;
 };
 
