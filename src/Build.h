@@ -226,6 +226,12 @@ TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& 
 void setProgress(const Handle(Message_ProgressIndicator)& indicator);
 Message_ProgressRange progress();
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
+/// 2D fillets / chamfers at vertices (issue "Fillets 2D"): each given vertex of `shape` (a planar face's corner, a
+/// planar wire's junction, open or closed) rounded with its radius, or cut at its two distances along its two edges.
+TopoDS_Shape fillet2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& vertices, const std::vector<double>& radii,
+                      QString* error);
+TopoDS_Shape chamfer2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& vertices,
+                       const std::vector<std::pair<double, double>>& distances, QString* error);
 /// A filling through profiles that follows guides (a "surface loft"): its contour is the first and last profiles and
 /// the curves joining their ends (a guide joining the same ends takes the place of the loft's side); the other guides
 /// and the middle profiles are curves the surface goes through. Each guide must meet the profiles.

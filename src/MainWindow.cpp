@@ -6835,6 +6835,8 @@ void MainWindow::applyPanelSelectionMode() {
     const QScopedValueRollback applying(myApplyingPanelMode, true);
     if (expected == OperationPanel::kUserSelectionMode)
         setSubShapeTypes(mySubShapeTypesBefore);
+    else if ((myOp == Op::Fillet || myOp == Op::Chamfer) && expected == TopAbs_EDGE)
+        setSubShapeTypes({TopAbs_EDGE, TopAbs_VERTEX});  // (their points too: 2D fillets / chamfers)
     else
         setSubShapeTypes(expected == TopAbs_SHAPE ? std::set<TopAbs_ShapeEnum>{}
                                                   : std::set<TopAbs_ShapeEnum>{expected});
@@ -9308,7 +9310,8 @@ void MainWindow::startOp(Op op) {
             }
             break;
         case Op::Fillet: {  // in place; a radius for all, or along each contour
-            p->addField(-1, {"edges", "Edges", "click the edges to round", K::Set, {TopAbs_EDGE}, TopAbs_EDGE, true});
+            // (points too: a planar face's corners, a planar wire's junctions, rounded in 2D)
+            p->addField(-1, {"edges", "Edges", "click the edges (or points) to round", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true});
             const int uniform = p->addTab("Uniform radius");
             p->addNumber(uniform, "radius", "Radius", prim::baseSize() / 10, 1e-9, 1e9, 4, prim::baseSize() / 100);
             const int variable = p->addTab("Variable radius");
@@ -9324,7 +9327,7 @@ void MainWindow::startOp(Op op) {
             break;
         }
         case Op::Chamfer: {  // in place; a table per contour: one distance, two, or distance and angle
-            p->addField(-1, {"edges", "Edges", "click the edges to chamfer", K::Set, {TopAbs_EDGE}, TopAbs_EDGE, true});
+            p->addField(-1, {"edges", "Edges", "click the edges (or points) to chamfer", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true});
             const int tabs[3] = {p->addTab("Symmetric"), p->addTab("Two distances"), p->addTab("Distance and angle")};
             for (int k = 0; k < 3; ++k) {
                 myChamferSides[k] = new QWidget;
@@ -11344,13 +11347,26 @@ void MainWindow::updateOpNow() {
                 error = "The edges must all belong to one object.";
                 break;
             }
-            const auto contours = build::filletContours(owner->shape, edges, &error);
-            if (contours.empty()) break;
+            const bool points = std::all_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; });
+            if (!points && std::any_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; })) {
+                error = "Edges or points, not both.";
+                break;
+            }
+            std::vector<build::FilletContour> contours;
             QStringList keys;
             std::vector<QString> titles;
-            for (const auto& c : contours) {
-                keys << QString::number(subShapeMap(owner, TopAbs_EDGE).FindIndex(c.edges.front()));
-                titles.push_back(QString("%1 edge%2").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : ""));
+            if (points) {  // 2D: each point a row of the tables (its distances along its two edges)
+                for (const TopoDS_Shape& v : edges) {
+                    keys << "v" + QString::number(subShapeMap(owner, TopAbs_VERTEX).FindIndex(v));
+                    titles.push_back(QString("point %1").arg(subShapeMap(owner, TopAbs_VERTEX).FindIndex(v)));
+                }
+            } else {
+                contours = build::filletContours(owner->shape, edges, &error);
+                if (contours.empty()) break;
+                for (const auto& c : contours) {
+                    keys << QString::number(subShapeMap(owner, TopAbs_EDGE).FindIndex(c.edges.front()));
+                    titles.push_back(QString("%1 edge%2").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : ""));
+                }
             }
             bool rebuild = keys != myFilletKeys;
             for (int i = 0; i < keys.size() && i < myContourRestore.size(); ++i) {  // the recipe's (Edit, Update)
@@ -11374,6 +11390,16 @@ void MainWindow::updateOpNow() {
                 values.push_back({a, b});
             }
             if (!error.isEmpty()) break;
+            if (points) {  // 2D: the distances along each point's two edges (an angle: the second from the first)
+                std::vector<std::pair<double, double>> distances;
+                for (const auto& [a, b] : values)
+                    distances.push_back(tab == 0 ? std::pair{a, a} : tab == 1 ? std::pair{a, b} : std::pair{a, a * std::tan(b * M_PI / 180)});
+                const TopoDS_Shape result = build::chamfer2d(owner->shape, edges, distances, &error);
+                if (result.IsNull()) break;
+                myInPlace.emplace_back(owner, result);
+                shape = result;
+                break;
+            }
             // The contours in their colors; the face taking the first distance tinted.
             showFilletMarks(contours, {}, false);
             if (tab > 0)
@@ -11410,6 +11436,18 @@ void MainWindow::updateOpNow() {
             }
             if (!owner) {
                 error = "The edges must all belong to one object.";
+                break;
+            }
+            const bool points = std::all_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; });
+            if (!points && std::any_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; })) {
+                error = "Edges or points, not both.";
+                break;
+            }
+            if (points) {  // 2D: a face's corners, a wire's junctions, at the uniform radius
+                const TopoDS_Shape result = build::fillet2d(owner->shape, edges, {p->number("radius")}, &error);
+                if (result.IsNull()) break;
+                myInPlace.emplace_back(owner, result);
+                shape = result;
                 break;
             }
             const auto contours = build::filletContours(owner->shape, edges, &error);

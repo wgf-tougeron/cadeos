@@ -36,6 +36,11 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <optional>
+#include <BRepLib_FindSurface.hxx>
+#include <ChFi2d_ChamferAPI.hxx>
+#include <ChFi2d_FilletAPI.hxx>
+#include <BRepFilletAPI_MakeFillet2d.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <BRepAlgoAPI_BuilderAlgo.hxx>
 #include <BRepAlgoAPI_Section.hxx>
@@ -2846,6 +2851,143 @@ TopoDS_Shape filling(const std::vector<TopoDS_Shape>& profiles, bool smooth, QSt
     } catch (const Standard_Failure& e) {
         return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }
+}
+
+namespace {
+/// A 2D fillet (radius) or chamfer (two distances) at each given vertex: planar faces through OpenCascade's 2D tool,
+/// planar wires junction by junction (the two edges meeting there trimmed, the new edge between them).
+TopoDS_Shape corners2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& vertices,
+                       const std::vector<std::pair<double, double>>& values, bool fillet, QString* error) {
+    if (vertices.empty()) return fail(error, "Click the points (vertices) to round.");
+    auto valueAt = [&](const TopoDS_Vertex& v, std::pair<double, double>& value) {  // (the same vertex, or at its place)
+        const gp_Pnt at = BRep_Tool::Pnt(v);
+        for (size_t i = 0; i < vertices.size(); ++i)
+            if (vertices[i].IsSame(v) ||
+                (vertices[i].ShapeType() == TopAbs_VERTEX && BRep_Tool::Pnt(TopoDS::Vertex(vertices[i])).Distance(at) < 1e-7)) {
+                value = i < values.size() ? values[i] : values.back();
+                return true;
+            }
+        return false;
+    };
+    try {
+        Handle(BRepTools_ReShape) reshape = new BRepTools_ReShape;
+        int done = 0;
+        // Planar faces: their corners.
+        for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+            const TopoDS_Face face = TopoDS::Face(f.Current());
+            if (BRepAdaptor_Surface(face, Standard_False).GetType() != GeomAbs_Plane) continue;
+            BRepFilletAPI_MakeFillet2d maker(face);
+            TopTools_IndexedDataMapOfShapeListOfShape edgesAt;
+            TopExp::MapShapesAndAncestors(face, TopAbs_VERTEX, TopAbs_EDGE, edgesAt);
+            int here = 0;
+            for (int i = 1; i <= edgesAt.Extent(); ++i) {
+                const TopoDS_Vertex v = TopoDS::Vertex(edgesAt.FindKey(i));
+                std::pair<double, double> value;
+                if (!valueAt(v, value)) continue;
+                if (fillet) {
+                    maker.AddFillet(v, value.first);
+                } else {
+                    if (edgesAt(i).Extent() != 2) continue;
+                    maker.AddChamfer(TopoDS::Edge(edgesAt(i).First()), TopoDS::Edge(edgesAt(i).Last()), value.first, value.second);
+                }
+                if (maker.Status() != ChFi2d_IsDone) return fail(error, fillet ? "This corner cannot be rounded (radius too big?)." : "This corner cannot be cut (distances too big?).");
+                ++here;
+            }
+            if (!here) continue;
+            maker.Build(progress());
+            if (!maker.IsDone()) return fail(error, "The face's corners cannot be changed.");
+            reshape->Replace(face, maker.Shape());
+            done += here;
+        }
+        // Planar wires outside faces: their junctions.
+        TopTools_IndexedMapOfShape inFaces;
+        for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) TopExp::MapShapes(f.Current(), TopAbs_WIRE, inFaces);
+        for (TopExp_Explorer w(shape, TopAbs_WIRE); w.More(); w.Next()) {
+            if (inFaces.Contains(w.Current())) continue;
+            const TopoDS_Wire wire = TopoDS::Wire(w.Current());
+            BRepLib_FindSurface plane(wire, -1, Standard_True);
+            if (!plane.Found()) continue;
+            const gp_Pln pln = Handle(Geom_Plane)::DownCast(plane.Surface())->Pln();
+            std::vector<TopoDS_Edge> edges;  // in order; joint i: between edges i and i + 1 (the last and the first: closed)
+            for (BRepTools_WireExplorer e(wire); e.More(); e.Next()) {
+                // (in the wire's sense: the 2D tools read an edge from its own start)
+                TopoDS_Edge edge = e.Current();
+                if (edge.Orientation() == TopAbs_REVERSED) {
+                    double f = 0, l = 0;
+                    const Handle(Geom_Curve) c = BRep_Tool::Curve(edge, f, l);
+                    if (!c.IsNull()) edge = BRepBuilderAPI_MakeEdge(c->Reversed(), c->ReversedParameter(l), c->ReversedParameter(f)).Edge();
+                }
+                edges.push_back(edge);
+            }
+            const size_t n = edges.size();
+            const bool closed = BRep_Tool::IsClosed(wire) && n > 1;
+            auto jointOf = [&](size_t i) {  // the vertex shared by edges i and (i + 1) % n
+                TopoDS_Vertex a1, b1, a2, b2;
+                TopExp::Vertices(edges[i], a1, b1, Standard_True);
+                TopExp::Vertices(edges[(i + 1) % n], a2, b2, Standard_True);
+                return b1;
+            };
+            std::vector<TopoDS_Vertex> joints;
+            for (size_t i = 0; i + 1 < n || (closed && i < n); ++i) joints.push_back(jointOf(i));
+            std::vector<TopoDS_Edge> cur = edges, after(n);  // after[i]: the new edge after edge i
+            int here = 0;
+            for (size_t i = 0; i < joints.size(); ++i) {
+                std::pair<double, double> value;
+                if (!valueAt(joints[i], value)) continue;
+                const size_t a = i, b = (i + 1) % n;
+                const gp_Pnt at = BRep_Tool::Pnt(joints[i]);
+                TopoDS_Edge e1, e2, made;
+                if (fillet) {
+                    ChFi2d_FilletAPI api(cur[a], cur[b], pln);
+                    if (!api.Perform(value.first)) return fail(error, "This junction cannot be rounded (radius too big?).");
+                    made = api.Result(at, e1, e2);
+                } else {
+                    ChFi2d_ChamferAPI api(cur[a], cur[b]);
+                    if (!api.Perform()) return fail(error, "This junction cannot be cut.");
+                    made = api.Result(e1, e2, value.first, value.second);
+                }
+                if (made.IsNull() || e1.IsNull() || e2.IsNull()) return fail(error, "This junction cannot be changed (too big?).");
+                cur[a] = e1;
+                cur[b] = e2;
+                after[a] = made;
+                ++here;
+            }
+            std::vector<TopoDS_Edge> result;
+            for (size_t i = 0; i < n; ++i) {
+                result.push_back(cur[i]);
+                if (!after[i].IsNull()) result.push_back(after[i]);
+            }
+            if (!here) continue;
+            // Joined end to end again (the edges given back by the 2D tools share no vertex).
+            TopTools_IndexedMapOfShape pieces;
+            for (const TopoDS_Edge& e : result) pieces.Add(e);
+            Bnd_Box box;
+            BRepBndLib::Add(wire, box);
+            const auto wires = connectEdges(pieces, std::max(kTolerance, 1e-6 * std::sqrt(box.SquareExtent())));
+            if (wires.IsNull() || wires->Length() != 1) return fail(error, "The wire cannot be made again.");
+            reshape->Replace(wire, wires->Value(1));
+            done += here;
+        }
+        if (!done) return fail(error, "None of these points is a corner of a planar face or a junction of a planar wire.");
+        return reshape->Apply(shape);
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+}  // namespace
+
+TopoDS_Shape fillet2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& vertices, const std::vector<double>& radii,
+                      QString* error) {
+    std::vector<std::pair<double, double>> values;
+    for (double r : radii) values.push_back({r, r});
+    if (values.empty()) return fail(error, "A radius is needed.");
+    return corners2d(shape, vertices, values, true, error);
+}
+
+TopoDS_Shape chamfer2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& vertices,
+                       const std::vector<std::pair<double, double>>& distances, QString* error) {
+    if (distances.empty()) return fail(error, "A distance is needed.");
+    return corners2d(shape, vertices, distances, false, error);
 }
 
 TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error) {
