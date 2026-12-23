@@ -977,7 +977,7 @@ QPointF cav(double x0, double y0, double X, double Y, double Z) { return QPointF
 /// A picture drawn pixel by pixel: 24 rows of 24 characters, '.' nothing, 'k' the ink, 'g' the fill, 'l' the light
 /// fill (the transformations: flat greens).
 void ascii(QImage& im, const char* const rows[kSize]) {
-    const QColor ink("#23702F"), fill("#3FA34D"), light("#BFE3C4");
+    const QColor ink = kInk, fill("#3FA34D"), light("#BFE3C4");  // (black outlines, as everywhere)
     for (int y = 0; y < kSize; ++y)
         for (int x = 0; x < kSize && rows[y][x]; ++x)
             switch (rows[y][x]) {

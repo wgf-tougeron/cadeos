@@ -130,6 +130,7 @@ QJsonObject recipeOf(const Part& p) {
     if (p.locked) r["locked"] = true;
     if (!p.highlight.isEmpty()) r["highlight"] = p.highlight;
     if (p.ghost) r["ghost"] = true;
+    if (p.infinitePlane) r["infinitePlane"] = true;
     if (p.deflection != 0) r["deflection"] = p.deflection;
     if (p.meshDeflection != 0) r["meshDeflection"] = p.meshDeflection;  // its saved mesh
     if (!p.sketch.isEmpty()) r["sketch"] = p.sketch;  // a sketch's plane and elements
@@ -218,6 +219,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.locked = r["locked"].toBool(false);
     p.highlight = r["highlight"].toString(r["highlighted"].toBool(false) ? "#ff8c00" : "");  // (older: orange)
     p.ghost = r["ghost"].toBool(false);
+    p.infinitePlane = r["infinitePlane"].toBool(false);
     p.deflection = r["deflection"].toDouble(0);
     p.meshDeflection = r["meshDeflection"].toDouble(0);
     p.sketch = r["sketch"].toObject();

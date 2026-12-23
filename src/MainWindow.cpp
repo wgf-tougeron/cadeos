@@ -62,6 +62,7 @@
 #include "Viewer.h"
 
 #include <BRepBndLib.hxx>
+#include <ElSLib.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
@@ -8766,6 +8767,9 @@ TopoDS_Shape MainWindow::ownGeometry(const TopoDS_Shape& shape, const Part* exce
 void MainWindow::commitOpResult() {
     DLOG_SLOW("MainWindow::commitOpResult");
     if (!myOpResult) return;
+    // New plane: a plane (infinite when used).
+    if (myOp == Op::Plane && !myOpResult->shape.IsNull() && myOpResult->shape.ShapeType() == TopAbs_FACE)
+        myOpResult->infinitePlane = true;
     // Its own geometry (not shared with the objects it was made from).
     if (myOpResult->placement.Form() == gp_Identity && !myOpResult->shape.IsNull())
         if (const TopoDS_Shape own = ownGeometry(myOpResult->shape); !own.IsSame(myOpResult->shape)) {
@@ -8797,6 +8801,7 @@ void MainWindow::commitOpResult() {
         for (TopoDS_Iterator it(pieces); it.More(); it.Next()) {
             auto part = std::make_unique<Part>();
             part->kind = kindFor(it.Value());
+            part->infinitePlane = myOp == Op::Plane && it.Value().ShapeType() == TopAbs_FACE;  // (planes)
             part->color = defaultColor(part->kind);
             part->inputs = inputs;
             part->setShape(it.Value());
@@ -10231,6 +10236,58 @@ void MainWindow::syncPanelProxies() {
 void MainWindow::updateOpNow() {
     DLOG_SLOW("MainWindow::updateOp");
     if (myDescribing) return;  // (operationCatalog: no preview)
+    // Planes (infinite): given to an operation that would change them, refused; elsewhere (a tool, a target...) a face
+    // of their plane large enough for the other inputs.
+    if (OpPanel* panel = myOpPanel) {
+        auto planeOf = [this](const TopoDS_Shape& s) -> const Part* {
+            for (const auto& up : myParts)
+                if (!up->ghost && up->isPlane() && !up->shape.IsNull() && up->shape.IsSame(s)) return up.get();
+            return nullptr;
+        };
+        const bool changesItsSources = myOp == Op::Split || myOp == Op::Cut || myOp == Op::Fuse || myOp == Op::Common ||
+                                       myOp == Op::Fillet || myOp == Op::Chamfer || myOp == Op::Sew || myOp == Op::MergeEdges ||
+                                       myOp == Op::Restore || myOp == Op::RemoveSubShapes || myOp == Op::AddSubShapes ||
+                                       myOp == Op::Detach;
+        if (changesItsSources)
+            for (const TopoDS_Shape& s : panel->shapes(panel->mainFieldName()))
+                if (const Part* plane = planeOf(s)) {
+                    clearOpResult();
+                    panel->setStatus(plane->name + " is a plane (infinite): " +
+                                         (opTitles().count(myOp) ? opTitles().at(myOp) : QString("this operation")) +
+                                         " cannot change it (make a face of it first: New face, Rectangle...).",
+                                     true);
+                    return;
+                }
+        Bnd_Box others;  // the other inputs: the plane must reach beyond them
+        bool anyPlane = false;
+        for (const OpPanel::FieldInputs& f : panel->visibleInputs())
+            for (const TopoDS_Shape& s : panel->shapes(f.name)) {
+                if (planeOf(s)) anyPlane = true;
+                else if (!s.IsNull()) BRepBndLib::Add(s, others);
+            }
+        if (anyPlane)
+            panel->setShapeFilter([planeOf, others](const TopoDS_Shape& s) -> TopoDS_Shape {
+                if (!planeOf(s) || s.ShapeType() != TopAbs_FACE) return s;
+                const TopoDS_Face face = TopoDS::Face(s);
+                const BRepAdaptor_Surface surface(face, Standard_False);
+                if (surface.GetType() != GeomAbs_Plane) return s;
+                const gp_Pln pln = surface.Plane();
+                Bnd_Box box = others;
+                BRepBndLib::Add(face, box);
+                double x0, y0, z0, x1, y1, z1;
+                box.Get(x0, y0, z0, x1, y1, z1);
+                const gp_Pnt middle((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+                const double half = std::max(prim::baseSize(), std::sqrt(box.SquareExtent()));
+                double u = 0, v = 0;
+                ElSLib::Parameters(pln, middle, u, v);
+                TopoDS_Shape big = BRepBuilderAPI_MakeFace(pln, u - half, u + half, v - half, v + half).Shape();
+                if (face.Orientation() == TopAbs_REVERSED) big.Reverse();
+                return big;
+            });
+    }
+    const auto noFilter = qScopeGuard([this] {
+        if (myOpPanel) myOpPanel->setShapeFilter(nullptr);
+    });
     myOpWarning.clear();
     scheduleKeyHints();
     // "Show original" toggled: the white inputs shown / hidden.

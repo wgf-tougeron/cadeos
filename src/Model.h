@@ -98,6 +98,12 @@ struct Part {
     // A ghost: what other objects are made from, out of the scene (deleted, or an object's state before an
     // in-place change); hidden, in the tree only with Show ghosts; forgotten once nothing is made from it.
     bool ghost = false;
+    /// A plane (New plane, the origin's planes): shown as its face, taken as infinite by the operations that use it
+    /// (only its point and normal count); it cannot be split, cut, fused... itself. Saved.
+    bool infinitePlane = false;
+    bool isPlane() const {
+        return kind == PrimKind::Face && (infinitePlane || inputs == QStringList{"base plane"});
+    }
     /// Faces not displayed (indices from 1 in the shape's face map); display
     /// only: operations and export see the whole shape. Cleared with the geometry.
     std::set<int> hiddenFaces;

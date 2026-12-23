@@ -680,12 +680,16 @@ OpPanel::Field* OpPanel::field(const QString& name) const {
 
 std::vector<TopoDS_Shape> OpPanel::shapes(const QString& name) const {
     const Field* f = field(name);
-    return f ? f->shapes : std::vector<TopoDS_Shape>();
+    if (!f) return {};
+    if (!myShapeFilter || f == mainField()) return f->shapes;
+    std::vector<TopoDS_Shape> seen;
+    for (const TopoDS_Shape& s : f->shapes) seen.push_back(myShapeFilter(s));
+    return seen;
 }
 
 TopoDS_Shape OpPanel::shape(const QString& name) const {
-    const Field* f = field(name);
-    return f && !f->shapes.empty() ? f->shapes.front() : TopoDS_Shape();
+    const std::vector<TopoDS_Shape> all = shapes(name);
+    return all.empty() ? TopoDS_Shape() : all.front();
 }
 
 QStringList OpPanel::names(const QString& name) const {

@@ -181,6 +181,9 @@ public:
     bool statusIsError() const { return myStatusError; }
     std::vector<TopoDS_Shape> shapes(const QString& field) const;
     TopoDS_Shape shape(const QString& field) const;  // first one, or null
+    /// While computing: the shapes of the fields other than the main one, as the caller sees them (a plane made
+    /// infinite); null: as they are.
+    void setShapeFilter(std::function<TopoDS_Shape(const TopoDS_Shape&)> filter) { myShapeFilter = std::move(filter); }
     QStringList names(const QString& field) const;
     double number(const QString& name) const;
     /// A visible number field whose text is not a number (its label); false if none.
@@ -293,6 +296,7 @@ private:
     void emitAllChanged();
 
     InputsPicker myPick;
+    std::function<TopoDS_Shape(const TopoDS_Shape&)> myShapeFilter;
     std::optional<std::vector<std::pair<TopoDS_Shape, QString>>> myPicksOverride;
     bool myReplacing = false;  // a click without Shift: the active Set / List gets only what it brings
     QVBoxLayout* myLayout = nullptr;
