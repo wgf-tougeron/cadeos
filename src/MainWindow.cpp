@@ -17312,6 +17312,10 @@ void MainWindow::tryConstraint() {
     mySketchUndo.push_back(before);
     dlog::write("sketch", QString("constraint %1").arg(constraintName(c.type)));
     sketchChanged();
+    // Made: the tool released, like the drawing tools (next: another constraint, another element...).
+    QTimer::singleShot(0, this, [this] {
+        if (mySketching && mySketchTool >= SketchTool::Coincident) setSketchTool(SketchTool::None);
+    });
 }
 
 void MainWindow::sketchMoved(const QPoint& pixel) {

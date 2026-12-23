@@ -1,3 +1,4 @@
+#include <set>
 #include "Sketch.h"
 
 #include <Precision.hxx>
@@ -397,6 +398,17 @@ bool isFreeCurve(const Sketch& s, const Ref& r) {
     return t == T::Curve || t == T::Spline || t == T::Ellipse;
 }
 bool isFreeForm(T t) { return t == T::Curve || t == T::Spline || t == T::Ellipse; }
+/// The junctions (sign codes >= 2) already made tangent between these two elements (a closed pair: the second
+/// Tangent goes to the other junction).
+std::set<long> usedJunctions(const Sketch& s, const Constraint& c) {
+    std::set<long> used;
+    for (const Constraint& o : s.constraints)
+        if (&o != &c && o.type == Constraint::Type::Tangent && o.sign >= 2 &&
+            ((o.first.element == c.first.element && o.second.element == c.second.element) ||
+             (o.first.element == c.second.element && o.second.element == c.first.element)))
+            used.insert(std::lround(o.sign));
+    return used;
+}
 /// The point of a fixed curve nearest to `p`: its parameter (the nearest end if no perpendicular foot).
 double footOn(const Handle(Geom2d_Curve)& curve, const gp_XY& p) {
     const gp_Pnt2d at(p);
@@ -667,7 +679,7 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     f.push_back(e.radius(i) - e.radius(j));
                 break;
             case Constraint::Type::Tangent:
-                if (isFreeForm(s.elements[i].type) && isFreeForm(s.elements[j].type)) {
+                if (c.first.part == P::Curve && isFreeForm(s.elements[i].type) && isFreeForm(s.elements[j].type)) {
                     // Two free-form curves: at the ends where they meet (chosen once: sign / reversed = the end),
                     // their tangents along one line.
                     const Handle(Geom2d_Curve) a = liveCurve(s, l, x, i), b = liveCurve(s, l, x, j);
@@ -689,10 +701,22 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     const Handle(Geom2d_Curve) curve = liveCurve(s, l, x, j);
                     if (curve.IsNull()) {
                         f.push_back(0);
-                        if (s.elements[i].type == T::Segment) f.push_back(0);
+                        if (isSegment(s, c.first)) f.push_back(0);
                         break;
                     }
-                    if (s.elements[i].type == T::Segment) {
+                    if (isSegment(s, c.first) && c.sign >= 2) {  // a junction: smooth there
+                        const int code = int(std::lround(c.sign)) - 2;
+                        const bool lineEnd = code / 2 == 1, curveEnd = code % 2 == 1;
+                        const gp_XY A = e.lineA(c.first), B = e.lineB(c.first);
+                        const gp_XY out = lineEnd ? A - B : B - A;
+                        gp_Pnt2d p;
+                        gp_Vec2d t;
+                        curve->D1(curveEnd ? curve->LastParameter() : curve->FirstParameter(), p, t);
+                        const gp_XY in = curveEnd ? t.XY() : -t.XY();
+                        f.push_back(std::atan2(in.Crossed(out), in.Dot(out)));
+                        break;
+                    }
+                    if (isSegment(s, c.first)) {
                         // The segment's nearer end on the curve, the segment along the curve's tangent there.
                         const gp_XY end = c.reversed ? e.lineB(c.first) : e.lineA(c.first), d = e.lineB(c.first) - e.lineA(c.first);
                         gp_Pnt2d foot;
@@ -700,13 +724,35 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                         curve->D1(footOn(curve, end), foot, tangent);
                         f.push_back(d.Crossed(tangent.XY()) / safe(d.Modulus() * tangent.Magnitude()));
                         f.push_back(d.Crossed(foot.XY() - e.lineA(c.first)) / safe(d.Modulus()));
+                    } else if (c.sign >= 2) {  // an arc's end on the curve's end: smooth there
+                        const int code = int(std::lround(c.sign)) - 2;
+                        const bool arcEnd = code / 2 == 1, curveEnd = code % 2 == 1;
+                        const gp_XY r = (arcEnd ? e.b(i) : e.a(i)) - e.c(i);
+                        const gp_XY ccw(-r.Y(), r.X());
+                        const gp_XY in = arcEnd ? ccw : -ccw;  // the arc going into the junction
+                        gp_Pnt2d p;
+                        gp_Vec2d t;
+                        curve->D1(curveEnd ? curve->LastParameter() : curve->FirstParameter(), p, t);
+                        const gp_XY out = curveEnd ? -t.XY() : t.XY();  // the curve leaving it
+                        f.push_back(std::atan2(in.Crossed(out), in.Dot(out)));
                     } else {  // an arc / circle: its center at its radius from the curve
                         const gp_XY center = e.c(i);
                         f.push_back((curve->Value(footOn(curve, center)).XY() - center).Modulus() - e.radius(i));
                     }
                     break;
                 }
-                if (s.elements[i].type == T::Segment) {  // the line at the radius from the center
+                if (c.sign >= 2) {  // a junction (the line's end on the arc's end): smooth there
+                    const int code = int(std::lround(c.sign)) - 2;
+                    const bool lineEnd = code / 2 == 1, arcEnd = code % 2 == 1;
+                    const gp_XY A = e.lineA(c.first), B = e.lineB(c.first);
+                    const gp_XY out = lineEnd ? A - B : B - A;  // the line leaving the junction
+                    const gp_XY r = (arcEnd ? e.b(j) : e.a(j)) - e.c(j);
+                    const gp_XY ccw(-r.Y(), r.X());              // the arc's counterclockwise tangent there
+                    const gp_XY in = arcEnd ? ccw : -ccw;         // the arc going into the junction
+                    f.push_back(std::atan2(in.Crossed(out), in.Dot(out)));
+                    break;
+                }
+                if (isSegment(s, c.first)) {  // the line (a segment, a handle line) at the radius from the center
                     const gp_XY d = e.lineB(c.first) - e.lineA(c.first);
                     f.push_back(c.sign * d.Crossed(e.c(j) - e.lineA(c.first)) / safe(d.Modulus()) - e.radius(j));
                 } else {
@@ -891,6 +937,46 @@ bool fits(const Sketch& s, Constraint& c) {
                 const Element& one = s.elements[c.first.element];
                 const Handle(Geom2d_Curve) curve = curve2dOf(s.elements[c.second.element]);
                 if (curve.IsNull()) return false;
+                if (isSegment(s, c.first)) {
+                    // Its end on one of the curve's ends (a junction): smooth there. Both curve ends there (closed):
+                    // the one whose tangent is nearer the line's. sign = 2 + 2 x (line end) + (curve end).
+                    gp_XY a = one.a.XY(), b = one.b.XY();
+                    if (isHandleLine(s, c.first)) {
+                        a = one.points[size_t(handleNode(c.first.index))].XY();
+                        b = one.points[size_t(c.first.index)].XY();
+                    }
+                    const double near = 1e-6 * std::max(1.0, (b - a).Modulus());
+                    double best = 1e300;
+                    const std::set<long> used = usedJunctions(s, c);
+                    for (int le = 0; le < (isHandleLine(s, c.first) ? 1 : 2); ++le)
+                        for (int ce = 0; ce < 2; ++ce) {
+                            if (used.count(2 + 2 * le + ce)) continue;
+                            gp_Pnt2d p;
+                            gp_Vec2d t;
+                            curve->D1(ce ? curve->LastParameter() : curve->FirstParameter(), p, t);
+                            if (((le ? b : a) - p.XY()).Modulus() > near) continue;
+                            const gp_XY out = le ? a - b : b - a, in = ce ? t.XY() : -t.XY();
+                            const double angle = std::abs(std::atan2(in.Crossed(out), in.Dot(out)));
+                            if (angle < best) {
+                                best = angle;
+                                c.sign = 2 + 2 * le + ce;
+                            }
+                        }
+                    if (best < 1e299) return true;
+                }
+                if (one.type == T::Arc) {  // an arc's end on one of the curve's ends: smooth there (sign as above)
+                    const double near = 1e-6 * std::max(1.0, radiusOf(one));
+                    const std::set<long> used = usedJunctions(s, c);
+                    for (int ae = 0; ae < 2; ++ae)
+                        for (int ce = 0; ce < 2; ++ce) {
+                            if (used.count(2 + 2 * ae + ce)) continue;
+                            const gp_Pnt2d p = curve->Value(ce ? curve->LastParameter() : curve->FirstParameter());
+                            if (((ae ? one.b.XY() : one.a.XY()) - p.XY()).Modulus() <= near) {
+                                c.sign = 2 + 2 * ae + ce;
+                                return true;
+                            }
+                        }
+                }
                 if (one.type == T::Segment) {
                     const double da = one.a.Distance(curve->Value(footOn(curve, one.a.XY())));
                     const double db = one.b.Distance(curve->Value(footOn(curve, one.b.XY())));
@@ -903,9 +989,26 @@ bool fits(const Sketch& s, Constraint& c) {
                 return false;
             const Element& e1 = s.elements[c.first.element];
             const Element& e2 = s.elements[c.second.element];
-            if (e1.type == T::Segment) {
-                const gp_XY d = e1.b.XY() - e1.a.XY();
-                c.sign = d.Crossed(e2.c.XY() - e1.a.XY()) >= 0 ? 1 : -1;
+            if (isSegment(s, c.first)) {  // a segment or a path's handle line (from its node to its handle)
+                gp_XY a = e1.a.XY(), b = e1.b.XY();
+                if (isHandleLine(s, c.first)) {
+                    a = e1.points[size_t(handleNode(c.first.index))].XY();
+                    b = e1.points[size_t(c.first.index)].XY();
+                }
+                // Its end on an arc's end (a junction): smooth there, the line going on from the arc (not back over
+                // it). sign = 2 + 2 x (the line's end: 0 its start / node, 1 its end) + (the arc's: 0 start, 1 end).
+                if (e2.type == T::Arc) {
+                    const double near = 1e-6 * std::max(1.0, radiusOf(e2));
+                    const std::set<long> used = usedJunctions(s, c);
+                    for (int le = 0; le < (isHandleLine(s, c.first) ? 1 : 2); ++le)
+                        for (int ae = 0; ae < 2; ++ae)
+                            if (!used.count(2 + 2 * le + ae) && ((le ? b : a) - (ae ? e2.b.XY() : e2.a.XY())).Modulus() <= near) {
+                                c.sign = 2 + 2 * le + ae;
+                                return true;
+                            }
+                }
+                const gp_XY d = b - a;
+                c.sign = d.Crossed(e2.c.XY() - a) >= 0 ? 1 : -1;
             } else {
                 const double d = e1.c.Distance(e2.c), r1 = radiusOf(e1), r2 = radiusOf(e2);
                 c.sign = std::abs(d - (r1 + r2)) <= std::abs(d - std::abs(r1 - r2)) ? 1 : -1;
