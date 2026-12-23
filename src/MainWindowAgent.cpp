@@ -682,10 +682,14 @@ Hints:
 - Sketches: create_sketch (plane "XY", "XZ", "YZ", a planar face or {origin, normal, xDirection}), elements in
   the plane's coordinates [u, v]: segment {a, b}, arc {center, start, end} (counterclockwise), circle {center,
   radius}, point {at}, ellipse {center, vertex, otherRadius}, spline {points, interpolate, startTangent /
-  endTangent: [du, dv] imposed at its ends (interpolated splines), e.g. to join another curve smoothly};
+  endTangent: [du, dv] imposed at its ends (interpolated splines), e.g. to join another curve smoothly}, path
+  (Bezier, as in Inkscape) {"type": "spline", "bezier": true, "points": node, handle, handle, node... (3k + 1:
+  k cubic pieces), "nodes": ["corner" | "smooth" | "symmetric", one per node]};
   "auxiliary": true for construction lines. Ends at the same place are made coincident automatically (they share
   their vertex: closed contours; "autoCoincident": false to keep them apart). Constraints refer to elements by index: {"type", "first": [element, part], "second": ...},
-  part = "start", "end", "center", "curve" (element -1 = the plane's origin); types: coincident, horizontal,
+  part = "start", "end", "center", "curve", or with an index: [element, "point", index] (a spline's point),
+  [element, "handle", index] (a path's handle line, from its node to its point index: horizontal, vertical,
+  parallel... like a segment) (element -1 = the plane's origin); types: coincident, horizontal,
   vertical, parallel, perpendicular, tangent, equal, distance, horizontalDistance, verticalDistance, radius,
   angle (degrees), anchor (a point fixed at "target"); dimensions take "value" (or "measure": true). Example,
   a 120 x 80 rectangle with a corner at the origin: four segments chained by coincident ends, horizontal /
@@ -2015,7 +2019,7 @@ bool MainWindow::agentSketchContent(const QJsonValue& elementsValue, const QJson
     myAgentCoincidentsAdded = 0;
     static const QStringList types{"coincident", "horizontal", "vertical", "parallel", "perpendicular", "tangent", "equal",
                                    "distance", "horizontalDistance", "verticalDistance", "radius", "angle", "anchor"};
-    static const QStringList parts{"start", "end", "center", "curve", "point"};
+    static const QStringList parts{"start", "end", "center", "curve", "point", "handle"};
     QJsonObject base = sketch::toJson(s);  // its plane
     base.remove("elements");
     base.remove("constraints");
@@ -2030,7 +2034,9 @@ bool MainWindow::agentSketchContent(const QJsonValue& elementsValue, const QJson
         if (!sketch::fromJson(one, read) || read.elements.size() != 1) {
             error = QString("Element %1 cannot be read: segment {a, b}, arc {center, start, end} (counterclockwise), "
                             "circle {center, radius}, point {at}, ellipse {center, vertex, otherRadius}, spline "
-                            "{points, interpolate}; points as [u, v] in the plane.").arg(i);
+                            "{points, interpolate}, path {\"type\": \"spline\", \"bezier\": true, points: node, handle, "
+                            "handle, node... (3k + 1), nodes: \"corner\" | \"smooth\" | \"symmetric\" each}; points as "
+                            "[u, v] in the plane.").arg(i);
             return false;
         }
         s.elements.push_back(read.elements.front());
@@ -2060,7 +2066,8 @@ bool MainWindow::agentSketchContent(const QJsonValue& elementsValue, const QJson
             const int element = r.at(0).toInt(-2);
             if (r.size() < 2 || element < -1 || element >= int(s.elements.size()) || !parts.contains(r.at(1).toString())) {
                 error = QString("Constraint %1: %2 must be [element (-1: the origin), \"start\" | \"end\" | \"center\" | "
-                                "\"curve\" | \"point\" (with its index for a spline's point)].").arg(i).arg(key);
+                                "\"curve\" | \"point\" (with its index for a spline's point) | \"handle\" (with the index of a "
+                                "path's handle point: the line from its node, constrained like a segment)].").arg(i).arg(key);
                 return false;
             }
         }
