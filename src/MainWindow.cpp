@@ -2608,6 +2608,9 @@ void MainWindow::createSidePanel() {
         return canDrop(moved, parent);
     });
     myTree->setExpandsOnDoubleClick(false);  // a double click sets the target folder, never folds / unfolds it
+    static_cast<SceneTree*>(myTree)->setVoidDoubleClicked([this] {
+        if (myActiveCollection) setActiveCollection(nullptr);
+    });
     static_cast<SceneTree*>(myTree)->setUidOf([this](QTreeWidgetItem* it) -> qint64 {
         const Part* p = partOf(it);
         return p ? p->uid : itemUid(it);  // (a folder, a label: theirs)
@@ -20043,6 +20046,10 @@ QPointF SceneTree::shifted(const QPointF& pos) const {
 void SceneTree::mouseDoubleClickEvent(QMouseEvent* event) {
     QMouseEvent moved(event->type(), shifted(event->position()), event->scenePosition(), event->globalPosition(),
                       event->button(), event->buttons(), event->modifiers());
+    if (event->button() == Qt::LeftButton && !itemAt(moved.position().toPoint()) && myVoidDoubleClicked) {
+        myVoidDoubleClicked();  // (the void: the target unset)
+        return;
+    }
     QTreeWidget::mouseDoubleClickEvent(&moved);
 }
 

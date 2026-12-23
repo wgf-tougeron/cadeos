@@ -68,6 +68,8 @@ public:
     void setDragPrefix(const QString& prefix) { myDragPrefix = prefix; }
     /// An object's unique id, added to its drag text ("cadeos-1:Folder/Box_1:42"); 0: none (a folder).
     void setUidOf(std::function<qint64(QTreeWidgetItem*)> uidOf) { myUidOf = std::move(uidOf); }
+    /// A double click in the void (no item under it).
+    void setVoidDoubleClicked(std::function<void()> f) { myVoidDoubleClicked = std::move(f); }
     bool drawingNamesOnly() const { return myNamesOnly; }  // (the shifted pass: the names column alone)
     void setNameScroll(int pixels);
     int maxNameScroll() const;  // how far the longest shown name needs (its rows unfolded)
@@ -102,6 +104,7 @@ private:
     int myNameScroll = 0;
     QString myDragPrefix = "cadeos";
     std::function<qint64(QTreeWidgetItem*)> myUidOf;
+    std::function<void()> myVoidDoubleClicked;
     mutable bool myNamesOnly = false;
     QPointF shifted(const QPointF& pos) const;  // a point of the names column as drawn -> as laid out
     void hoverArrow(int index);
