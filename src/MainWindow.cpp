@@ -18146,6 +18146,7 @@ bool MainWindow::handleSketchKey(QEvent* event) {
             if (node < 0) continue;
             e.nodes.resize((e.points.size() - 1) / 3 + 1, N::Corner);
             e.nodes[size_t(node)] = kind;
+            if (node == 0 || node == int(e.nodes.size()) - 1) e.nodes.front() = e.nodes.back() = kind;  // (a closed path's junction: both ends)
             // Its handles aligned at once (through the node, each its own length; symmetric: their mean).
             const int n = int(e.points.size());
             if (kind != N::Corner && at > 0 && at < n - 1) {

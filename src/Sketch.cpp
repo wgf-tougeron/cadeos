@@ -584,19 +584,27 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
         const double* p = x.data() + l.offset[i];
         auto at = [p](int k) { return gp_XY(p[2 * k], p[2 * k + 1]); };
         const int nodes = (int(el.points.size()) - 1) / 3;
-        for (int j = 1; j < nodes && j < int(el.nodes.size()); ++j) {
+        const int last = int(el.points.size()) - 1;
+        // Closed (its start coincident with its end): the junction a node too, its handles the last and the first.
+        bool closed = false;
+        for (const Constraint& c : s.constraints)
+            if (c.type == Constraint::Type::Coincident && c.first.element == i && c.second.element == i &&
+                ((c.first.part == P::Start && c.second.part == P::End) || (c.first.part == P::End && c.second.part == P::Start)))
+                closed = true;
+        for (int j = closed ? 0 : 1; j < nodes && j < int(el.nodes.size()); ++j) {
             if (el.nodes[j] == Element::Node::Corner) continue;
-            const gp_XY in = at(3 * j - 1), node = at(3 * j), out = at(3 * j + 1);
+            const int before = j == 0 ? last - 1 : 3 * j - 1;  // (the junction: the last handle before it)
+            const gp_XY in = at(before), node = at(3 * j), out = at(3 * j + 1);
             const gp_XY u = node - in, v = out - node;
             if (el.nodes[j] == Element::Node::Symmetric) {
                 f.push_back(v.X() - u.X());
                 f.push_back(v.Y() - u.Y());
             } else {
-                // Aligned: the sine of their angle, times their lengths as they were (shortening a handle to
-                // nothing does not satisfy it: they turn).
-                const double scale = (el.points[size_t(3 * j)].Distance(el.points[size_t(3 * j - 1)]) +
+                // Aligned, the same way: their angle (not its sine, which a cusp satisfies too), times their lengths
+                // as they were (shortening a handle to nothing does not satisfy it: they turn).
+                const double scale = (el.points[size_t(3 * j)].Distance(el.points[size_t(before)]) +
                                       el.points[size_t(3 * j)].Distance(el.points[size_t(3 * j + 1)])) / 2;
-                f.push_back(u.Crossed(v) / safe(u.Modulus() * v.Modulus()) * safe(scale));
+                f.push_back(std::atan2(u.Crossed(v), u.Dot(v)) * safe(scale));
             }
         }
     }
@@ -884,6 +892,14 @@ bool solve(Sketch& s, const std::vector<Ref>& held) {
     std::vector<double> w(n, 1.0);
     for (const Ref& r : held)
         for (int k : unknownsOf(s, l, r)) w[k] = 1e-3;
+    // A constrained handle line turns about its node (the node held: otherwise its other handle shrinks to nothing).
+    for (const Constraint& c : s.constraints)
+        for (const Ref& r : {c.first, c.second})
+            if (r.part == P::Handle && r.element >= 0 && r.element < int(s.elements.size())) {
+                Ref node{r.element, P::Pole};
+                node.index = handleNode(r.index);
+                for (int k : unknownsOf(s, l, node)) w[k] = 1e-3;
+            }
     double error = largest(f);
     for (int iteration = 0; iteration < 80 && error > tolerance; ++iteration) {
         // The smallest (weighted) step making the linearized residuals zero:
