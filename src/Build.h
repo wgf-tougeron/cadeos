@@ -236,6 +236,9 @@ TopoDS_Shape chamfer2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape
 /// the curves joining their ends (a guide joining the same ends takes the place of the loft's side); the other guides
 /// and the middle profiles are curves the surface goes through. Each guide must meet the profiles.
 TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error);
+/// A Gordon surface through a network of curves: every profile crosses every guide; the surface goes exactly through
+/// all of them (the profiles' loft plus the guides' loft minus the surface through their crossings).
+TopoDS_Shape gordon(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error);
 /// Rectangle face in a plane (0: XY, 1: YZ, 2: ZX) from a corner (or its center).
 /// A square face of side `size` centered on a point, normal to a vector.
 /// Restore (untrim / extend): the edge's curve between the relative parameters tMin and

@@ -36,6 +36,9 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <TColgp_Array2OfPnt.hxx>
+#include <TColStd_HArray1OfReal.hxx>
+#include <GeomAPI_ExtremaCurveCurve.hxx>
 #include <optional>
 #include <BRepLib_FindSurface.hxx>
 #include <ChFi2d_ChamferAPI.hxx>
@@ -2988,6 +2991,248 @@ TopoDS_Shape chamfer2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape
                        const std::vector<std::pair<double, double>>& distances, QString* error) {
     if (distances.empty()) return fail(error, "A distance is needed.");
     return corners2d(shape, vertices, distances, false, error);
+}
+
+namespace {
+/// A curve (an edge or a wire's edges joined) as one B-spline, its parameter range kept.
+Handle(Geom_BSplineCurve) bsplineOf(const TopoDS_Shape& shape) {
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    if (edges.IsEmpty()) return nullptr;
+    if (edges.Extent() == 1) {
+        double f = 0, l = 0;
+        Handle(Geom_Curve) curve = BRep_Tool::Curve(TopoDS::Edge(edges(1)), f, l);
+        if (curve.IsNull()) return nullptr;
+        Handle(Geom_BSplineCurve) b = GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(curve, f, l));
+        if (edges(1).Orientation() == TopAbs_REVERSED) b->Reverse();
+        return b;
+    }
+    GeomConvert_CompCurveToBSplineCurve joined;
+    for (BRepTools_WireExplorer w(TopoDS::Wire(shape.ShapeType() == TopAbs_WIRE ? shape : BRepBuilderAPI_MakeWire(TopoDS::Edge(edges(1))).Wire())); w.More(); w.Next()) {
+        double f = 0, l = 0;
+        Handle(Geom_Curve) c = BRep_Tool::Curve(w.Current(), f, l);
+        if (c.IsNull()) return nullptr;
+        Handle(Geom_BSplineCurve) piece = GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(c, f, l));
+        if (w.Current().Orientation() == TopAbs_REVERSED) piece->Reverse();
+        if (!joined.Add(piece, 1e-6)) return nullptr;
+    }
+    return joined.BSplineCurve();
+}
+
+/// The curve interpolated again at samples whose parameters map its crossings to common parameters: `at[j]` (its own
+/// parameters, increasing) to `common[j]` (in 0..1); the same samples for every curve of a family give them the same
+/// knots.
+Handle(Geom_BSplineCurve) reparametrized(const Handle(Geom_BSplineCurve)& c, const std::vector<double>& at,
+                                         const std::vector<double>& common, const std::vector<double>& samples) {
+    std::vector<std::pair<double, double>> map{{0.0, c->FirstParameter()}};  // (common, own)
+    for (size_t j = 0; j < at.size(); ++j)
+        if (common[j] > map.back().first + 1e-12) map.push_back({common[j], at[j]});
+        else map.back().second = at[j];
+    if (map.back().first < 1 - 1e-12) map.push_back({1.0, c->LastParameter()});
+    else map.back().second = c->LastParameter();
+    Handle(TColgp_HArray1OfPnt) points = new TColgp_HArray1OfPnt(1, int(samples.size()));
+    Handle(TColStd_HArray1OfReal) params = new TColStd_HArray1OfReal(1, int(samples.size()));
+    for (size_t k = 0; k < samples.size(); ++k) {
+        const double s = samples[k];
+        size_t m = 1;
+        while (m + 1 < map.size() && map[m].first < s) ++m;
+        const auto [s0, t0] = map[m - 1];
+        const auto [s1, t1] = map[m];
+        const double t = s1 > s0 ? t0 + (t1 - t0) * (s - s0) / (s1 - s0) : t0;
+        points->SetValue(int(k) + 1, c->Value(t));
+        params->SetValue(int(k) + 1, s);
+    }
+    GeomAPI_Interpolate interpolate(points, params, Standard_False, 1e-9);
+    interpolate.Perform();
+    return interpolate.IsDone() ? interpolate.Curve() : nullptr;
+}
+
+/// The poles of the curves interpolating, at parameters `params`, the poles of the same rank of curves (they have the
+/// same knots): a surface's poles, the curves' poles along U, the interpolation along V.
+Handle(Geom_BSplineSurface) skin(const std::vector<Handle(Geom_BSplineCurve)>& curves, const std::vector<double>& params) {
+    const int nu = curves.front()->NbPoles();
+    std::vector<Handle(Geom_BSplineCurve)> across;
+    for (int k = 1; k <= nu; ++k) {
+        Handle(TColgp_HArray1OfPnt) points = new TColgp_HArray1OfPnt(1, int(curves.size()));
+        Handle(TColStd_HArray1OfReal) at = new TColStd_HArray1OfReal(1, int(curves.size()));
+        for (size_t i = 0; i < curves.size(); ++i) {
+            points->SetValue(int(i) + 1, curves[i]->Pole(k));
+            at->SetValue(int(i) + 1, params[i]);
+        }
+        GeomAPI_Interpolate interpolate(points, at, Standard_False, 1e-12);
+        interpolate.Perform();
+        if (!interpolate.IsDone()) return nullptr;
+        across.push_back(interpolate.Curve());
+    }
+    const Handle(Geom_BSplineCurve)& u = curves.front();
+    const Handle(Geom_BSplineCurve)& v = across.front();
+    TColgp_Array2OfPnt poles(1, nu, 1, v->NbPoles());
+    for (int k = 1; k <= nu; ++k)
+        for (int l = 1; l <= v->NbPoles(); ++l) poles(k, l) = across[size_t(k - 1)]->Pole(l);
+    TColStd_Array1OfReal uk(1, u->NbKnots()), vk(1, v->NbKnots());
+    TColStd_Array1OfInteger um(1, u->NbKnots()), vm(1, v->NbKnots());
+    u->Knots(uk);
+    u->Multiplicities(um);
+    v->Knots(vk);
+    v->Multiplicities(vm);
+    return new Geom_BSplineSurface(poles, uk, vk, um, vm, u->Degree(), v->Degree());
+}
+
+/// Three surfaces made alike: the same degrees and knots (each gets the others' knots).
+bool alike(std::vector<Handle(Geom_BSplineSurface)>& s) {
+    int du = 0, dv = 0;
+    for (const auto& x : s) {
+        du = std::max(du, x->UDegree());
+        dv = std::max(dv, x->VDegree());
+    }
+    for (auto& x : s) x->IncreaseDegree(du, dv);
+    for (int pass = 0; pass < 2; ++pass)
+        for (size_t a = 0; a < s.size(); ++a)
+            for (size_t b = 0; b < s.size(); ++b) {
+                if (a == b) continue;
+                TColStd_Array1OfReal uk(1, s[b]->NbUKnots()), vk(1, s[b]->NbVKnots());
+                TColStd_Array1OfInteger um(1, s[b]->NbUKnots()), vm(1, s[b]->NbVKnots());
+                s[b]->UKnots(uk);
+                s[b]->UMultiplicities(um);
+                s[b]->VKnots(vk);
+                s[b]->VMultiplicities(vm);
+                s[a]->InsertUKnots(uk, um, 1e-10, Standard_False);
+                s[a]->InsertVKnots(vk, vm, 1e-10, Standard_False);
+            }
+    for (const auto& x : s)
+        if (x->NbUPoles() != s.front()->NbUPoles() || x->NbVPoles() != s.front()->NbVPoles()) return false;
+    return true;
+}
+}  // namespace
+
+TopoDS_Shape gordon(const std::vector<TopoDS_Shape>& profileShapes, const std::vector<TopoDS_Shape>& guideShapes, QString* error) {
+    if (profileShapes.size() < 2 || guideShapes.size() < 2)
+        return fail(error, "A network of curves: two profiles and two guides at least.");
+    try {
+        std::vector<Handle(Geom_BSplineCurve)> profiles, guides;
+        for (const TopoDS_Shape& s : profileShapes) profiles.push_back(bsplineOf(s));
+        for (const TopoDS_Shape& s : guideShapes) guides.push_back(bsplineOf(s));
+        for (const auto& c : profiles) if (c.IsNull()) return fail(error, "A profile is not a curve.");
+        for (const auto& c : guides) if (c.IsNull()) return fail(error, "A guide is not a curve.");
+        Bnd_Box box;
+        for (const TopoDS_Shape& s : profileShapes) BRepBndLib::Add(s, box);
+        const double tol = std::max(1e-7, 1e-4 * std::sqrt(box.SquareExtent()));
+        // Their crossings: each profile with each guide (parameters on both).
+        const size_t m = profiles.size(), n = guides.size();
+        std::vector<std::vector<double>> pu(m, std::vector<double>(n)), gv(n, std::vector<double>(m));
+        std::vector<std::vector<gp_Pnt>> cross(m, std::vector<gp_Pnt>(n));
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = 0; j < n; ++j) {
+                GeomAPI_ExtremaCurveCurve x(profiles[i], guides[j]);
+                if (x.NbExtrema() == 0 || x.LowerDistance() > tol)
+                    return fail(error, QString("Profile %1 does not meet guide %2.").arg(i + 1).arg(j + 1));
+                double a = 0, b = 0;
+                x.LowerDistanceParameters(a, b);
+                pu[i][j] = a;
+                gv[j][i] = b;
+                gp_Pnt p1, p2;
+                x.NearestPoints(p1, p2);
+                cross[i][j] = gp_Pnt((p1.XYZ() + p2.XYZ()) / 2);
+            }
+        // In order: the guides along the first profile, the profiles along the first guide; each curve the same way.
+        std::vector<size_t> gi(n), pi(m);
+        for (size_t j = 0; j < n; ++j) gi[j] = j;
+        for (size_t i = 0; i < m; ++i) pi[i] = i;
+        std::sort(gi.begin(), gi.end(), [&](size_t a, size_t b) { return pu[0][a] < pu[0][b]; });
+        std::sort(pi.begin(), pi.end(), [&](size_t a, size_t b) { return gv[gi[0]][a] < gv[gi[0]][b]; });
+        auto reorder = [&](auto& v, const std::vector<size_t>& order) {
+            auto copy = v;
+            for (size_t k = 0; k < order.size(); ++k) v[k] = copy[order[k]];
+        };
+        reorder(guides, gi);
+        reorder(profiles, pi);
+        for (auto& row : pu) reorder(row, gi);
+        reorder(pu, pi);
+        for (auto& row : gv) reorder(row, pi);
+        reorder(gv, gi);
+        for (auto& row : cross) reorder(row, gi);
+        reorder(cross, pi);
+        auto norm = [](const Handle(Geom_BSplineCurve)& c, double t) {
+            return (t - c->FirstParameter()) / (c->LastParameter() - c->FirstParameter());
+        };
+        for (size_t i = 0; i < m; ++i)  // (each profile from the first guide to the last)
+            if (pu[i].front() > pu[i].back()) {
+                const double f = profiles[i]->FirstParameter(), l = profiles[i]->LastParameter();
+                profiles[i]->Reverse();
+                for (double& t : pu[i]) t = f + l - t;
+            }
+        for (size_t j = 0; j < n; ++j)
+            if (gv[j].front() > gv[j].back()) {
+                const double f = guides[j]->FirstParameter(), l = guides[j]->LastParameter();
+                guides[j]->Reverse();
+                for (double& t : gv[j]) t = f + l - t;
+            }
+        // The common parameters: the mean of the crossings' (normalized) along each family.
+        std::vector<double> u(n, 0), v(m, 0);
+        for (size_t j = 0; j < n; ++j) {
+            for (size_t i = 0; i < m; ++i) u[j] += norm(profiles[i], pu[i][j]) / double(m);
+        }
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = 0; j < n; ++j) v[i] += norm(guides[j], gv[j][i]) / double(n);
+        for (size_t j = 1; j < n; ++j)
+            if (!(u[j] > u[j - 1] + 1e-9)) return fail(error, "The guides cross the profiles in different orders.");
+        for (size_t i = 1; i < m; ++i)
+            if (!(v[i] > v[i - 1] + 1e-9)) return fail(error, "The profiles cross the guides in different orders.");
+        // The same samples for every curve of a family (and every crossing among them): the same knots.
+        auto samplesWith = [](const std::vector<double>& crossings) {  // (a crossing kept exactly, the samples near it out)
+            std::vector<double> s = crossings;
+            for (int k = 0; k <= 40; ++k) {
+                const double x = k / 40.0;
+                if (std::none_of(crossings.begin(), crossings.end(), [x](double c) { return std::abs(c - x) < 1e-3; })) s.push_back(x);
+            }
+            std::sort(s.begin(), s.end());
+            return s;
+        };
+        const std::vector<double> su = samplesWith(u), sv = samplesWith(v);
+        std::vector<Handle(Geom_BSplineCurve)> P, G;
+        for (size_t i = 0; i < m; ++i) P.push_back(reparametrized(profiles[i], pu[i], u, su));
+        for (size_t j = 0; j < n; ++j) G.push_back(reparametrized(guides[j], gv[j], v, sv));
+        for (const auto& c : P) if (c.IsNull()) return fail(error, "A profile cannot be made over the guides.");
+        for (const auto& c : G) if (c.IsNull()) return fail(error, "A guide cannot be made over the profiles.");
+        // The profiles' skin (along V at v), the guides' (along U at u), the crossings' (both).
+        Handle(Geom_BSplineSurface) sp = skin(P, v);
+        Handle(Geom_BSplineSurface) sg = skin(G, u);
+        if (sp.IsNull() || sg.IsNull()) return fail(error, "The curves cannot be skinned.");
+        sg->ExchangeUV();  // (its curves along V)
+        std::vector<Handle(Geom_BSplineCurve)> rows;  // through each profile's crossings, along U
+        for (size_t i = 0; i < m; ++i) {
+            Handle(TColgp_HArray1OfPnt) points = new TColgp_HArray1OfPnt(1, int(n));
+            Handle(TColStd_HArray1OfReal) at = new TColStd_HArray1OfReal(1, int(n));
+            for (size_t j = 0; j < n; ++j) {
+                points->SetValue(int(j) + 1, cross[i][j]);
+                at->SetValue(int(j) + 1, u[j]);
+            }
+            GeomAPI_Interpolate interpolate(points, at, Standard_False, 1e-12);
+            interpolate.Perform();
+            if (!interpolate.IsDone()) return fail(error, "The crossings cannot be interpolated.");
+            rows.push_back(interpolate.Curve());
+        }
+        Handle(Geom_BSplineSurface) st = skin(rows, v);
+        if (st.IsNull()) return fail(error, "The crossings cannot be interpolated.");
+        std::vector<Handle(Geom_BSplineSurface)> three{sp, sg, st};
+        if (!alike(three)) return fail(error, "The three surfaces cannot be made alike.");
+        TColgp_Array2OfPnt poles(1, three[0]->NbUPoles(), 1, three[0]->NbVPoles());
+        for (int a = 1; a <= poles.ColLength(); ++a)
+            for (int b = 1; b <= poles.RowLength(); ++b)
+                poles(a, b) = gp_Pnt(three[0]->Pole(a, b).XYZ() + three[1]->Pole(a, b).XYZ() - three[2]->Pole(a, b).XYZ());
+        TColStd_Array1OfReal uk(1, three[0]->NbUKnots()), vk(1, three[0]->NbVKnots());
+        TColStd_Array1OfInteger um(1, three[0]->NbUKnots()), vm(1, three[0]->NbVKnots());
+        three[0]->UKnots(uk);
+        three[0]->UMultiplicities(um);
+        three[0]->VKnots(vk);
+        three[0]->VMultiplicities(vm);
+        Handle(Geom_BSplineSurface) surface = new Geom_BSplineSurface(poles, uk, vk, um, vm, three[0]->UDegree(), three[0]->VDegree());
+        BRepBuilderAPI_MakeFace face(surface, 1e-7);
+        if (!face.IsDone()) return fail(error, "No face on the Gordon surface.");
+        return face.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("No surface through this network (OpenCascade: %1).").arg(e.GetMessageString()));
+    }
 }
 
 TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error) {

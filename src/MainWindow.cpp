@@ -10605,9 +10605,18 @@ void MainWindow::updateOpNow() {
             const auto guides = p->shapes("guides");
             if (profiles.size() < 2) need = "Click two profiles or more, in order.";
             else if (!guides.empty()) {
+                // A network (two guides or more, each crossing every profile): a Gordon surface, exactly through all the
+                // curves; otherwise (or if it cannot be made) the filling following the guides.
                 extra.clear();
-                extra << "(guided)";
-                shape = build::guidedFilling(profiles, guides, &error);
+                QString why;
+                if (profiles.size() >= 2 && guides.size() >= 2) shape = build::gordon(profiles, guides, &why);
+                if (!shape.IsNull()) {
+                    extra << "(Gordon: through every curve)";
+                } else {
+                    extra << "(guided)";
+                    shape = build::guidedFilling(profiles, guides, &error);
+                    if (!shape.IsNull() && !why.isEmpty()) myOpWarning = "Not a Gordon surface (" + why + "): a filling, near the guides.";
+                }
             } else
                 shape = build::filling(profiles, !broken, &error);
             if (!shape.IsNull()) kind = kindFor(shape);
