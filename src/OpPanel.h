@@ -72,6 +72,8 @@ public:
         /// Never the main field (the shapes processed, white): a point placing a primitive... Not active
         /// at the opening.
         bool secondary = false;
+        /// Not shown (filled by the caller, e.g. from a table of its own; agents and Update still give it).
+        bool hidden = false;
     };
     /// The selected shapes (sub-shapes and objects), in selection order.
     using InputsPicker = std::function<std::vector<std::pair<TopoDS_Shape, QString>>()>;

@@ -773,8 +773,17 @@ private:
     Part* createGhostPoint(const gp_Pnt& at);
     QJsonObject snapRecipe(const QJsonObject& ref, const gp_Pnt& point) const;  // a snapped point's place on its shape
     bool snappedPoint(const QJsonObject& snap, gp_Pnt& point, QString& error);
-    class QTableWidget* myTangentTable = nullptr;  // Tangent filling: per edge, its support and strength
-    std::vector<double> myTangentStrengths;
+    class QTableWidget* myTangentTable = nullptr;  // Tangent face: per edge, the face it is tangent to
+    /// Tangent face: the faces each edge lies on (shown objects), by edge (its TShape), and the one chosen (-1: none).
+    struct TangentChoice {
+        std::vector<std::pair<TopoDS_Shape, QString>> faces;
+        int chosen = -1;
+    };
+    std::map<const void*, TangentChoice> myTangentChoices;
+    /// Per contour edge, its tangent face (null: none): the table's choices (the user), else the supports field's
+    /// (agents, Update); also written into the supports field (journal, Update).
+    std::vector<TopoDS_Shape> tangentSupports(const std::vector<TopoDS_Shape>& edges);
+    void updateTangentTable(const std::vector<TopoDS_Shape>& edges, const QStringList& names);
     bool myGrabIso = false;  // New edge from a face: the mouse mode moves the iso-line (issue 225)
     void updateIsoGrab(const QPoint& pixel);
     bool myGrabStarted = false;    // the cursor moved in the view since the mode started

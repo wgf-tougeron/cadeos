@@ -252,12 +252,13 @@ TopoDS_Shape restoreEdge(const TopoDS_Shape& edge, double tMin, double tMax, QSt
 /// of faces / a shell, the edges held by one face only, as wires; of edges / a wire, the free ends (vertices).
 /// One piece: that piece; several: a compound. Null with `error` when there is none (closed).
 TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error);
-/// A face filling a contour of 3 or 4 edges (Coons-like), tangent along each edge to its support face when it has
-/// one (`supports`: candidate faces, each matched to the edge lying on it); `strengths`: per edge (in the given
-/// order), how far the tangency reaches into the face (1: the default). `matched`: per edge, the index of its
-/// support in `supports` (-1: none).
-TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edges, const std::vector<TopoDS_Shape>& supports,
-                            const std::vector<double>& strengths, std::vector<int>& matched, QString* error);
+/// A face filling a closed contour of any number of edges, tangent along each edge to its support face
+/// (`supports`, one per edge in the same order; null: none, the face only goes through the edge).
+/// `warning`: where the face could not be made tangent (the contour leaving the tangent plane at a corner...).
+TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edges, const std::vector<TopoDS_Shape>& supports, QString* error,
+                            QString* warning = nullptr);
+/// The edge lies on the face (one of its edges, or on its surface at a few points, within `tolerance`).
+bool liesOn(const TopoDS_Edge& edge, const TopoDS_Face& face, double tolerance);
 /// Edges joined end to end (a chain, in any order and direction) made one B-spline edge (issue 204): the vertices
 /// between them are gone; the curves are kept exactly (converted to B-splines and concatenated).
 TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& edges, QString* error);

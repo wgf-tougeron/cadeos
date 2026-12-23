@@ -191,6 +191,13 @@ void OpPanel::addField(int tab, const FieldSpec& spec) {
         row->addWidget(f->button, 0, Qt::AlignTop);
     }
     f->button->hide();  // a click in the field itself makes it active (the button only shows the state)
+    if (spec.hidden) {  // (kept out of the form: never seen, never clicked)
+        auto* holder = new QWidget(this);
+        holder->setLayout(row);
+        holder->hide();
+        myFields.push_back(std::move(f));
+        return;
+    }
     if (spec.kind != FieldKind::Single && !spec.manual && channelIcons().size() >= 4) {
         // Under its name, the channel it shows: a click makes the field active and shows that channel.
         auto* label = new QWidget;

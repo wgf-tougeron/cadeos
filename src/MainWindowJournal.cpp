@@ -220,13 +220,6 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
         }
         r["contours"] = contours;
     }
-    // New face, Tangent: each edge's strength (the table's, not a panel value).
-    if (myOp == Op::Face && p->currentTab() == 2) {
-        QJsonArray strengths;
-        for (double v : myTangentStrengths) strengths.append(v);
-        r["strengths"] = strengths;
-        e["strengths"] = strengths;
-    }
     // New point snapped to one shape: it follows it (Update).
     if (myOp == Op::Point && p->currentTab() == 0 && mySnapRefs.size() == 1)
         if (const QJsonObject snap = snapRecipe(mySnapRefs.first().toObject(), gp_Pnt(p->number("x"), p->number("y"), p->number("z")));

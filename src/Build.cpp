@@ -36,6 +36,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <GeomLProp_SLProps.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TColgp_Array2OfPnt.hxx>
 #include <TColStd_HArray1OfReal.hxx>
@@ -800,100 +801,159 @@ TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& shapes, QString* error)
     }
 }
 
-TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const std::vector<TopoDS_Shape>& supports,
-                            const std::vector<double>& strengths, std::vector<int>& matched, QString* error) {
-    matched.assign(edgeShapes.size(), -1);
+bool liesOn(const TopoDS_Edge& edge, const TopoDS_Face& face, double tolerance) {
+    for (TopExp_Explorer fe(face, TopAbs_EDGE); fe.More(); fe.Next())
+        if (fe.Current().IsSame(edge)) return true;
+    try {
+        BRepAdaptor_Curve c(edge);
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+        if (surface.IsNull()) return false;
+        for (int k = 0; k <= 4; ++k) {
+            const gp_Pnt p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k / 4);
+            GeomAPI_ProjectPointOnSurf projector(p, surface);
+            if (projector.NbPoints() == 0 || projector.LowerDistance() > tolerance) return false;
+        }
+        return true;
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const std::vector<TopoDS_Shape>& supports, QString* error,
+                            QString* warning) {
     std::vector<TopoDS_Edge> edges;
-    for (const TopoDS_Shape& s : edgeShapes)
-        for (TopExp_Explorer e(s, TopAbs_EDGE); e.More(); e.Next())
-            if (!BRep_Tool::Degenerated(TopoDS::Edge(e.Current()))) edges.push_back(TopoDS::Edge(e.Current()));
-    if (edges.size() != edgeShapes.size() || edges.size() < 3 || edges.size() > 4)
-        return fail(error, "Give 3 or 4 edges forming a closed contour.");
+    std::vector<TopoDS_Shape> support;
+    for (size_t i = 0; i < edgeShapes.size(); ++i)
+        for (TopExp_Explorer e(edgeShapes[i], TopAbs_EDGE); e.More(); e.Next())
+            if (!BRep_Tool::Degenerated(TopoDS::Edge(e.Current()))) {
+                edges.push_back(TopoDS::Edge(e.Current()));
+                support.push_back(i < supports.size() ? supports[i] : TopoDS_Shape());
+            }
+    if (edges.empty()) return fail(error, "Give edges forming a closed contour.");
     try {
         Bnd_Box box;
         for (const TopoDS_Edge& e : edges) BRepBndLib::Add(e, box);
         const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
         const double tol = std::max(1e-7, 1e-6 * size);
-        // Each edge's support: a face it lies on (one of its edges, or on its surface everywhere).
-        for (size_t i = 0; i < edges.size(); ++i)
-            for (size_t k = 0; k < supports.size() && matched[i] < 0; ++k) {
-                if (supports[k].ShapeType() != TopAbs_FACE) continue;
-                const TopoDS_Face& face = TopoDS::Face(supports[k]);
-                bool on = false;
-                for (TopExp_Explorer fe(face, TopAbs_EDGE); fe.More() && !on; fe.Next()) on = fe.Current().IsSame(edges[i]);
-                if (!on) {
-                    BRepAdaptor_Curve c(edges[i]);
-                    on = true;
-                    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
-                    for (int k2 = 0; k2 <= 4 && on; ++k2) {
-                        const gp_Pnt p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k2 / 4);
-                        GeomAPI_ProjectPointOnSurf projector(p, surface);
-                        on = projector.NbPoints() > 0 && projector.LowerDistance() < 1e3 * tol;
-                    }
-                }
-                if (on) matched[i] = int(k);
-            }
-        // The contour, in order (the boundaries one after the other, each oriented along it).
+        // The contour, in order (each edge oriented along it).
         Handle(TopTools_HSequenceOfShape) in = new TopTools_HSequenceOfShape, wires;
         for (const TopoDS_Edge& e : edges) in->Append(e);
         ShapeAnalysis_FreeBounds::ConnectEdgesToWires(in, 1e3 * tol, Standard_False, wires);
         if (wires.IsNull() || wires->Length() != 1 || !BRep_Tool::IsClosed(wires->Value(1)))
             return fail(error, "The edges do not form one closed contour.");
-        std::vector<Handle(GeomFill_Boundary)> bounds;
-        std::vector<std::pair<Handle(GeomFill_BoundWithSurf), double>> constrained;
+        // Its sides: a curve each (oriented along the contour) and its tangent face (null: none).
+        struct Side {
+            Handle(Geom_BSplineCurve) curve;
+            TopoDS_Face face;
+        };
+        std::vector<Side> sides;
         for (BRepTools_WireExplorer w(TopoDS::Wire(wires->Value(1))); w.More(); w.Next()) {
             const TopoDS_Edge& e = w.Current();
-            // Which of the given edges (its support, its strength): the contour's edges are rebuilt copies, so found
-            // again by their middle point.
+            // Which given edge (the contour's are rebuilt copies): by its middle point.
+            BRepAdaptor_Curve ce(e);
+            const gp_Pnt mid = ce.Value((ce.FirstParameter() + ce.LastParameter()) / 2);
             int index = -1;
-            {
-                BRepAdaptor_Curve ce(e);
-                const gp_Pnt mid = ce.Value((ce.FirstParameter() + ce.LastParameter()) / 2);
-                double nearest = 1e300;
-                for (size_t i = 0; i < edges.size(); ++i) {
-                    BRepAdaptor_Curve ci(edges[i]);
-                    const double d = ci.Value((ci.FirstParameter() + ci.LastParameter()) / 2).Distance(mid);
-                    if (d < nearest) {
-                        nearest = d;
-                        index = int(i);
-                    }
+            double nearest = 1e300;
+            for (size_t i = 0; i < edges.size(); ++i) {
+                BRepAdaptor_Curve ci(edges[i]);
+                const double d = ci.Value((ci.FirstParameter() + ci.LastParameter()) / 2).Distance(mid);
+                if (d < nearest) {
+                    nearest = d;
+                    index = int(i);
                 }
-                if (nearest > 1e3 * tol) index = -1;
             }
             double f, l;
             Handle(Geom_Curve) curve = BRep_Tool::Curve(e, f, l);
             if (curve.IsNull()) return fail(error, "An edge has no 3D curve.");
-            Handle(Geom_TrimmedCurve) piece = new Geom_TrimmedCurve(curve, f, l);
+            Handle(Geom_BSplineCurve) piece = GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(curve, f, l));
             if (e.Orientation() == TopAbs_REVERSED) piece->Reverse();
-            if (index >= 0 && matched[size_t(index)] >= 0) {  // tangent to its support face
-                const TopoDS_Face& face = TopoDS::Face(supports[size_t(matched[size_t(index)])]);
-                const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
-                Handle(Geom2d_Curve) pcurve = GeomProjLib::Curve2d(piece, piece->FirstParameter(), piece->LastParameter(), surface);
-                if (pcurve.IsNull()) return fail(error, "An edge cannot be put on its face.");
-                Handle(Geom2dAdaptor_Curve) c2d = new Geom2dAdaptor_Curve(pcurve, piece->FirstParameter(), piece->LastParameter());
-                Handle(GeomAdaptor_Surface) s = new GeomAdaptor_Surface(surface);
-                Handle(GeomFill_BoundWithSurf) bound = new GeomFill_BoundWithSurf(Adaptor3d_CurveOnSurface(c2d, s), tol, 1e-3);
-                bounds.push_back(bound);
-                const double strength = size_t(index) < strengths.size() ? strengths[size_t(index)] : 1.0;
-                constrained.emplace_back(bound, strength);
-            } else {
-                bounds.push_back(new GeomFill_SimpleBound(new GeomAdaptor_Curve(piece), tol, 1e-3));
+            Side side{piece, TopoDS_Face()};
+            if (index >= 0 && nearest < 1e3 * tol && !support[size_t(index)].IsNull() &&
+                support[size_t(index)].ShapeType() == TopAbs_FACE)
+                side.face = TopoDS::Face(support[size_t(index)]);
+            sides.push_back(side);
+        }
+        // More than 4: neighbours with the same tangent face (or none) joined into one side.
+        auto sameFace = [](const Side& a, const Side& b) {
+            return a.face.IsNull() ? b.face.IsNull() : (!b.face.IsNull() && a.face.IsSame(b.face));
+        };
+        bool joined = true;
+        while (sides.size() > 4 && joined) {
+            joined = false;
+            for (size_t k = 0; k < sides.size() && sides.size() > 4; ++k) {
+                const size_t next = (k + 1) % sides.size();
+                if (!sameFace(sides[k], sides[next])) continue;
+                GeomConvert_CompCurveToBSplineCurve chain(sides[k].curve);
+                if (!chain.Add(sides[next].curve, 1e3 * tol)) continue;
+                sides[k].curve = chain.BSplineCurve();
+                sides.erase(sides.begin() + long(next));
+                if (next < k) --k;  // (the first one went into the last)
+                joined = true;
             }
+        }
+        if (sides.size() > 4)
+            return fail(error, QString("%1 sides with different tangent faces: 4 at most (one face along several "
+                                       "edges in a row counts once).").arg(sides.size()));
+        // Fewer than 4: the longest side cut in two, until there are 4 (with 3, OpenCascade loses the tangency).
+        while (sides.size() < 4) {
+            size_t longest = 0;
+            double length = -1;
+            for (size_t k = 0; k < sides.size(); ++k) {
+                const double d = GCPnts_AbscissaPoint::Length(GeomAdaptor_Curve(sides[k].curve));
+                if (d > length) {
+                    length = d;
+                    longest = k;
+                }
+            }
+            const Handle(Geom_BSplineCurve)& c = sides[longest].curve;
+            GCPnts_AbscissaPoint half(GeomAdaptor_Curve(c), length / 2, c->FirstParameter());
+            const double t = half.IsDone() ? half.Parameter() : (c->FirstParameter() + c->LastParameter()) / 2;
+            Handle(Geom_BSplineCurve) a = Handle(Geom_BSplineCurve)::DownCast(c->Copy());
+            Handle(Geom_BSplineCurve) b = Handle(Geom_BSplineCurve)::DownCast(c->Copy());
+            a->Segment(c->FirstParameter(), t);
+            b->Segment(t, c->LastParameter());
+            const TopoDS_Face face = sides[longest].face;
+            sides[longest] = Side{a, face};
+            sides.insert(sides.begin() + long(longest) + 1, Side{b, face});
+        }
+        std::vector<Handle(GeomFill_Boundary)> bounds;
+        for (const Side& side : sides) {
+            if (side.face.IsNull()) {
+                bounds.push_back(new GeomFill_SimpleBound(new GeomAdaptor_Curve(side.curve), tol, 1e-3));
+                continue;
+            }
+            const Handle(Geom_Surface) surface = BRep_Tool::Surface(side.face);
+            Handle(Geom2d_Curve) pcurve = GeomProjLib::Curve2d(side.curve, side.curve->FirstParameter(), side.curve->LastParameter(), surface);
+            if (pcurve.IsNull()) return fail(error, "An edge cannot be put on its tangent face.");
+            Handle(Geom2dAdaptor_Curve) c2d = new Geom2dAdaptor_Curve(pcurve, side.curve->FirstParameter(), side.curve->LastParameter());
+            Handle(GeomAdaptor_Surface) s = new GeomAdaptor_Surface(surface);
+            bounds.push_back(new GeomFill_BoundWithSurf(Adaptor3d_CurveOnSurface(c2d, s), tol, 1e-3));
         }
         GeomFill_ConstrainedFilling filling(8, 2);
         if (bounds.size() == 3) filling.Init(bounds[0], bounds[1], bounds[2]);
         else filling.Init(bounds[0], bounds[1], bounds[2], bounds[3]);
-        bool changed = false;
-        for (const auto& [bound, strength] : constrained)
-            if (strength < 1.0 - 1e-12) {  // (how far the tangency reaches into the face: 0..1, 1 the most)
-                filling.SetDomain(std::clamp(strength, 1e-3, 1.0), bound);
-                changed = true;
-            }
-        if (changed) filling.ReBuild();
         const Handle(Geom_BSplineSurface) surface = filling.Surface();
         if (surface.IsNull()) return fail(error, "The face cannot be made.");
         BRepBuilderAPI_MakeFace face(surface, tol);
         if (!face.IsDone()) return fail(error, "The face cannot be made.");
+        // Tangent indeed? The angle between the normals at the middle of each tangent side.
+        double worst = 0;
+        for (const Side& side : sides) {
+            if (side.face.IsNull()) continue;
+            const gp_Pnt p = side.curve->Value((side.curve->FirstParameter() + side.curve->LastParameter()) / 2);
+            GeomAPI_ProjectPointOnSurf onNew(p, surface), onOld(p, BRep_Tool::Surface(side.face));
+            if (onNew.NbPoints() == 0 || onOld.NbPoints() == 0) continue;
+            double u = 0, v = 0, a = 0, b = 0;
+            onNew.LowerDistanceParameters(u, v);
+            onOld.LowerDistanceParameters(a, b);
+            GeomLProp_SLProps n1(surface, u, v, 1, 1e-9), n2(BRep_Tool::Surface(side.face), a, b, 1, 1e-9);
+            if (!n1.IsNormalDefined() || !n2.IsNormalDefined()) continue;
+            const double angle = n1.Normal().Angle(n2.Normal());
+            worst = std::max(worst, std::min(angle, M_PI - angle));
+        }
+        if (warning && worst > M_PI / 180)
+            *warning = QString("Not tangent (%1 degrees off): the contour must leave each tangent face along its tangent "
+                               "plane at the corners.").arg(worst * 180 / M_PI, 0, 'f', 1);
         return face.Face();
     } catch (const Standard_Failure& f) {
         return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));

@@ -9244,28 +9244,22 @@ void MainWindow::startOp(Op op) {
         case Op::Face: {
             p->addField(p->addTab("Edges"), edgesList);
             p->addField(p->addTab("Points"), pointsList);
-            // Tangent: on a contour of 3 or 4 edges, tangent to the faces given along the edges lying on them,
-            // each edge with its strength (how far the tangency reaches into the face).
+            // Tangent: a closed contour of edges (any number), tangent along each edge to a face it lies on, chosen in
+            // the table among the shown faces it lies on (the hidden "supports" field holds the choices: journal,
+            // Update, agents).
             const int tangent = p->addTab("Tangent");
-            p->addField(tangent, {"contour", "Edges", "click 3 or 4 edges (a closed contour)", K::List, {TopAbs_EDGE}, TopAbs_EDGE});
-            p->addField(tangent, {"supports", "Tangent to", "optional", K::Set, {TopAbs_FACE}, TopAbs_FACE});
-            myTangentStrengths.clear();
-            myTangentTable = new QTableWidget(0, 3);
-            myTangentTable->setObjectName("strengths");
-            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to", "Strength (0..1)"});
+            p->addField(tangent, {"contour", "Edges", "click the edges (a closed contour)", K::List, {TopAbs_EDGE}, TopAbs_EDGE});
+            OpPanel::FieldSpec supports{"supports", "Tangent to", "optional", K::Set, {TopAbs_FACE}, TopAbs_FACE};
+            supports.secondary = true;
+            supports.hidden = true;
+            p->addField(tangent, supports);
+            myTangentChoices.clear();
+            myTangentTable = new QTableWidget(0, 2);
+            myTangentTable->setObjectName("tangentTo");
+            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to"});
             myTangentTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
             myTangentTable->verticalHeader()->hide();
             myTangentTable->setMinimumHeight(myTangentTable->verticalHeader()->defaultSectionSize() * 5);
-            connect(myTangentTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
-                if (!item || item->column() != 2) return;
-                double v = 1;
-                if (!NumberEdit::evaluate(item->text(), v)) return;
-                if (int(myTangentStrengths.size()) <= item->row()) myTangentStrengths.resize(size_t(item->row() + 1), 1.0);
-                myTangentStrengths[size_t(item->row())] = v;
-                QTimer::singleShot(0, this, [this] {
-                    if (myOp == Op::Face && myOpPanel) updateOp();
-                });
-            });
             p->addRow(tangent, QString(), myTangentTable);
             // On a face (issue 119): its surface, bounded by new contours (edges / wires; not exactly on it: projected).
             const int onFace = p->addTab("On a face");
@@ -10573,33 +10567,14 @@ void MainWindow::updateOpNow() {
         case Op::Face:
             kind = PrimKind::Face;
             if (tab == 2) {  // Tangent
-                const auto edges = p->shapes("contour"), supports = p->shapes("supports");
-                QStringList names, supportNames;
-                for (const OpPanel::FieldInputs& f : p->visibleInputs()) {
+                const auto edges = p->shapes("contour");
+                QStringList names;
+                for (const OpPanel::FieldInputs& f : p->visibleInputs())
                     if (f.name == "contour") names = f.names;
-                    if (f.name == "supports") supportNames = f.names;
-                }
-                if (myTangentStrengths.size() < edges.size()) myTangentStrengths.resize(edges.size(), 1.0);
-                std::vector<int> matched(edges.size(), -1);
-                if (edges.size() < 3) need = "Click 3 or 4 edges forming a closed contour.";
-                else shape = build::tangentFilling(edges, supports, myTangentStrengths, matched, &error);
-                // The table: one row per edge, its support face (if any) and its strength.
-                if (myTangentTable) {
-                    QSignalBlocker block(myTangentTable);
-                    myTangentTable->setRowCount(int(edges.size()));
-                    for (int i = 0; i < int(edges.size()); ++i) {
-                        auto* name = new QTableWidgetItem(i < names.size() ? names[i] : QString("Edge %1").arg(i + 1));
-                        name->setFlags(Qt::ItemIsEnabled);
-                        myTangentTable->setItem(i, 0, name);
-                        const int m = size_t(i) < matched.size() ? matched[size_t(i)] : -1;
-                        auto* support = new QTableWidgetItem(m >= 0 && m < supportNames.size() ? supportNames[m] : QString::fromUtf8("\u2014"));
-                        support->setFlags(Qt::ItemIsEnabled);
-                        myTangentTable->setItem(i, 1, support);
-                        auto* strength = new QTableWidgetItem(NumberEdit::format(myTangentStrengths[size_t(i)]));
-                        if (m < 0) strength->setFlags(Qt::ItemIsEnabled);  // (no support: no tangency to weigh)
-                        myTangentTable->setItem(i, 2, strength);
-                    }
-                }
+                const std::vector<TopoDS_Shape> perEdge = tangentSupports(edges);
+                if (edges.size() < 2) need = "Click the edges of a closed contour.";
+                else shape = build::tangentFilling(edges, perEdge, &error, &myOpWarning);
+                updateTangentTable(edges, names);
                 break;
             }
             if (tab == 3) {  // on a face
@@ -20062,4 +20037,111 @@ bool SceneTree::edit(const QModelIndex& index, EditTrigger trigger, QEvent* even
         if (myNameScroll > start || myNameScroll + columnWidth(0) < start + 60) setNameScroll(start);
     }
     return QTreeWidget::edit(index, trigger, event);
+}
+
+std::vector<TopoDS_Shape> MainWindow::tangentSupports(const std::vector<TopoDS_Shape>& edges) {
+    std::vector<TopoDS_Shape> result(edges.size());
+    OpPanel* p = myOpPanel;
+    if (!p || edges.empty()) return result;
+    const std::vector<TopoDS_Shape> given = p->shapes("supports");
+    QStringList givenNames;
+    for (const OpPanel::FieldInputs& f : p->visibleInputs())
+        if (f.name == "supports") givenNames = f.names;
+    Bnd_Box all;
+    for (const TopoDS_Shape& e : edges) BRepBndLib::Add(e, all);
+    const double tol = std::max(1e-7, 1e-5 * (all.IsVoid() ? 1.0 : std::sqrt(all.SquareExtent())));
+    const int view = activeViewId();
+    for (size_t i = 0; i < edges.size(); ++i) {
+        TopExp_Explorer ex(edges[i], TopAbs_EDGE);
+        if (!ex.More()) continue;
+        const TopoDS_Edge edge = TopoDS::Edge(ex.Current());
+        const void* key = edge.TShape().get();
+        auto found = myTangentChoices.find(key);
+        if (found == myTangentChoices.end()) {
+            TangentChoice choice;
+            auto add = [&](const TopoDS_Shape& face, const QString& name) {
+                for (const auto& [f, n] : choice.faces)
+                    if (f.IsSame(face)) return;
+                if (build::liesOn(edge, TopoDS::Face(face), 1e2 * tol)) choice.faces.push_back({face, name});
+            };
+            // The faces given (agents, Update) first, then (the user) the faces of the objects shown.
+            for (size_t k = 0; k < given.size(); ++k)
+                if (given[k].ShapeType() == TopAbs_FACE) add(given[k], k < size_t(givenNames.size()) ? givenNames[int(k)] : QString());
+            if (!myAgentStart) {
+                Bnd_Box box;
+                BRepBndLib::Add(edge, box);
+                box.Enlarge(1e2 * tol);
+                for (const auto& up : myParts) {
+                    const Part* part = up.get();
+                    if (part->ghost || part->shape.IsNull() || !part->lookIn(view).visible) continue;
+                    if (QTreeWidgetItem* it = itemFor(part); !it || !ancestorsVisibleIn(it, view)) continue;
+                    if (!TopExp_Explorer(part->shape, TopAbs_FACE).More()) continue;
+                    Bnd_Box partBox;
+                    BRepBndLib::Add(part->shape, partBox);
+                    if (partBox.IsOut(box)) continue;
+                    const TopTools_IndexedMapOfShape& faces = subShapeMap(part, TopAbs_FACE);
+                    for (int k = 1; k <= faces.Extent(); ++k) {
+                        Bnd_Box faceBox;
+                        BRepBndLib::Add(faces(k), faceBox);
+                        faceBox.Enlarge(1e2 * tol);
+                        if (faceBox.IsOut(box)) continue;
+                        add(faces(k), faces.Extent() == 1 ? part->name : QString("%1:face_%2").arg(part->name).arg(k));
+                    }
+                }
+            }
+            if (!choice.faces.empty()) choice.chosen = 0;
+            found = myTangentChoices.emplace(key, std::move(choice)).first;
+        }
+        const TangentChoice& c = found->second;
+        if (c.chosen >= 0 && c.chosen < int(c.faces.size())) result[i] = c.faces[size_t(c.chosen)].first;
+    }
+    // The choices into the hidden field (journal, Update): only when they differ.
+    std::vector<std::pair<TopoDS_Shape, QString>> chosen;
+    for (size_t i = 0; i < edges.size(); ++i) {
+        if (result[i].IsNull()) continue;
+        bool there = false;
+        for (const auto& [f, n] : chosen) there = there || f.IsSame(result[i]);
+        if (there) continue;
+        TopExp_Explorer ex(edges[i], TopAbs_EDGE);
+        const TangentChoice& c = myTangentChoices[ex.Current().TShape().get()];
+        chosen.push_back({result[i], c.faces[size_t(c.chosen)].second});
+    }
+    bool same = chosen.size() == given.size();
+    for (size_t k = 0; same && k < chosen.size(); ++k) same = chosen[k].first.IsSame(given[k]);
+    if (!same) {
+        QSignalBlocker block(p);
+        QString ignored;
+        p->setFieldShapes("supports", chosen, &ignored);
+    }
+    return result;
+}
+
+void MainWindow::updateTangentTable(const std::vector<TopoDS_Shape>& edges, const QStringList& names) {
+    if (!myTangentTable) return;
+    QSignalBlocker block(myTangentTable);
+    myTangentTable->setRowCount(int(edges.size()));
+    for (int i = 0; i < int(edges.size()); ++i) {
+        auto* name = new QTableWidgetItem(i < names.size() ? names[i] : QString("Edge %1").arg(i + 1));
+        name->setFlags(Qt::ItemIsEnabled);
+        myTangentTable->setItem(i, 0, name);
+        TopExp_Explorer ex(edges[size_t(i)], TopAbs_EDGE);
+        const void* key = ex.More() ? ex.Current().TShape().get() : nullptr;
+        auto found = myTangentChoices.find(key);
+        auto* combo = new QComboBox;
+        combo->addItem(QString::fromUtf8("\u2014"));  // (none: through the edge only)
+        if (found != myTangentChoices.end()) {
+            for (const auto& [f, n] : found->second.faces) combo->addItem(n.isEmpty() ? QString("Face") : n);
+            combo->setCurrentIndex(found->second.chosen + 1);
+        }
+        combo->setEnabled(combo->count() > 1);
+        connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, key](int index) {
+            auto it = myTangentChoices.find(key);
+            if (it == myTangentChoices.end()) return;
+            it->second.chosen = index - 1;
+            QTimer::singleShot(0, this, [this] {
+                if (myOp == Op::Face && myOpPanel) updateOp();
+            });
+        });
+        myTangentTable->setCellWidget(i, 1, combo);
+    }
 }
