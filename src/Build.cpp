@@ -2848,6 +2848,69 @@ TopoDS_Shape filling(const std::vector<TopoDS_Shape>& profiles, bool smooth, QSt
     }
 }
 
+TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error) {
+    if (profiles.size() < 2) return fail(error, "Select at least two profiles (edges or wires).");
+    try {
+        std::vector<TopoDS_Wire> wires;
+        if (!alignedWires(profiles, wires, error)) return TopoDS_Shape();
+        // The loft through the profiles: its free boundary is the contour (the first and last profiles, two sides).
+        BRepOffsetAPI_ThruSections loft(Standard_False, Standard_False);
+        loft.CheckCompatibility(Standard_False);
+        for (const TopoDS_Wire& w : wires) loft.AddWire(w);
+        loft.Build(progress());
+        if (!loft.IsDone()) return fail(error, "No surface goes through these profiles.");
+        TopTools_IndexedMapOfShape ends;  // the loft's first and last profiles
+        TopExp::MapShapes(loft.FirstShape(), TopAbs_EDGE, ends);
+        TopExp::MapShapes(loft.LastShape(), TopAbs_EDGE, ends);
+        TopTools_IndexedDataMapOfShapeListOfShape faces;
+        TopExp::MapShapesAndAncestors(loft.Shape(), TopAbs_EDGE, TopAbs_FACE, faces);
+        std::vector<TopoDS_Edge> sides;
+        for (int i = 1; i <= faces.Extent(); ++i)
+            if (faces(i).Extent() == 1 && !ends.Contains(faces.FindKey(i)) && !BRep_Tool::Degenerated(TopoDS::Edge(faces.FindKey(i))))
+                sides.push_back(TopoDS::Edge(faces.FindKey(i)));
+        std::vector<TopoDS_Edge> guideEdges;
+        for (const TopoDS_Shape& g : guides)
+            for (TopExp_Explorer e(g, TopAbs_EDGE); e.More(); e.Next()) guideEdges.push_back(TopoDS::Edge(e.Current()));
+        if (guideEdges.empty()) return fail(error, "Select the guides (edges or wires).");
+        Bnd_Box box;
+        for (const TopoDS_Wire& w : wires) BRepBndLib::Add(w, box);
+        const double tol = std::max(1e-7, 1e-4 * std::sqrt(box.SquareExtent()));
+        auto endsOf = [](const TopoDS_Edge& e) {
+            TopoDS_Vertex a, b;
+            TopExp::Vertices(e, a, b);
+            return std::pair<gp_Pnt, gp_Pnt>(BRep_Tool::Pnt(a), BRep_Tool::Pnt(b));
+        };
+        // A guide joining a side's ends: the contour follows it.
+        std::vector<bool> used(guideEdges.size(), false);
+        for (TopoDS_Edge& side : sides) {
+            const auto [a, b] = endsOf(side);
+            for (size_t k = 0; k < guideEdges.size(); ++k) {
+                if (used[k]) continue;
+                const auto [ga, gb] = endsOf(guideEdges[k]);
+                if ((ga.Distance(a) < tol && gb.Distance(b) < tol) || (ga.Distance(b) < tol && gb.Distance(a) < tol)) {
+                    side = guideEdges[k];
+                    used[k] = true;
+                    break;
+                }
+            }
+        }
+        BRepOffsetAPI_MakeFilling filling;
+        for (const TopoDS_Shape& end : {loft.FirstShape(), loft.LastShape()})
+            for (TopExp_Explorer e(end, TopAbs_EDGE); e.More(); e.Next()) filling.Add(TopoDS::Edge(e.Current()), GeomAbs_C0, Standard_True);
+        for (const TopoDS_Edge& side : sides) filling.Add(side, GeomAbs_C0, Standard_True);
+        for (size_t k = 0; k < guideEdges.size(); ++k)  // the other guides: inside the surface
+            if (!used[k]) filling.Add(guideEdges[k], GeomAbs_C0, Standard_False);
+        for (size_t i = 1; i + 1 < wires.size(); ++i)  // the middle profiles too
+            for (TopExp_Explorer e(wires[i], TopAbs_EDGE); e.More(); e.Next()) filling.Add(TopoDS::Edge(e.Current()), GeomAbs_C0, Standard_False);
+        filling.Build(progress());
+        if (!filling.IsDone() || filling.Shape().IsNull())
+            return fail(error, "No surface follows these guides (does each guide meet the profiles?).");
+        return filling.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("No surface follows these guides (OpenCascade: %1).").arg(e.GetMessageString()));
+    }
+}
+
 TopoDS_Shape block(const TopoDS_Shape& face1, const TopoDS_Shape& face2, QString* error) {
     if (face1.IsNull() || face2.IsNull() || face1.ShapeType() != TopAbs_FACE ||
         face2.ShapeType() != TopAbs_FACE)

@@ -9258,6 +9258,11 @@ void MainWindow::startOp(Op op) {
             p->addOption(-1, "broken",
                          "A surface between each pair of profiles (otherwise one surface "
                          "through all of them)");
+            {  // Guides (a surface loft): curves the surface follows, from profile to profile
+                F guides{"guides", "Guides", "optional: curves the surface follows", K::List, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE};
+                guides.secondary = true;
+                p->addField(-1, guides);
+            }
             break;
         case Op::Revolution:
             p->addField(-1, shapesField("click the shapes to revolve"));
@@ -10585,8 +10590,14 @@ void MainWindow::updateOpNow() {
             const bool broken = p->option("broken");
             extra << (broken ? "(broken at each profile)" : "(smooth)");
             const auto profiles = p->shapes(tab == 0 ? "edges" : "wires");
+            const auto guides = p->shapes("guides");
             if (profiles.size() < 2) need = "Click two profiles or more, in order.";
-            else shape = build::filling(profiles, !broken, &error);
+            else if (!guides.empty()) {
+                extra.clear();
+                extra << "(guided)";
+                shape = build::guidedFilling(profiles, guides, &error);
+            } else
+                shape = build::filling(profiles, !broken, &error);
             if (!shape.IsNull()) kind = kindFor(shape);
             break;
         }

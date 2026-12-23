@@ -226,6 +226,10 @@ TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& 
 void setProgress(const Handle(Message_ProgressIndicator)& indicator);
 Message_ProgressRange progress();
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
+/// A filling through profiles that follows guides (a "surface loft"): its contour is the first and last profiles and
+/// the curves joining their ends (a guide joining the same ends takes the place of the loft's side); the other guides
+/// and the middle profiles are curves the surface goes through. Each guide must meet the profiles.
+TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error);
 /// Rectangle face in a plane (0: XY, 1: YZ, 2: ZX) from a corner (or its center).
 /// A square face of side `size` centered on a point, normal to a vector.
 /// Restore (untrim / extend): the edge's curve between the relative parameters tMin and
