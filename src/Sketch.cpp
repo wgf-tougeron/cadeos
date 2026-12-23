@@ -1,5 +1,6 @@
 #include "Sketch.h"
 
+#include <Precision.hxx>
 #include <functional>
 
 #include <Geom2dAPI_ProjectPointOnCurve.hxx>
@@ -666,6 +667,24 @@ void residuals(const Sketch& s, const Layout& l, const std::vector<double>& x, s
                     f.push_back(e.radius(i) - e.radius(j));
                 break;
             case Constraint::Type::Tangent:
+                if (isFreeForm(s.elements[i].type) && isFreeForm(s.elements[j].type)) {
+                    // Two free-form curves: at the ends where they meet (chosen once: sign / reversed = the end),
+                    // their tangents along one line.
+                    const Handle(Geom2d_Curve) a = liveCurve(s, l, x, i), b = liveCurve(s, l, x, j);
+                    if (a.IsNull() || b.IsNull()) {
+                        f.push_back(0);
+                        break;
+                    }
+                    gp_Pnt2d pa, pb;
+                    gp_Vec2d ta, tb;
+                    a->D1(c.sign < 0 ? a->LastParameter() : a->FirstParameter(), pa, ta);
+                    b->D1(c.reversed ? b->LastParameter() : b->FirstParameter(), pb, tb);
+                    // Smooth through the junction: into it along the first, out of it along the second (an angle,
+                    // so that a cusp, turned back, does not count).
+                    const gp_XY in = c.sign < 0 ? ta.XY() : -ta.XY(), out = c.reversed ? -tb.XY() : tb.XY();
+                    f.push_back(std::atan2(in.Crossed(out), in.Dot(out)));
+                    break;
+                }
                 if (isFreeForm(s.elements[j].type)) {  // a free-form curve (projected, spline, ellipse)
                     const Handle(Geom2d_Curve) curve = liveCurve(s, l, x, j);
                     if (curve.IsNull()) {
@@ -848,6 +867,24 @@ bool fits(const Sketch& s, Constraint& c) {
         }
         case C::Anchor: return p1 && c.first.element >= 0;
         case C::Tangent: {
+            // Two free-form curves (splines, ellipses, projected curves): tangent where their ends meet.
+            if (isFreeCurve(s, c.first) && isFreeCurve(s, c.second) && c.first.element != c.second.element) {
+                const Handle(Geom2d_Curve) a = curve2dOf(s.elements[c.first.element]);
+                const Handle(Geom2d_Curve) b = curve2dOf(s.elements[c.second.element]);
+                if (a.IsNull() || b.IsNull()) return false;
+                double best = Precision::Infinite();
+                for (int ea = 0; ea < 2; ++ea)
+                    for (int eb = 0; eb < 2; ++eb) {
+                        const double d = a->Value(ea ? a->LastParameter() : a->FirstParameter())
+                                             .Distance(b->Value(eb ? b->LastParameter() : b->FirstParameter()));
+                        if (d < best) {
+                            best = d;
+                            c.sign = ea ? -1 : 1;
+                            c.reversed = eb == 1;
+                        }
+                    }
+                return true;
+            }
             // A segment or an arc / circle and a projected curve (any order): the curve second.
             if (isFreeCurve(s, c.first) && (isSegment(s, c.second) || isRound(s, c.second))) std::swap(c.first, c.second);
             if ((isSegment(s, c.first) || isRound(s, c.first)) && isFreeCurve(s, c.second)) {
