@@ -111,6 +111,10 @@
 #include <QTableWidget>
 #include <QLabel>
 #include <QToolButton>
+#include <sstream>
+#include <cstring>
+#include <Image_PixMap.hxx>
+#include <AIS_TexturedShape.hxx>
 #include <Message_ProgressScope.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <QTabBar>
@@ -1443,6 +1447,11 @@ void MainWindow::createActions() {
                                              &MainWindow::importShapes);
     importAct->setShortcut(QKeySequence("Ctrl+I"));
     fileMenu->addAction("Import point cloud (CSV)...", this, &MainWindow::importPointCloud);
+    fileMenu->addAction("Import image...", this, [this] {  // a face showing it (a drawing to work over)
+        const QString path = QFileDialog::getOpenFileName(this, "Import image", QString(),
+                                                          "Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)");
+        if (!path.isEmpty()) importImage(path);
+    });
     QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export...", this,
                                              &MainWindow::exportShapes);
     exportAct->setShortcut(QKeySequence("Ctrl+E"));
@@ -15496,11 +15505,13 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
     for (Drawing& d : drawings) d.views.clear();
     MeshState* mesh = freshMesh(p);
     std::set<int> meshViews;  // its mesh drawn there instead
+    std::set<int> shownViews;  // (an imported picture: shown there)
     for (Viewer* v : myViews) {
         const Part::ViewLook look = p->lookIn(v->id());
         if (p == mySketchEdited || hiddenForOp(p, v->id()) || blindForOp(p, v->id()) || !look.visible ||
             !ancestorsVisibleIn(item, v->id()))
             continue;
+        shownViews.insert(v->id());
         if (mesh && mesh->views.count(v->id())) {
             meshViews.insert(v->id());
             continue;
@@ -15523,6 +15534,7 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
         found->views.insert(v->id());
     }
     if (mesh) displayMesh(p, meshViews);
+    if (!p->image.isEmpty() || myImageDrawings.count(p->id)) showImage(p, shownViews);
     const bool interactive = isSelectableInView(p);
     for (auto it = drawings.begin(); it != drawings.end();) {
         displayDrawing(it->shadow.get(), it->views, interactive);
@@ -15534,6 +15546,75 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
             ++it;
         }
     }
+}
+
+/// An imported picture over its face, in these views (none: not shown).
+void MainWindow::showImage(Part* p, const std::set<int>& views) {
+    const auto& ctx = myViewer->context();
+    ImageDrawing& d = myImageDrawings[p->id];
+    QString key;  // (its shape and place: rebuilt when they change)
+    {
+        std::ostringstream placed;
+        for (int r = 1; r <= 3; ++r)
+            for (int c = 1; c <= 4; ++c) placed << p->placement.Value(r, c) << ' ';
+        key = p->geomKey + QString::fromStdString(placed.str());
+    }
+    if (p->image.isEmpty() || p->shape.IsNull()) {
+        if (!d.prs.IsNull()) ctx->Remove(d.prs, Standard_False);
+        myImageDrawings.erase(p->id);
+        return;
+    }
+    if (d.prs.IsNull() || d.key != key) {
+        if (!d.prs.IsNull()) ctx->Remove(d.prs, Standard_False);
+        const QImage picture = QImage::fromData(p->image).convertToFormat(QImage::Format_RGBA8888);
+        Handle(Image_PixMap) pixels = new Image_PixMap();
+        pixels->InitTrash(Image_Format_RGBA, size_t(picture.width()), size_t(picture.height()));
+        pixels->SetTopDown(true);
+        for (int y = 0; y < picture.height(); ++y)
+            std::memcpy(pixels->ChangeRow(size_t(y)), picture.constScanLine(y), size_t(picture.width()) * 4);
+        Handle(AIS_TexturedShape) textured = new AIS_TexturedShape(p->shape);
+        textured->SetTexturePixMap(pixels);
+        textured->SetTextureMapOn();
+        textured->DisableTextureModulate();  // (its own colors, not the object's)
+        textured->SetDisplayMode(3);
+        d.prs = textured;
+        d.key = key;
+    }
+    if (views.empty()) {
+        if (ctx->IsDisplayed(d.prs)) ctx->Erase(d.prs, Standard_False);
+        return;
+    }
+    if (!ctx->IsDisplayed(d.prs)) ctx->Display(d.prs, 3, -1, Standard_False);  // (not selectable: the object is)
+    for (Viewer* v : myViews) ctx->SetViewAffinity(d.prs, v->view(), views.count(v->id()) > 0);
+}
+
+/// File > Import image: a face the picture's proportions (a pixel 1 mm), showing it, in the XY plane from O.
+void MainWindow::importImage(const QString& path) {
+    DLOG_SLOW("MainWindow::importImage");
+    QImage picture(path);
+    if (picture.isNull()) {
+        showError("Import image: " + QFileInfo(path).fileName() + " cannot be read.");
+        return;
+    }
+    const double pixel = myUnitMeters ? 0.001 : 1.0;  // (a pixel: 1 mm)
+    QByteArray png;
+    {
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        picture.save(&buffer, "PNG");
+    }
+    auto part = std::make_unique<Part>();
+    part->kind = PrimKind::Face;
+    part->name = nextName(QFileInfo(path).completeBaseName());
+    part->color = Quantity_Color(1, 1, 1, Quantity_TOC_RGB);
+    part->display = kShowEdges;  // (the picture is its face)
+    part->image = png;
+    part->sourceFile = path;
+    part->setShape(BRepBuilderAPI_MakeFace(gp_Pln(gp::XOY()), 0, picture.width() * pixel, 0, picture.height() * pixel).Shape());
+    addPart(std::move(part));
+    updateVisibility();
+    setModified(true);
+    statusBar()->showMessage(QString("Imported: %1 (%2 x %3 pixels).").arg(QFileInfo(path).fileName()).arg(picture.width()).arg(picture.height()), 4000);
 }
 
 /// The object changed (geometry, colors, looks): its drawings follow; those no
@@ -15569,6 +15650,10 @@ void MainWindow::syncShadows(Part* part) {
 void MainWindow::removeShadows(int partId) {
     DLOG_SLOW("MainWindow::removeShadows");
     dropMesh(partId);
+    if (const auto image = myImageDrawings.find(partId); image != myImageDrawings.end()) {
+        if (!image->second.prs.IsNull()) myViewer->context()->Remove(image->second.prs, Standard_False);
+        myImageDrawings.erase(image);
+    }
     const auto found = myDrawings.find(partId);
     if (found == myDrawings.end()) return;
     const auto& ctx = myViewer->context();

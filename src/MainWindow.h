@@ -324,6 +324,15 @@ private:
     bool mySourcePreview = false;  // the preview is only the sources (nothing done yet): OK refused
     bool blindForOp(const Part* p, int view) const { return myOpBlindParts.count(p->id) && view == activeViewId(); }
     void updateBlindSources();
+    // Imported pictures (File > Import image): a face showing the picture, its presentation by object (rebuilt when
+    // the object moves or changes).
+    struct ImageDrawing {
+        Handle(AIS_InteractiveObject) prs;
+        QString key;
+    };
+    std::map<int, ImageDrawing> myImageDrawings;
+    void importImage(const QString& path);
+    void showImage(Part* p, const std::set<int>& views);
     // Objects moving themselves (translation... without copy), Hide sources unchecked: drawn at their start
     // too (active view, not selectable), by object id.
     std::map<int, Handle(AIS_Shape)> myStartGhosts;

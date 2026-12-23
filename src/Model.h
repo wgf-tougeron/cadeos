@@ -6,6 +6,7 @@
 #include <TopLoc_Location.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Trsf.hxx>
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -101,6 +102,8 @@ struct Part {
     /// A plane (New plane, the origin's planes): shown as its face, taken as infinite by the operations that use it
     /// (only its point and normal count); it cannot be split, cut, fused... itself. Saved.
     bool infinitePlane = false;
+    /// An imported picture (its PNG bytes): its face shows it (a texture over the whole face); saved.
+    QByteArray image;
     bool isPlane() const {
         return kind == PrimKind::Face && (infinitePlane || inputs == QStringList{"base plane"});
     }
