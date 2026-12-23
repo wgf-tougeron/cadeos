@@ -148,6 +148,16 @@ QFormLayout* OpPanel::form(int tab) {
     return static_cast<QFormLayout*>(myPages[size_t(tab)]->layout());
 }
 
+/// Where a field goes: its tab; common to all tabs, a secondary one below the tabs (the main fields first), the
+/// others above them.
+QFormLayout* OpPanel::fieldForm(int tab, const FieldSpec& spec) {
+    if (tab < 0 && spec.secondary) {
+        mySecondary->show();
+        return static_cast<QFormLayout*>(mySecondary->layout());
+    }
+    return form(tab);
+}
+
 void OpPanel::addField(int tab, const FieldSpec& spec) {
     auto f = std::make_unique<Field>();
     Field* raw = f.get();
@@ -227,9 +237,9 @@ void OpPanel::addField(int tab, const FieldSpec& spec) {
         }
         v->addLayout(grid);
         v->addStretch();
-        form(tab)->addRow(label, row);
+        fieldForm(tab, spec)->addRow(label, row);
     } else {
-        form(tab)->addRow(spec.label, row);
+        fieldForm(tab, spec)->addRow(spec.label, row);
     }
     myFields.push_back(std::move(f));
 }

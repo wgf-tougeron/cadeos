@@ -279,6 +279,7 @@ private:
 
     static std::vector<QIcon>& channelIcons();
     QFormLayout* form(int tab);
+    QFormLayout* fieldForm(int tab, const FieldSpec& spec);
     /// Where a value goes: its tab; common to all tabs: the general options (show original, preview,
     /// make a copy...) above the tabs, the others (both sides, scale, repetitions...) below them.
     QFormLayout* valueForm(int tab, const QString& name);
