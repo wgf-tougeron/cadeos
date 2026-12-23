@@ -6867,7 +6867,12 @@ void MainWindow::updateInputMarker() {
     }
     // Inputs selected in the panel's lists, on top of the white ones.
     const TopoDS_Shape picked = myPanel ? myPanel->highlightedShape() : TopoDS_Shape();
-    if (!picked.IsNull()) myHighlightMarker = marker(picked, previewColor());
+    if (!picked.IsNull()) {  // wider, and drawn after the other markers and highlights of its layer (not above all)
+        myHighlightMarker = marker(picked, previewColor());
+        myHighlightMarker->SetWidth(5.0);
+        ctx->SetDisplayPriority(myHighlightMarker, 10);  // (the highest)
+        ctx->Redisplay(myHighlightMarker, Standard_False);
+    }
     ctx->UpdateCurrentViewer();
 }
 
