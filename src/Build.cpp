@@ -36,6 +36,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TColgp_Array2OfPnt.hxx>
 #include <TColStd_HArray1OfReal.hxx>
 #include <GeomAPI_ExtremaCurveCurve.hxx>
@@ -3232,6 +3233,19 @@ TopoDS_Shape gordon(const std::vector<TopoDS_Shape>& profileShapes, const std::v
         return face.Shape();
     } catch (const Standard_Failure& e) {
         return fail(error, QString("No surface through this network (OpenCascade: %1).").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape mergeFaces(const TopoDS_Shape& shape, bool edges, QString* error) {
+    if (shape.IsNull()) return fail(error, "Click the objects.");
+    try {
+        ShapeUpgrade_UnifySameDomain unify(shape, edges ? Standard_True : Standard_False, Standard_True, Standard_False);
+        unify.Build();
+        const TopoDS_Shape result = unify.Shape();
+        if (result.IsNull()) return fail(error, "The faces cannot be merged.");
+        return result;
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
     }
 }
 

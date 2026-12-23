@@ -860,6 +860,10 @@ QIcon newView() {
     }, true);
 }
 
+QIcon mergeFaces() {
+    return renderPixels(pixelicons::icon(pixelicons::Icon::MergeFaces));
+}
+
 QIcon mirror() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Mirror));
 }

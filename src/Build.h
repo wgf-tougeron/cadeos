@@ -226,6 +226,9 @@ TopoDS_Shape arcCenter(const gp_Pnt& center, const gp_Pnt& start, const gp_Pnt& 
 void setProgress(const Handle(Message_ProgressIndicator)& indicator);
 Message_ProgressRange progress();
 TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
+/// Merge faces: the shape's neighbouring faces on the same surface (coplanar, the same cylinder...) made one, and with
+/// `edges` its edges following one another on the same curve too (OpenCascade's UnifySameDomain).
+TopoDS_Shape mergeFaces(const TopoDS_Shape& shape, bool edges, QString* error);
 /// 2D fillets / chamfers at vertices (issue "Fillets 2D"): each given vertex of `shape` (a planar face's corner, a
 /// planar wire's junction, open or closed) rounded with its radius, or cut at its two distances along its two edges.
 TopoDS_Shape fillet2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& vertices, const std::vector<double>& radii,

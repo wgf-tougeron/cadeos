@@ -984,6 +984,9 @@ void ascii(QImage& im, const char* const rows[kSize]) {
                 case 'k': px(im, x, y, ink); break;
                 case 'g': px(im, x, y, fill); break;
                 case 'l': px(im, x, y, light); break;
+                case 'b': px(im, x, y, QColor("#5B86F0")); break;  // (faces: blues)
+                case 'c': px(im, x, y, QColor("#C9D7F7")); break;
+                case 'd': px(im, x, y, QColor("#8E96A3")); break;  // a seam fading
                 default: break;
             }
 }
@@ -1280,6 +1283,37 @@ QImage icon(Icon which) {
             break;
 
         // --- Transform -------------------------------------------------------------------
+        case Icon::MergeFaces: {
+            // A face, its middle seam fading (dotted): two faces become one.
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "..kccccccccddcccccccck..",
+                "..kcccccccccccccccccck..",
+                "..kccccccccddcccccccck..",
+                "..kccccccccddcccccccck..",
+                "..kcccccccccccccccccck..",
+                "..kccccccccddcccccccck..",
+                "..kccccccccddcccccccck..",
+                "..kcccccccccccccccccck..",
+                "..kccccccccddcccccccck..",
+                "..kccccccccddcccccccck..",
+                "..kcccccccccccccccccck..",
+                "..kccccccccddcccccccck..",
+                "..kccccccccddcccccccck..",
+                "..kcccccccccccccccccck..",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::Mirror: {
             // Two right triangles (sides in steps of two), a dashed axis exactly between them (flat greens).
             static const char* const rows[kSize] = {
