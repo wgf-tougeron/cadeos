@@ -74,6 +74,8 @@ public:
         bool secondary = false;
         /// Not shown (filled by the caller, e.g. from a table of its own; agents and Update still give it).
         bool hidden = false;
+        /// A bigger shape given: which of its sub-shapes (default: all those of the first accepted type).
+        std::function<std::vector<TopoDS_Shape>(const TopoDS_Shape&)> explodeInto;
     };
     /// The selected shapes (sub-shapes and objects), in selection order.
     using InputsPicker = std::function<std::vector<std::pair<TopoDS_Shape, QString>>()>;
@@ -280,6 +282,7 @@ private:
     static std::vector<QIcon>& channelIcons();
     QFormLayout* form(int tab);
     QFormLayout* fieldForm(int tab, const FieldSpec& spec);
+    std::vector<std::pair<TopoDS_Shape, QString>> explodeOf(const Field* f, const TopoDS_Shape& shape, const QString& label) const;
     /// Where a value goes: its tab; common to all tabs: the general options (show original, preview,
     /// make a copy...) above the tabs, the others (both sides, scale, repetitions...) below them.
     QFormLayout* valueForm(int tab, const QString& name);

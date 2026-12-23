@@ -5609,6 +5609,39 @@ static QColor filletColor(int i) {
 /// Variable radius: a table per contour (its color, its edges), one point per row:
 /// its position along the contour (0..1) and the radius there. Rows typed are kept
 /// for the contours still there.
+/// 2D fillets, Variable radius: one table, a row per point (its name, its radius).
+void MainWindow::rebuildPointRadii(const QStringList& keys, const std::vector<QString>& titles) {
+    myFilletKeys = keys;
+    if (!myFilletTables) return;
+    QLayout* layout = myFilletTables->layout();
+    while (QLayoutItem* item = layout->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    auto* table = new QTableWidget(int(keys.size()), 2);
+    table->setObjectName("pointRadii");
+    table->setHorizontalHeaderLabels({"Point", "Radius"});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->verticalHeader()->hide();
+    for (int r = 0; r < keys.size(); ++r) {
+        auto* name = new QTableWidgetItem(titles[size_t(r)]);
+        name->setFlags(Qt::ItemIsEnabled);
+        table->setItem(r, 0, name);
+        const auto& rows = myFilletRows[keys[r]];
+        table->setItem(r, 1, new QTableWidgetItem(rows.empty() ? QString() : rows.front().second));
+    }
+    table->setMinimumHeight(table->verticalHeader()->defaultSectionSize() * std::min<int>(8, int(keys.size()) + 2));
+    connect(table, &QTableWidget::itemChanged, this, [this, keys](QTableWidgetItem* item) {
+        if (!item || item->column() != 1 || item->row() >= keys.size()) return;
+        myFilletEdited.insert(keys[item->row()]);
+        myFilletRows[keys[item->row()]] = {{"0", item->text()}};
+        QTimer::singleShot(0, this, [this] {
+            if (myOp == Op::Fillet && myOpPanel) updateOp();
+        });
+    });
+    layout->addWidget(table);
+}
+
 void MainWindow::rebuildFilletTables(const QStringList& keys, const std::vector<QString>& titles) {
     DLOG_SLOW("MainWindow::rebuildFilletTables");
     myFilletKeys = keys;
@@ -9150,6 +9183,24 @@ void MainWindow::startOp(Op op) {
     };
     const F pointsList{"points", "Points", "click points (in order)", K::List, {TopAbs_VERTEX},
                        TopAbs_VERTEX};
+    // Fillet / chamfer given a whole object, a face or a wire: "2D" (no face, or one) = its corners (the vertices
+    // where two edges meet), otherwise its edges (3D).
+    const auto cornersOrEdges = [](const TopoDS_Shape& shape) {
+        std::vector<TopoDS_Shape> result;
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        if (faces.Extent() <= 1) {
+            TopTools_IndexedDataMapOfShapeListOfShape edgesOf;
+            TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, edgesOf);
+            for (int i = 1; i <= edgesOf.Extent(); ++i)
+                if (edgesOf(i).Extent() >= 2) result.push_back(edgesOf.FindKey(i));
+            if (!result.empty()) return result;
+        }
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+        for (int i = 1; i <= edges.Extent(); ++i) result.push_back(edges(i));
+        return result;
+    };
     const F edgesList{"edges", "Edges", "click edges", K::List, {TopAbs_EDGE, TopAbs_WIRE},
                       TopAbs_EDGE};
     auto single = [](const QString& name, const QString& label, const QString& placeholder,
@@ -9355,7 +9406,11 @@ void MainWindow::startOp(Op op) {
             break;
         case Op::Fillet: {  // in place; a radius for all, or along each contour
             // (points too: a planar face's corners, a planar wire's junctions, rounded in 2D)
-            p->addField(-1, {"edges", "Edges", "click the edges (or points) to round", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true});
+            {
+                OpPanel::FieldSpec edges{"edges", "Edges", "click the edges (or points) to round", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true};
+                edges.explodeInto = cornersOrEdges;  // (a flat object: its corners, 2D; otherwise its edges)
+                p->addField(-1, edges);
+            }
             const int uniform = p->addTab("Uniform radius");
             p->addNumber(uniform, "radius", "Radius", prim::baseSize() / 10, 1e-9, 1e9, 4, prim::baseSize() / 100);
             const int variable = p->addTab("Variable radius");
@@ -9371,7 +9426,11 @@ void MainWindow::startOp(Op op) {
             break;
         }
         case Op::Chamfer: {  // in place; a table per contour: one distance, two, or distance and angle
-            p->addField(-1, {"edges", "Edges", "click the edges (or points) to chamfer", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true});
+            {
+                OpPanel::FieldSpec edges{"edges", "Edges", "click the edges (or points) to chamfer", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true};
+                edges.explodeInto = cornersOrEdges;  // (a flat object: its corners, 2D; otherwise its edges)
+                p->addField(-1, edges);
+            }
             const int tabs[3] = {p->addTab("Symmetric"), p->addTab("Two distances"), p->addTab("Distance and angle")};
             for (int k = 0; k < 3; ++k) {
                 myChamferSides[k] = new QWidget;
@@ -11481,8 +11540,47 @@ void MainWindow::updateOpNow() {
                 error = "Edges or points, not both.";
                 break;
             }
-            if (points) {  // 2D: a face's corners, a wire's junctions, at the uniform radius
-                const TopoDS_Shape result = build::fillet2d(owner->shape, edges, {p->number("radius")}, &error);
+            if (points) {  // 2D: a face's corners, a wire's junctions; Variable radius: one radius per point
+                QStringList keys;
+                std::vector<QString> titles;
+                QStringList names;
+                for (const OpPanel::FieldInputs& f : p->visibleInputs())
+                    if (f.name == "edges") names = f.names;
+                const TopTools_IndexedMapOfShape& vertices = subShapeMap(owner, TopAbs_VERTEX);
+                for (size_t k = 0; k < edges.size(); ++k) {
+                    keys << QString("v%1").arg(vertices.FindIndex(edges[k]));
+                    titles.push_back(k < size_t(names.size()) ? names[int(k)] : keys.back());
+                }
+                bool rebuild = keys != myFilletKeys;
+                for (int i = 0; i < keys.size() && i < myContourRestore.size(); ++i) {  // (Edit, Update)
+                    const QJsonArray rows = myContourRestore[i].toArray();
+                    if (!rows.isEmpty())
+                        myFilletRows[keys[i]] = {{"0", rows.at(0).toArray().at(1).toString()}};
+                    myFilletEdited.insert(keys[i]);
+                    rebuild = true;
+                }
+                myContourRestore = QJsonArray();
+                const QString uniform = NumberEdit::format(p->number("radius"));
+                for (const QString& key : keys)
+                    if (!myFilletEdited.count(key) && myFilletRows[key] != std::vector<std::pair<QString, QString>>{{"0", uniform}}) {
+                        myFilletRows[key] = {{"0", uniform}};
+                        rebuild = true;
+                    }
+                if (rebuild) rebuildPointRadii(keys, titles);
+                std::vector<double> radii;
+                if (tab == 0) {
+                    radii = {p->number("radius")};
+                } else {
+                    for (int i = 0; i < keys.size() && error.isEmpty(); ++i) {
+                        double r = 0;
+                        const auto& rows = myFilletRows[keys[i]];
+                        if (rows.empty() || !NumberEdit::evaluate(rows.front().second, r))
+                            error = QString("%1: its radius is not a number.").arg(titles[size_t(i)]);
+                        radii.push_back(r);
+                    }
+                    if (!error.isEmpty()) break;
+                }
+                const TopoDS_Shape result = build::fillet2d(owner->shape, edges, radii, &error);
                 if (result.IsNull()) break;
                 myInPlace.emplace_back(owner, result);
                 shape = result;

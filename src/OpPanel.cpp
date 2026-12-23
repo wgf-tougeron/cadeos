@@ -158,6 +158,29 @@ QFormLayout* OpPanel::fieldForm(int tab, const FieldSpec& spec) {
     return form(tab);
 }
 
+/// The sub-shapes a bigger shape gives a field (named label:type_index, the index in the shape's map of that type).
+std::vector<std::pair<TopoDS_Shape, QString>> OpPanel::explodeOf(const Field* f, const TopoDS_Shape& shape, const QString& label) const {
+    static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
+        {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"}, {TopAbs_WIRE, "wire"}, {TopAbs_FACE, "face"},
+        {TopAbs_SHELL, "shell"}, {TopAbs_SOLID, "solid"}, {TopAbs_COMPSOLID, "compsolid"}};
+    std::vector<std::pair<TopoDS_Shape, QString>> result;
+    std::vector<TopoDS_Shape> subs;
+    if (f->spec.explodeInto) {
+        subs = f->spec.explodeInto(shape);
+    } else if (!f->spec.accepted.empty()) {
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(shape, f->spec.accepted.front(), map);
+        for (int i = 1; i <= map.Extent(); ++i) subs.push_back(map(i));
+    }
+    for (const TopoDS_Shape& sub : subs) {
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(shape, sub.ShapeType(), map);
+        const char* type = typeNames.count(sub.ShapeType()) ? typeNames.at(sub.ShapeType()) : "shape";
+        result.emplace_back(sub, QString("%1:%2_%3").arg(label, type).arg(map.FindIndex(sub)));
+    }
+    return result;
+}
+
 void OpPanel::addField(int tab, const FieldSpec& spec) {
     auto f = std::make_unique<Field>();
     Field* raw = f.get();
@@ -835,11 +858,7 @@ bool OpPanel::setFieldShapes(const QString& name, const std::vector<std::pair<To
             given.emplace_back(shape, label);
             continue;
         }
-        const TopAbs_ShapeEnum type = f->spec.accepted.front();
-        TopTools_IndexedMapOfShape subs;
-        TopExp::MapShapes(shape, type, subs);
-        for (int i = 1; i <= subs.Extent(); ++i)
-            given.emplace_back(subs(i), QString("%1:%2_%3").arg(label, typeNames.count(type) ? typeNames.at(type) : "shape").arg(i));
+        for (const auto& [sub, subName] : explodeOf(f, shape, label)) given.emplace_back(sub, subName);
     }
     f->shapes.clear();
     f->names.clear();
@@ -1397,7 +1416,7 @@ OperationPanel::Pick OpPanel::takeSelection() {
                 const auto& acc = f->spec.accepted;
                 if (!f->spec.explode || acc.empty() || acc.front() <= shape.ShapeType()) continue;
                 TopTools_IndexedMapOfShape subs;
-                TopExp::MapShapes(shape, acc.front(), subs);
+                for (const auto& [sub, subName] : explodeOf(f, shape, QString())) subs.Add(sub);
                 if (subs.IsEmpty()) continue;
                 static const std::map<TopAbs_ShapeEnum, const char*> typeNames = {
                     {TopAbs_VERTEX, "vertex"}, {TopAbs_EDGE, "edge"}, {TopAbs_WIRE, "wire"},

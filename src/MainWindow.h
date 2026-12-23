@@ -1278,6 +1278,7 @@ private:
     void removeSources(const std::vector<TopoDS_Shape>& sources, Part* keep);
     // Fillet: the contours' tables (variable radius) and their marks in the view.
     QWidget* myFilletTables = nullptr;
+    void rebuildPointRadii(const QStringList& keys, const std::vector<QString>& titles);
     QStringList myFilletKeys;  // the contours shown (first edge's index)
     std::map<QString, std::vector<std::pair<QString, QString>>> myFilletRows;  // contour -> (position, radius) texts
     std::set<QString> myFilletEdited;  // the contours whose table was changed (the others: the uniform radius)
