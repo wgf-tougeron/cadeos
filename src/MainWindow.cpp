@@ -9653,6 +9653,12 @@ void MainWindow::startOp(Op op) {
                 p->addField(path, {"path", "Path", "click the path (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
                                    TopAbs_EDGE});
                 p->addOption(path, "keepOrientation", "Keep orientation");
+                {  // a guide (optional): the section follows it, and touches it all along (scaled) if asked
+                    F guide{"guide", "Guide", "optional: a curve the section follows", K::Single, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE};
+                    guide.secondary = true;
+                    p->addField(path, guide);
+                }
+                p->addOption(path, "scaleToGuide", "The section touches the guide (scaled)");
             }
             break;
         case Op::Fillet: {  // in place; a radius for all, or along each contour
@@ -11183,7 +11189,10 @@ void MainWindow::updateOpNow() {
                 const TopoDS_Shape path = edges.size() == 1 ? edges.front() : TopoDS_Shape(all);
                 const bool keep = p->option("keepOrientation");
                 if (keep) extra << "(orientation kept)";
-                shape = eachSource([&](const TopoDS_Shape& src) { return build::sweep(src, path, keep, &error); });
+                const TopoDS_Shape guide = p->shape("guide");
+                const bool scaled = !guide.IsNull() && p->option("scaleToGuide");
+                if (!guide.IsNull()) extra << (scaled ? "(guided, scaled)" : "(guided)");
+                shape = eachSource([&](const TopoDS_Shape& src) { return build::sweep(src, path, keep, &error, guide, scaled); });
                 if (!shape.IsNull()) kind = kindFor(shape);
                 break;
             }

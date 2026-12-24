@@ -2854,15 +2854,21 @@ TopoDS_Wire asWire(const TopoDS_Shape& shape) {
 }
 }  // namespace
 
-TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, bool keepOrientation, QString* error) {
+TopoDS_Shape sweep(const TopoDS_Shape& profile, const TopoDS_Shape& path, bool keepOrientation, QString* error,
+                   const TopoDS_Shape& guide, bool scaleToGuide) {
     try {
         const TopoDS_Wire spine = asWire(path);
         if (spine.IsNull()) return fail(error, "The path must be an edge or connected edges (a wire).");
-        if (keepOrientation) {  // a fixed trihedron: every section parallel to the profile
+        const TopoDS_Wire guideWire = guide.IsNull() ? TopoDS_Wire() : asWire(guide);
+        if (!guide.IsNull() && guideWire.IsNull()) return fail(error, "The guide must be an edge or connected edges (a wire).");
+        if (keepOrientation || !guideWire.IsNull()) {  // a fixed trihedron, or a guide (the section follows it)
             auto one = [&](const TopoDS_Wire& wire, bool solid) -> TopoDS_Shape {
                 BRepOffsetAPI_MakePipeShell pipe(spine);
-                pipe.SetMode(gp_Ax2(gp::Origin(), gp::DZ(), gp::DX()));
-                pipe.Add(wire, Standard_False, Standard_False);
+                if (!guideWire.IsNull())
+                    pipe.SetMode(guideWire, Standard_True, scaleToGuide ? BRepFill_ContactOnBorder : BRepFill_NoContact);
+                else
+                    pipe.SetMode(gp_Ax2(gp::Origin(), gp::DZ(), gp::DX()));
+                pipe.Add(wire, Standard_False, !guideWire.IsNull());  // (with a guide: the profile turned to meet it)
                 pipe.Build(progress());
                 if (!pipe.IsDone()) return TopoDS_Shape();
                 if (solid && !pipe.MakeSolid()) return TopoDS_Shape();
