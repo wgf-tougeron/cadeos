@@ -283,6 +283,8 @@ signals:
     /// the 3D view.
     void selectionChanged();
     void voidClicked();  // a left click on nothing (after its selectionChanged)
+    /// The object under the cursor (hover highlight) changed: null when none.
+    void hoveredChanged(const Handle(AIS_InteractiveObject)& object);
     /// A short message for the status bar.
     void message(const QString& text, bool error = false);  // error: said in a window
     /// Ctrl + left click without drag on something (Ctrl + left drag zooms):
@@ -396,6 +398,8 @@ private:
     QPoint myLastPos;   // last known cursor position
     bool myShiftAtPress = false;
     bool myHoverEnabled = true;
+    Handle(AIS_InteractiveObject) myHovered;  // the last one hoveredChanged gave
+    void noteHovered();  // hoveredChanged if it changed
     AIS_SelectionScheme myScheme = AIS_SelectionScheme_Replace;
     AIS_SelectionScheme myLastScheme = AIS_SelectionScheme_Replace;
     AIS_SelectionScheme clickScheme() const {

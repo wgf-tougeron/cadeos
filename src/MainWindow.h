@@ -57,6 +57,12 @@ public:
     explicit SceneTree(DropRule rule, QWidget* parent = nullptr);
     /// The item whose context menu is open: framed with a dotted line (null: none).
     void setMenuItem(QTreeWidgetItem* item);
+    /// The row under the cursor (null: none) given to `hovered`; the row marked in the hover color (the object under
+    /// the cursor in the 3D view, or the row under the cursor here).
+    void setHovered(std::function<void(QTreeWidgetItem*)> hovered) { myHovered = std::move(hovered); }
+    void setHoverMark(QTreeWidgetItem* item);
+    QTreeWidgetItem* hoverMark() const { return myHoverMark; }
+    QTreeWidgetItem* itemAtIndex(const QModelIndex& index) const { return itemFromIndex(index); }
     /// The lineage arrows of the selected object (asked at each paint); a click on an
     /// arrow gives its object (the parent or the child) to `clicked`.
     void setLineage(std::function<lineage::Links()> links,
@@ -105,6 +111,9 @@ private:
     QString myDragPrefix = "cadeos";
     std::function<qint64(QTreeWidgetItem*)> myUidOf;
     std::function<void()> myVoidDoubleClicked;
+    std::function<void(QTreeWidgetItem*)> myHovered;
+    QTreeWidgetItem* myHoverMark = nullptr;
+    QTreeWidgetItem* myHoverRow = nullptr;  // the row under the cursor
     mutable bool myNamesOnly = false;
     QPointF shifted(const QPointF& pos) const;  // a point of the names column as drawn -> as laid out
     void hoverArrow(int index);
@@ -995,6 +1004,10 @@ private:
     static qint64 itemUid(const QTreeWidgetItem* it);
     static void setItemUid(QTreeWidgetItem* it, qint64 uid);
     void giveItemUids();  // to the folders and labels without one (an older study)
+    /// The row under the cursor in the tree: what it shows in the active view drawn in the hover color (and its row
+    /// washed in it); null: nothing.
+    void treeHovered(QTreeWidgetItem* item);
+    Handle(AIS_Shape) myTreeHoverMarker;
     QTreeWidgetItem* folderByUid(qint64 uid) const;
     QTreeWidgetItem* newLabel(QTreeWidgetItem* at, bool inside = false);
     bool askLabelStyle(QJsonObject& style, bool own);

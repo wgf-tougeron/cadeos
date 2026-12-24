@@ -1046,6 +1046,14 @@ bool Viewer::antialiasing() const {
     return !myView.IsNull() && myView->RenderingParams().NbMsaaSamples > 0;
 }
 
+void Viewer::noteHovered() {
+    Handle(AIS_InteractiveObject) now = myContext->HasDetected() ? myContext->DetectedInteractive() : nullptr;
+    if (now == theViewCube) now.Nullify();
+    if (now == myHovered) return;
+    myHovered = now;
+    emit hoveredChanged(now);
+}
+
 void Viewer::setHoverEnabled(bool enabled) {
     DLOG_SLOW("Viewer::setHoverEnabled");
     myHoverEnabled = enabled;
@@ -1420,6 +1428,7 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
             // Pre-selection on hover; the orientation cube's always (issue 230: one sees what a click turns to).
             if (myHoverEnabled) {
                 myContext->MoveTo(p.x(), p.y(), myView, Standard_True);
+                noteHovered();
             } else if (!theViewCube.IsNull()) {
                 const bool wasCube = myContext->HasDetected() && myContext->DetectedInteractive() == theViewCube;
                 myContext->MoveTo(p.x(), p.y(), myView, Standard_False);
@@ -1567,6 +1576,10 @@ void Viewer::leaveEvent(QEvent* e) {
     if (myCircleMode && myMode != Mode::CirclePaint) {  // no circle left behind
         clearOverlay();
         myView->Redraw();
+    }
+    if (!myHovered.IsNull()) {
+        myHovered.Nullify();
+        emit hoveredChanged(myHovered);
     }
     QWidget::leaveEvent(e);
 }

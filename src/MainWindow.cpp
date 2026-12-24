@@ -189,6 +189,8 @@ static void labelLook(const QString& own, QFont& font, QColor& color) {
     color = QColor(style["color"].toString("#1e5aa8"));
 }
 
+QColor treeHoverColor();  // (the theme's hover color, below)
+
 /// Tree names: cut items (Ctrl+X) half way to the background, selected or not.
 class CutItemDelegate : public QStyledItemDelegate {
 public:
@@ -203,6 +205,12 @@ public:
             wide.rect.setWidth(wide.rect.width() + tree->nameScroll());
             QStyledItemDelegate::paint(painter, wide, index);
             return;
+        }
+        // The hovered row (here or in the 3D view): a light wash of the hover color behind its name.
+        if (tree && index.column() == 0 && tree->hoverMark() && tree->itemAtIndex(index) == tree->hoverMark()) {
+            QColor wash = treeHoverColor();
+            wash.setAlpha(70);
+            painter->fillRect(option.rect, wash);
         }
         QStyledItemDelegate::paint(painter, option, index);
         if (const QString lit = index.column() == 0 ? index.data(kRoleHighlighted).toString() : QString(); !lit.isEmpty()) {
@@ -338,6 +346,7 @@ struct Theme {
     QColor backgroundBottom{"#698fff"};
 };
 Theme gTheme;
+QColor treeHoverColor() { return gTheme.hover; }
 
 /// Tree icon: the shape's type (a box is a solid, a vector an edge); measures
 /// keep their own.
@@ -2606,6 +2615,7 @@ void MainWindow::createSidePanel() {
         return canDrop(moved, parent);
     });
     myTree->setExpandsOnDoubleClick(false);  // a double click sets the target folder, never folds / unfolds it
+    static_cast<SceneTree*>(myTree)->setHovered([this](QTreeWidgetItem* item) { treeHovered(item); });
     static_cast<SceneTree*>(myTree)->setVoidDoubleClicked([this] {
         if (myActiveCollection) setActiveCollection(nullptr);
     });
@@ -8982,7 +8992,20 @@ void SceneTree::hoverArrow(int index) {
     viewport()->update();
 }
 
+void SceneTree::setHoverMark(QTreeWidgetItem* item) {
+    if (item == myHoverMark) return;
+    myHoverMark = item;
+    viewport()->update();
+}
+
 void SceneTree::mouseMoveEvent(QMouseEvent* event) {
+    if (event->buttons() == Qt::NoButton) {
+        QTreeWidgetItem* row = itemAt(shifted(event->position()).toPoint());
+        if (row != myHoverRow) {
+            myHoverRow = row;
+            if (myHovered) myHovered(row);
+        }
+    }
     if (myLineage && event->buttons() == Qt::NoButton)
         hoverArrow(lineage::arrowAt(this, lineage::arrows(this, myLineage()), event->position().toPoint()));
     if (myArrowPressed) return;
@@ -9031,6 +9054,10 @@ void SceneTree::mouseReleaseEvent(QMouseEvent* event) {
 
 void SceneTree::leaveEvent(QEvent* event) {
     hoverArrow(-1);
+    if (myHoverRow) {
+        myHoverRow = nullptr;
+        if (myHovered) myHovered(nullptr);
+    }
     QTreeWidget::leaveEvent(event);
 }
 
@@ -15963,7 +15990,55 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
          !pointsShown && verticesSelectable);
 }
 
+void MainWindow::treeHovered(QTreeWidgetItem* item) {
+    auto* tree = static_cast<SceneTree*>(myTree);
+    const auto& ctx = myViewer->context();
+    const bool had = !myTreeHoverMarker.IsNull();
+    if (had) {
+        ctx->Remove(myTreeHoverMarker, Standard_False);
+        myTreeHoverMarker.Nullify();
+    }
+    const bool on = item && myHoverAct && myHoverAct->isChecked() && !mySketching;
+    tree->setHoverMark(on ? item : nullptr);
+    if (!on) {
+        if (had) ctx->UpdateCurrentViewer();
+        return;
+    }
+    // What it shows in the active view: an object, or a folder's content (the first ones of a big folder).
+    const int view = activeViewId();
+    TopoDS_Compound shown;
+    BRep_Builder builder;
+    builder.MakeCompound(shown);
+    int count = 0;
+    std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+        if (count >= 500) return;
+        if (const Part* p = partOf(it)) {
+            if (!p->ghost && !p->shape.IsNull() && p->lookIn(view).visible && ancestorsVisibleIn(it, view)) {
+                builder.Add(shown, p->shape);
+                ++count;
+            }
+        }
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+    };
+    walk(item);
+    if (count > 0) {
+        myTreeHoverMarker = new AIS_Shape(shown);
+        myTreeHoverMarker->SetColor(Quantity_Color(gTheme.hover.redF(), gTheme.hover.greenF(), gTheme.hover.blueF(), Quantity_TOC_RGB));
+        myTreeHoverMarker->SetWidth(gEdgeWidth + 1);
+        myTreeHoverMarker->Attributes()->SetPointAspect(pointAspect(myTreeHoverMarker->Attributes()->Color()));
+        ctx->Display(myTreeHoverMarker, AIS_WireFrame, -1, Standard_False);  // not selectable
+        ctx->SetZLayer(myTreeHoverMarker, Graphic3d_ZLayerId_Top);
+        myViewer->showOnlyHere(myTreeHoverMarker);
+    }
+    ctx->UpdateCurrentViewer();
+}
+
 void MainWindow::connectViewer(Viewer* view) {
+    // The object under the cursor in the active view: its row washed in the hover color in the tree.
+    connect(view, &Viewer::hoveredChanged, this, [this, view](const Handle(AIS_InteractiveObject)& object) {
+        if (view != myViewer || mySketching) return;
+        static_cast<SceneTree*>(myTree)->setHoverMark(object.IsNull() ? nullptr : itemOf(object));
+    });
     // The point probe: how each object looks in that view (faces shown, opaque, in front).
     view->setProbeLook([this](const Handle(AIS_InteractiveObject)& obj, int viewId) {
         QTreeWidgetItem* it = itemOf(obj);
