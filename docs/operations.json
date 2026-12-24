@@ -2553,5 +2553,25 @@
     "caption": "A box's four sides tapered by 5 degrees from its bottom."
    }
   }
+ },
+ "New text": {
+  "about": "A text's letters, made of faces (to extrude, to cut into a part: engraving, embossing) or of their outlines. Written with one of Cadeos's fonts, its letters as high as the size, from the position (the origin if none) along the plane's X direction (XY if no planar face is given; a face: its plane, from its center).",
+  "tabs": {
+   "": {
+    "text": "Type the text, choose the font and the size; optional: a point where it starts, a planar face to write on.",
+    "example": [
+     {
+      "op": "New text",
+      "values": {
+       "text": "Cadeos",
+       "size": 0.5,
+       "font": 1
+      },
+      "open": true
+     }
+    ],
+    "caption": "\"Cadeos\" in Liberation Sans Bold, 0.5 high, on the XY plane."
+   }
+  }
  }
 }

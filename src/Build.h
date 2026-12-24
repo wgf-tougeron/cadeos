@@ -9,6 +9,7 @@
 #include <TopTools_DataMapOfShapeShape.hxx>
 
 #include <TopoDS_Shape.hxx>
+#include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
 
 #include <array>
@@ -433,5 +434,10 @@ TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& face, double 
 /// away from the pull direction (OpenCascade's draft angle).
 TopoDS_Shape taperFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& faces, const gp_Dir& pull,
                         const TopoDS_Shape& neutralFace, double angleDeg, QString* error = nullptr);
+
+/// A text written with a font file (TrueType...), its letters that high (the font's size), on the pen's plane from its
+/// origin along its X direction: faces (filled) or their outlines.
+TopoDS_Shape text(const QString& text, const QString& fontPath, double size, const gp_Ax3& pen, bool filled,
+                  QString* error = nullptr);
 
 }  // namespace build

@@ -98,6 +98,9 @@ public:
     void addWidget(int tab, QWidget* widget);  // a widget of the caller's (a row of its own)
     void setNote(const QString& name, const QString& text);
     void addChoice(int tab, const QString& name, const QString& label, const QStringList& items);
+    /// A line of free text (a text to write...); text(name) reads it.
+    void addText(int tab, const QString& name, const QString& label, const QString& value);
+    QString text(const QString& name) const;
     void addOption(int tab, const QString& name, const QString& text, bool checked = false);
     /// A number with an option on the same row, right of it (e.g. Turning + Continuous rotation).
     void addNumberAndOption(int tab, const QString& name, const QString& label, double value, double step,

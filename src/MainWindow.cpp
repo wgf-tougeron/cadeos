@@ -1881,6 +1881,7 @@ void MainWindow::createActions() {
     newActs.push_back(newMenu->addSeparator());  // (sketches and cutting planes apart)
     addNew(icons::sketch(), "New sketch", [this] { startSketch(); });
     addNew(icons::cutPlane(), "New cutting plane", [this] { startOp(Op::CutPlane); });  // (issue 173)
+    addNew(icons::sketch(), "New text", [this] { startOp(Op::Text); });
     newMenu->addSeparator();  // (New folder: the tree's button)
     newMenu->addAction("To folder", this, &MainWindow::compoundToCollection);
     newMenu->addAction("To wire", this, [this] { collectionTo(PrimKind::Wire); });
@@ -6558,7 +6559,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Taper, "Taper faces"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9782,6 +9783,16 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "radius", "Inner bend radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
             p->addOption(-1, "down", "Bend the other way");
             break;
+        case Op::Text:  // a text's letters (faces or outlines) on a plane
+            p->addText(-1, "text", "Text", "Cadeos");
+            p->addChoice(-1, "font", "Font", {"Liberation Sans", "Liberation Sans Bold", "Liberation Serif", "Liberation Serif Bold",
+                                              "Liberation Mono", "Liberation Mono Bold", "DejaVu Sans", "DejaVu Sans Bold"});
+            p->addNumber(-1, "size", "Size", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
+            p->addField(-1, single("at", "Position", "origin", TopAbs_VERTEX));
+            p->addField(-1, single("plane", "Plane", "XY", TopAbs_FACE));
+            p->addOption(-1, "filled", "Filled (faces)", true);
+            p->setPrimary({"text"});
+            break;
         case Op::Taper:  // in place: faces tapered about a neutral plane (a draft for molds)
             p->addField(-1, F{"faces", "Faces", "click the faces to taper", K::Set, {TopAbs_FACE}, TopAbs_FACE});
             p->addField(-1, single("neutral", "Neutral plane", "click a planar face (where the faces keep their place)", TopAbs_FACE));
@@ -11602,6 +11613,37 @@ void MainWindow::updateOpNow() {
             shape = build::simplest(result);
             kind = kindFor(shape);
             baseName = "Flanged";
+            break;
+        }
+        case Op::Text: {
+            static const char* files[] = {"LiberationSans-Regular", "LiberationSans-Bold", "LiberationSerif-Regular",
+                                          "LiberationSerif-Bold", "LiberationMono-Regular", "LiberationMono-Bold",
+                                          "DejaVuSans", "DejaVuSans-Bold"};
+            const int f = std::clamp(p->choice("font"), 0, 7);
+            // The font out of the resources into a file OpenCascade can read (once per run).
+            const QString path = QDir::temp().filePath(QString("cadeos-%1-%2.ttf").arg(QCoreApplication::applicationPid()).arg(files[f]));
+            if (!QFile::exists(path)) QFile::copy(QString(":/fonts/%1.ttf").arg(files[f]), path);
+            gp_Ax3 pen;
+            if (const TopoDS_Shape plane = p->shape("plane"); !plane.IsNull()) {
+                BRepAdaptor_Surface s(TopoDS::Face(plane));
+                if (s.GetType() != GeomAbs_Plane) {
+                    error = "The plane must be a planar face.";
+                    break;
+                }
+                pen = s.Plane().Position();
+                if (plane.Orientation() == TopAbs_REVERSED) pen.ZReverse();
+                GProp_GProps props;
+                BRepGProp::SurfaceProperties(plane, props);
+                pen.SetLocation(props.CentreOfMass());
+            }
+            if (const TopoDS_Shape at = p->shape("at"); !at.IsNull() && at.ShapeType() == TopAbs_VERTEX) {
+                const gp_Pnt q = BRep_Tool::Pnt(TopoDS::Vertex(at));
+                const gp_Vec d(pen.Location(), q);
+                pen.SetLocation(q.Translated(gp_Vec(pen.Direction()) * -d.Dot(gp_Vec(pen.Direction()))));  // (onto the plane)
+            }
+            shape = build::text(p->text("text"), path, p->number("size"), pen, p->option("filled"), &error);
+            kind = PrimKind::Compound;
+            baseName = "Text";
             break;
         }
         case Op::Taper: {

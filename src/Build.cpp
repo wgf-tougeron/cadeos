@@ -64,6 +64,9 @@
 #include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <NCollection_String.hxx>
+#include <StdPrs_BRepTextBuilder.hxx>
+#include <StdPrs_BRepFont.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
@@ -5337,6 +5340,31 @@ TopoDS_Shape taperFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shap
         return draft.Shape();
     } catch (const Standard_Failure& e) {
         return failed(QString("Tapering failed: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape text(const QString& text, const QString& fontPath, double size, const gp_Ax3& pen, bool filled,
+                  QString* error) {
+    auto failed = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (text.trimmed().isEmpty()) return failed("Type the text.");
+    if (size <= 0) return failed("The size must be positive.");
+    try {
+        StdPrs_BRepFont font;
+        if (!font.Init(NCollection_String(fontPath.toUtf8().constData()), size, 0)) return failed("The font could not be read.");
+        StdPrs_BRepTextBuilder builder;
+        const TopoDS_Shape faces = builder.Perform(font, NCollection_String(text.toUtf8().constData()), pen);
+        if (faces.IsNull()) return failed("The text could not be made.");
+        if (filled) return faces;
+        TopoDS_Compound wires;
+        BRep_Builder b;
+        b.MakeCompound(wires);
+        for (TopExp_Explorer ex(faces, TopAbs_WIRE); ex.More(); ex.Next()) b.Add(wires, ex.Current());
+        return wires;
+    } catch (const Standard_Failure& e) {
+        return failed(QString("The text failed: %1").arg(e.GetMessageString()));
     }
 }
 

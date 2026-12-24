@@ -369,6 +369,22 @@ void OpPanel::addChoice(int tab, const QString& name, const QString& label,
     myValues.push_back({name, tab, combo, 0, label});
 }
 
+void OpPanel::addText(int tab, const QString& name, const QString& label, const QString& value) {
+    auto* line = new QLineEdit(value);
+    line->setObjectName(name);
+    line->setProperty("freeText", true);
+    connect(line, &QLineEdit::textChanged, this, &OpPanel::changed);
+    valueForm(tab, name)->addRow(label, line);
+    myValues.push_back({name, tab, line, 0, label});
+}
+
+QString OpPanel::text(const QString& name) const {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* line = qobject_cast<QLineEdit*>(v.widget)) return line->text();
+    return {};
+}
+
 void OpPanel::addOption(int tab, const QString& name, const QString& text, bool checked) {
     auto* box = new QCheckBox(text);
     box->setObjectName(name);
@@ -627,6 +643,8 @@ QJsonArray OpPanel::values() const {
             isDefault = box->isChecked() == (v.defaultValue != 0);
         } else if (v.widget->property("color").isValid()) {
             o["value"] = v.widget->property("color").value<QColor>().name();
+        } else if (v.widget->property("freeText").toBool()) {
+            o["value"] = qobject_cast<QLineEdit*>(v.widget)->text();
         } else {
             continue;
         }
@@ -675,6 +693,8 @@ QJsonObject OpPanel::describe() const {
             o["default"] = v.defaultValue != 0;
         } else if (v.widget->property("color").isValid()) {
             o["type"] = "color";
+        } else if (v.widget->property("freeText").toBool()) {
+            o["type"] = "text";
         } else {
             continue;
         }
@@ -704,6 +724,9 @@ void OpPanel::applyValues(const QJsonArray& values) {
                 box->setProperty("touched", true);
             } else if (v.widget->property("color").isValid()) {
                 setColor(v.name, QColor(o["value"].toString()));
+            } else if (v.widget->property("freeText").toBool()) {
+                QSignalBlocker block(v.widget);
+                qobject_cast<QLineEdit*>(v.widget)->setText(o["value"].toString());
             }
         }
     }
@@ -927,6 +950,9 @@ bool OpPanel::setValues(const QJsonObject& values, QString* error) {
                 return false;
             }
             setColor(found->name, c);
+        } else if (found->widget->property("freeText").toBool()) {
+            QSignalBlocker block(found->widget);
+            qobject_cast<QLineEdit*>(found->widget)->setText(value.toString());
         }
     }
     return true;
