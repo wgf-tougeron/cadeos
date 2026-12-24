@@ -2573,5 +2573,158 @@
     "caption": "\"Cadeos\" in Liberation Sans Bold, 0.5 high, on the XY plane."
    }
   }
+ },
+ "Holes": {
+  "about": "Holes drilled into a planar face at the points clicked (vertices; projected on the face): simple, counterbore (a wider flat head for a screw head) or countersink (a cone for a flat-head screw). Depth 0: through everything. The object is changed in place (or a copy is made).",
+  "tabs": {
+   "Simple": {
+    "text": "The diameter and the depth.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "Holes",
+      "tab": "Simple",
+      "inputs": {
+       "face": [
+        "$1:face_6"
+       ],
+       "points": [
+        "$2",
+        "$3"
+       ]
+      },
+      "values": {
+       "diameter": 0.1
+      },
+      "open": true
+     }
+    ],
+    "caption": "Two holes 0.1 across through a plate."
+   },
+   "Counterbore": {
+    "text": "The head's diameter and depth, then the hole's.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "Holes",
+      "tab": "Counterbore",
+      "inputs": {
+       "face": [
+        "$1:face_6"
+       ],
+       "points": [
+        "$2",
+        "$3"
+       ]
+      },
+      "values": {
+       "diameter": 0.1,
+       "cbDiameter": 0.2,
+       "cbDepth": 0.08
+      },
+      "open": true
+     }
+    ],
+    "caption": "Two counterbored holes."
+   },
+   "Countersink": {
+    "text": "The head's diameter and the cone's angle (90 degrees for metric flat-head screws), then the hole's.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "Holes",
+      "tab": "Countersink",
+      "inputs": {
+       "face": [
+        "$1:face_6"
+       ],
+       "points": [
+        "$2",
+        "$3"
+       ]
+      },
+      "values": {
+       "diameter": 0.1,
+       "csDiameter": 0.22,
+       "csAngle": 90
+      },
+      "open": true
+     }
+    ],
+    "caption": "Two countersunk holes."
+   }
+  }
  }
 }

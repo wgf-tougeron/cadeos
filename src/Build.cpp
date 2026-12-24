@@ -64,6 +64,8 @@
 #include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <NCollection_String.hxx>
 #include <StdPrs_BRepTextBuilder.hxx>
 #include <StdPrs_BRepFont.hxx>
@@ -5365,6 +5367,53 @@ TopoDS_Shape text(const QString& text, const QString& fontPath, double size, con
         return wires;
     } catch (const Standard_Failure& e) {
         return failed(QString("The text failed: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape holes(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, const std::vector<gp_Pnt>& points,
+                   int type, double diameter, double depth, double headDiameter, double headDepth, double headAngleDeg,
+                   QString* error) {
+    auto failed = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return failed("Click the planar face to drill.");
+    BRepAdaptor_Surface surface(TopoDS::Face(faceShape));
+    if (surface.GetType() != GeomAbs_Plane) return failed("The face must be planar.");
+    if (points.empty()) return failed("Click the points where the holes go.");
+    if (diameter <= 0) return failed("The diameter must be positive.");
+    gp_Dir n = surface.Plane().Axis().Direction();
+    if (faceShape.Orientation() == TopAbs_REVERSED) n.Reverse();
+    const gp_Pln plane = surface.Plane();
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    const double through = 2 * std::sqrt(box.SquareExtent());
+    if (depth <= 0) depth = through;
+    if (type == 1 && (headDiameter <= diameter || headDepth <= 0)) return failed("The counterbore must be wider than the hole and deep.");
+    if (type == 2 && (headDiameter <= diameter || headAngleDeg <= 0 || headAngleDeg >= 180)) return failed("The countersink must be wider than the hole, its angle between 0 and 180.");
+    try {
+        TopoDS_Shape result = shape;
+        for (const gp_Pnt& given : points) {
+            // On the face's plane, going in (against the outward normal); a little above it so that the cut is clean.
+            const gp_Pnt at = given.Translated(gp_Vec(n) * -gp_Vec(plane.Location(), given).Dot(gp_Vec(n)));
+            const double above = 1e-3 * through;
+            const gp_Ax2 axis(at.Translated(gp_Vec(n) * above), n.Reversed());
+            TopoDS_Shape tool = BRepPrimAPI_MakeCylinder(axis, diameter / 2, depth + above).Shape();
+            if (type == 1) {
+                tool = BRepAlgoAPI_Fuse(tool, BRepPrimAPI_MakeCylinder(axis, headDiameter / 2, headDepth + above).Shape()).Shape();
+            } else if (type == 2) {
+                const double h = (headDiameter - diameter) / 2 / std::tan(headAngleDeg * M_PI / 360);
+                const gp_Ax2 top(at.Translated(gp_Vec(n) * above), n.Reversed());
+                const double r0 = headDiameter / 2 + above * std::tan(headAngleDeg * M_PI / 360);
+                tool = BRepAlgoAPI_Fuse(tool, BRepPrimAPI_MakeCone(top, r0, diameter / 2, h + above).Shape()).Shape();
+            }
+            BRepAlgoAPI_Cut cut(result, tool);
+            if (!cut.IsDone()) return failed("A hole could not be cut.");
+            result = cut.Shape();
+        }
+        return result;
+    } catch (const Standard_Failure& e) {
+        return failed(QString("The holes failed: %1").arg(e.GetMessageString()));
     }
 }
 

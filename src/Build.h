@@ -440,4 +440,10 @@ TopoDS_Shape taperFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shap
 TopoDS_Shape text(const QString& text, const QString& fontPath, double size, const gp_Ax3& pen, bool filled,
                   QString* error = nullptr);
 
+/// Holes drilled into a planar face at the points (projected on it): type 0 simple, 1 counterbore (a wider head of that
+/// diameter and depth), 2 countersink (a cone of that diameter and angle); depth 0 = through everything.
+TopoDS_Shape holes(const TopoDS_Shape& shape, const TopoDS_Shape& face, const std::vector<gp_Pnt>& points, int type,
+                   double diameter, double depth, double headDiameter, double headDepth, double headAngleDeg,
+                   QString* error = nullptr);
+
 }  // namespace build
