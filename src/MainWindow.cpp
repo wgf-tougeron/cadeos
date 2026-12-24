@@ -2011,6 +2011,7 @@ void MainWindow::createActions() {
     QMenu* sheetMenu = menuBar()->addMenu("S&heet metal");
     std::vector<QAction*> sheetActs;
     sheetActs.push_back(sheetMenu->addAction(icons::extrusion(), "Flange", this, [this] { startOp(Op::Flange); }));
+    sheetActs.push_back(sheetMenu->addAction(icons::revolution(), "Bend", this, [this] { startOp(Op::Bend); }));
     sheetActs.push_back(sheetMenu->addAction(icons::offset(), "Unfold", this, [this] { startOp(Op::Unfold); }));
 
     // --- Assembly: mates between parts, solved (the parts moved) ---
@@ -6552,7 +6553,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9373,7 +9374,7 @@ void MainWindow::startOp(Op op) {
     {
         const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale ||
                            op == Op::Mirror;
-        const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Flange || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
+        const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Flange || op == Op::Bend || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                              op == Op::ReverseEdges ||
                              op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
         const bool copies = gOptions.copy && op != Op::Detach &&
@@ -9775,6 +9776,15 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "angle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
             p->addNumber(-1, "radius", "Inner bend radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
             p->addOption(-1, "down", "Bend the other way");
+            break;
+        case Op::Bend:  // in place: the plate bent along a line lying on its face
+            p->addField(-1, single("plate", "Plate", "click the plate", TopAbs_SOLID));
+            p->addField(-1, single("line", "Line", "click a straight line on the plate's face (a sketch's...)", TopAbs_EDGE));
+            p->addNumber(-1, "angle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
+            p->addNumber(-1, "radius", "Inner bend radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
+            p->addNumber(-1, "k", "K-factor", 0.5, -1e12, 1e12, 6, 0.05);
+            p->addOption(-1, "down", "Bend the other way");
+            p->addOption(-1, "otherSide", "Bend the other side");
             break;
         case Op::Unfold:  // a new object: the plate laid flat
             p->addField(-1, single("base", "Fixed face", "click the planar face that stays in place", TopAbs_FACE));
@@ -10387,7 +10397,7 @@ void MainWindow::startOp(Op op) {
     // is a new object (moves: the objects stay, copies move).
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||
         op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
-        op == Op::AddSubShapes || op == Op::Cut || op == Op::ReverseEdges || op == Op::MergeFaces || op == Op::Flange)
+        op == Op::AddSubShapes || op == Op::Cut || op == Op::ReverseEdges || op == Op::MergeFaces || op == Op::Flange || op == Op::Bend)
         // Add / Remove sub-shapes: never a copy by default (issue 104).
         p->addOption(-1, "copy", "Make a copy",
                      op == Op::AddSubShapes || op == Op::RemoveSubShapes ? false  // (Split: the default, issue 203)
@@ -10739,7 +10749,7 @@ bool MainWindow::resultOverSources() const {
     const Op op = myOp;
     return op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
            op == Op::Chamfer || op == Op::Fuse || op == Op::Cut || op == Op::MergeEdges || op == Op::MergeFaces ||
-           op == Op::Flange || op == Op::Unfold;
+           op == Op::Flange || op == Op::Unfold || op == Op::Bend;
 }
 
 void MainWindow::updateBlindSources() {
@@ -10791,7 +10801,7 @@ void MainWindow::updateOpNow() {
         const bool changesItsSources = myOp == Op::Split || myOp == Op::Cut || myOp == Op::Fuse || myOp == Op::Common ||
                                        myOp == Op::Fillet || myOp == Op::Chamfer || myOp == Op::Sew || myOp == Op::MergeEdges ||
                                        myOp == Op::Restore || myOp == Op::RemoveSubShapes || myOp == Op::AddSubShapes ||
-                                       myOp == Op::Detach || myOp == Op::MergeFaces || myOp == Op::Flange;
+                                       myOp == Op::Detach || myOp == Op::MergeFaces || myOp == Op::Flange || myOp == Op::Bend;
         if (changesItsSources)
             for (const TopoDS_Shape& s : panel->shapes(panel->mainFieldName()))
                 if (const Part* plane = planeOf(s)) {
@@ -11565,6 +11575,33 @@ void MainWindow::updateOpNow() {
             shape = build::simplest(result);
             kind = kindFor(shape);
             baseName = "Flanged";
+            break;
+        }
+        case Op::Bend: {
+            myInPlace.clear();
+            const TopoDS_Shape plate = p->shape("plate"), line = p->shape("line");
+            if (plate.IsNull()) {
+                need = "Click the plate.";
+                break;
+            }
+            if (line.IsNull()) {
+                need = "Click a straight line on the plate's face.";
+                break;
+            }
+            int index = 0;
+            Part* owner = wholePartOf(plate);
+            if (!owner) owner = subShapeOwner(plate, index);
+            if (!owner) {
+                error = "The plate must be an object.";
+                break;
+            }
+            const TopoDS_Shape result = build::bendAlong(owner->shape, line, p->number("angle"), p->number("radius"),
+                                                         p->number("k"), p->option("down"), p->option("otherSide"), &error);
+            if (result.IsNull()) break;
+            myInPlace.emplace_back(owner, build::simplest(result));
+            shape = build::simplest(result);
+            kind = kindFor(shape);
+            baseName = "Bent";
             break;
         }
         case Op::Unfold: {
@@ -13017,7 +13054,7 @@ void MainWindow::updateOpNow() {
     // Modify operations: each object gets its own new shape (on OK).
     if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
         myOp != Op::Fillet && myOp != Op::Chamfer && myOp != Op::Sew && myOp != Op::Cut && myOp != Op::ReverseEdges &&
-        myOp != Op::MergeFaces && myOp != Op::MergeEdges && myOp != Op::Flange)
+        myOp != Op::MergeFaces && myOp != Op::MergeEdges && myOp != Op::Flange && myOp != Op::Bend)
         myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();

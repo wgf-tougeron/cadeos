@@ -413,4 +413,10 @@ TopoDS_Shape flange(const TopoDS_Shape& shape, const TopoDS_Shape& edge, double 
 /// over (inner radius + k x thickness) x its angle (the neutral fiber, k: the K-factor).
 TopoDS_Shape unfold(const TopoDS_Shape& shape, const TopoDS_Shape& baseFace, double kFactor, QString* error = nullptr);
 
+/// Sheet metal: the plate bent along a straight line lying on one of its faces (a sketch's line...): the side the
+/// line's left (otherSide: right) turned by the angle with that inner radius towards the face's side (down: the other
+/// side); the flat length the bend takes is (radius + k x thickness) x angle (unfolded: the plate as it was).
+TopoDS_Shape bendAlong(const TopoDS_Shape& shape, const TopoDS_Shape& line, double angleDeg, double radius,
+                       double kFactor, bool down, bool otherSide, QString* error = nullptr);
+
 }  // namespace build

@@ -2346,5 +2346,67 @@
     "caption": "A plate with a flange (yellow) and its flat pattern (magenta), 2 + 0.236 + 0.5 long."
    }
   }
+ },
+ "Bend": {
+  "about": "Sheet metal: a plate bent along a straight line lying on one of its faces (a line of a sketch on that face, an edge...). The part on one side of the line turns by the angle, with the inner bend radius, towards the face's side (or the other way); the other side stays. The flat length the bend takes is (inner radius + K x thickness) x angle, so that Unfold gives the plate back exactly as it was. The object is changed in place (or a copy is made).",
+  "tabs": {
+   "": {
+    "text": "Click the plate, then the line; Bend the other side: the part on the line's other side turns.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0.1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0.1
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$2",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "Bend",
+      "inputs": {
+       "plate": [
+        "$1"
+       ],
+       "line": [
+        "$4"
+       ]
+      },
+      "values": {
+       "angle": 90,
+       "radius": 0.1
+      },
+      "open": true
+     }
+    ],
+    "caption": "A plate bent up by 90 degrees along a line across its middle."
+   }
+  }
  }
 }

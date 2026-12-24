@@ -2,6 +2,7 @@
   <qresource prefix="/docs">
     <file>operations.json</file>
     <file>images/blend.png</file>
+    <file>images/bend.png</file>
     <file>images/chamfer-symmetric.png</file>
     <file>images/common.png</file>
     <file>images/continuity.png</file>

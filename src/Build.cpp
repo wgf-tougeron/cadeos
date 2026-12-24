@@ -64,6 +64,7 @@
 #include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <BRepBuilderAPI_GTransform.hxx>
@@ -5113,6 +5114,95 @@ TopoDS_Shape unfold(const TopoDS_Shape& shape, const TopoDS_Shape& baseShape, do
         return unify2.Shape();
     } catch (const Standard_Failure& e) {
         return fail(QString("The unfolding failed: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape bendAlong(const TopoDS_Shape& shape, const TopoDS_Shape& lineShape, double angleDeg, double radius,
+                       double kFactor, bool down, bool otherSide, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (lineShape.IsNull() || lineShape.ShapeType() != TopAbs_EDGE) return fail("Click a straight line on the plate's face.");
+    BRepAdaptor_Curve curve(TopoDS::Edge(lineShape));
+    if (curve.GetType() != GeomAbs_Line) return fail("The bend line must be straight.");
+    if (radius < 0) return fail("The bend radius cannot be negative.");
+    if (std::abs(angleDeg) < 1e-9 || std::abs(angleDeg) >= 180) return fail("The angle must be between 0 and 180 degrees.");
+    const gp_Pnt a = curve.Value(curve.FirstParameter()), b = curve.Value(curve.LastParameter());
+    const gp_Dir along = curve.Line().Direction();
+    // The plate's face the line lies on.
+    TopoDS_Face big;
+    double thickness = 0;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face& f = TopoDS::Face(ex.Current());
+        gp_Pnt fp;
+        gp_Dir fn;
+        if (!planeOf(f, fp, fn) || std::abs(gp_Vec(fn).Dot(gp_Vec(along))) > 1e-7) continue;
+        const double tol = 1e-7 * (1 + a.Distance(b));
+        if (std::abs(gp_Vec(fp, a).Dot(gp_Vec(fn))) > tol || std::abs(gp_Vec(fp, b).Dot(gp_Vec(fn))) > tol) continue;
+        const double t = plateThickness(shape, f);
+        if (t > 0) {
+            big = f;
+            thickness = t;
+            break;
+        }
+    }
+    if (big.IsNull()) return fail("The line must lie on a plate's face (a planar face with a parallel one behind it).");
+    gp_Pnt bigPoint;
+    gp_Dir n;
+    planeOf(big, bigPoint, n);
+    gp_Dir away = gp_Dir(gp_Vec(n).Crossed(gp_Vec(along)));
+    if (otherSide) away.Reverse();
+    const double angle = angleDeg * M_PI / 180;
+    const double allowance = (radius + kFactor * thickness) * angle;
+    try {
+        // The plate cut square to its face: what stays (behind the line), what is bent (beyond the allowance).
+        auto half = [&](const gp_Pnt& at, const gp_Dir& keep) {
+            const gp_Pln plane(at, keep);
+            const TopoDS_Face face = BRepBuilderAPI_MakeFace(plane).Face();
+            return BRepPrimAPI_MakeHalfSpace(face, at.Translated(gp_Vec(keep))).Solid();
+        };
+        const gp_Pnt start = a.Translated(gp_Vec(n) * (gp_Vec(a, bigPoint).Dot(gp_Vec(n))));
+        const TopoDS_Shape stays = BRepAlgoAPI_Common(shape, half(start, away.Reversed())).Shape();
+        const gp_Pnt end = start.Translated(gp_Vec(away) * allowance);
+        TopoDS_Shape moves = BRepAlgoAPI_Common(shape, half(end, away)).Shape();
+        if (stays.IsNull() || moves.IsNull()) return fail("The plate could not be cut at the line.");
+        // The bend: the cut face of what stays turned about the axis (inner side: the face's, or the other with Down).
+        TopoDS_Compound cut;
+        BRep_Builder builder;
+        builder.MakeCompound(cut);
+        int faces = 0;
+        for (TopExp_Explorer ex(stays, TopAbs_FACE); ex.More(); ex.Next()) {
+            gp_Pnt fp;
+            gp_Dir fn;
+            if (!planeOf(TopoDS::Face(ex.Current()), fp, fn) || fn.Dot(away) < 1 - 1e-9) continue;
+            if (std::abs(gp_Vec(start, fp).Dot(gp_Vec(away))) > 1e-7 * (1 + allowance)) continue;
+            builder.Add(cut, ex.Current());
+            ++faces;
+        }
+        if (faces == 0) return fail("The line does not cross the plate.");
+        const gp_Pnt axisPoint = down ? start.Translated(gp_Vec(n) * -(thickness + radius)) : start.Translated(gp_Vec(n) * radius);
+        gp_Ax1 axis(axisPoint, along);
+        gp_Trsf turn;
+        turn.SetRotation(axis, angle);
+        const gp_Dir up = down ? n.Reversed() : n;
+        if (away.Transformed(turn).Dot(up) < 0) axis.Reverse();
+        turn.SetRotation(axis, angle);
+        TopoDS_Shape result = stays;
+        if (radius > 1e-12) {
+            BRepPrimAPI_MakeRevol revol(cut, axis, angle);
+            if (!revol.IsDone()) return fail("The bend could not be made.");
+            result = BRepAlgoAPI_Fuse(result, revol.Shape()).Shape();
+        }
+        gp_Trsf back;
+        back.SetTranslation(gp_Vec(away) * -allowance);
+        moves = moves.Moved(TopLoc_Location(turn * back));
+        result = BRepAlgoAPI_Fuse(result, moves).Shape();
+        ShapeUpgrade_UnifySameDomain unify(result, true, true, true);
+        unify.Build();
+        return unify.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(QString("The bend failed: %1").arg(e.GetMessageString()));
     }
 }
 
