@@ -558,6 +558,10 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     finishOperation(false);
     beginUndoGroup();
     setUpdatesEnabled(false);  // the panels opened and closed meanwhile: not drawn
+    // The 3D views not drawn meanwhile either (each step of each operation made again redrew them: most of the
+    // time), drawn once at the end.
+    const Handle(V3d_Viewer) occViewer = myViewer->view()->Viewer();
+    for (Viewer* v : myViews) occViewer->SetViewOff(v->view());
     QJsonArray changed;
     QString failure;
     std::set<qint64> failed;  // what could not be made: its descendants wait, the others go on
@@ -611,6 +615,7 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     }
     if (!changed.isEmpty()) addJournal({{"kind", "edit"}, {"title", "Update"}, {"changed", changed}});
     setUpdatesEnabled(true);
+    for (Viewer* v : myViews) occViewer->SetViewOn(v->view());
     updateRemakeStyles();
     updateVisibility();
     myViewer->context()->UpdateCurrentViewer();
