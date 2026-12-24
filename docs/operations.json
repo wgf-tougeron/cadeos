@@ -2758,5 +2758,77 @@
     "caption": "A steel block 2 x 1 x 0.5 m: 7850 kg, its principal axes."
    }
   }
+ },
+ "Exploded view": {
+  "about": "Copies of the parts moved away from the assembly's center, each by its own distance to it times the spread (along one direction only when an edge is given), in a new folder: the parts themselves stay assembled.",
+  "tabs": {
+   "": {
+    "text": "Click the parts (a folder stands for its parts), the spread; optional: an edge to explode along.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.2,
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 0.1,
+       "p1": 0.6,
+       "x": 0.4,
+       "y": 0.5,
+       "z": 0
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 0.1,
+       "p1": 0.6,
+       "x": 1.6,
+       "y": 0.5,
+       "z": 0
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.2,
+       "x": 0,
+       "y": 0,
+       "z": 0.4
+      }
+     },
+     {
+      "op": "Exploded view",
+      "inputs": {
+       "shapes": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      },
+      "values": {
+       "factor": 2.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "A base, two pins and a lid spread out (2.5 times their distance to the center)."
+   }
+  }
  }
 }

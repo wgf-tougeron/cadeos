@@ -2027,6 +2027,7 @@ void MainWindow::createActions() {
     std::vector<QAction*> assemblyActs;
     assemblyActs.push_back(assemblyMenu->addAction(icons::common(), "Mate", this, [this] { startOp(Op::Mate); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::cut(), "Interferences", this, [this] { startOp(Op::Interference); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::scale(), "Exploded view", this, [this] { startOp(Op::Explode); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
         QString report;
         solveMates(&report);
@@ -6562,7 +6563,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9921,6 +9922,11 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "minDraft", "Draft at least (\u00b0)", 1, 0, 90, 3, 0.5);
             break;
         }
+        case Op::Explode:  // copies of the parts moved away from the assembly's center (a folder of them)
+            p->addField(-1, {"shapes", "Shapes", "click the parts (a folder: its parts)", K::Set, {}, userMode, true, false});
+            p->addNumber(-1, "factor", "Spread (1: in place)", 2, -1e12, 1e12, 6, 0.25);
+            p->addField(-1, single("along", "Along", "every direction", TopAbs_EDGE));
+            break;
         case Op::MassProps:  // mass, center of mass, principal moments of inertia (the axes drawn while open)
             p->addField(-1, {"shapes", "Shapes", "click the objects (together: one body)", K::Set, {}, userMode, true, false});
             p->addNumber(-1, "density", "Density (mass per volume)", 1, -1e12, 1e12, 6, 0.1);
@@ -10920,7 +10926,7 @@ void MainWindow::updateOpNow() {
                    myOp == Op::Offset || myOp == Op::Boundary ||
                    myOp == Op::Helix ||
                    myOp == Op::Projection || myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation ||
-                   myOp == Op::MoveTo) &&
+                   myOp == Op::MoveTo || myOp == Op::Explode) &&
                       p->shapes("shapes").size() > 1 ||
                   (myOp == Op::Plane && p->currentTab() == 1 && p->shapes("faces").size() > 1);
     myInPlace.clear();
@@ -12041,6 +12047,48 @@ void MainWindow::updateOpNow() {
                            .arg(int(std::lround(100.0 * good / total))).arg(int(std::lround(100.0 * flat / total)))
                            .arg(int(std::lround(100.0 * under / total)))
                            .arg(QString::number(map.low, 'f', 1), QString::number(map.high, 'f', 1));
+            break;
+        }
+        case Op::Explode: {
+            std::vector<Part*> parts;
+            for (const TopoDS_Shape& s : p->shapes("shapes")) {
+                int index = 0;
+                Part* part = wholePartOf(s);
+                if (!part) part = subShapeOwner(s, index);
+                if (part && std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
+            }
+            if (parts.size() < 2) {
+                need = "Click two parts or more.";
+                break;
+            }
+            // Each part's center moved away from the assembly's center: its distance times the spread (along one
+            // direction only when an edge is given).
+            std::optional<gp_Dir> along;
+            if (const TopoDS_Shape e = p->shape("along"); !e.IsNull() && e.ShapeType() == TopAbs_EDGE) {
+                BRepAdaptor_Curve c(TopoDS::Edge(e));
+                if (c.GetType() != GeomAbs_Line) {
+                    error = "The direction must be a straight edge.";
+                    break;
+                }
+                along = c.Line().Direction();
+            }
+            std::vector<TopoDS_Shape> all;
+            for (Part* part : parts) all.push_back(part->shape);
+            const gp_Pnt center = build::centerOf(all);
+            const double factor = p->number("factor");
+            TopoDS_Compound moved;
+            BRep_Builder builder;
+            builder.MakeCompound(moved);
+            for (Part* part : parts) {
+                gp_Vec d(center, build::centerOf({part->shape}));
+                if (along) d = gp_Vec(*along) * d.Dot(gp_Vec(*along));
+                gp_Trsf t;
+                t.SetTranslation(d * (factor - 1));
+                builder.Add(moved, BRepBuilderAPI_Copy(part->shape).Shape().Moved(TopLoc_Location(t)));
+            }
+            shape = moved;
+            kind = PrimKind::Compound;
+            baseName = "Exploded";
             break;
         }
         case Op::MassProps: {
