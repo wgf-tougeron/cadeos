@@ -1226,6 +1226,68 @@ TopoDS_Shape ruledSurface(const std::vector<TopoDS_Shape>& edgeShapes, const Top
     }
 }
 
+TopoDS_Shape tangentLoft(const TopoDS_Shape& first, const TopoDS_Shape& second, const TopoDS_Shape& startFace,
+                         const TopoDS_Shape& endFace, QString* error, QString* warning) {
+    try {
+        TopExp_Explorer a(first, TopAbs_EDGE), b(second, TopAbs_EDGE);
+        if (!a.More() || !b.More()) return fail(error, "Two profiles (edges), please.");
+        const TopoDS_Edge e1 = TopoDS::Edge(a.Current()), e2 = TopoDS::Edge(b.Current());
+        // The sides: straight between the ends, the nearer ends paired (as the loft would).
+        TopoDS_Vertex a0, a1, b0, b1;
+        TopExp::Vertices(e1, a0, a1);
+        TopExp::Vertices(e2, b0, b1);
+        const gp_Pnt p0 = BRep_Tool::Pnt(a0), p1 = BRep_Tool::Pnt(a1);
+        gp_Pnt q0 = BRep_Tool::Pnt(b0), q1 = BRep_Tool::Pnt(b1);
+        if (p0.Distance(q0) + p1.Distance(q1) > p0.Distance(q1) + p1.Distance(q0)) std::swap(q0, q1);
+        if (p0.Distance(q0) < 1e-12 || p1.Distance(q1) < 1e-12) return fail(error, "The profiles touch: no side between them.");
+        // The sides: curves leaving each tangent face in its tangent plane, across the profile (straight otherwise),
+        // so that a surface tangent along the profile can meet them at the corners.
+        auto across = [](const TopoDS_Shape& faceShape, const TopoDS_Edge& profile, const gp_Pnt& at, const gp_Pnt& toward) {
+            gp_Vec chord(at, toward);
+            if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return chord;
+            const TopoDS_Face& face = TopoDS::Face(faceShape);
+            GeomAPI_ProjectPointOnSurf onFace(at, BRep_Tool::Surface(face));
+            if (onFace.NbPoints() == 0) return chord;
+            double u = 0, v = 0;
+            onFace.LowerDistanceParameters(u, v);
+            BRepAdaptor_Surface adaptor(face);
+            BRepLProp_SLProps props(adaptor, u, v, 1, 1e-9);
+            if (!props.IsNormalDefined()) return chord;
+            const gp_Vec n(props.Normal());
+            BRepAdaptor_Curve c(profile);
+            Extrema_ExtPC ext(at, c);
+            gp_Vec t(1, 0, 0);
+            if (ext.IsDone() && ext.NbExt() > 0) {
+                int best = 1;
+                for (int k = 2; k <= ext.NbExt(); ++k)
+                    if (ext.SquareDistance(k) < ext.SquareDistance(best)) best = k;
+                gp_Pnt q;
+                c.D1(ext.Point(best).Parameter(), q, t);
+            }
+            gp_Vec d = n.Crossed(t);
+            if (d.Magnitude() < 1e-12) return chord;
+            d.Normalize();
+            if (d.Dot(chord) < 0) d.Reverse();
+            return d * chord.Magnitude();
+        };
+        auto side = [&](const gp_Pnt& from, const gp_Pnt& to) {
+            const gp_Vec start = across(startFace, e1, from, to), end = -across(endFace, e2, to, from);
+            Handle(TColgp_HArray1OfPnt) points = new TColgp_HArray1OfPnt(1, 2);
+            points->SetValue(1, from);
+            points->SetValue(2, to);
+            GeomAPI_Interpolate interpolate(points, Standard_False, 1e-9);
+            interpolate.Load(start, end);
+            interpolate.Perform();
+            if (!interpolate.IsDone()) return BRepBuilderAPI_MakeEdge(from, to).Edge();
+            return BRepBuilderAPI_MakeEdge(interpolate.Curve()).Edge();
+        };
+        const TopoDS_Edge s0 = side(p0, q0), s1 = side(p1, q1);
+        return tangentFilling({e1, s1, e2, s0}, {startFace, TopoDS_Shape(), endFace, TopoDS_Shape()}, error, warning);
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {
     try {
         TopTools_IndexedMapOfShape all;

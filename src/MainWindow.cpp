@@ -9611,6 +9611,11 @@ void MainWindow::startOp(Op op) {
                 guides.secondary = true;
                 p->addField(-1, guides);
             }
+            for (F f : {single("startTangent", "Tangent at start", "optional: a face along the first profile", TopAbs_FACE),
+                        single("endTangent", "Tangent at end", "optional: a face along the last profile", TopAbs_FACE)}) {
+                f.secondary = true;
+                p->addField(-1, f);
+            }
             break;
         case Op::Revolution:
             p->addField(-1, shapesField("click the shapes to revolve"));
@@ -11065,8 +11070,14 @@ void MainWindow::updateOpNow() {
             extra << (broken ? "(broken at each profile)" : "(smooth)");
             const auto profiles = p->shapes(tab == 0 ? "edges" : "wires");
             const auto guides = p->shapes("guides");
+            const TopoDS_Shape startFace = p->shape("startTangent"), endFace = p->shape("endTangent");
             if (profiles.size() < 2) need = "Click two profiles or more, in order.";
-            else if (!guides.empty()) {
+            else if (!startFace.IsNull() || !endFace.IsNull()) {  // tangent to faces at its ends
+                extra.clear();
+                extra << "(tangent at its ends)";
+                if (profiles.size() != 2 || tab != 0) error = "Tangent at the ends: two profiles (edges), for now.";
+                else shape = build::tangentLoft(profiles[0], profiles[1], startFace, endFace, &error, &myOpWarning);
+            } else if (!guides.empty()) {
                 // A network (two guides or more, each crossing every profile): a Gordon surface, exactly through all the
                 // curves; otherwise (or if it cannot be made) the filling following the guides.
                 extra.clear();

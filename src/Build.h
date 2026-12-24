@@ -247,6 +247,10 @@ TopoDS_Shape chamfer2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape
 /// A filling through profiles that follows guides (a "surface loft"): its contour is the first and last profiles and
 /// the curves joining their ends (a guide joining the same ends takes the place of the loft's side); the other guides
 /// and the middle profiles are curves the surface goes through. Each guide must meet the profiles.
+/// Two profiles (edges) joined by a surface tangent to `startFace` along the first and / or to `endFace` along the
+/// second (null: free there): a four-sided tangent patch between them and the loft's sides.
+TopoDS_Shape tangentLoft(const TopoDS_Shape& first, const TopoDS_Shape& second, const TopoDS_Shape& startFace,
+                         const TopoDS_Shape& endFace, QString* error, QString* warning);
 TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error);
 /// A Gordon surface through a network of curves: every profile crosses every guide; the surface goes exactly through
 /// all of them (the profiles' loft plus the guides' loft minus the surface through their crossings).
