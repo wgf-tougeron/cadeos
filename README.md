@@ -63,6 +63,8 @@ cadeos --list                              # the Cadeos open here: cadeos-1, cad
 cadeos --read study.cdos [--uid 12]        # a study file read without opening it (objects, journal, history)
 cadeos --call cadeos-1 get_selection       # a tool run live in that open Cadeos (Ctrl+Z undoes it)
 cadeos --call cadeos-1 get_view_image '{"width": 800}' --out view.png
+cadeos --call part.cdos run_operation '{"op": "Fillet", ...}'   # a study file, no window (Xvfb), saved after
+cadeos --batch part.cdos calls.json        # several calls: [{"tool": "run_operation", "arguments": {...}}]
 ```
 
 An open Cadeos takes agents when Edit > Preferences > AI agents allows it (or with `--agent-port 8765`).

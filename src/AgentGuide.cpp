@@ -4,6 +4,14 @@
 QString agentGuideText() {
     return QString::fromUtf8(R"GUIDE(# Acting on Cadeos
 
+From the command line (no setup): every tool below is `cadeos --call <target> <tool> '<json arguments>'`.
+- target cadeos-1, cadeos-2...: a Cadeos open on this computer (cadeos --list), live: the user sees it, Ctrl+Z
+  undoes it. Steps 1 and 6 below apply (begin_work, end_work).
+- target a study file (x.cdos): worked on without a window (a new file: a new study), saved after each call;
+  several calls at once: cadeos --batch <target> calls.json ([{"tool": "run_operation", "arguments": {...}}]),
+  the first that fails stops them and the file stays unchanged. Images (get_view_image): --out view.png.
+- A study file only read: cadeos --read x.cdos [--uid n] [--journal].
+
 1. begin_work with a short message: the user sees "Agent working: <message>" and a Stop button; their
    clicks and keys wait (they can still turn the camera). Everything until end_work is ONE undo step.
 2. Look first: get_selection, get_object (with sub_shapes for faces / edges), get_history, get_view_image.
