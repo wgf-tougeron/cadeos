@@ -251,6 +251,11 @@ TopoDS_Shape chamfer2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape
 /// second (null: free there): a four-sided tangent patch between them and the loft's sides.
 TopoDS_Shape tangentLoft(const TopoDS_Shape& first, const TopoDS_Shape& second, const TopoDS_Shape& startFace,
                          const TopoDS_Shape& endFace, QString* error, QString* warning);
+/// A blend surface between an edge on a face and an edge on another face: tangent to both (G1), and with `curvature`
+/// of the same normal curvature across the edges too (G2); its sections are quintic curves, `tension1` / `tension2`
+/// how far each side's tangency reaches (1: a third of the gap).
+TopoDS_Shape blend(const TopoDS_Shape& edge1, const TopoDS_Shape& face1, const TopoDS_Shape& edge2, const TopoDS_Shape& face2,
+                   bool curvature, double tension1, double tension2, QString* error);
 TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error);
 /// A Gordon surface through a network of curves: every profile crosses every guide; the surface goes exactly through
 /// all of them (the profiles' loft plus the guides' loft minus the surface through their crossings).

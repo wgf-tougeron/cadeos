@@ -1910,6 +1910,7 @@ void MainWindow::createActions() {
     generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Ruled surface", this, [this] { startOp(Op::Ruled); }));
+    generateActs.push_back(generateMenu->addAction(icons::filling(), "Blend", this, [this] { startOp(Op::Blend); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");
@@ -6522,7 +6523,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9720,6 +9721,15 @@ void MainWindow::startOp(Op op) {
             p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
             break;
         }
+        case Op::Blend:  // between an edge on a face and an edge on another: tangent (G1) or curvature-continuous (G2)
+            p->addField(-1, single("edge1", "Edge 1", "click an edge on the first face", TopAbs_EDGE));
+            p->addField(-1, single("face1", "Face 1", "click the first face", TopAbs_FACE));
+            p->addField(-1, single("edge2", "Edge 2", "click an edge on the second face", TopAbs_EDGE));
+            p->addField(-1, single("face2", "Face 2", "click the second face", TopAbs_FACE));
+            p->addChoice(-1, "continuity", "Continuity", {"Curvature (G2)", "Tangent (G1)"});
+            p->addNumber(-1, "tension1", "Tension 1", 1, 0, 1e6, 3, 0.1);
+            p->addNumber(-1, "tension2", "Tension 2", 1, 0, 1e6, 3, 0.1);
+            break;
         case Op::Ruled: {  // a band along edges on a face: normal, tangent or at an angle to it
             p->addField(-1, {"edges", "Edges", "click the edges (on the face)", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
             p->addField(-1, single("face", "Face", "click the face they lie on", TopAbs_FACE));
@@ -11393,6 +11403,18 @@ void MainWindow::updateOpNow() {
             Quantity_Color::ColorFromHex("#e04cb8", custom->color);
             custom->setShape(square);
             baseName = "CuttingPlane";
+            break;
+        }
+        case Op::Blend: {
+            kind = PrimKind::Face;
+            baseName = "Blend";
+            for (const char* f : {"edge1", "face1", "edge2", "face2"})
+                if (p->shape(f).IsNull() && need.isEmpty()) need = QString("Click %1.").arg(QString(f).replace("1", " 1").replace("2", " 2"));
+            if (!need.isEmpty()) break;
+            const bool g2 = p->choice("continuity") == 0;
+            extra << (g2 ? "(G2)" : "(G1)");
+            shape = build::blend(p->shape("edge1"), p->shape("face1"), p->shape("edge2"), p->shape("face2"), g2,
+                                 p->number("tension1"), p->number("tension2"), &error);
             break;
         }
         case Op::Ruled: {

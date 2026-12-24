@@ -1108,7 +1108,10 @@ std::vector<EdgeContinuity> continuity(const TopoDS_Shape& shape, const std::vec
                     ContinuitySample sample;
                     sample.at = p1;
                     sample.gap = p1.Distance(p2);
-                    double angle = n1.Angle(n2);
+                    // Normals turned the other way (faces not oriented alike): the same tangent plane, the second
+                    // face's curvature counted the other way.
+                    const bool opposite = n1.Dot(n2) < 0;
+                    double angle = n1.Angle(opposite ? -n2 : n2);
                     sample.angle = angle * 180 / M_PI;
                     // Across the edge, in the first face's tangent plane; the second face's curvature in the same sense.
                     gp_Pnt q;
@@ -1120,6 +1123,7 @@ std::vector<EdgeContinuity> continuity(const TopoDS_Shape& shape, const std::vec
                         double k1 = normalCurvature(*a, d), k2 = normalCurvature(*b, d);
                         if (face1Reversed(f1)) k1 = -k1;
                         if (face1Reversed(f2)) k2 = -k2;
+                        if (opposite) k2 = -k2;
                         const double big = std::max(std::abs(k1), std::abs(k2));
                         sample.curvatureJump = big > 1e-9 ? std::abs(k1 - k2) / big : 0;
                     }
@@ -1283,6 +1287,107 @@ TopoDS_Shape tangentLoft(const TopoDS_Shape& first, const TopoDS_Shape& second, 
         };
         const TopoDS_Edge s0 = side(p0, q0), s1 = side(p1, q1);
         return tangentFilling({e1, s1, e2, s0}, {startFace, TopoDS_Shape(), endFace, TopoDS_Shape()}, error, warning);
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
+namespace {
+Handle(Geom_BSplineSurface) skin(const std::vector<Handle(Geom_BSplineCurve)>& curves, const std::vector<double>& params);
+}  // namespace
+
+TopoDS_Shape blend(const TopoDS_Shape& edge1, const TopoDS_Shape& face1, const TopoDS_Shape& edge2, const TopoDS_Shape& face2,
+                   bool curvature, double tension1, double tension2, QString* error) {
+    auto edgeOf = [](const TopoDS_Shape& s) {
+        TopExp_Explorer e(s, TopAbs_EDGE);
+        return e.More() ? TopoDS::Edge(e.Current()) : TopoDS_Edge();
+    };
+    const TopoDS_Edge e1 = edgeOf(edge1), e2 = edgeOf(edge2);
+    if (e1.IsNull() || e2.IsNull()) return fail(error, "Click an edge on each side.");
+    if (face1.IsNull() || face2.IsNull() || face1.ShapeType() != TopAbs_FACE || face2.ShapeType() != TopAbs_FACE)
+        return fail(error, "Click the face of each edge.");
+    try {
+        const TopoDS_Face f1 = TopoDS::Face(face1), f2 = TopoDS::Face(face2);
+        BRepAdaptor_Curve c1(e1), c2(e2);
+        // The edges paired by their relative parameter, the second turned around if its start is nearer the first's end.
+        const gp_Pnt a0 = c1.Value(c1.FirstParameter()), a1 = c1.Value(c1.LastParameter());
+        const gp_Pnt b0 = c2.Value(c2.FirstParameter()), b1 = c2.Value(c2.LastParameter());
+        const bool reverse2 = a0.Distance(b0) + a1.Distance(b1) > a0.Distance(b1) + a1.Distance(b0);
+        BRepAdaptor_Surface s1(f1), s2(f2);
+        const Handle(Geom_Surface) g1 = BRep_Tool::Surface(f1), g2 = BRep_Tool::Surface(f2);
+        // At a point of an edge on its face: the outward normal, the direction leaving the face across the edge
+        // (towards `toward`), and the normal curvature along it.
+        struct Side {
+            gp_Pnt p;
+            gp_Vec n, d;
+            double k = 0;
+        };
+        auto sideAt = [&](BRepAdaptor_Curve& c, double u, const TopoDS_Face& f, BRepAdaptor_Surface& s,
+                          const Handle(Geom_Surface)& g, const gp_Pnt& toward, Side& out) {
+            gp_Pnt p;
+            gp_Vec t;
+            c.D1(u, p, t);
+            GeomAPI_ProjectPointOnSurf onFace(p, g);
+            if (onFace.NbPoints() == 0) return false;
+            double fu = 0, fv = 0;
+            onFace.LowerDistanceParameters(fu, fv);
+            BRepLProp_SLProps props(s, fu, fv, 2, 1e-9);
+            if (!props.IsNormalDefined() || t.Magnitude() < 1e-15) return false;
+            gp_Vec n(props.Normal());
+            if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+            gp_Vec d = n.Crossed(t);
+            if (d.Magnitude() < 1e-15) return false;
+            d.Normalize();
+            if (d.Dot(gp_Vec(p, toward)) < 0) d.Reverse();
+            double k = 0;
+            if (props.IsCurvatureDefined()) {
+                if (props.IsUmbilic()) {
+                    k = props.MeanCurvature();
+                } else {
+                    gp_Dir dmax, dmin;
+                    props.CurvatureDirections(dmax, dmin);
+                    const double cmax = d.Dot(gp_Vec(dmax)), cmin = d.Dot(gp_Vec(dmin));
+                    k = props.MaxCurvature() * cmax * cmax + props.MinCurvature() * cmin * cmin;
+                }
+                if (f.Orientation() == TopAbs_REVERSED) k = -k;  // (with the outward normal)
+            }
+            out = {p, n, d, k};
+            return true;
+        };
+        const int n = 30;
+        std::vector<Handle(Geom_BSplineCurve)> sections;
+        std::vector<double> params;
+        for (int i = 0; i <= n; ++i) {
+            const double s = double(i) / n;
+            const double u1 = c1.FirstParameter() + (c1.LastParameter() - c1.FirstParameter()) * s;
+            const double s2v = reverse2 ? 1 - s : s;
+            const double u2 = c2.FirstParameter() + (c2.LastParameter() - c2.FirstParameter()) * s2v;
+            const gp_Pnt p1 = c1.Value(u1), p2 = c2.Value(u2);
+            Side A, B;
+            if (!sideAt(c1, u1, f1, s1, g1, p2, A) || !sideAt(c2, u2, f2, s2, g2, p1, B))
+                return fail(error, "An edge is not on its face (no normal there).");
+            const double gap = A.p.Distance(B.p);
+            if (gap < 1e-12) return fail(error, "The edges touch: nothing to blend.");
+            // A quintic leaving A along its direction and arriving at B along the opposite of B's direction, with the
+            // second derivatives matching the faces' normal curvatures (G2), or none (G1).
+            const gp_Vec T1 = A.d * (gap * tension1), T2 = -B.d * (gap * tension2);  // (the derivative at the end)
+            const gp_Vec D1 = curvature ? A.n * (A.k * T1.SquareMagnitude()) : gp_Vec(0, 0, 0);
+            const gp_Vec D2 = curvature ? B.n * (B.k * T2.SquareMagnitude()) : gp_Vec(0, 0, 0);
+            TColgp_Array1OfPnt poles(1, 6);
+            poles(1) = A.p;
+            poles(2) = A.p.Translated(T1 / 5);
+            poles(3) = A.p.Translated(T1 * (2.0 / 5) + D1 / 20);
+            poles(4) = B.p.Translated(-T2 * (2.0 / 5) + D2 / 20);
+            poles(5) = B.p.Translated(-T2 / 5);
+            poles(6) = B.p;
+            sections.push_back(GeomConvert::CurveToBSplineCurve(new Geom_BezierCurve(poles)));
+            params.push_back(s);
+        }
+        const Handle(Geom_BSplineSurface) surface = skin(sections, params);
+        if (surface.IsNull()) return fail(error, "The blend cannot be made.");
+        BRepBuilderAPI_MakeFace face(surface, 1e-7);
+        if (!face.IsDone()) return fail(error, "The blend cannot be made.");
+        return face.Face();
     } catch (const Standard_Failure& f) {
         return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
     }
