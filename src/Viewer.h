@@ -191,6 +191,10 @@ public:
     /// Antialiasing (multisampling, 4 samples) of this view.
     void setAntialiasing(bool on);
     bool antialiasing() const;
+    /// Zebra stripes: black and white bands reflected by every shaded object of this view (continuity at a glance:
+    /// a band broken at a seam: G0; bent: G1; its width jumping: G2). `bands`: how many.
+    void setZebra(bool on, int bands = 16);
+    bool zebra() const { return myZebra; }
     /// Cutting planes (issue 173): what lies behind each plane (against its normal) is cut away; `filled`: the
     /// cut solids closed by flat caps. Empty: none.
     struct Cut {
@@ -398,6 +402,7 @@ private:
     QPoint myLastPos;   // last known cursor position
     bool myShiftAtPress = false;
     bool myHoverEnabled = true;
+    bool myZebra = false;
     Handle(AIS_InteractiveObject) myHovered;  // the last one hoveredChanged gave
     void noteHovered();  // hoveredChanged if it changed
     AIS_SelectionScheme myScheme = AIS_SelectionScheme_Replace;

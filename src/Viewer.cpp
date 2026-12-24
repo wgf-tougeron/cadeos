@@ -1,4 +1,7 @@
 #include "Viewer.h"
+
+#include <Graphic3d_TextureEnv.hxx>
+#include <Image_PixMap.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_DataMapOfShapeInteger.hxx>
 #include <memory>
@@ -1039,6 +1042,40 @@ void Viewer::smoothly(const std::function<void()>& change) {
 void Viewer::setAntialiasing(bool on) {
     if (myView.IsNull()) return;
     myView->ChangeRenderingParams().NbMsaaSamples = on ? 4 : 0;
+    myView->Redraw();
+}
+
+void Viewer::setZebra(bool on, int bands) {
+    if (myView.IsNull()) return;
+    myZebra = on;
+    if (!on) {
+        myView->SetTextureEnv(Handle(Graphic3d_TextureEnv)());
+        myView->Redraw();
+        return;
+    }
+    // A sphere map of horizontal bands: every shaded face reflects them.
+    const int size = 512;
+    Handle(Image_PixMap) image = new Image_PixMap;
+    image->InitZero(Image_Format_RGB, size, size);
+    const int band = std::max(1, size / std::max(2, 2 * bands));
+    for (int y = 0; y < size; ++y) {
+        const bool dark = (y / band) % 2 == 0;
+        const Standard_Byte v = dark ? 20 : 250;
+        for (int x = 0; x < size; ++x) {
+            Standard_Byte* px = image->ChangeRawValue(y, x);
+            px[0] = px[1] = px[2] = v;
+        }
+    }
+    Handle(Graphic3d_TextureEnv) env = new Graphic3d_TextureEnv(image);
+    // Not on what is drawn over everything (the orientation cube, the trihedron, overlays): only the objects.
+    for (Graphic3d_ZLayerId layer : {Graphic3d_ZLayerId_Topmost, Graphic3d_ZLayerId_TopOSD, Graphic3d_ZLayerId_BotOSD}) {
+        Graphic3d_ZLayerSettings settings = myView->Viewer()->ZLayerSettings(layer);
+        if (settings.UseEnvironmentTexture()) {
+            settings.SetEnvironmentTexture(false);
+            myView->Viewer()->SetZLayerSettings(layer, settings);
+        }
+    }
+    myView->SetTextureEnv(env);
     myView->Redraw();
 }
 

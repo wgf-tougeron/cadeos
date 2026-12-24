@@ -16589,6 +16589,18 @@ QToolBar* MainWindow::createViewBar(Viewer* view, QWidget* parent) {
     // A new 3D view (issue 195), like View > New 3D view.
     add(icons::newView(), "New 3D view", [this] { setActiveView(addView()); });
     add(icons::saveView(), "Save image of the view", [this, view] { saveViewImage(view); });
+    {  // zebra stripes in this view (surface continuity at a glance)
+        QAction* zebra = bar->addAction(icons::zebra(), "Zebra stripes");
+        zebra->setCheckable(true);
+        zebra->setObjectName("zebra");
+        connect(zebra, &QAction::toggled, this, [this, view](bool checked) {
+            setActiveView(view);
+            view->setZebra(checked);
+            statusBar()->showMessage(checked ? "Zebra stripes: a band broken at a seam: not joined (G0); bent: not "
+                                               "tangent (G1); its width jumping: not curvature-continuous (G2)."
+                                             : QString(), 8000);
+        });
+    }
     {  // antialiasing of this view (its default: Preferences)
         QAction* aa = bar->addAction(icons::antialiasing(), "Antialiasing");
         aa->setCheckable(true);

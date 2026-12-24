@@ -1229,6 +1229,34 @@ QIcon cutPlane() {
     return render([](QPainter& p) { paintCutCube(p, 3); });  // (crisp when the icons are pixelated)
 }
 
+QIcon zebra() {
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QPainterPath ball;
+        ball.addEllipse(QPointF(32, 32), 26, 26);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::white);
+        p.drawPath(ball);
+        p.save();
+        p.setClipPath(ball);
+        p.setBrush(QColor(30, 36, 48));
+        for (int k = -3; k <= 3; ++k) {  // bands bent like reflections on a ball
+            QPainterPath band;
+            const double y = 32 + 9 * k;
+            band.moveTo(0, y - 2.5);
+            band.cubicTo(20, y - 2.5 - 6 * k, 44, y - 2.5 - 6 * k, 64, y - 2.5);
+            band.lineTo(64, y + 2.5);
+            band.cubicTo(44, y + 2.5 - 6 * k, 20, y + 2.5 - 6 * k, 0, y + 2.5);
+            band.closeSubpath();
+            p.drawPath(band);
+        }
+        p.restore();
+        p.setPen(QPen(QColor(30, 36, 48), 3));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(ball);
+    }, true);
+}
+
 QIcon antialiasing() {
     return render([](QPainter& p) {
         const QColor ink(30, 36, 48);
