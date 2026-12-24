@@ -2267,5 +2267,84 @@
     "caption": "A small box laid on a big one's top, flush with its side (the second mate still open: 1 degree of freedom left once OK)."
    }
   }
+ },
+ "Flange": {
+  "about": "Sheet metal: a flange bent along a straight edge of a plate (a planar face with a parallel face behind it: the plate's thickness is found by itself). The plate's side along the edge is turned about the bend axis by the angle, with the inner bend radius, towards the face the edge is on (or the other way), then goes on straight by the length. The object is changed in place (or a copy is made).",
+  "tabs": {
+   "": {
+    "text": "Click a straight edge on a plate's big face; the length is measured from the end of the bend.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.1
+      }
+     },
+     {
+      "op": "Flange",
+      "inputs": {
+       "edge": [
+        "$1:edge_6"
+       ]
+      },
+      "values": {
+       "length": 0.5,
+       "angle": 90,
+       "radius": 0.1
+      },
+      "open": true
+     }
+    ],
+    "caption": "A 90-degree flange 0.5 long, inner radius 0.1, along a plate's edge."
+   }
+  }
+ },
+ "Unfold": {
+  "about": "Sheet metal: the plate laid flat (a new object), the face clicked staying in place. Every bend (a cylindrical face between two plates) becomes a flat strip as long as the neutral fiber: (inner radius + K x thickness) x the bend's angle. The K-factor says where the neutral fiber lies in the thickness (0.5: in the middle; smaller for tight bends, 0.3 to 0.45 is common).",
+  "tabs": {
+   "": {
+    "text": "Click a planar face of the plate (it stays where it is); bends on flanges of flanges are unfolded too.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.1
+      }
+     },
+     {
+      "op": "Flange",
+      "inputs": {
+       "edge": [
+        "$1:edge_6"
+       ]
+      },
+      "values": {
+       "length": 0.5,
+       "angle": 90,
+       "radius": 0.1
+      }
+     },
+     {
+      "op": "Unfold",
+      "inputs": {
+       "base": [
+        "$2:face_9"
+       ]
+      },
+      "values": {
+       "k": 0.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "A plate with a flange (yellow) and its flat pattern (magenta), 2 + 0.236 + 0.5 long."
+   }
+  }
  }
 }

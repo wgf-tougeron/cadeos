@@ -405,4 +405,12 @@ TopoDS_Shape block(const TopoDS_Shape& face1, const TopoDS_Shape& face2, QString
 /// profiles (breaks at each profile). Result: a face or a shell.
 TopoDS_Shape filling(const std::vector<TopoDS_Shape>& profiles, bool smooth, QString* error);
 
+/// Sheet metal: a flange along a straight edge of a plate (a planar face with a parallel one behind it): bent by the
+/// angle (degrees) with that inner radius towards the face's side (down: the other side), then going on by the length.
+TopoDS_Shape flange(const TopoDS_Shape& shape, const TopoDS_Shape& edge, double length, double angleDeg, double radius,
+                    bool down, QString* error = nullptr);
+/// Sheet metal: the plate unfolded flat, the face clicked staying in place; each bend (a cylindrical face) is laid flat
+/// over (inner radius + k x thickness) x its angle (the neutral fiber, k: the K-factor).
+TopoDS_Shape unfold(const TopoDS_Shape& shape, const TopoDS_Shape& baseFace, double kFactor, QString* error = nullptr);
+
 }  // namespace build

@@ -4880,4 +4880,240 @@ TopoDS_Shape make(PrimKind kind, const std::vector<TopoDS_Shape>& inputs, QStrin
     return fail(error, "This kind of object cannot be built.");
 }
 
+
+// --- Sheet metal ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// A planar face's outward normal (its orientation taken into account) and a point of it.
+bool planeOf(const TopoDS_Face& f, gp_Pnt& p, gp_Dir& n) {
+    BRepAdaptor_Surface s(f);
+    if (s.GetType() != GeomAbs_Plane) return false;
+    n = s.Plane().Axis().Direction();
+    if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(f, props);
+    p = props.CentreOfMass();
+    return true;
+}
+
+/// The plate's thickness at a planar face: the nearest planar face facing the other way, parallel.
+double plateThickness(const TopoDS_Shape& solid, const TopoDS_Face& face) {
+    gp_Pnt p;
+    gp_Dir n;
+    if (!planeOf(face, p, n)) return 0;
+    double best = 0;
+    for (TopExp_Explorer ex(solid, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face& g = TopoDS::Face(ex.Current());
+        gp_Pnt q;
+        gp_Dir m;
+        if (g.IsSame(face) || !planeOf(g, q, m) || m.Dot(n) > -0.999999) continue;
+        const double d = gp_Vec(q, p).Dot(gp_Vec(n));  // (face p above q along n)
+        if (d > 1e-9 && (best == 0 || d < best)) best = d;
+    }
+    return best;
+}
+
+}  // namespace
+
+TopoDS_Shape flange(const TopoDS_Shape& shape, const TopoDS_Shape& edgeShape, double length, double angleDeg,
+                    double radius, bool down, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (edgeShape.IsNull() || edgeShape.ShapeType() != TopAbs_EDGE) return fail("Click a straight edge of the plate.");
+    const TopoDS_Edge& edge = TopoDS::Edge(edgeShape);
+    BRepAdaptor_Curve curve(edge);
+    if (curve.GetType() != GeomAbs_Line) return fail("The edge must be straight.");
+    if (radius < 0) return fail("The bend radius cannot be negative.");
+    if (std::abs(angleDeg) < 1e-9 || std::abs(angleDeg) >= 180) return fail("The angle must be between 0 and 180 degrees.");
+    // The plate's big face along the edge (planar, the plate thicker than nothing) and the side wall (the other face).
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    const int index = edgeFaces.FindIndex(edge);
+    if (index == 0) return fail("The edge is not of this object.");
+    TopoDS_Face big, side;
+    double thickness = 0;
+    for (const TopoDS_Shape& f : edgeFaces(index)) {
+        const double t = plateThickness(shape, TopoDS::Face(f));
+        if (t > 0 && (big.IsNull() || t < thickness)) big = TopoDS::Face(f), thickness = t;
+    }
+    if (big.IsNull()) return fail("The edge must lie on a plate's face (a planar face with a parallel one behind it).");
+    for (const TopoDS_Shape& f : edgeFaces(index))
+        if (!f.IsSame(big)) side = TopoDS::Face(f);
+    gp_Pnt bigPoint, sidePoint;
+    gp_Dir n, s;
+    if (side.IsNull() || !planeOf(side, sidePoint, s) || std::abs(s.Dot(gp_Vec(planeOf(big, bigPoint, n) ? n : gp::DZ()))) > 1e-6)
+        return fail("The plate's side along the edge must be a planar face square to it.");
+    planeOf(big, bigPoint, n);
+    // The bend axis: along the edge, on the inner side of the bend (the big face's side, or the other with Down).
+    const gp_Pnt a = curve.Value(curve.FirstParameter());
+    const gp_Dir along = curve.Line().Direction();
+    const gp_Pnt axisPoint = down ? a.Translated(gp_Vec(n) * -(thickness + radius)) : a.Translated(gp_Vec(n) * radius);
+    gp_Ax1 axis(axisPoint, along);
+    // Turned the way that takes the side wall out of the plate first (its outward normal s turning towards n, or -n).
+    const double angle = angleDeg * M_PI / 180;
+    gp_Trsf turn;
+    turn.SetRotation(axis, angle);
+    const gp_Dir turned = s.Transformed(turn);
+    if (turned.Dot(down ? n.Reversed() : n) < s.Dot(down ? n.Reversed() : n)) axis.Reverse();
+    turn.SetRotation(axis, angle);
+    try {
+        TopoDS_Shape bend;
+        if (radius > 1e-12) {
+            BRepPrimAPI_MakeRevol revol(side, axis, angle);
+            if (!revol.IsDone()) return fail("The bend could not be made.");
+            bend = revol.Shape();
+        }
+        const TopoDS_Shape end = side.Moved(TopLoc_Location(turn));
+        TopoDS_Shape wall;
+        if (length > 1e-12) {
+            BRepPrimAPI_MakePrism prism(end, gp_Vec(s.Transformed(turn)) * length);
+            if (!prism.IsDone()) return fail("The flange could not be made.");
+            wall = prism.Shape();
+        }
+        TopoDS_Shape result = shape;
+        for (const TopoDS_Shape& piece : {bend, wall}) {
+            if (piece.IsNull()) continue;
+            BRepAlgoAPI_Fuse fuse(result, piece);
+            if (!fuse.IsDone()) return fail("The flange could not be joined to the plate.");
+            result = fuse.Shape();
+        }
+        ShapeUpgrade_UnifySameDomain unify(result, true, true, true);
+        unify.Build();
+        return unify.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(QString("The flange failed: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape unfold(const TopoDS_Shape& shape, const TopoDS_Shape& baseShape, double kFactor, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (baseShape.IsNull() || baseShape.ShapeType() != TopAbs_FACE) return fail("Click the face that stays in place.");
+    const TopoDS_Face base = TopoDS::Face(baseShape);
+    gp_Pnt basePoint;
+    gp_Dir baseNormal;
+    if (!planeOf(base, basePoint, baseNormal)) return fail("The face that stays must be planar.");
+    const double t = plateThickness(shape, base);
+    if (t <= 0) return fail("No parallel face behind the one clicked: is it a plate?");
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    // Walk the skin the base face is on: planar faces and the bends (cylinders) between them, each brought flat.
+    struct Item {
+        TopoDS_Face face;
+        gp_Trsf toFlat;
+    };
+    std::vector<Item> queue{{base, gp_Trsf()}};
+    TopTools_MapOfShape seen;
+    seen.Add(base);
+    std::vector<TopoDS_Shape> flat;
+    int bends = 0;
+    for (size_t k = 0; k < queue.size(); ++k) {
+        const Item item = queue[k];
+        flat.push_back(item.face.Moved(TopLoc_Location(item.toFlat)));
+        gp_Pnt fp;
+        gp_Dir fn;
+        if (!planeOf(item.face, fp, fn)) continue;
+        for (TopExp_Explorer ex(item.face, TopAbs_EDGE); ex.More(); ex.Next()) {
+            const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+            BRepAdaptor_Curve ec(e);
+            if (ec.GetType() != GeomAbs_Line) continue;
+            const int i = edgeFaces.FindIndex(e);
+            if (i == 0) continue;
+            for (const TopoDS_Shape& other : edgeFaces(i)) {
+                if (seen.Contains(other)) continue;
+                const TopoDS_Face bend = TopoDS::Face(other);
+                BRepAdaptor_Surface bs(bend);
+                if (bs.GetType() != GeomAbs_Cylinder) continue;
+                const gp_Cylinder cyl = bs.Cylinder();
+                const gp_Dir axisDir = cyl.Axis().Direction();
+                if (!axisDir.IsParallel(ec.Line().Direction(), 1e-6)) continue;
+                seen.Add(bend);
+                ++bends;
+                // The bend's angle, its inner radius (the outward normal pointing at the axis: the inner side).
+                const double theta = std::abs(bs.LastUParameter() - bs.FirstUParameter());
+                const double rs = cyl.Radius();
+                const gp_Pnt mid = bs.Value((bs.FirstUParameter() + bs.LastUParameter()) / 2,
+                                            (bs.FirstVParameter() + bs.LastVParameter()) / 2);
+                gp_Vec du, dv;
+                gp_Pnt tmp;
+                bs.D1((bs.FirstUParameter() + bs.LastUParameter()) / 2, (bs.FirstVParameter() + bs.LastVParameter()) / 2, tmp, du, dv);
+                gp_Vec outward = du.Crossed(dv);
+                if (bend.Orientation() == TopAbs_REVERSED) outward.Reverse();
+                const gp_Lin axisLine(cyl.Axis());
+                const gp_Vec toAxis(mid, ElCLib::Value(ElCLib::Parameter(axisLine, mid), axisLine));
+                const bool inner = outward.Dot(toAxis) > 0;
+                const double rInner = inner ? rs : rs - t;
+                const double allowance = (rInner + kFactor * t) * theta;
+                // Away from the flat face, in its plane, square to the edge.
+                const gp_Pnt ea = ec.Value(ec.FirstParameter()), eb = ec.Value(ec.LastParameter());
+                gp_Vec away = gp_Vec(fn).Crossed(gp_Vec(axisDir));
+                const gp_Lin edgeLine(ea, gp_Dir(gp_Vec(ea, eb)));
+                if (gp_Vec(ElCLib::Value(ElCLib::Parameter(edgeLine, fp), edgeLine), fp).Dot(away) > 0) away.Reverse();
+                away.Normalize();
+                // The bend's strip, flat.
+                BRepBuilderAPI_MakePolygon strip(ea, eb, eb.Translated(away * allowance), ea.Translated(away * allowance), true);
+                BRepBuilderAPI_MakeFace stripFace(strip.Wire(), true);
+                if (stripFace.IsDone()) flat.push_back(stripFace.Face().Moved(TopLoc_Location(item.toFlat)));
+                // The planar faces after the bend: turned back about the axis, then moved by the allowance.
+                for (TopExp_Explorer bx(bend, TopAbs_EDGE); bx.More(); bx.Next()) {
+                    const TopoDS_Edge& e2 = TopoDS::Edge(bx.Current());
+                    BRepAdaptor_Curve c2(e2);
+                    if (c2.GetType() != GeomAbs_Line || e2.IsSame(e)) continue;
+                    const int j = edgeFaces.FindIndex(e2);
+                    if (j == 0) continue;
+                    for (const TopoDS_Shape& next : edgeFaces(j)) {
+                        if (seen.Contains(next)) continue;
+                        gp_Pnt np;
+                        gp_Dir nn;
+                        if (!planeOf(TopoDS::Face(next), np, nn)) continue;
+                        // The turn that makes it coplanar with the flat face and on the far side of the edge.
+                        gp_Trsf best;
+                        bool found = false;
+                        for (double sign : {1.0, -1.0}) {
+                            gp_Trsf r;
+                            r.SetRotation(cyl.Axis(), sign * theta);
+                            const gp_Dir rn = nn.Transformed(r);
+                            const gp_Pnt rp = np.Transformed(r);
+                            if (rn.Dot(fn) > 1 - 1e-6 && std::abs(gp_Vec(fp, rp).Dot(gp_Vec(fn))) < 1e-6 * (1 + t) * 1e3 &&
+                                gp_Vec(ea, rp).Dot(away) > 0) {
+                                best = r;
+                                found = true;
+                            }
+                        }
+                        if (!found) continue;
+                        gp_Trsf shift;
+                        shift.SetTranslation(away * allowance);
+                        seen.Add(next);
+                        queue.push_back({TopoDS::Face(next), item.toFlat * shift * best});
+                    }
+                }
+            }
+        }
+    }
+    if (bends == 0) return fail("No bend found from that face (a cylindrical face between plates).");
+    try {
+        // The flat faces joined, then made as thick as the plate (into the material: behind the base face).
+        TopoDS_Shape all = flat.front();
+        for (size_t i = 1; i < flat.size(); ++i) {
+            BRepAlgoAPI_Fuse fuse(all, flat[i]);
+            if (!fuse.IsDone()) return fail("The flat pattern could not be joined.");
+            all = fuse.Shape();
+        }
+        ShapeUpgrade_UnifySameDomain unify(all, true, true, true);
+        unify.Build();
+        BRepPrimAPI_MakePrism prism(unify.Shape(), gp_Vec(baseNormal) * -t);
+        if (!prism.IsDone()) return fail("The flat pattern could not be made thick.");
+        ShapeUpgrade_UnifySameDomain unify2(prism.Shape(), true, true, true);
+        unify2.Build();
+        return unify2.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(QString("The unfolding failed: %1").arg(e.GetMessageString()));
+    }
+}
+
 }  // namespace build
