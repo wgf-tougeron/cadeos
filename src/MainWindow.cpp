@@ -9469,6 +9469,13 @@ void MainWindow::startOp(Op op) {
             p->addChoice(fromFace, "iso", "Iso-line", {"U constant", "V constant"});
             p->addNumber(fromFace, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
             p->addOption(fromFace, "trim", "Trim to the face", true);
+            // Offset on a face: a curve at a constant distance from an edge, measured on the surface.
+            const int offset = p->addTab("Offset on face");
+            p->addField(offset, single("offsetEdge", "Edge", "click the edge to offset", TopAbs_EDGE));
+            p->addField(offset, single("offsetFace", "Face", "click the face it lies on", TopAbs_FACE));
+            p->addNumber(offset, "offsetDistance", "Distance (on the surface)", prim::baseSize() / 10, -1e12, 1e12, 6,
+                         prim::baseSize() / 50);
+            p->addOption(offset, "offsetFlip", "The other side");
             break;
         }
         case Op::Wire: {
@@ -10922,6 +10929,13 @@ void MainWindow::updateOpNow() {
         }
         case Op::Edge:
             kind = PrimKind::Edge;
+            if (tab == 2) {  // at a distance from an edge, on a face
+                if (p->shape("offsetEdge").IsNull()) need = "Click the edge to offset.";
+                else if (p->shape("offsetFace").IsNull()) need = "Click the face it lies on.";
+                else shape = build::offsetOnFace(p->shape("offsetEdge"), p->shape("offsetFace"), p->number("offsetDistance"),
+                                                 p->option("offsetFlip"), &error);
+                break;
+            }
             if (tab == 1) {  // iso-line of each face
                 const bool uConstant = p->choice("iso") == 0;
                 const auto faces = p->shapes("faces");

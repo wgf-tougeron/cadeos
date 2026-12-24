@@ -263,6 +263,9 @@ TopoDS_Shape deformFace(const TopoDS_Shape& face, const std::vector<std::pair<gp
                         int detail, QString* error);
 /// The outward normal of a face at the point of it nearest to `p` (null vector if none).
 gp_Vec faceNormalAt(const TopoDS_Shape& face, const gp_Pnt& p);
+/// A curve on a face at a constant distance from an edge on it, measured on the surface (each point walked away
+/// from the edge across it, in small steps staying on the surface); `flip`: the other side. An edge.
+TopoDS_Shape offsetOnFace(const TopoDS_Shape& edge, const TopoDS_Shape& face, double distance, bool flip, QString* error);
 TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error);
 /// A Gordon surface through a network of curves: every profile crosses every guide; the surface goes exactly through
 /// all of them (the profiles' loft plus the guides' loft minus the surface through their crossings).

@@ -1548,6 +1548,83 @@ TopoDS_Shape deformFace(const TopoDS_Shape& faceShape, const std::vector<std::pa
     }
 }
 
+TopoDS_Shape offsetOnFace(const TopoDS_Shape& edgeShape, const TopoDS_Shape& faceShape, double distance, bool flip, QString* error) {
+    TopExp_Explorer ex(edgeShape, TopAbs_EDGE);
+    if (!ex.More()) return fail(error, "Click the edge to offset.");
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Click the face it lies on.");
+    if (std::abs(distance) < 1e-12) return fail(error, "A distance, please (not 0).");
+    try {
+        const TopoDS_Edge edge = TopoDS::Edge(ex.Current());
+        const TopoDS_Face face = TopoDS::Face(faceShape);
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+        BRepAdaptor_Surface adaptor(face);
+        BRepTopAdaptor_FClass2d inside(face, 1e-7);
+        BRepAdaptor_Curve curve(edge);
+        const int n = 50, steps = 40;
+        const double h = std::abs(distance) / steps;
+        // The way into the face (decided once, at the middle): a small step that way stays in it.
+        auto normalAt = [&](const gp_Pnt& p, double& u, double& v) {
+            GeomAPI_ProjectPointOnSurf on(p, surface);
+            if (on.NbPoints() == 0) return gp_Vec(0, 0, 0);
+            on.LowerDistanceParameters(u, v);
+            BRepLProp_SLProps props(adaptor, u, v, 1, 1e-9);
+            if (!props.IsNormalDefined()) return gp_Vec(0, 0, 0);
+            gp_Vec nrm(props.Normal());
+            if (face.Orientation() == TopAbs_REVERSED) nrm.Reverse();
+            return nrm;
+        };
+        double sideSign = 1;
+        {
+            gp_Pnt p;
+            gp_Vec t;
+            curve.D1((curve.FirstParameter() + curve.LastParameter()) / 2, p, t);
+            double u = 0, v = 0;
+            const gp_Vec nrm = normalAt(p, u, v);
+            const gp_Vec d = nrm.Crossed(t).Normalized();
+            const gp_Pnt q = p.Translated(d * h);
+            double qu = 0, qv = 0;
+            normalAt(q, qu, qv);
+            if (inside.Perform(gp_Pnt2d(qu, qv)) != TopAbs_IN) sideSign = -1;
+        }
+        if (flip) sideSign = -sideSign;
+        if (distance < 0) sideSign = -sideSign;
+        Handle(TColgp_HArray1OfPnt) points = new TColgp_HArray1OfPnt(1, n + 1);
+        for (int i = 0; i <= n; ++i) {
+            const double s = curve.FirstParameter() + (curve.LastParameter() - curve.FirstParameter()) * i / n;
+            gp_Pnt p;
+            gp_Vec t;
+            curve.D1(s, p, t);
+            if (t.Magnitude() < 1e-15) return fail(error, "The edge has no tangent at a point.");
+            double u = 0, v = 0;
+            gp_Vec nrm = normalAt(p, u, v);
+            if (nrm.Magnitude() < 1e-15) return fail(error, "The edge is not on the face.");
+            gp_Vec d = nrm.Crossed(t).Normalized() * sideSign;
+            // Walked on the surface: a step along the direction, back onto the surface, the direction kept in its
+            // tangent plane (a geodesic-like path, across the edge).
+            for (int k = 0; k < steps; ++k) {
+                const gp_Pnt next = p.Translated(d * h);
+                double nu = 0, nv = 0;
+                const gp_Vec nn = normalAt(next, nu, nv);
+                if (nn.Magnitude() < 1e-15) return fail(error, "The offset leaves the surface.");
+                const gp_Pnt onIt = surface->Value(nu, nv);
+                gp_Vec step(p, onIt);
+                p = onIt;
+                if (step.Magnitude() < 1e-15) break;
+                gp_Vec dir = step - nn * step.Dot(nn);  // (in the new tangent plane)
+                if (dir.Magnitude() < 1e-15) break;
+                d = dir.Normalized();
+            }
+            points->SetValue(i + 1, p);
+        }
+        GeomAPI_Interpolate interpolate(points, Standard_False, 1e-9);
+        interpolate.Perform();
+        if (!interpolate.IsDone()) return fail(error, "The offset curve cannot be made.");
+        return BRepBuilderAPI_MakeEdge(interpolate.Curve()).Edge();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {
     try {
         TopTools_IndexedMapOfShape all;
