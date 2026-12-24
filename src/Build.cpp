@@ -36,6 +36,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <GeomAPI_PointsToBSplineSurface.hxx>
 #include <deque>
 #include <ShapeAnalysis_Surface.hxx>
 #include <BRepFill.hxx>
@@ -1728,6 +1729,163 @@ TopoDS_Shape silhouette(const TopoDS_Shape& shape, const gp_Dir& direction, int 
     }
     if (count == 0) return fail(error, "No silhouette for that direction (no face turns parallel to it).");
     return lines;
+}
+
+TopoDS_Shape fitSurface(const std::vector<gp_Pnt>& points, int grid, double tolerance, double* deviation, QString* error) {
+    if (points.size() < 9) return fail(error, "Nine points at least.");
+    try {
+        // The mean plane: the centroid and the axes of least / most spread (a 3 x 3 covariance, Jacobi).
+        gp_XYZ c(0, 0, 0);
+        for (const gp_Pnt& p : points) c += p.XYZ();
+        c /= double(points.size());
+        double m[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+        for (const gp_Pnt& p : points) {
+            const gp_XYZ d = p.XYZ() - c;
+            const double v[3] = {d.X(), d.Y(), d.Z()};
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b) m[a][b] += v[a] * v[b];
+        }
+        double e[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        for (int sweep = 0; sweep < 50; ++sweep)
+            for (int p = 0; p < 2; ++p)
+                for (int q = p + 1; q < 3; ++q) {
+                    if (std::abs(m[p][q]) < 1e-18) continue;
+                    const double theta = 0.5 * std::atan2(2 * m[p][q], m[q][q] - m[p][p]);
+                    const double cs = std::cos(theta), sn = std::sin(theta);
+                    for (int k = 0; k < 3; ++k) {
+                        const double mkp = m[k][p], mkq = m[k][q];
+                        m[k][p] = cs * mkp - sn * mkq;
+                        m[k][q] = sn * mkp + cs * mkq;
+                    }
+                    for (int k = 0; k < 3; ++k) {
+                        const double mpk = m[p][k], mqk = m[q][k];
+                        m[p][k] = cs * mpk - sn * mqk;
+                        m[q][k] = sn * mpk + cs * mqk;
+                    }
+                    for (int k = 0; k < 3; ++k) {
+                        const double ekp = e[k][p], ekq = e[k][q];
+                        e[k][p] = cs * ekp - sn * ekq;
+                        e[k][q] = sn * ekp + cs * ekq;
+                    }
+                }
+        int smallest = 0;
+        for (int k = 1; k < 3; ++k)
+            if (m[k][k] < m[smallest][smallest]) smallest = k;
+        const int ax1 = (smallest + 1) % 3, ax2 = (smallest + 2) % 3;
+        const gp_Vec normal(e[0][smallest], e[1][smallest], e[2][smallest]), xdir(e[0][ax1], e[1][ax1], e[2][ax1]);
+        const gp_Vec ydir = normal.Crossed(xdir);
+        // In the plane's coordinates: (x, y) and the height h.
+        std::vector<std::array<double, 3>> local;
+        double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+        for (const gp_Pnt& p : points) {
+            const gp_Vec d(gp_Pnt(c), p);
+            const double x = d.Dot(xdir), y = d.Dot(ydir), h = d.Dot(normal);
+            local.push_back({x, y, h});
+            x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        }
+        if (x1 - x0 < 1e-12 || y1 - y0 < 1e-12) return fail(error, "The points are on a line.");
+        grid = std::clamp(grid, 4, 200);
+        const int n = grid;
+        // Heights at the grid's nodes: the points' near them weighted by the inverse squared distance (the nearest
+        // cells' points: the cells about each node, wider while empty).
+        std::vector<std::vector<int>> cells(size_t(n * n));
+        auto cellOf = [&](double x, double y) {
+            const int i = std::clamp(int((x - x0) / (x1 - x0) * n), 0, n - 1), j = std::clamp(int((y - y0) / (y1 - y0) * n), 0, n - 1);
+            return i * n + j;
+        };
+        for (size_t k = 0; k < local.size(); ++k) cells[size_t(cellOf(local[k][0], local[k][1]))].push_back(int(k));
+        TColgp_Array2OfPnt nodes(1, n + 1, 1, n + 1);
+        for (int i = 0; i <= n; ++i)
+            for (int j = 0; j <= n; ++j) {
+                const double x = x0 + (x1 - x0) * i / n, y = y0 + (y1 - y0) * j / n;
+                // The points near the node (the cells about it, wider until there are enough), a quadratic
+                // h = a + b dx + c dy + d dx^2 + e dx dy + f dy^2 fitted to them (weighted least squares): h = a.
+                std::vector<int> near;
+                for (int ring = 1; ring <= n && near.size() < 12; ++ring) {
+                    near.clear();
+                    for (int a = std::max(0, i - ring); a < std::min(n, i + ring); ++a)
+                        for (int b = std::max(0, j - ring); b < std::min(n, j + ring); ++b)
+                            for (int k : cells[size_t(a * n + b)]) near.push_back(k);
+                }
+                const double cell = std::max((x1 - x0), (y1 - y0)) / n;
+                double ata[6][6] = {}, atb[6] = {};
+                double sw = 0, sh = 0;
+                for (int k : near) {
+                    const double dx = local[size_t(k)][0] - x, dy = local[size_t(k)][1] - y, hz = local[size_t(k)][2];
+                    const double r2 = (dx * dx + dy * dy) / (cell * cell);
+                    const double w = std::exp(-r2 / 2);
+                    const double row[6] = {1, dx, dy, dx * dx, dx * dy, dy * dy};
+                    for (int a = 0; a < 6; ++a) {
+                        atb[a] += w * row[a] * hz;
+                        for (int b = 0; b < 6; ++b) ata[a][b] += w * row[a] * row[b];
+                    }
+                    const double wi = 1 / (dx * dx + dy * dy + 1e-18);
+                    sw += wi;
+                    sh += wi * hz;
+                }
+                double h = sw > 0 ? sh / sw : 0;  // (if the quadratic cannot be solved: the inverse distance mean)
+                {
+                    double A[6][7];
+                    for (int a = 0; a < 6; ++a) {
+                        for (int b = 0; b < 6; ++b) A[a][b] = ata[a][b] + (a == b ? 1e-12 : 0);
+                        A[a][6] = atb[a];
+                    }
+                    // Points on every side of the node: the quadratic; otherwise (a border, a corner) a plane only (its
+                    // extrapolation stays tame).
+                    int left = 0, right = 0, below = 0, above = 0;
+                    for (int k : near) {
+                        const double dx = local[size_t(k)][0] - x, dy = local[size_t(k)][1] - y;
+                        left += dx < 0, right += dx > 0, below += dy < 0, above += dy > 0;
+                    }
+                    const int unknowns = std::min({left, right, below, above}) >= 3 && near.size() >= 12 ? 6 : 3;
+                    for (int a = unknowns; a < 6; ++a) {  // (the quadratic terms out: their rows and columns neutral)
+                        for (int b = 0; b < 7; ++b) A[a][b] = 0;
+                        for (int b = 0; b < 6; ++b) A[b][a] = 0;
+                        A[a][a] = 1;
+                    }
+                    bool ok = near.size() >= size_t(unknowns);
+                    for (int col = 0; col < 6 && ok; ++col) {
+                        int pivot = col;
+                        for (int r = col + 1; r < 6; ++r)
+                            if (std::abs(A[r][col]) > std::abs(A[pivot][col])) pivot = r;
+                        if (std::abs(A[pivot][col]) < 1e-14) {
+                            ok = false;
+                            break;
+                        }
+                        for (int c2 = 0; c2 < 7; ++c2) std::swap(A[col][c2], A[pivot][c2]);
+                        for (int r = 0; r < 6; ++r) {
+                            if (r == col) continue;
+                            const double f = A[r][col] / A[col][col];
+                            for (int c2 = col; c2 < 7; ++c2) A[r][c2] -= f * A[col][c2];
+                        }
+                    }
+                    if (ok) h = A[0][6] / A[0][0];
+                }
+                nodes(i + 1, j + 1) = gp_Pnt(c + xdir.XYZ() * x + ydir.XYZ() * y + normal.XYZ() * h);
+            }
+        // Through the grid's nodes (already smoothed by their local fits): an interpolation, no wiggle between them;
+        // the tolerance: an approximation instead when the nodes are many.
+        GeomAPI_PointsToBSplineSurface fit;
+        if (n <= 60) fit.Interpolate(nodes);
+        else fit.Init(nodes, 3, 8, GeomAbs_C2, std::max(tolerance, 1e-9));
+        if (!fit.IsDone()) return fail(error, "No surface could be fitted to these points.");
+        const Handle(Geom_BSplineSurface) surface = fit.Surface();
+        if (deviation) {
+            double worst = 0;
+            const size_t step = std::max<size_t>(1, points.size() / 2000);  // (a sample of the points)
+            ShapeAnalysis_Surface sas(surface);  // (a robust projection: the nearest point, not a far local one)
+            for (size_t k = 0; k < points.size(); k += step) {
+                sas.ValueOfUV(points[k], 1e-9);
+                worst = std::max(worst, sas.Gap());
+            }
+            *deviation = worst;
+        }
+        BRepBuilderAPI_MakeFace face(surface, 1e-7);
+        if (!face.IsDone()) return fail(error, "The fitted face cannot be made.");
+        return face.Face();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
 }
 
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {

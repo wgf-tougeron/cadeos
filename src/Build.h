@@ -263,6 +263,10 @@ TopoDS_Shape deformFace(const TopoDS_Shape& face, const std::vector<std::pair<gp
                         int detail, QString* error);
 /// The outward normal of a face at the point of it nearest to `p` (null vector if none).
 gp_Vec faceNormalAt(const TopoDS_Shape& face, const gp_Pnt& p);
+/// A surface fitted to points (a scan, a mesh's nodes): over their mean plane, a `grid` x `grid` field of heights
+/// (empty cells from the nearest points), approximated by a B-spline within `tolerance`; `deviation`: the largest
+/// distance of the points to it. For sheets seen from one side (heights over a plane).
+TopoDS_Shape fitSurface(const std::vector<gp_Pnt>& points, int grid, double tolerance, double* deviation, QString* error);
 /// A curve on a face at a constant distance from an edge on it, measured on the surface (each point walked away
 /// from the edge across it, in small steps staying on the surface); `flip`: the other side. An edge.
 TopoDS_Shape offsetOnFace(const TopoDS_Shape& edge, const TopoDS_Shape& face, double distance, bool flip, QString* error);

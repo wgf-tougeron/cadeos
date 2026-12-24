@@ -1912,6 +1912,7 @@ void MainWindow::createActions() {
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Ruled surface", this, [this] { startOp(Op::Ruled); }));
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Blend", this, [this] { startOp(Op::Blend); }));
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Deform face", this, [this] { startOp(Op::Deform); }));
+    generateActs.push_back(generateMenu->addAction(icons::filling(), "Fit surface", this, [this] { startOp(Op::FitSurface); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");
@@ -6525,7 +6526,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9737,6 +9738,11 @@ void MainWindow::startOp(Op op) {
             p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
             break;
         }
+        case Op::FitSurface:  // a surface fitted to points: vertices, point clouds, imported meshes
+            p->addField(-1, {"points", "Points", "click the points, point clouds or imported meshes", K::Set, {}, userMode, true, false});
+            p->addInteger(-1, "grid", "Grid (each way)", 20);
+            p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-3, 0, 1e9, 6, prim::baseSize() * 1e-3);
+            break;
         case Op::Deform: {  // a face pulled at points (its control points moved as little as they can)
             p->addField(-1, single("face", "Face", "click the face to deform", TopAbs_FACE));
             p->addField(-1, {"points", "Pulled points", "click points on the face (G: made on the fly)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
@@ -11478,6 +11484,32 @@ void MainWindow::updateOpNow() {
             Quantity_Color::ColorFromHex("#e04cb8", custom->color);
             custom->setShape(square);
             baseName = "CuttingPlane";
+            break;
+        }
+        case Op::FitSurface: {
+            kind = PrimKind::Face;
+            baseName = "Fitted";
+            std::vector<gp_Pnt> points;
+            for (const TopoDS_Shape& s : p->shapes("points")) {
+                if (const Part* part = wholePartOf(s); part && !part->deadMesh.isEmpty()) {  // an imported mesh: its nodes
+                    if (MeshState* m = freshMesh(const_cast<Part*>(part)))
+                        for (const meshview::Mesh::Face& f : m->mesh->faces)
+                            for (int i = 1; i <= f.triangulation->NbNodes(); ++i)
+                                points.push_back(f.triangulation->Node(i).Transformed(part->placement));
+                    continue;
+                }
+                TopTools_IndexedMapOfShape vertices;
+                TopExp::MapShapes(s, TopAbs_VERTEX, vertices);
+                for (int i = 1; i <= vertices.Extent(); ++i) points.push_back(BRep_Tool::Pnt(TopoDS::Vertex(vertices(i))));
+            }
+            if (points.empty()) {
+                need = "Click the points (vertices, a point cloud, an imported mesh).";
+                break;
+            }
+            double deviation = 0;
+            shape = build::fitSurface(points, int(std::lround(p->number("grid"))), p->number("tolerance"), &deviation, &error);
+            if (!shape.IsNull())
+                extra << QString("(%1 points, the farthest at %2)").arg(points.size()).arg(QString::number(deviation, 'g', 3));
             break;
         }
         case Op::Deform: {
