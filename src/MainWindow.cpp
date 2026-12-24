@@ -1913,6 +1913,7 @@ void MainWindow::createActions() {
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Blend", this, [this] { startOp(Op::Blend); }));
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Deform face", this, [this] { startOp(Op::Deform); }));
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Fit surface", this, [this] { startOp(Op::FitSurface); }));
+    generateActs.push_back(generateMenu->addAction(icons::filling(), "Extend face", this, [this] { startOp(Op::Extend); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");
@@ -6526,7 +6527,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9738,6 +9739,12 @@ void MainWindow::startOp(Op op) {
             p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
             break;
         }
+        case Op::Extend:  // a face extended beyond one of its sides, tangent or with its curvature
+            p->addField(-1, single("face", "Face", "click the face to extend", TopAbs_FACE));
+            p->addField(-1, single("edge", "Side", "click the edge of the side to extend", TopAbs_EDGE));
+            p->addNumber(-1, "length", "Length", prim::baseSize() / 4, 0, 1e12, 6, prim::baseSize() / 20);
+            p->addChoice(-1, "continuity", "Continuity", {"The same surface", "Curvature (G2)", "Tangent (G1)"});
+            break;
         case Op::FitSurface:  // a surface fitted to points: vertices, point clouds, imported meshes
             p->addField(-1, {"points", "Points", "click the points, point clouds or imported meshes", K::Set, {}, userMode, true, false});
             p->addInteger(-1, "grid", "Grid (each way)", 20);
@@ -11484,6 +11491,15 @@ void MainWindow::updateOpNow() {
             Quantity_Color::ColorFromHex("#e04cb8", custom->color);
             custom->setShape(square);
             baseName = "CuttingPlane";
+            break;
+        }
+        case Op::Extend: {
+            kind = PrimKind::Face;
+            baseName = "Extended";
+            if (p->shape("face").IsNull()) need = "Click the face to extend.";
+            else if (p->shape("edge").IsNull()) need = "Click the edge of the side to extend.";
+            else shape = build::extendFace(p->shape("face"), p->shape("edge"), p->number("length"),
+                                           p->choice("continuity") == 0 ? 0 : p->choice("continuity") == 1 ? 2 : 1, &error);
             break;
         }
         case Op::FitSurface: {

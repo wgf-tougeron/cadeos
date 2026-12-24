@@ -3,7 +3,10 @@
     <file>operations.json</file>
     <file>images/chamfer-symmetric.png</file>
     <file>images/common.png</file>
+    <file>images/continuity.png</file>
+    <file>images/curvature-combs.png</file>
     <file>images/cut.png</file>
+    <file>images/draft-analysis.png</file>
     <file>images/extrusion-along-path.png</file>
     <file>images/extrusion-components.png</file>
     <file>images/extrusion-normal.png</file>

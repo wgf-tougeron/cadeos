@@ -1888,6 +1888,65 @@ TopoDS_Shape fitSurface(const std::vector<gp_Pnt>& points, int grid, double tole
     }
 }
 
+TopoDS_Shape extendFace(const TopoDS_Shape& faceShape, const TopoDS_Shape& edgeShape, double length, int continuity,
+                        QString* error) {
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Click the face to extend.");
+    TopExp_Explorer ex(edgeShape, TopAbs_EDGE);
+    if (!ex.More()) return fail(error, "Click the edge of the side to extend.");
+    if (length <= 0) return fail(error, "A length, please (more than 0).");
+    try {
+        const TopoDS_Face face = TopoDS::Face(faceShape);
+        const TopoDS_Edge edge = TopoDS::Edge(ex.Current());
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        // Which side: where the edge's curve on the face lies (its middle nearest to u0, u1, v0 or v1).
+        double f = 0, l = 0;
+        const Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(edge, face, f, l);
+        if (pc.IsNull()) return fail(error, "The edge is not one of the face's.");
+        const gp_Pnt2d mid = pc->Value((f + l) / 2);
+        const double du = u1 - u0, dv = v1 - v0;
+        const double sides[4] = {std::abs(mid.X() - u0) / du, std::abs(mid.X() - u1) / du, std::abs(mid.Y() - v0) / dv,
+                                 std::abs(mid.Y() - v1) / dv};
+        const int side = int(std::min_element(sides, sides + 4) - sides);
+        TopLoc_Location location;
+        const Handle(Geom_Surface) original = BRep_Tool::Surface(face, location);
+        if (continuity == 0) {  // the same surface: its parameters widened by the length (its speed at the side's middle)
+            const double uMid = side == 0 ? u0 : side == 1 ? u1 : (u0 + u1) / 2, vMid = side == 2 ? v0 : side == 3 ? v1 : (v0 + v1) / 2;
+            gp_Pnt p;
+            gp_Vec su, sv;
+            original->D1(uMid, vMid, p, su, sv);
+            const double speed = (side <= 1 ? su : sv).Magnitude();
+            if (speed < 1e-15) return fail(error, "The surface does not move there.");
+            const double d = length / speed;
+            double a0 = u0, a1 = u1, b0 = v0, b1 = v1;
+            (side == 0 ? a0 : side == 1 ? a1 : side == 2 ? b0 : b1) += (side == 0 || side == 2 ? -d : d);
+            double s0, s1, t0, t1;
+            original->Bounds(s0, s1, t0, t1);  // (not beyond what the surface has: a sphere's poles, a bounded surface)
+            if (!original->IsUPeriodic()) a0 = std::max(a0, s0), a1 = std::min(a1, s1);
+            if (!original->IsVPeriodic()) b0 = std::max(b0, t0), b1 = std::min(b1, t1);
+            BRepBuilderAPI_MakeFace made(original, a0, a1, b0, b1, 1e-7);
+            if (!made.IsDone()) return fail(error, "The extended face cannot be made.");
+            TopoDS_Shape result = made.Face().Moved(location);
+            if (face.Orientation() == TopAbs_REVERSED) result.Reverse();
+            return result;
+        }
+        Handle(Geom_BSplineSurface) s = GeomConvert::SurfaceToBSplineSurface(new Geom_RectangularTrimmedSurface(original, u0, u1, v0, v1));
+        if (s.IsNull()) return fail(error, "The face's surface cannot be made a B-spline.");
+        s = Handle(Geom_BSplineSurface)::DownCast(s->Copy());
+        if (!location.IsIdentity()) s->Transform(location.Transformation());
+        Handle(Geom_BoundedSurface) bounded = s;
+        GeomLib::ExtendSurfByLength(bounded, length, continuity >= 2 ? 2 : 1, side <= 1, side == 1 || side == 3);
+        if (bounded.IsNull()) return fail(error, "The surface cannot be extended.");
+        BRepBuilderAPI_MakeFace made(bounded, 1e-7);
+        if (!made.IsDone()) return fail(error, "The extended face cannot be made.");
+        TopoDS_Shape result = made.Face();
+        if (face.Orientation() == TopAbs_REVERSED) result.Reverse();
+        return result;
+    } catch (const Standard_Failure& f2) {
+        return fail(error, QString("OpenCascade error: %1").arg(f2.GetMessageString()));
+    }
+}
+
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {
     try {
         TopTools_IndexedMapOfShape all;

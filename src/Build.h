@@ -263,6 +263,10 @@ TopoDS_Shape deformFace(const TopoDS_Shape& face, const std::vector<std::pair<gp
                         int detail, QString* error);
 /// The outward normal of a face at the point of it nearest to `p` (null vector if none).
 gp_Vec faceNormalAt(const TopoDS_Shape& face, const gp_Pnt& p);
+/// A face extended beyond one of its sides (the one of `edge`) by `length`, its surface going on tangent (G1) or
+/// with its curvature (G2); the whole face to its new bounds.
+/// continuity: 2 curvature (G2), 1 tangent (G1), 0 the same surface (its own bounds widened: a cylinder stays one).
+TopoDS_Shape extendFace(const TopoDS_Shape& face, const TopoDS_Shape& edge, double length, int continuity, QString* error);
 /// A surface fitted to points (a scan, a mesh's nodes): over their mean plane, a `grid` x `grid` field of heights
 /// (empty cells from the nearest points), approximated by a B-spline within `tolerance`; `deviation`: the largest
 /// distance of the points to it. For sheets seen from one side (heights over a plane).
