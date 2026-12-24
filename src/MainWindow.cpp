@@ -1956,6 +1956,7 @@ void MainWindow::createActions() {
     measureActs.push_back(measureMenu->addAction(icons::normal(), "Normal", this, [this] { startOp(Op::Normal); }));
     measureActs.push_back(measureMenu->addAction(icons::tangent(), "Tangent", this, [this] { startOp(Op::Tangent); }));
     measureActs.push_back(measureMenu->addAction(icons::curvature(), "Curvature", this, [this] { startOp(Op::Curvature); }));
+    measureActs.push_back(measureMenu->addAction(icons::zebra(), "Continuity", this, [this] { startOp(Op::Continuity); }));
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
     measureActs.push_back(measureMenu->addAction(icons::boundary(), "Get boundary shapes", this,
@@ -6520,7 +6521,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9707,6 +9708,13 @@ void MainWindow::startOp(Op op) {
             p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
             break;
         }
+        case Op::Continuity:  // across the edges shared by two faces: G0, G1, G2 measured, drawn while open
+            p->addField(-1, {"shapes", "Shapes", "click the objects (all their shared edges) or edges", K::Set, {}, userMode, true, false});
+            p->addInteger(-1, "samples", "Samples per edge", 20);
+            p->addNumber(-1, "gapTolerance", "G0: gap at most", prim::baseSize() * 1e-5, 0, 1e9, 8, prim::baseSize() * 1e-5);
+            p->addNumber(-1, "angleTolerance", "G1: angle at most (\u00b0)", 0.5, 0, 180, 3, 0.1);
+            p->addNumber(-1, "curvatureTolerance", "G2: curvature jump at most (%)", 10, 0, 1e9, 2, 1);
+            break;
         case Op::MergeFaces:  // each object: its faces on one surface made one (in place, or a copy)
             p->addField(-1, {"shapes", "Shapes", "click the objects", K::Set, {}, userMode, true});
             p->addOption(-1, "mergeEdges", "Merge edges too (those on one curve)", true);
@@ -10214,7 +10222,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Curvature;  // (an analysis: nothing made)
+        op == Op::Curvature || op == Op::Continuity;  // (an analysis: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -10802,6 +10810,7 @@ void MainWindow::updateOpNow() {
     }
     const int tab = p->currentTab();
     QString need, error, baseName;
+    QString analysis;  // an analysis's result (Curvature, Continuity): shown as a measured value, nothing made
     QString resultCopy;  // a measured value, every digit (the result's copy button)
     QStringList extra;
     TopoDS_Shape shape;
@@ -11353,6 +11362,67 @@ void MainWindow::updateOpNow() {
             baseName = "CuttingPlane";
             break;
         }
+        case Op::Continuity: {
+            const auto shapes = p->shapes("shapes");
+            if (shapes.empty()) {
+                need = "Click the objects (their shared edges) or the edges to check.";
+                break;
+            }
+            // Edges given: each in its object; objects: all their edges shared by two faces.
+            std::map<Part*, std::vector<TopoDS_Shape>> byOwner;
+            for (const TopoDS_Shape& s : shapes) {
+                int index = 0;
+                if (Part* whole = wholePartOf(s)) byOwner[whole];
+                else if (Part* owner = subShapeOwner(s, index)) byOwner[owner].push_back(s);
+            }
+            const double gapTol = p->number("gapTolerance"), angleTol = p->number("angleTolerance"),
+                         curvatureTol = p->number("curvatureTolerance") / 100;
+            BRep_Builder builder;
+            TopoDS_Compound good, g0, g1, g2;
+            for (TopoDS_Compound* c : {&good, &g0, &g1, &g2}) builder.MakeCompound(*c);
+            int edges = 0, bad0 = 0, bad1 = 0, bad2 = 0;
+            double worstGap = 0, worstAngle = 0, worstJump = 0;
+            QString worstName;
+            for (auto& [part, given] : byOwner) {
+                for (const build::EdgeContinuity& ec : build::continuity(part->shape, given, int(std::lround(p->number("samples"))))) {
+                    ++edges;
+                    if (ec.gap > gapTol) ++bad0;
+                    else if (ec.angle > angleTol) ++bad1;
+                    else if (ec.curvatureJump > curvatureTol) ++bad2;
+                    if (ec.angle > worstAngle) worstName = QString("%1:edge_%2").arg(part->name).arg(ec.edge);
+                    worstGap = std::max(worstGap, ec.gap);
+                    worstAngle = std::max(worstAngle, ec.angle);
+                    worstJump = std::max(worstJump, ec.curvatureJump);
+                    for (const build::ContinuitySample& sample : ec.samples) {
+                        TopoDS_Compound& c = sample.gap > gapTol ? g0 : sample.angle > angleTol ? g1
+                                             : sample.curvatureJump > curvatureTol ? g2 : good;
+                        builder.Add(c, BRepBuilderAPI_MakeVertex(sample.at).Vertex());
+                    }
+                }
+            }
+            if (edges == 0) {
+                need = "No edge shared by two faces there.";
+                break;
+            }
+            const std::pair<TopoDS_Compound*, Quantity_Color> colors[] = {
+                {&good, Quantity_Color(0.2, 0.75, 0.3, Quantity_TOC_RGB)}, {&g0, Quantity_Color(0.9, 0.1, 0.1, Quantity_TOC_RGB)},
+                {&g1, Quantity_Color(1.0, 0.55, 0.0, Quantity_TOC_RGB)}, {&g2, Quantity_Color(0.95, 0.85, 0.1, Quantity_TOC_RGB)}};
+            for (const auto& [shape, color] : colors) {
+                if (!TopoDS_Iterator(*shape).More()) continue;
+                Handle(AIS_Shape) dots = addOpMark(*shape, color, 1.0);
+                dots->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_BALL, color, 3.0));
+                myViewer->context()->Redisplay(dots, Standard_False);
+            }
+            QString text = QString("%1 edge%2: ").arg(edges).arg(edges > 1 ? "s" : "");
+            if (bad0 + bad1 + bad2 == 0) text += "all G2 (curvature-continuous). ";
+            else text += QString("%1 not joined (G0, red), %2 not tangent (G1, orange), %3 curvature jumps (G2, yellow). ")
+                             .arg(bad0).arg(bad1).arg(bad2);
+            text += QString("Largest gap %1, angle %2\u00b0, curvature jump %3%")
+                        .arg(QString::number(worstGap, 'g', 3), QString::number(worstAngle, 'g', 3), QString::number(worstJump * 100, 'g', 3));
+            if (!worstName.isEmpty() && worstAngle > angleTol) text += " (" + worstName + ")";
+            analysis = text + ".";
+            break;
+        }
         case Op::Curvature: {
             const auto shapes = p->shapes("shapes");
             if (shapes.empty()) {
@@ -11373,13 +11443,13 @@ void MainWindow::updateOpNow() {
                 build::curvatureCombs(all, 2, 1, &largest);
                 const double scale = largest > 1e-12 ? 0.2 * size / largest * p->number("combScale") : 0;
                 const TopoDS_Shape combs = build::curvatureCombs(all, int(std::lround(p->number("teeth"))), scale, &largest);
-                if (largest <= 1e-12) p->setResult("Straight: no curvature.");
-                else p->setResult(QString("Largest curvature %1 (smallest radius %2).")
+                if (largest <= 1e-12) analysis = "Straight: no curvature.";
+                else analysis = (QString("Largest curvature %1 (smallest radius %2).")
                                       .arg(NumberEdit::format(largest), NumberEdit::format(1 / largest)));
                 addOpMark(combs, teal, 1.0);
             } else if (tab == 1) {
                 addOpMark(build::faceNormals(all, int(std::lround(p->number("normalCount"))), p->number("normalLength") * size), teal, 1.0);
-                p->setResult(QString());
+                analysis = "Normals drawn.";
             } else {
                 const int measure = p->choice("measure");
                 const build::CurvatureMap map = build::curvatureMap(all, measure, 0.002 * size);
@@ -11418,7 +11488,7 @@ void MainWindow::updateOpNow() {
                     myOpMarks.push_back(prs);
                 }
                 static const char* names[] = {"Mean curvature", "Gaussian curvature", "Largest curvature", "Smallest radius"};
-                p->setResult(QString("%1: blue %2, green %3, red %4.").arg(names[std::clamp(measure, 0, 3)])
+                analysis = (QString("%1: blue %2, green %3, red %4.").arg(names[std::clamp(measure, 0, 3)])
                                  .arg(NumberEdit::format(low), NumberEdit::format((low + high) / 2), NumberEdit::format(high)));
             }
             break;
@@ -12559,7 +12629,8 @@ void MainWindow::updateOpNow() {
         return;
     }
     if (shape.IsNull()) {
-        p->setStatus(error.isEmpty() ? need : error, !error.isEmpty());
+        if (!analysis.isEmpty() && error.isEmpty() && need.isEmpty()) p->setResult(analysis);
+        else p->setStatus(error.isEmpty() ? need : error, !error.isEmpty());
         clearOpResult();
         return;
     }

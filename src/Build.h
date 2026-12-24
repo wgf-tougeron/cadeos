@@ -284,6 +284,19 @@ struct CurvatureMap {
     double low = 0, high = 0;
 };
 CurvatureMap curvatureMap(const TopoDS_Shape& shape, int measure, double deflection);
+/// Continuity across edges shared by two faces (the shape's, or the given edges'): at `samples` points along each,
+/// the gap between the two faces (G0), the angle between their normals (G1, degrees) and the jump of their normal
+/// curvature across the edge (G2, relative: |k1 - k2| / max(|k1|, |k2|), 0 when both are flat).
+struct ContinuitySample {
+    gp_Pnt at;
+    double gap = 0, angle = 0, curvatureJump = 0;
+};
+struct EdgeContinuity {
+    int edge = 0;  // its index in the shape's edge map (from 1)
+    std::vector<ContinuitySample> samples;
+    double gap = 0, angle = 0, curvatureJump = 0;  // the largest
+};
+std::vector<EdgeContinuity> continuity(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, int samples);
 /// A 3D path (cubic Bezier pieces, like a sketch's path): its nodes, each with a type, its handles' lengths (factors of
 /// a third of the distance to the next / previous node) and what it is tangent to (null: nothing; an edge: along it
 /// where it passes nearest; a face: in its tangent plane at the point of contact).

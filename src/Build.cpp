@@ -1043,6 +1043,100 @@ CurvatureMap curvatureMap(const TopoDS_Shape& shape, int measure, double deflect
     return map;
 }
 
+namespace {
+bool face1Reversed(const TopoDS_Face& f) { return f.Orientation() == TopAbs_REVERSED; }
+}  // namespace
+
+std::vector<EdgeContinuity> continuity(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, int samples) {
+    std::vector<EdgeContinuity> result;
+    samples = std::clamp(samples, 2, 1000);
+    TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
+    TopTools_IndexedMapOfShape edgeMap;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edgeMap);
+    std::vector<int> wanted;
+    if (given.empty()) {
+        for (int i = 1; i <= facesOf.Extent(); ++i) wanted.push_back(edgeMap.FindIndex(facesOf.FindKey(i)));
+    } else {
+        for (const TopoDS_Shape& g : given)
+            for (TopExp_Explorer e(g, TopAbs_EDGE); e.More(); e.Next())
+                if (const int i = edgeMap.FindIndex(e.Current()); i > 0) wanted.push_back(i);
+    }
+    // A face's normal and its normal curvature along a direction, at a point of an edge (from its curve on the face).
+    auto at = [](const TopoDS_Edge& edge, const TopoDS_Face& face, double t, gp_Pnt& p, gp_Vec& n, BRepLProp_SLProps*& keep,
+                 BRepAdaptor_Surface& surface) {
+        double f = 0, l = 0;
+        const Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(edge, face, f, l);
+        if (pc.IsNull()) return false;
+        const gp_Pnt2d uv = pc->Value(f + (l - f) * t);
+        keep = new BRepLProp_SLProps(surface, uv.X(), uv.Y(), 2, 1e-9);
+        if (!keep->IsNormalDefined()) return false;
+        p = keep->Value();
+        n = gp_Vec(keep->Normal());
+        if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+        return true;
+    };
+    auto normalCurvature = [](BRepLProp_SLProps& props, const gp_Dir& d) {
+        if (!props.IsCurvatureDefined()) return 0.0;
+        if (props.IsUmbilic()) return props.MeanCurvature();
+        gp_Dir dmax, dmin;
+        props.CurvatureDirections(dmax, dmin);
+        const double c = gp_Vec(d).Dot(gp_Vec(dmax)), s2 = gp_Vec(d).Dot(gp_Vec(dmin));
+        return props.MaxCurvature() * c * c + props.MinCurvature() * s2 * s2;
+    };
+    for (int index : wanted) {
+        if (index <= 0) continue;
+        const TopoDS_Edge& edge = TopoDS::Edge(edgeMap(index));
+        if (BRep_Tool::Degenerated(edge)) continue;
+        const int k = facesOf.FindIndex(edge);
+        if (k == 0 || facesOf(k).Extent() != 2) continue;  // (a free edge: no neighbour)
+        const TopoDS_Face f1 = TopoDS::Face(facesOf(k).First()), f2 = TopoDS::Face(facesOf(k).Last());
+        if (f1.IsSame(f2)) continue;  // (a seam: the same face on both sides)
+        EdgeContinuity ec;
+        ec.edge = index;
+        try {
+            BRepAdaptor_Surface s1(f1), s2(f2);
+            BRepAdaptor_Curve curve(edge);
+            for (int i = 0; i <= samples; ++i) {
+                const double t = double(i) / samples;
+                gp_Pnt p1, p2;
+                gp_Vec n1, n2;
+                BRepLProp_SLProps *a = nullptr, *b = nullptr;
+                const bool ok = at(edge, f1, t, p1, n1, a, s1) && at(edge, f2, t, p2, n2, b, s2);
+                if (ok) {
+                    ContinuitySample sample;
+                    sample.at = p1;
+                    sample.gap = p1.Distance(p2);
+                    double angle = n1.Angle(n2);
+                    sample.angle = angle * 180 / M_PI;
+                    // Across the edge, in the first face's tangent plane; the second face's curvature in the same sense.
+                    gp_Pnt q;
+                    gp_Vec tangent;
+                    curve.D1(curve.FirstParameter() + (curve.LastParameter() - curve.FirstParameter()) * t, q, tangent);
+                    const gp_Vec across = n1.Crossed(tangent);
+                    if (across.Magnitude() > 1e-12) {
+                        const gp_Dir d(across);
+                        double k1 = normalCurvature(*a, d), k2 = normalCurvature(*b, d);
+                        if (face1Reversed(f1)) k1 = -k1;
+                        if (face1Reversed(f2)) k2 = -k2;
+                        const double big = std::max(std::abs(k1), std::abs(k2));
+                        sample.curvatureJump = big > 1e-9 ? std::abs(k1 - k2) / big : 0;
+                    }
+                    ec.gap = std::max(ec.gap, sample.gap);
+                    ec.angle = std::max(ec.angle, sample.angle);
+                    ec.curvatureJump = std::max(ec.curvatureJump, sample.curvatureJump);
+                    ec.samples.push_back(sample);
+                }
+                delete a;
+                delete b;
+            }
+        } catch (const Standard_Failure&) {
+        }
+        if (!ec.samples.empty()) result.push_back(ec);
+    }
+    return result;
+}
+
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {
     try {
         TopTools_IndexedMapOfShape all;
