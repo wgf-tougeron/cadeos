@@ -50,6 +50,7 @@ add_executable(cadeos
   src/OperationPanel.h
   src/MainWindowJournal.cpp src/MainWindowParametric.cpp src/Expression.cpp src/Expression.h src/MainWindowParameters.cpp src/LineageGutter.cpp src/LineageGutter.h
   src/MainWindowAgent.cpp src/AgentServer.cpp src/AgentServer.h
+  src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h
 )
 # The version shown by the application (splash screen, About, --version): the date of
 # the last commit, its number in that day and its short hash (2026-12-02.7 (5ecb6da)),

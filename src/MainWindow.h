@@ -125,6 +125,9 @@ const char* typeName(TopAbs_ShapeEnum type);
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    /// A study file read without opening it (read_study_file, cadeos --read): its objects, its journal (args: path,
+    /// uid: that object's history, journal: the whole journal). Empty with `error` if it cannot be read.
+    static QJsonObject readStudyFile(const QJsonObject& args, QString& error);
     /// devStudyPath: development mode. When not empty, the session is saved to
     /// this file on close (without asking) and restored from it on startup.
     explicit MainWindow(const QString& devStudyPath = QString());
@@ -395,6 +398,7 @@ private:
     /// entries that made or changed them, back through what they were made from.
     std::vector<int> historyOf(std::set<qint64> uids) const;
     static std::vector<int> historyIn(const QJsonArray& journal, std::set<qint64> uids);  // any journal (a file's)
+
     /// What an agent needs about an object (geometry summary, lineage...); subShapes:
     /// "faces", "edges", "vertices" or "solids" listed with their geometry (at most `max`).
     QJsonObject objectInfo(const Part* part, const QString& subShapes, int max) const;

@@ -49,11 +49,27 @@ a menu entry (`--prefix DIR`: into `DIR/bin`; `--uninstall` removes them). It bu
 Other distributions: install CMake, a C++17 compiler, Qt 6 (Widgets, Sql with its SQLite driver), X11 and
 Open CASCADE 7.6 or later, with their development files (see `dependencies.txt`), then run `./build.sh`.
 
-## AI agents (MCP)
+## AI agents
 
-Cadeos can let an AI agent running on the same computer (Claude Code, Mistral Vibe or any client of the
-[Model Context Protocol](https://modelcontextprotocol.io/)) see the study and work in it: what is selected,
-the objects' geometry and history, an image of the view, and the operations themselves.
+Cadeos can let an AI agent running on the same computer (Claude Code, Mistral Vibe...) see the study and work in
+it: what is selected, the objects' geometry and history, an image of the view, and the operations themselves.
+
+**From the command line, nothing to set up**: `cadeos -h` tells the agent everything (or give it the path of the
+executable if Cadeos is not in the PATH):
+
+```sh
+cadeos --agent-guide                       # how to act on Cadeos (tools, references, examples)
+cadeos --list                              # the Cadeos open here: cadeos-1, cadeos-2... and their studies
+cadeos --read study.cdos [--uid 12]        # a study file read without opening it (objects, journal, history)
+cadeos --call cadeos-1 get_selection       # a tool run live in that open Cadeos (Ctrl+Z undoes it)
+cadeos --call cadeos-1 get_view_image '{"width": 800}' --out view.png
+```
+
+An open Cadeos takes agents when Edit > Preferences > AI agents allows it (or with `--agent-port 8765`).
+
+### MCP
+
+Agents that speak the [Model Context Protocol](https://modelcontextprotocol.io/) can also connect directly:
 
 1. In Cadeos: Edit > Preferences > AI agents, check "Let AI agents connect" (or start it with
    `--agent-port 8765`). The status bar shows the server's name, "MCP cadeos-1". Only this computer can connect.

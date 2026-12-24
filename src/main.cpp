@@ -1,4 +1,5 @@
 #include "CadeosVersion.h"
+#include "Cli.h"
 #include "Icons.h"
 #include "MainWindow.h"
 #include "Splash.h"
@@ -14,6 +15,8 @@
 #include <memory>
 
 int main(int argc, char** argv) {
+    // Help and the agents' commands: no window (no screen needed).
+    if (int exitCode = 0; runCommandLine(argc, argv, exitCode)) return exitCode;
     // The OpenCascade view renders into a native X11 window.
     qputenv("QT_QPA_PLATFORM", "xcb");
     QApplication app(argc, argv);
