@@ -297,6 +297,11 @@ struct EdgeContinuity {
     double gap = 0, angle = 0, curvatureJump = 0;  // the largest
 };
 std::vector<EdgeContinuity> continuity(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, int samples);
+/// A ruled surface (a band) along edges lying on a face, `length` wide: leaving the face at `angle` degrees from
+/// its tangent plane, across the edge (0: tangent, away from the face; 90: along its normal); `flip`: the other
+/// side; `bothSides`: as much on the other side. One face per edge (several: a shell, sewn).
+TopoDS_Shape ruledSurface(const std::vector<TopoDS_Shape>& edges, const TopoDS_Shape& face, double angle, double length,
+                          bool flip, bool bothSides, QString* error);
 /// A 3D path (cubic Bezier pieces, like a sketch's path): its nodes, each with a type, its handles' lengths (factors of
 /// a third of the distance to the next / previous node) and what it is tangent to (null: nothing; an edge: along it
 /// where it passes nearest; a face: in its tangent plane at the point of contact).

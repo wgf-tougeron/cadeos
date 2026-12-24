@@ -36,6 +36,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepFill.hxx>
 #include <array>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
@@ -1135,6 +1136,94 @@ std::vector<EdgeContinuity> continuity(const TopoDS_Shape& shape, const std::vec
         if (!ec.samples.empty()) result.push_back(ec);
     }
     return result;
+}
+
+TopoDS_Shape ruledSurface(const std::vector<TopoDS_Shape>& edgeShapes, const TopoDS_Shape& faceShape, double angle,
+                          double length, bool flip, bool bothSides, QString* error) {
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Click the face the edges lie on.");
+    if (std::abs(length) < 1e-12) return fail(error, "A length, please (not 0).");
+    const TopoDS_Face& face = TopoDS::Face(faceShape);
+    std::vector<TopoDS_Edge> edges;
+    for (const TopoDS_Shape& s : edgeShapes)
+        for (TopExp_Explorer e(s, TopAbs_EDGE); e.More(); e.Next())
+            if (!BRep_Tool::Degenerated(TopoDS::Edge(e.Current()))) edges.push_back(TopoDS::Edge(e.Current()));
+    if (edges.empty()) return fail(error, "Click the edges.");
+    try {
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+        BRepTopAdaptor_FClass2d inside(face, 1e-7);
+        BRepAdaptor_Surface adaptor(face);
+        const double a = angle * M_PI / 180;
+        BRepBuilderAPI_Sewing sewing(1e-6);
+        int made = 0;
+        for (const TopoDS_Edge& edge : edges) {
+            BRepAdaptor_Curve curve(edge);
+            const int n = 40;
+            TColgp_Array1OfPnt near(1, n + 1), far(1, n + 1);
+            for (int i = 0; i <= n; ++i) {
+                const double u = curve.FirstParameter() + (curve.LastParameter() - curve.FirstParameter()) * i / n;
+                gp_Pnt p;
+                gp_Vec t;
+                curve.D1(u, p, t);
+                GeomAPI_ProjectPointOnSurf onFace(p, surface);
+                if (onFace.NbPoints() == 0) return fail(error, "An edge is not on the face.");
+                double fu = 0, fv = 0;
+                onFace.LowerDistanceParameters(fu, fv);
+                BRepLProp_SLProps props(adaptor, fu, fv, 1, 1e-9);
+                if (!props.IsNormalDefined() || t.Magnitude() < 1e-15) return fail(error, "No normal or tangent at a point.");
+                gp_Vec normal(props.Normal());
+                if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+                gp_Vec across = normal.Crossed(t).Normalized();  // in the tangent plane, across the edge
+                // Away from the face: a small step that way leaves it.
+                gp_Vec du, dv;
+                gp_Pnt q;
+                adaptor.D1(fu, fv, q, du, dv);
+                const double step = 1e-3 * std::max(1e-9, std::sqrt(du.SquareMagnitude() + dv.SquareMagnitude()));
+                (void)step;
+                {
+                    // across in UV: solve across = x du + y dv (least squares)
+                    const double a11 = du.Dot(du), a12 = du.Dot(dv), a22 = dv.Dot(dv);
+                    const double b1 = across.Dot(du), b2 = across.Dot(dv), det = a11 * a22 - a12 * a12;
+                    if (std::abs(det) > 1e-18) {
+                        const double x = (b1 * a22 - b2 * a12) / det, y = (a11 * b2 - a12 * b1) / det;
+                        const double len = std::sqrt(x * x + y * y);
+                        const double e = 1e-4 * std::max(adaptor.LastUParameter() - adaptor.FirstUParameter(), 1e-9);
+                        if (len > 1e-18 && inside.Perform(gp_Pnt2d(fu + x / len * e, fv + y / len * e)) == TopAbs_IN) across.Reverse();
+                    }
+                }
+                gp_Vec d = across * std::cos(a) + normal * std::sin(a);
+                if (flip) d.Reverse();
+                near(i + 1) = bothSides ? p.Translated(-d * length) : p;
+                far(i + 1) = p.Translated(d * length);
+            }
+            auto curveThrough = [](const TColgp_Array1OfPnt& points) {
+                Handle(TColgp_HArray1OfPnt) h = new TColgp_HArray1OfPnt(points.Lower(), points.Upper());
+                for (int i = points.Lower(); i <= points.Upper(); ++i) h->SetValue(i, points(i));
+                GeomAPI_Interpolate interpolate(h, Standard_False, 1e-9);
+                interpolate.Perform();
+                return interpolate.IsDone() ? interpolate.Curve() : Handle(Geom_BSplineCurve)();
+            };
+            const Handle(Geom_BSplineCurve) outer = curveThrough(far);
+            if (outer.IsNull()) return fail(error, "The band's far side cannot be made.");
+            TopoDS_Edge first = edge;
+            if (bothSides) {
+                const Handle(Geom_BSplineCurve) inner = curveThrough(near);
+                if (inner.IsNull()) return fail(error, "The band's other side cannot be made.");
+                first = BRepBuilderAPI_MakeEdge(inner).Edge();
+            }
+            const TopoDS_Face band = BRepFill::Face(first, BRepBuilderAPI_MakeEdge(outer).Edge());
+            if (band.IsNull()) return fail(error, "The band cannot be made.");
+            sewing.Add(band);
+            ++made;
+        }
+        if (made == 1) {
+            sewing.Perform();
+            return sewing.SewedShape();
+        }
+        sewing.Perform();
+        return sewing.SewedShape();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
 }
 
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {

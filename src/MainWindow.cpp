@@ -1909,6 +1909,7 @@ void MainWindow::createActions() {
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
     generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
+    generateActs.push_back(generateMenu->addAction(icons::offset(), "Ruled surface", this, [this] { startOp(Op::Ruled); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");
@@ -6521,7 +6522,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9708,6 +9709,18 @@ void MainWindow::startOp(Op op) {
             p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
             break;
         }
+        case Op::Ruled: {  // a band along edges on a face: normal, tangent or at an angle to it
+            p->addField(-1, {"edges", "Edges", "click the edges (on the face)", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+            p->addField(-1, single("face", "Face", "click the face they lie on", TopAbs_FACE));
+            p->addTab("Normal");
+            p->addTab("Tangent");
+            const int angled = p->addTab("Angle");
+            p->addNumber(angled, "angle", "Angle from the face (\u00b0)", 45, -180, 180, 3, 5);
+            p->addNumber(-1, "length", "Length", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
+            p->addOption(-1, "flip", "The other side");
+            p->addOption(-1, "bothSides", "Both sides");
+            break;
+        }
         case Op::Continuity:  // across the edges shared by two faces: G0, G1, G2 measured, drawn while open
             p->addField(-1, {"shapes", "Shapes", "click the objects (all their shared edges) or edges", K::Set, {}, userMode, true, false});
             p->addInteger(-1, "samples", "Samples per edge", 20);
@@ -11360,6 +11373,27 @@ void MainWindow::updateOpNow() {
             Quantity_Color::ColorFromHex("#e04cb8", custom->color);
             custom->setShape(square);
             baseName = "CuttingPlane";
+            break;
+        }
+        case Op::Ruled: {
+            kind = PrimKind::Face;
+            baseName = "Ruled";
+            const auto edges = p->shapes("edges");
+            if (edges.empty()) {
+                need = "Click the edges (lying on a face).";
+                break;
+            }
+            if (p->shape("face").IsNull()) {
+                need = "Click the face they lie on.";
+                break;
+            }
+            const double angle = tab == 0 ? 90 : tab == 1 ? 0 : p->number("angle");
+            shape = build::ruledSurface(edges, p->shape("face"), angle, p->number("length"), p->option("flip"),
+                                        p->option("bothSides"), &error);
+            if (!shape.IsNull()) {
+                shape = build::simplest(shape);
+                kind = kindFor(shape);
+            }
             break;
         }
         case Op::Continuity: {
