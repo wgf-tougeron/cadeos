@@ -1,27 +1,36 @@
 <RCC>
   <qresource prefix="/docs">
     <file>operations.json</file>
+    <file>images/blend.png</file>
     <file>images/chamfer-symmetric.png</file>
     <file>images/common.png</file>
     <file>images/continuity.png</file>
     <file>images/curvature-combs.png</file>
     <file>images/cut.png</file>
+    <file>images/deform-face.png</file>
     <file>images/draft-analysis.png</file>
+    <file>images/extend-face.png</file>
     <file>images/extrusion-along-path.png</file>
     <file>images/extrusion-components.png</file>
     <file>images/extrusion-normal.png</file>
     <file>images/extrusion-vector.png</file>
     <file>images/fillet-uniform-radius.png</file>
+    <file>images/fit-surface.png</file>
     <file>images/fuse.png</file>
     <file>images/mirror-plane.png</file>
     <file>images/new-box-coordinates.png</file>
+    <file>images/new-edge-offset-on-face.png</file>
     <file>images/new-edge-points.png</file>
+    <file>images/new-edge-silhouette.png</file>
     <file>images/new-face-edges.png</file>
     <file>images/new-filling-edges.png</file>
+    <file>images/new-path.png</file>
     <file>images/new-point-coordinates.png</file>
     <file>images/new-wire-points.png</file>
     <file>images/revolution-axis.png</file>
     <file>images/rotation-axis.png</file>
+    <file>images/ruled-surface-normal.png</file>
+    <file>images/ruled-surface-tangent.png</file>
     <file>images/scale-factor.png</file>
     <file>images/split-between-their-parts.png</file>
     <file>images/split-with-tools.png</file>
