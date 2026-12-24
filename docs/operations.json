@@ -2484,5 +2484,36 @@
     "caption": "A pin going into a box: the volume they share in red."
    }
   }
+ },
+ "Thread": {
+  "about": "A real thread cut into a cylindrical face: a shaft gets it outside, a hole inside (found by itself). A 60-degree V groove follows a helix of the pitch; depth 0 = the ISO metric depth (0.6134 x pitch); over the whole face, or the length given from its lower end; right-handed unless told. The object is changed in place (or a copy is made).",
+  "tabs": {
+   "": {
+    "text": "Click the cylindrical face, give the pitch.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 0.5,
+       "p1": 2
+      }
+     },
+     {
+      "op": "Thread",
+      "inputs": {
+       "face": [
+        "$1:face_1"
+       ]
+      },
+      "values": {
+       "pitch": 0.2
+      },
+      "open": true
+     }
+    ],
+    "caption": "A shaft 1 across threaded with a pitch of 0.2 (ISO depth)."
+   }
+  }
  }
 }

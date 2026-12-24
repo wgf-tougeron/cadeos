@@ -5241,4 +5241,69 @@ TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& 
     }
 }
 
+TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, double pitch, double depth,
+                    double length, bool leftHanded, QString* error) {
+    auto failed = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return failed("Click a cylindrical face.");
+    const TopoDS_Face& face = TopoDS::Face(faceShape);
+    BRepAdaptor_Surface surface(face);
+    if (surface.GetType() != GeomAbs_Cylinder) return failed("The face must be cylindrical (a shaft or a hole).");
+    if (pitch <= 0) return failed("The pitch must be positive.");
+    if (depth <= 0) depth = 0.6134 * pitch;  // (ISO metric: 0.6134 x pitch)
+    const gp_Cylinder cylinder = surface.Cylinder();
+    const double r = cylinder.Radius();
+    gp_Ax1 axis = cylinder.Axis();
+    // A shaft (the face's outward normal away from the axis) or a hole (towards it).
+    const double um = (surface.FirstUParameter() + surface.LastUParameter()) / 2,
+                 vm = (surface.FirstVParameter() + surface.LastVParameter()) / 2;
+    gp_Pnt mid;
+    gp_Vec du, dv;
+    surface.D1(um, vm, mid, du, dv);
+    gp_Vec normal = du.Crossed(dv);
+    if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+    const gp_Lin axisLine(axis);
+    const gp_Vec radial(ElCLib::Value(ElCLib::Parameter(axisLine, mid), axisLine), mid);
+    const bool shaft = normal.Dot(radial) > 0;
+    // The face's extent along the axis; the thread starts at its lower end (along the axis' direction).
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(face, box, false, false);
+    double z0 = 1e300, z1 = -1e300;
+    for (TopExp_Explorer ex(face, TopAbs_VERTEX); ex.More(); ex.Next()) {
+        const double z = gp_Vec(axis.Location(), BRep_Tool::Pnt(TopoDS::Vertex(ex.Current()))).Dot(gp_Vec(axis.Direction()));
+        z0 = std::min(z0, z), z1 = std::max(z1, z);
+    }
+    if (z1 - z0 < 1e-12) return failed("The face has no length along its axis.");
+    if (length <= 0 || length > z1 - z0) length = z1 - z0;
+    // The V profile (60 degrees) in a plane through the axis, a little beyond the surface so that the cut is clean.
+    const gp_Dir zDir = axis.Direction();
+    const gp_Dir xDir(radial);
+    const gp_Pnt base = axis.Location().Translated(gp_Vec(zDir) * (z0 + pitch / 2));
+    const double half = std::tan(M_PI / 6);  // flank slope: 30 degrees from the radial direction
+    const double out = 0.15 * depth;          // beyond the surface
+    const double sign = shaft ? -1 : 1;       // the groove goes into the material
+    auto at = [&](double radius, double dz) {
+        return base.Translated(gp_Vec(xDir) * radius + gp_Vec(zDir) * dz);
+    };
+    const double rOut = r - sign * out, rTip = r + sign * depth;
+    const double wOut = (depth + out) * half, wTip = 0.02 * pitch;
+    BRepBuilderAPI_MakePolygon polygon(at(rOut, -wOut), at(rTip, -wTip), at(rTip, wTip), at(rOut, wOut), true);
+    BRepBuilderAPI_MakeFace profile(polygon.Wire(), true);
+    if (!profile.IsDone()) return failed("The thread's profile could not be made.");
+    const double turns = (length - pitch) / pitch;
+    if (turns <= 0) return failed("The face is shorter than one pitch.");
+    QString why;
+    const TopoDS_Shape groove = helicalSweep(profile.Face(), gp_Ax1(base, zDir), pitch, turns, leftHanded, &why);
+    if (groove.IsNull()) return failed(why.isEmpty() ? QString("The thread's groove could not be made.") : why);
+    try {
+        BRepAlgoAPI_Cut cut(shape, groove);
+        if (!cut.IsDone()) return failed("The groove could not be cut.");
+        return cut.Shape();
+    } catch (const Standard_Failure& e) {
+        return failed(QString("The thread failed: %1").arg(e.GetMessageString()));
+    }
+}
+
 }  // namespace build

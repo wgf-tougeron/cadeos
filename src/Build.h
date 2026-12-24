@@ -424,4 +424,9 @@ TopoDS_Shape bendAlong(const TopoDS_Shape& shape, const TopoDS_Shape& line, doub
 TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& openFaces, double thickness,
                     bool outward, QString* error = nullptr);
 
+/// A real thread cut into a cylindrical face (a shaft: outside; a hole: inside): a 60-degree V groove along a helix
+/// of that pitch, depth 0 = ISO (0.6134 x pitch), over the face's length (or less), right-handed unless told.
+TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& face, double pitch, double depth, double length,
+                    bool leftHanded, QString* error = nullptr);
+
 }  // namespace build
