@@ -9131,12 +9131,11 @@ void MainWindow::commitOpResult() {
     placeAtTarget(insertPart(std::move(part), targetCollection()));
     updateVisibility();
     setModified(true);
-    if (myOp == Op::Mate)  // a new mate: the assembly solved with it (the parts moved)
-        QTimer::singleShot(0, this, [this] {
-            QString report;
-            solveMates(&report);
-            statusBar()->showMessage(report, 8000);
-        });
+    if (myOp == Op::Mate) {  // a new mate: the assembly solved with it (the parts moved), in the same step
+        QString report;
+        solveMates(&report);
+        statusBar()->showMessage(report, 8000);
+    }
 }
 
 // ---------------------------------------------------------------------------

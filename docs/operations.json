@@ -2208,5 +2208,64 @@
     "caption": "A box's top face made longer by 0.8 beyond one of its sides."
    }
   }
+ },
+ "Mate": {
+  "about": "Holds two parts together: a face, an edge or a vertex of the first part and one of the second. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part rather than the second stays where it is (with no Fix mate and nothing locked, the first mate's first part never moves). The panel says whether the mates hold and how many degrees of freedom are left (0: the part cannot move any more). Assembly > Solve assembly solves them again after a part was moved.",
+  "tabs": {
+   "": {
+    "text": "Coincident: two planar faces face each other in one plane (Flip: aligned instead), two axes become one, two points meet, a point or an axis lies on a plane, a point on an axis. Concentric: two axes (cylinders, cones, circles, straight edges) become one. Parallel, Perpendicular: directions only. Distance: two planes facing each other at that distance (Flip: the other side), a point or an axis at that distance from a plane, two parallel axes that far apart. Angle: between the two directions. Fix: the part never moves.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 1,
+       "dy": 0.5,
+       "dz": 0.3
+      }
+     },
+     {
+      "op": "Mate",
+      "inputs": {
+       "first": [
+        "$1:face_6"
+       ],
+       "second": [
+        "$2:face_5"
+       ]
+      },
+      "values": {
+       "kind": 0
+      }
+     },
+     {
+      "op": "Mate",
+      "inputs": {
+       "first": [
+        "$1:face_1"
+       ],
+       "second": [
+        "$2:face_1"
+       ]
+      },
+      "values": {
+       "kind": 0,
+       "flip": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A small box laid on a big one's top, flush with its side (the second mate still open: 1 degree of freedom left once OK)."
+   }
+  }
  }
 }
