@@ -1234,6 +1234,33 @@ void MainWindow::setupAgentServer() {
         }});
 
     myAgentServer->addTool(Tool{
+        "save_study",
+        "Saves the study: to its own file, or to path (save as; .cdos). Only when the user asked for it (or when working "
+        "on a study file from the command line: cadeos --call <file.cdos> saves by itself).",
+        schema({{"path", QJsonObject{{"type", "string"}, {"description", "optional: another file (save as)"}}}}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            QString path = args["path"].toString().trimmed();
+            if (path.startsWith("~/")) path = QDir::homePath() + path.mid(1);
+            if (path.isEmpty()) path = myStudyPath;
+            if (path.isEmpty()) {
+                error = "The study has no file yet: give path.";
+                return QJsonArray();
+            }
+            if (QFileInfo(path).suffix().isEmpty()) path += QString(".") + study::kSuffix;
+            if (!(myPanel && myOp == Op::Triangulate)) finishOperation();
+            if (!writeStudy(path, QJsonObject(), &error)) {
+                error = "Could not save " + path + ": " + error;
+                return QJsonArray();
+            }
+            myStudyPath = QFileInfo(path).absoluteFilePath();
+            myModified = false;
+            if (mySaveAct) mySaveAct->setEnabled(false);
+            updateTitle();
+            return QJsonArray{AgentServer::text("Saved " + myStudyPath + ".")};
+        }});
+
+    myAgentServer->addTool(Tool{
         "rename_object", "Renames an object.",
         schema({{"object", QJsonObject{{"description", "uid or name"}}}, {"name", QJsonObject{{"type", "string"}}}},
                {"object", "name"}),
