@@ -801,6 +801,75 @@ TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& shapes, QString* error)
     }
 }
 
+TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {
+    try {
+        TopTools_IndexedMapOfShape all;
+        TopExp::MapShapes(shape, TopAbs_EDGE, all);
+        std::vector<TopoDS_Edge> edges;
+        for (const TopoDS_Shape& g : given)
+            for (TopExp_Explorer e(g, TopAbs_EDGE); e.More(); e.Next()) {
+                const int i = all.FindIndex(e.Current());
+                if (i == 0) return fail(error, "The edges must be the object's own.");
+                const TopoDS_Edge edge = TopoDS::Edge(all(i));
+                if (std::none_of(edges.begin(), edges.end(), [&](const TopoDS_Edge& x) { return x.IsSame(edge); }))
+                    edges.push_back(edge);
+            }
+        if (edges.size() < 2) return fail(error, "Give two edges or more, joined end to end.");
+        // The chain: its two ends, and the vertices between (on these edges only).
+        TopTools_IndexedDataMapOfShapeListOfShape edgesOf;
+        TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, edgesOf);
+        std::map<int, int> uses;  // vertex index -> how many of the given edges
+        for (const TopoDS_Edge& e : edges) {
+            TopoDS_Vertex a, b;
+            TopExp::Vertices(e, a, b);
+            if (a.IsSame(b)) return fail(error, "A closed edge cannot be merged with others.");
+            ++uses[edgesOf.FindIndex(a)];
+            ++uses[edgesOf.FindIndex(b)];
+        }
+        std::vector<TopoDS_Vertex> ends;
+        for (const auto& [index, n] : uses) {
+            if (n == 1) ends.push_back(TopoDS::Vertex(edgesOf.FindKey(index)));
+            else if (n > 2) return fail(error, "The edges are not one chain (a branch).");
+            else if (edgesOf(index).Extent() != 2)
+                return fail(error, "A vertex between these edges is on another edge too: it cannot go.");
+        }
+        if (ends.size() != 2) return fail(error, "The edges are not one open chain joined end to end.");
+        // The merged curve, between the chain's own end vertices.
+        std::vector<TopoDS_Shape> asShapes(edges.begin(), edges.end());
+        const TopoDS_Shape joined = mergeEdges(asShapes, error);
+        if (joined.IsNull()) return TopoDS_Shape();
+        double f = 0, l = 0;
+        const Handle(Geom_Curve) curve = BRep_Tool::Curve(TopoDS::Edge(joined), f, l);
+        TopoDS_Vertex start = ends[0], end = ends[1];
+        if (BRep_Tool::Pnt(start).Distance(curve->Value(f)) > BRep_Tool::Pnt(end).Distance(curve->Value(f))) std::swap(start, end);
+        BRepBuilderAPI_MakeEdge make(curve, TopoDS::Vertex(start.Oriented(TopAbs_FORWARD)), TopoDS::Vertex(end.Oriented(TopAbs_FORWARD)), f, l);
+        if (!make.IsDone()) return fail(error, "The merged edge cannot be made.");
+        const TopoDS_Edge merged = make.Edge();
+        // The first edge of the chain (the one at its start) replaced by it, the others removed.
+        TopoDS_Edge first;
+        for (const TopoDS_Edge& e : edges) {
+            TopoDS_Vertex a, b;
+            TopExp::Vertices(e, a, b);
+            if (a.IsSame(start) || b.IsSame(start)) first = e;
+        }
+        TopoDS_Vertex a, b;
+        TopExp::Vertices(TopoDS::Edge(first.Oriented(TopAbs_FORWARD)), a, b);
+        Handle(BRepTools_ReShape) reshape = new BRepTools_ReShape;
+        reshape->Replace(first.Oriented(TopAbs_FORWARD), a.IsSame(start) ? merged : TopoDS::Edge(merged.Reversed()));
+        for (const TopoDS_Edge& e : edges)
+            if (!e.IsSame(first)) reshape->Remove(e);
+        TopoDS_Shape result = reshape->Apply(shape);
+        ShapeFix_Shape fix(result);  // (the merged edge's curves on the faces, the wires' order)
+        fix.Perform();
+        result = fix.Shape();
+        if (result.IsNull() || !BRepCheck_Analyzer(result).IsValid())
+            return fail(error, "The merged edge does not fit its faces (the shape would be broken).");
+        return result;
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
 bool liesOn(const TopoDS_Edge& edge, const TopoDS_Face& face, double tolerance) {
     for (TopExp_Explorer fe(face, TopAbs_EDGE); fe.More(); fe.Next())
         if (fe.Current().IsSame(edge)) return true;

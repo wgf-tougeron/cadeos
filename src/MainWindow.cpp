@@ -9461,7 +9461,9 @@ void MainWindow::startOp(Op op) {
             p->addTab("Between their parts");  // each compound: its shapes cut one another
             break;
         case Op::MergeEdges: {  // edges in a chain (or a wire: its edges) made one edge (issue 204); faces on one surface
-            p->addField(p->addTab("Edges"), {"edges", "Edges", "click the edges (or a wire)", K::Set, {TopAbs_EDGE}, TopAbs_EDGE});
+            const int edgesTab = p->addTab("Edges");
+            p->addField(edgesTab, {"edges", "Edges", "click the edges (or a wire)", K::Set, {TopAbs_EDGE}, TopAbs_EDGE});
+            p->addOption(edgesTab, "copyEdges", "Make a copy", false);  // (edges of one object: merged in place)
             const int faces = p->addTab("Faces");
             p->addField(faces, {"faces", "Faces", "click the faces (or objects: all of theirs)", K::Set, {TopAbs_FACE}, TopAbs_FACE});
             p->addOption(faces, "mergeEdges", "Merge edges too (those on one curve)", true);
@@ -11704,9 +11706,29 @@ void MainWindow::updateOpNow() {
                 break;
             }
             baseName = "Edge";
+            myInPlace.clear();
             const auto edges = p->shapes("edges");
             if (edges.size() < 2) {
                 need = "Click the edges to merge (two or more, joined end to end).";
+                break;
+            }
+            // Edges of one object (not the whole of it: a wire given is merged into a new edge, as before): merged in
+            // place, its wires / faces / solids made again around the new edge.
+            Part* owner = nullptr;
+            bool sub = true;
+            for (const TopoDS_Shape& e : edges) {
+                int index = 0;
+                Part* o = subShapeOwner(e, index);
+                if (!o || wholePartOf(e) || (owner && o != owner)) sub = false;
+                if (!owner) owner = o;
+            }
+            if (sub && owner) {
+                const TopoDS_Shape result = build::mergeEdgesIn(owner->shape, edges, &error);
+                if (result.IsNull()) break;
+                if (!p->option("copyEdges")) myInPlace.emplace_back(owner, build::simplest(result));
+                shape = build::simplest(result);
+                kind = kindFor(shape);
+                baseName = owner->name;
                 break;
             }
             shape = build::mergeEdges(edges, &error);

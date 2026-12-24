@@ -266,6 +266,9 @@ bool liesOn(const TopoDS_Edge& edge, const TopoDS_Face& face, double tolerance);
 /// Edges joined end to end (a chain, in any order and direction) made one B-spline edge (issue 204): the vertices
 /// between them are gone; the curves are kept exactly (converted to B-splines and concatenated).
 TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& edges, QString* error);
+/// The same inside `shape` (its edges): the chain becomes that one edge in its wires and faces (their curves on the
+/// faces made again); the vertices between them must be on no other edge.
+TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, QString* error);
 /// The shape with these edges (their own sense: their curve's) and faces (their normal) reversed. Faces of
 /// solids are not (a solid gives its faces' side): they are counted in `kept`. `history` (optional): each
 /// sub-shape changed -> what it became.
