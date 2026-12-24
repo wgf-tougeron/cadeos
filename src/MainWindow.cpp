@@ -1874,10 +1874,8 @@ void MainWindow::createActions() {
     modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
     modifyActs.push_back(modifyMenu->addAction(icons::reverseEdges(), "Reverse", this,
                                                [this] { startOp(Op::ReverseEdges); }));  // edges and faces
-    modifyActs.push_back(modifyMenu->addAction(icons::mergeFaces(), "Merge faces", this,
-                                               [this] { startOp(Op::MergeFaces); }));  // (faces on one surface, edges on one curve)
-    modifyActs.push_back(modifyMenu->addAction(icons::mergeEdges(), "Merge edges", this,
-                                               [this] { startOp(Op::MergeEdges); }));  // (issue 204)
+    modifyActs.push_back(modifyMenu->addAction(icons::mergeEdges(), "Merge", this,
+                                               [this] { startOp(Op::MergeEdges); }));  // edges (issue 204), faces
     modifyMenu->addSeparator();
     modifyActs.push_back(nullptr);
     QAction* addSubAct = modifyMenu->addAction(icons::addSubShapes(), "Add sub-shapes", this,
@@ -2308,7 +2306,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/Measure/Closest points", "Closest"},
     {"menu/Measure/Normal", "Norm."},
     {"menu/Measure/Tangent", "Tang."},
-    {"menu/Modify/Merge edges", "Merge"},
+    {"menu/Modify/Merge", "Merge"},
     {"menu/Transform/Projection", "Proj."},
     };
     return labels;
@@ -6400,7 +6398,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge edges"}, {Op::MergeFaces, "Merge faces"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9462,9 +9460,14 @@ void MainWindow::startOp(Op op) {
             p->addField(p->addTab("With tools"), {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
             p->addTab("Between their parts");  // each compound: its shapes cut one another
             break;
-        case Op::MergeEdges:  // edges in a chain (or a wire: its edges) made one edge (issue 204)
-            p->addField(-1, {"edges", "Edges", "click the edges (or a wire)", K::Set, {TopAbs_EDGE}, TopAbs_EDGE});
+        case Op::MergeEdges: {  // edges in a chain (or a wire: its edges) made one edge (issue 204); faces on one surface
+            p->addField(p->addTab("Edges"), {"edges", "Edges", "click the edges (or a wire)", K::Set, {TopAbs_EDGE}, TopAbs_EDGE});
+            const int faces = p->addTab("Faces");
+            p->addField(faces, {"faces", "Faces", "click the faces (or objects: all of theirs)", K::Set, {TopAbs_FACE}, TopAbs_FACE});
+            p->addOption(faces, "mergeEdges", "Merge edges too (those on one curve)", true);
+            p->addOption(faces, "copy", "Make a copy", false);
             break;
+        }
         case Op::Boundary:  // each shape: its boundary (free ends, boundary wires, boundary shells)
             p->addField(-1, {"shapes", "Shapes", "click the wires / shells / compsolids", K::Set, {}, userMode, true, false});
             break;
@@ -11655,6 +11658,51 @@ void MainWindow::updateOpNow() {
             break;
         }
         case Op::MergeEdges: {
+            if (tab == 1) {  // faces: in place (one object) or a new object (faces of several)
+                baseName = "Face";
+                myInPlace.clear();
+                const auto faces = p->shapes("faces");
+                if (faces.empty()) {
+                    need = "Click the faces to merge (neighbours on one surface).";
+                    break;
+                }
+                Part* owner = nullptr;
+                bool one = true;
+                for (const TopoDS_Shape& f : faces) {
+                    int index = 0;
+                    Part* o = subShapeOwner(f, index);
+                    if (!o) o = wholePartOf(f);
+                    if (!owner) owner = o;
+                    if (!o || o != owner) one = false;
+                }
+                auto count = [](const TopoDS_Shape& s) {
+                    TopTools_IndexedMapOfShape m;
+                    TopExp::MapShapes(s, TopAbs_FACE, m);
+                    return m.Extent();
+                };
+                if (one && owner) {
+                    const TopoDS_Shape result = build::mergeFaces(owner->shape, faces, p->option("mergeEdges"), &error);
+                    if (result.IsNull()) break;
+                    if (count(result) == count(owner->shape)) {
+                        error = "Nothing merged: no two of these faces are neighbours on one surface.";
+                        break;
+                    }
+                    myInPlace.emplace_back(owner, build::simplest(result));
+                    shape = result;
+                } else {
+                    shape = build::mergeLooseFaces(faces, p->option("mergeEdges"), &error);
+                    if (!shape.IsNull() && count(shape) == int(faces.size())) {
+                        shape.Nullify();
+                        error = "Nothing merged: no two of these faces are neighbours on one surface.";
+                        break;
+                    }
+                }
+                if (!shape.IsNull()) {
+                    shape = build::simplest(shape);
+                    kind = kindFor(shape);
+                }
+                break;
+            }
             baseName = "Edge";
             const auto edges = p->shapes("edges");
             if (edges.size() < 2) {
@@ -12028,7 +12076,7 @@ void MainWindow::updateOpNow() {
     // Modify operations: each object gets its own new shape (on OK).
     if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
         myOp != Op::Fillet && myOp != Op::Chamfer && myOp != Op::Sew && myOp != Op::Cut && myOp != Op::ReverseEdges &&
-        myOp != Op::MergeFaces)
+        myOp != Op::MergeFaces && myOp != Op::MergeEdges)
         myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();

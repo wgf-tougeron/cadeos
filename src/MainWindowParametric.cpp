@@ -206,7 +206,7 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
     const QString name = r["op"].toString();
     std::optional<Op> op;
     for (const auto& [o, title] : opTitles())
-        if (title == name) op = o;
+        if (title == name || (o == Op::MergeEdges && name == "Merge edges")) op = o;  // (its older title)
     if (!op) {
         error = "Unknown operation " + name + ".";
         return false;

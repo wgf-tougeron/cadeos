@@ -681,7 +681,7 @@ void MainWindow::redoJournalEntry(int index) {
     const QJsonObject e = myJournal[index].toObject();
     const QString title = e["op"].toString();
     for (const auto& [op, name] : opTitles()) {
-        if (name != title) continue;
+        if (name != title && !(op == Op::MergeEdges && title == "Merge edges")) continue;  // (its older title)
         if (op == Op::Primitive && !prim::kindFromId(e["prim"].toString(), myPrimKind)) return;
         startOp(op);
         if (!myOpPanel) return;

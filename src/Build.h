@@ -229,6 +229,10 @@ TopoDS_Shape faceOf(const TopoDS_Shape& closedCurve, QString* error);
 /// Merge faces: the shape's neighbouring faces on the same surface (coplanar, the same cylinder...) made one, and with
 /// `edges` its edges following one another on the same curve too (OpenCascade's UnifySameDomain).
 TopoDS_Shape mergeFaces(const TopoDS_Shape& shape, bool edges, QString* error);
+/// The same, only among `faces` (sub-shapes of `shape`): the other faces and the edges they touch are kept.
+TopoDS_Shape mergeFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& faces, bool edges, QString* error);
+/// Faces of different shapes: copies sewn together (common edges shared), then merged.
+TopoDS_Shape mergeLooseFaces(const std::vector<TopoDS_Shape>& faces, bool edges, QString* error);
 /// 2D fillets / chamfers at vertices (issue "Fillets 2D"): each given vertex of `shape` (a planar face's corner, a
 /// planar wire's junction, open or closed) rounded with its radius, or cut at its two distances along its two edges.
 TopoDS_Shape fillet2d(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& vertices, const std::vector<double>& radii,

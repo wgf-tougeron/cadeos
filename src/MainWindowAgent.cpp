@@ -1689,7 +1689,8 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     std::optional<Op> op;
     PrimKind prim = myPrimKind;
     for (const auto& [o, title] : opTitles())
-        if (title.compare(name, Qt::CaseInsensitive) == 0) op = o;
+        if (title.compare(name, Qt::CaseInsensitive) == 0 || (o == Op::MergeEdges && name.compare("Merge edges", Qt::CaseInsensitive) == 0))
+            op = o;
     if (op == Op::Primitive || !op) {
         const QString id = args["primitive"].toString();
         for (PrimKind k : primitiveKinds())

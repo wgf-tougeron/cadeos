@@ -3309,6 +3309,47 @@ TopoDS_Shape mergeFaces(const TopoDS_Shape& shape, bool edges, QString* error) {
     }
 }
 
+TopoDS_Shape mergeFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& faces, bool edges, QString* error) {
+    if (shape.IsNull() || faces.empty()) return fail(error, "Click the faces.");
+    try {
+        TopTools_MapOfShape chosen;
+        for (const TopoDS_Shape& f : faces) chosen.Add(f);
+        ShapeUpgrade_UnifySameDomain unify(shape, edges ? Standard_True : Standard_False, Standard_True, Standard_False);
+        // Kept: the faces not given, and every edge touching one of them.
+        TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+        TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
+        for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next())
+            if (!chosen.Contains(f.Current())) unify.KeepShape(f.Current());
+        for (int i = 1; i <= facesOf.Extent(); ++i)
+            for (const TopoDS_Shape& f : facesOf(i))
+                if (!chosen.Contains(f)) {
+                    unify.KeepShape(facesOf.FindKey(i));
+                    break;
+                }
+        unify.Build();
+        const TopoDS_Shape result = unify.Shape();
+        if (result.IsNull()) return fail(error, "The faces cannot be merged.");
+        return result;
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape mergeLooseFaces(const std::vector<TopoDS_Shape>& faces, bool edges, QString* error) {
+    if (faces.empty()) return fail(error, "Click the faces.");
+    try {
+        Bnd_Box box;
+        for (const TopoDS_Shape& f : faces) BRepBndLib::Add(f, box);
+        const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+        BRepBuilderAPI_Sewing sewing(1e-6 * size);
+        for (const TopoDS_Shape& f : faces) sewing.Add(BRepBuilderAPI_Copy(f).Shape());
+        sewing.Perform();
+        return mergeFaces(sewing.SewedShape(), edges, error);
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("OpenCascade error: %1").arg(e.GetMessageString()));
+    }
+}
+
 TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error) {
     if (profiles.size() < 2) return fail(error, "Select at least two profiles (edges or wires).");
     try {
