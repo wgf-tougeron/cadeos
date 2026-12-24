@@ -224,7 +224,11 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     if (myOp == Op::Path) {
         QJsonArray nodes;
         for (const PathNodeChoice& c : myPathNodes)
-            nodes.append(QJsonObject{{"type", c.type}, {"in", c.in}, {"out", c.out}, {"tangent", c.tangent}});
+        {
+            QJsonObject o{{"type", c.type}, {"in", c.in}, {"out", c.out}, {"tangent", c.tangent}, {"normal", c.normal}};
+            if (c.custom) o["handle"] = QJsonArray{c.handle.X(), c.handle.Y(), c.handle.Z()};
+            nodes.append(o);
+        }
         r["pathNodes"] = nodes;
         e["pathNodes"] = nodes;
     }

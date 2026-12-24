@@ -296,7 +296,13 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
         myPathNodes.clear();
         for (const QJsonValue& v : r["pathNodes"].toArray()) {
             const QJsonObject o = v.toObject();
-            myPathNodes.push_back({o["type"].toInt(1), o["in"].toDouble(1), o["out"].toDouble(1), o["tangent"].toInt(-1)});
+            PathNodeChoice c{o["type"].toInt(1), o["in"].toDouble(1), o["out"].toDouble(1), o["tangent"].toInt(-1),
+                             o["normal"].toBool(false)};
+            if (const QJsonArray h = o["handle"].toArray(); h.size() == 3) {
+                c.custom = true;
+                c.handle = gp_Vec(h[0].toDouble(), h[1].toDouble(), h[2].toDouble());
+            }
+            myPathNodes.push_back(c);
         }
     }
     // A snapped point: where its shape puts it now.

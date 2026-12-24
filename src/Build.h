@@ -275,6 +275,10 @@ struct PathNode {
     Type type = Type::Smooth;
     double in = 1, out = 1;
     TopoDS_Shape tangent;
+    bool normal = false;  // a face: along its normal there (not in its tangent plane)
+    /// Its handle dragged (G): from the node to its out handle point (the last node of an open path: its in one).
+    bool custom = false;
+    gp_Vec handle;
 };
 /// The path's edge (one B-spline edge), and its handles (each node's in / out points) for display.
 TopoDS_Shape path3d(const std::vector<PathNode>& nodes, bool closed, std::vector<std::pair<gp_Pnt, gp_Pnt>>* handles,

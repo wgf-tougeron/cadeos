@@ -787,11 +787,19 @@ private:
         int type = 1;  // build::PathNode::Type: 0 corner, 1 smooth, 2 symmetric
         double in = 1, out = 1;
         int tangent = -1;
+        bool normal = false;  // a face: along its normal
+        bool custom = false;  // its handle dragged (G): node -> handle point
+        gp_Vec handle;
     };
+    std::vector<std::pair<gp_Pnt, gp_Pnt>> myPathHandles;  // as last computed (in, out points per node)
+    int myGrabPathRow = -1;  // G on a node: its handle follows the cursor
+    std::vector<PathNodeChoice> myPathNodesAtGrab;
     std::vector<PathNodeChoice> myPathNodes;
     class QTableWidget* myPathTable = nullptr;
     class QPushButton* myPathEdgeButton = nullptr;  // Tangent to an edge / a face, Free: enabled with a node chosen
     class QPushButton* myPathFaceButton = nullptr;
+    class QPushButton* myPathNormalButton = nullptr;
+    bool myPathPickNormal = false;
     class QPushButton* myPathFreeButton = nullptr;
     int myPathPickRow = -1;  // the node waiting for its tangent shape
     QString myPathTableKey;

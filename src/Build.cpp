@@ -806,7 +806,7 @@ TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& shapes, QString* error)
 namespace {
 /// The direction a shape gives at a point: an edge's tangent where it passes nearest (its sign: nearer `hint`), a
 /// face's tangent plane there (`hint` brought into it). Null: none.
-std::optional<gp_Dir> tangentAt(const TopoDS_Shape& shape, const gp_Pnt& p, const gp_Vec& hint) {
+std::optional<gp_Dir> tangentAt(const TopoDS_Shape& shape, const gp_Pnt& p, const gp_Vec& hint, bool normal = false) {
     if (shape.IsNull() || hint.Magnitude() < 1e-15) return std::nullopt;
     try {
         if (shape.ShapeType() == TopAbs_EDGE) {
@@ -832,6 +832,7 @@ std::optional<gp_Dir> tangentAt(const TopoDS_Shape& shape, const gp_Pnt& p, cons
             GeomLProp_SLProps props(surface, u, v, 1, 1e-9);
             if (!props.IsNormalDefined()) return std::nullopt;
             const gp_Vec n(props.Normal());
+            if (normal) return gp_Dir(n.Dot(hint) < 0 ? -n : n);  // (the side the path goes)
             gp_Vec t = hint - n * hint.Dot(n);
             if (t.Magnitude() < 1e-12 * hint.Magnitude()) return std::nullopt;  // (along the normal: no way in the plane)
             return gp_Dir(t);
@@ -861,7 +862,20 @@ TopoDS_Shape path3d(const std::vector<PathNode>& nodes, bool closed, std::vector
             const double toPrev = hasPrev ? p.Distance(P(i - 1)) / 3 : 0, toNext = hasNext ? p.Distance(P(i + 1)) / 3 : 0;
             // Its direction: through the node from its neighbours (an end: towards its neighbour).
             gp_Vec d = hasPrev && hasNext ? gp_Vec(P(i - 1), P(i + 1)) : hasNext ? gp_Vec(p, P(i + 1)) : gp_Vec(P(i - 1), p);
-            if (const auto t = tangentAt(node.tangent, p, d)) d = gp_Vec(*t);
+            if (node.custom && node.handle.Magnitude() > 1e-15) {
+                const gp_Vec handle = hasNext ? node.handle : -node.handle;  // (the last node's: its in handle)
+                const gp_Vec dir = handle.Normalized();
+                gp_Vec in = node.type == PathNode::Type::Symmetric ? -handle : -dir * toPrev * node.in;
+                gp_Vec out = handle;
+                if (!hasNext) {
+                    in = node.handle;
+                    out = gp_Vec(0, 0, 0);
+                }
+                if (node.type == PathNode::Type::Corner && hasPrev && hasNext) in = gp_Vec(p, P(i - 1)) / 3 * node.in;
+                h[size_t(i)] = {p.Translated(in), p.Translated(out)};
+                continue;
+            }
+            if (const auto t = tangentAt(node.tangent, p, d, node.normal)) d = gp_Vec(*t);
             else if (!node.tangent.IsNull())
                 return fail(error, QString("Node %1: no tangent direction there (along the face's normal?).").arg(i + 1));
             if (d.Magnitude() < 1e-15) return fail(error, QString("Node %1: no direction.").arg(i + 1));
