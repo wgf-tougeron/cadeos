@@ -36,6 +36,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <deque>
 #include <ShapeAnalysis_Surface.hxx>
 #include <BRepFill.hxx>
 #include <array>
@@ -1623,6 +1624,110 @@ TopoDS_Shape offsetOnFace(const TopoDS_Shape& edgeShape, const TopoDS_Shape& fac
     } catch (const Standard_Failure& f) {
         return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
     }
+}
+
+CurvatureMap draftMap(const TopoDS_Shape& shape, const gp_Dir& direction, double deflection) {
+    CurvatureMap map = curvatureMap(shape, 0, deflection);  // (its mesh and normals; the values replaced)
+    bool first = true;
+    for (size_t i = 0; i < map.values.size(); ++i) {
+        const double angle = 90 - map.normals[i].Angle(direction) * 180 / M_PI;
+        map.values[i] = angle;
+        if (first || angle < map.low) map.low = angle;
+        if (first || angle > map.high) map.high = angle;
+        first = false;
+    }
+    return map;
+}
+
+TopoDS_Shape silhouette(const TopoDS_Shape& shape, const gp_Dir& direction, int grid, QString* error) {
+    BRep_Builder builder;
+    TopoDS_Compound lines;
+    builder.MakeCompound(lines);
+    grid = std::clamp(grid, 4, 400);
+    int count = 0;
+    try {
+        for (TopExp_Explorer fx(shape, TopAbs_FACE); fx.More(); fx.Next()) {
+            const TopoDS_Face face = TopoDS::Face(fx.Current());
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            BRepAdaptor_Surface adaptor(face);
+            BRepTopAdaptor_FClass2d inside(face, 1e-7);
+            const gp_Vec d(direction);
+            // f = n . d on a grid, its zero line by marching squares (segments joined into polylines).
+            auto f = [&](double u, double v) {
+                BRepLProp_SLProps props(adaptor, u, v, 1, 1e-9);
+                if (!props.IsNormalDefined()) return 0.0;
+                return gp_Vec(props.Normal()).Dot(d);
+            };
+            const int n = grid;
+            std::vector<double> value(size_t((n + 1) * (n + 1)));
+            auto U = [&](int i) { return u0 + (u1 - u0) * i / n; };
+            auto V = [&](int j) { return v0 + (v1 - v0) * j / n; };
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j) value[size_t(i * (n + 1) + j)] = f(U(i), V(j));
+            auto at = [&](int i, int j) { return value[size_t(i * (n + 1) + j)]; };
+            // The zero crossing on a cell side, as a point in (u, v).
+            auto cross = [&](int i1, int j1, int i2, int j2) {
+                const double a = at(i1, j1), b = at(i2, j2), t = a / (a - b);
+                return gp_Pnt2d(U(i1) + (U(i2) - U(i1)) * t, V(j1) + (V(j2) - V(j1)) * t);
+            };
+            std::vector<std::pair<gp_Pnt2d, gp_Pnt2d>> segments;
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    std::vector<gp_Pnt2d> pts;
+                    const int corners[4][2] = {{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}};
+                    for (int k = 0; k < 4; ++k) {
+                        const auto [ia, ja] = std::pair{corners[k][0], corners[k][1]};
+                        const auto [ib, jb] = std::pair{corners[(k + 1) % 4][0], corners[(k + 1) % 4][1]};
+                        if ((at(ia, ja) < 0) != (at(ib, jb) < 0)) pts.push_back(cross(ia, ja, ib, jb));
+                    }
+                    if (pts.size() >= 2) segments.push_back({pts[0], pts[1]});
+                    if (pts.size() == 4) segments.push_back({pts[2], pts[3]});
+                }
+            // Joined end to end (shared crossings), kept inside the face, fitted.
+            const double tol = 1e-9 * std::max(u1 - u0, v1 - v0) + 1e-12;
+            std::vector<bool> used(segments.size(), false);
+            for (size_t s0 = 0; s0 < segments.size(); ++s0) {
+                if (used[s0]) continue;
+                used[s0] = true;
+                std::deque<gp_Pnt2d> chain{segments[s0].first, segments[s0].second};
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (size_t k = 0; k < segments.size(); ++k) {
+                        if (used[k]) continue;
+                        const auto& [a, b] = segments[k];
+                        if (a.Distance(chain.back()) < tol) chain.push_back(b);
+                        else if (b.Distance(chain.back()) < tol) chain.push_back(a);
+                        else if (a.Distance(chain.front()) < tol) chain.push_front(b);
+                        else if (b.Distance(chain.front()) < tol) chain.push_front(a);
+                        else continue;
+                        used[k] = true;
+                        grew = true;
+                    }
+                }
+                std::vector<gp_Pnt> points;
+                for (const gp_Pnt2d& uv : chain)
+                    if (inside.Perform(uv) != TopAbs_OUT) points.push_back(adaptor.Value(uv.X(), uv.Y()));
+                if (points.size() < 2) continue;
+                Handle(TColgp_HArray1OfPnt) h = new TColgp_HArray1OfPnt(1, int(points.size()));
+                for (size_t k = 0; k < points.size(); ++k) h->SetValue(int(k) + 1, points[k]);
+                if (points.size() == 2) {
+                    if (points[0].Distance(points[1]) > 1e-12) builder.Add(lines, BRepBuilderAPI_MakeEdge(points[0], points[1]).Edge());
+                    ++count;
+                    continue;
+                }
+                GeomAPI_PointsToBSpline fit(h->Array1(), 3, 8, GeomAbs_C2, 1e-4 * std::max(1e-9, points.front().Distance(points.back()) + 1e-9));
+                if (fit.IsDone()) {
+                    builder.Add(lines, BRepBuilderAPI_MakeEdge(fit.Curve()).Edge());
+                    ++count;
+                }
+            }
+        }
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+    if (count == 0) return fail(error, "No silhouette for that direction (no face turns parallel to it).");
+    return lines;
 }
 
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {

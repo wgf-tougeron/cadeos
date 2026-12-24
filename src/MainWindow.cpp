@@ -1960,6 +1960,7 @@ void MainWindow::createActions() {
     measureActs.push_back(measureMenu->addAction(icons::tangent(), "Tangent", this, [this] { startOp(Op::Tangent); }));
     measureActs.push_back(measureMenu->addAction(icons::curvature(), "Curvature", this, [this] { startOp(Op::Curvature); }));
     measureActs.push_back(measureMenu->addAction(icons::zebra(), "Continuity", this, [this] { startOp(Op::Continuity); }));
+    measureActs.push_back(measureMenu->addAction(icons::curvature(), "Draft analysis", this, [this] { startOp(Op::Draft); }));
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
     measureActs.push_back(measureMenu->addAction(icons::boundary(), "Get boundary shapes", this,
@@ -6524,7 +6525,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9476,6 +9477,13 @@ void MainWindow::startOp(Op op) {
             p->addNumber(offset, "offsetDistance", "Distance (on the surface)", prim::baseSize() / 10, -1e12, 1e12, 6,
                          prim::baseSize() / 50);
             p->addOption(offset, "offsetFlip", "The other side");
+            // Silhouette: the parting lines of faces for a direction (where the surface is parallel to it).
+            const int outline = p->addTab("Silhouette");
+            p->addField(outline, {"silhouetteShapes", "Shapes", "click the faces (or objects)", K::Set, {}, userMode, true, false});
+            p->addNumber(outline, "silX", "DX", 0, -1e12, 1e12, 6, 1);
+            p->addNumber(outline, "silY", "DY", 0, -1e12, 1e12, 6, 1);
+            p->addNumber(outline, "silZ", "DZ", 1, -1e12, 1e12, 6, 1);
+            p->addInteger(outline, "silGrid", "Grid (per face, each way)", 60);
             break;
         }
         case Op::Wire: {
@@ -9774,6 +9782,17 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "length", "Length", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
             p->addOption(-1, "flip", "The other side");
             p->addOption(-1, "bothSides", "Both sides");
+            break;
+        }
+        case Op::Draft: {  // the faces colored by their draft angle for a pull direction (molds)
+            p->addField(-1, {"shapes", "Shapes", "click the faces (or objects)", K::Set, {}, userMode, true, false});
+            F direction = single("direction", "Pull direction", "optional: an edge (default: the values)", TopAbs_EDGE);
+            direction.secondary = true;
+            p->addField(-1, direction);
+            p->addNumber(-1, "dirX", "DX", 0, -1e12, 1e12, 6, 1);
+            p->addNumber(-1, "dirY", "DY", 0, -1e12, 1e12, 6, 1);
+            p->addNumber(-1, "dirZ", "DZ", 1, -1e12, 1e12, 6, 1);
+            p->addNumber(-1, "minDraft", "Draft at least (\u00b0)", 1, 0, 90, 3, 0.5);
             break;
         }
         case Op::Continuity:  // across the edges shared by two faces: G0, G1, G2 measured, drawn while open
@@ -10290,7 +10309,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Curvature || op == Op::Continuity;  // (an analysis: nothing made)
+        op == Op::Curvature || op == Op::Continuity || op == Op::Draft;  // (an analysis: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -10929,6 +10948,21 @@ void MainWindow::updateOpNow() {
         }
         case Op::Edge:
             kind = PrimKind::Edge;
+            if (tab == 3) {  // the silhouette lines for a direction
+                const auto shapes = p->shapes("silhouetteShapes");
+                const gp_Vec d(p->number("silX"), p->number("silY"), p->number("silZ"));
+                if (shapes.empty()) need = "Click the faces (or objects).";
+                else if (d.Magnitude() < 1e-12) error = "The direction is null.";
+                else {
+                    TopoDS_Compound all;
+                    BRep_Builder builder;
+                    builder.MakeCompound(all);
+                    for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
+                    shape = build::silhouette(all, gp_Dir(d), int(std::lround(p->number("silGrid"))), &error);
+                    if (!shape.IsNull()) shape = build::simplest(shape);
+                }
+                break;
+            }
             if (tab == 2) {  // at a distance from an edge, on a face
                 if (p->shape("offsetEdge").IsNull()) need = "Click the edge to offset.";
                 else if (p->shape("offsetFace").IsNull()) need = "Click the face it lies on.";
@@ -11527,6 +11561,50 @@ void MainWindow::updateOpNow() {
             }
             break;
         }
+        case Op::Draft: {
+            const auto shapes = p->shapes("shapes");
+            if (shapes.empty()) {
+                need = "Click the faces (or objects) to analyze.";
+                break;
+            }
+            gp_Vec d(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
+            if (const TopoDS_Shape e = p->shape("direction"); !e.IsNull()) {
+                BRepAdaptor_Curve c(TopoDS::Edge(e));
+                d = gp_Vec(c.Value(c.FirstParameter()), c.Value(c.LastParameter()));
+            }
+            if (d.Magnitude() < 1e-12) {
+                error = "The pull direction is null.";
+                break;
+            }
+            TopoDS_Compound all;
+            BRep_Builder builder;
+            builder.MakeCompound(all);
+            for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
+            Bnd_Box box;
+            BRepBndLib::Add(all, box);
+            const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+            const build::CurvatureMap map = build::draftMap(all, gp_Dir(d), 0.002 * size);
+            if (map.triangles.empty()) {
+                need = "No face to analyze.";
+                break;
+            }
+            const double minDraft = p->number("minDraft");
+            std::vector<QColor> colors;
+            int good = 0, under = 0, flat = 0;
+            for (double a : map.values) {
+                if (a >= minDraft) ++good, colors.push_back(QColor(60, 180, 75));
+                else if (a <= -minDraft) ++under, colors.push_back(QColor(220, 50, 40));
+                else ++flat, colors.push_back(QColor(240, 200, 30));
+            }
+            showColorMesh(map.nodes, map.triangles, map.normals, colors);
+            const double total = std::max<size_t>(1, map.values.size());
+            analysis = QString("Green: draft of %1\u00b0 or more (%2%); yellow: less (%3%); red: undercut (%4%). Draft from "
+                               "%5\u00b0 to %6\u00b0.").arg(NumberEdit::format(minDraft))
+                           .arg(int(std::lround(100.0 * good / total))).arg(int(std::lround(100.0 * flat / total)))
+                           .arg(int(std::lround(100.0 * under / total)))
+                           .arg(QString::number(map.low, 'f', 1), QString::number(map.high, 'f', 1));
+            break;
+        }
         case Op::Continuity: {
             const auto shapes = p->shapes("shapes");
             if (shapes.empty()) {
@@ -11648,7 +11726,7 @@ void MainWindow::updateOpNow() {
                     prs->Attributes()->SetShadingAspect(flat);
                     const auto& ctx = myViewer->context();
                     ctx->Display(prs, 0, -1, Standard_False);
-                    ctx->SetZLayer(prs, Graphic3d_ZLayerId_Top);  // (over the faces, at their depth)
+                    ctx->SetZLayer(prs, Graphic3d_ZLayerId_Topmost);  // (over the faces and their selection highlight)
                     myViewer->showOnlyHere(prs);
                     myOpMarks.push_back(prs);
                 }
@@ -16647,6 +16725,32 @@ void MainWindow::displayDrawing(Part* p, const std::set<int>& views, bool intera
     show(p->vertices, AIS_WireFrame,
          shown && !onlyPoints && (pointsShown || verticesSelectable || TopoDS_Iterator(p->someVertices).More()),
          !pointsShown && verticesSelectable);
+}
+
+void MainWindow::showColorMesh(const std::vector<gp_Pnt>& nodes, const std::vector<std::array<int, 3>>& triangles,
+                               const std::vector<gp_Dir>& normals, const std::vector<QColor>& colors) {
+    if (unseenOperation() || nodes.empty()) return;
+    Handle(Poly_Triangulation) t = new Poly_Triangulation(int(nodes.size()), int(triangles.size()), Standard_False);
+    Handle(TColStd_HArray1OfInteger) packed = new TColStd_HArray1OfInteger(1, int(nodes.size()));
+    if (normals.size() == nodes.size()) t->AddNormals();
+    for (int i = 0; i < int(nodes.size()); ++i) {
+        t->SetNode(i + 1, nodes[size_t(i)]);
+        if (normals.size() == nodes.size()) t->SetNormal(i + 1, normals[size_t(i)]);
+        const QColor c = i < int(colors.size()) ? colors[size_t(i)] : QColor(Qt::gray);
+        packed->SetValue(i + 1, (255 << 24) | (c.blue() << 16) | (c.green() << 8) | c.red());
+    }
+    for (int i = 0; i < int(triangles.size()); ++i)
+        t->SetTriangle(i + 1, Poly_Triangle(triangles[size_t(i)][0] + 1, triangles[size_t(i)][1] + 1, triangles[size_t(i)][2] + 1));
+    Handle(AIS_Triangulation) prs = new AIS_Triangulation(t);
+    prs->SetColors(packed);
+    Handle(Prs3d_ShadingAspect) flat = new Prs3d_ShadingAspect;
+    flat->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit);
+    prs->Attributes()->SetShadingAspect(flat);
+    const auto& ctx = myViewer->context();
+    ctx->Display(prs, 0, -1, Standard_False);
+    ctx->SetZLayer(prs, Graphic3d_ZLayerId_Topmost);  // (over the faces and their selection highlight)
+    myViewer->showOnlyHere(prs);
+    myOpMarks.push_back(prs);
 }
 
 void MainWindow::treeHovered(QTreeWidgetItem* item) {

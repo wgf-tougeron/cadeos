@@ -306,6 +306,12 @@ struct CurvatureMap {
     double low = 0, high = 0;
 };
 CurvatureMap curvatureMap(const TopoDS_Shape& shape, int measure, double deflection);
+/// The draft angle of the shape's faces for a pull direction: its mesh with, per node, 90 - the angle between the
+/// outward normal and the direction (degrees: positive, the face can leave the mold along it; negative: undercut).
+CurvatureMap draftMap(const TopoDS_Shape& shape, const gp_Dir& direction, double deflection);
+/// The silhouette (parting) lines of the shape's faces for a direction: where the surface is parallel to it (its
+/// normal perpendicular), found on a grid of each face and followed; edges (polylines fitted).
+TopoDS_Shape silhouette(const TopoDS_Shape& shape, const gp_Dir& direction, int grid, QString* error);
 /// Continuity across edges shared by two faces (the shape's, or the given edges'): at `samples` points along each,
 /// the gap between the two faces (G0), the angle between their normals (G1, degrees) and the jump of their normal
 /// curvature across the edge (G2, relative: |k1 - k2| / max(|k1|, |k2|), 0 when both are flat).
