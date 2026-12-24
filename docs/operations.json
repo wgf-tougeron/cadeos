@@ -2443,5 +2443,46 @@
     "caption": "A box hollowed out with walls 0.1 thick, its top left open."
    }
   }
+ },
+ "Interferences": {
+  "about": "Checks which parts overlap (an assembly's parts must touch, never go into each other): every two parts clicked are checked, the volume they have in common is given and drawn in red while the panel is open. Nothing is made.",
+  "tabs": {
+   "": {
+    "text": "Click the parts (a folder stands for its parts).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 0.3,
+       "p1": 1,
+       "x": 1.8,
+       "y": 0.5,
+       "z": 0.2
+      }
+     },
+     {
+      "op": "Interferences",
+      "inputs": {
+       "shapes": [
+        "$1",
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A pin going into a box: the volume they share in red."
+   }
+  }
  }
 }

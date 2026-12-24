@@ -69,6 +69,7 @@
 
 #include <BRepBndLib.hxx>
 #include <ElSLib.hxx>
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
@@ -2019,6 +2020,7 @@ void MainWindow::createActions() {
     QMenu* assemblyMenu = menuBar()->addMenu("Assembl&y");
     std::vector<QAction*> assemblyActs;
     assemblyActs.push_back(assemblyMenu->addAction(icons::common(), "Mate", this, [this] { startOp(Op::Mate); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::cut(), "Interferences", this, [this] { startOp(Op::Interference); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
         QString report;
         solveMates(&report);
@@ -6554,7 +6556,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9875,6 +9877,9 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "minDraft", "Draft at least (\u00b0)", 1, 0, 90, 3, 0.5);
             break;
         }
+        case Op::Interference:  // the parts that overlap, two by two: their common volumes, drawn while open
+            p->addField(-1, {"shapes", "Shapes", "click the parts (a folder: its parts)", K::Set, {}, userMode, true, false});
+            break;
         case Op::Continuity:  // across the edges shared by two faces: G0, G1, G2 measured, drawn while open
             p->addField(-1, {"shapes", "Shapes", "click the objects (all their shared edges) or edges", K::Set, {}, userMode, true, false});
             p->addInteger(-1, "samples", "Samples per edge", 20);
@@ -10389,7 +10394,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Curvature || op == Op::Continuity || op == Op::Draft;  // (an analysis: nothing made)
+        op == Op::Curvature || op == Op::Continuity || op == Op::Draft || op == Op::Interference;  // (an analysis: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -11864,6 +11869,44 @@ void MainWindow::updateOpNow() {
                            .arg(int(std::lround(100.0 * good / total))).arg(int(std::lround(100.0 * flat / total)))
                            .arg(int(std::lround(100.0 * under / total)))
                            .arg(QString::number(map.low, 'f', 1), QString::number(map.high, 'f', 1));
+            break;
+        }
+        case Op::Interference: {
+            std::vector<Part*> parts;
+            for (const TopoDS_Shape& s : p->shapes("shapes")) {
+                int index = 0;
+                Part* part = wholePartOf(s);
+                if (!part) part = subShapeOwner(s, index);
+                if (part && std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
+            }
+            if (parts.size() < 2) {
+                need = "Click two parts or more.";
+                break;
+            }
+            QStringList found;
+            Bnd_Box all;
+            for (Part* part : parts) BRepBndLib::Add(part->shape, all);
+            const double size = all.IsVoid() ? 1 : std::sqrt(all.SquareExtent());
+            for (size_t i = 0; i < parts.size(); ++i)
+                for (size_t j = i + 1; j < parts.size(); ++j) {
+                    Bnd_Box a, b;
+                    BRepBndLib::Add(parts[i]->shape, a);
+                    BRepBndLib::Add(parts[j]->shape, b);
+                    if (a.IsOut(b)) continue;
+                    try {
+                        BRepAlgoAPI_Common common(parts[i]->shape, parts[j]->shape);
+                        if (!common.IsDone()) continue;
+                        GProp_GProps props;
+                        BRepGProp::VolumeProperties(common.Shape(), props);
+                        if (props.Mass() <= 1e-9 * size * size * size) continue;
+                        found << QString("%1 / %2: %3").arg(parts[i]->name, parts[j]->name).arg(props.Mass(), 0, 'g', 6);
+                        addOpMark(common.Shape(), Quantity_Color(0.9, 0.1, 0.1, Quantity_TOC_RGB), 2.0, AIS_Shaded);
+                    } catch (const Standard_Failure&) {
+                    }
+                }
+            analysis = found.isEmpty() ? QString("No interference between the %1 parts.").arg(parts.size())
+                                       : QString("%1 interference%2 (volume in common): %3.")
+                                             .arg(found.size()).arg(found.size() > 1 ? "s" : "").arg(found.join("; "));
             break;
         }
         case Op::Continuity: {
