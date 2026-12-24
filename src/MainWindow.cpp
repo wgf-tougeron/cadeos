@@ -10333,6 +10333,7 @@ void MainWindow::startOp(Op op) {
     myOpPanel = p;
     myTransformDelta = gp_Trsf();
     myTransformed.clear();
+    connect(p, &OpPanel::helpRequested, this, [this](int tab) { showOperationHelp(tab); });
     connect(p, &OpPanel::lookChanged, this, [this](const QString& name) {
         if (name == "showOriginal") {
             updateInputMarker();

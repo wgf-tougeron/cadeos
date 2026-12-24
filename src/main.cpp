@@ -53,6 +53,10 @@ int main(int argc, char** argv) {
     QCommandLineOption agentPort("agent-port",
                                  "Let AI agents connect (MCP server on 127.0.0.1:<port>), for this run.", "port");
     parser.addOption(agentPort);
+    QCommandLineOption docImages("make-doc-images",
+                                 "Development: every example of the operations' help made, its view saved into "
+                                 "<dir> (docs/images), the resource list written next to it; then quits.", "dir");
+    parser.addOption(docImages);
     parser.addVersionOption();
     parser.addPositionalArgument("study", "A study to open (*.cdos).", "[study]");
     parser.process(app);
@@ -81,6 +85,13 @@ int main(int argc, char** argv) {
     // The objects drawn once the window is there (after the splash screen: drawing
     // blocks the event loop).
     QTimer::singleShot(splashScreen ? 1600 : 0, &w, [&w] { w.drawDeferred(); });
+    if (parser.isSet(docImages)) {
+        const QString dir = parser.value(docImages);
+        QTimer::singleShot(500, &w, [&w, dir] {
+            w.makeDocImages(dir);
+            QApplication::quit();
+        });
+    }
     // A study given on the command line: opened once the window is shown.
     if (!parser.positionalArguments().isEmpty()) {
         const QString study = parser.positionalArguments().first();

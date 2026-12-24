@@ -253,6 +253,8 @@ signals:
     void changed();
     /// A display option of the preview changed (on top, show original): nothing to recompute.
     void lookChanged(const QString& name);
+    /// "?" clicked (the tab open then).
+    void helpRequested(int tab);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

@@ -1,0 +1,853 @@
+{
+ "New box": {
+  "about": "A box: a solid with six flat faces.",
+  "tabs": {
+   "Dimensions": {
+    "text": "From a corner (the base point) and its three sizes along X, Y and Z. Use it for blocks, plates, housings to cut into.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     }
+    ],
+    "caption": "A 2 x 1 x 0.6 box from the origin."
+   },
+   "Two points": {
+    "text": "Between two opposite corners, clicked or made on the fly (G): handy to fit a box exactly between existing points."
+   }
+  }
+ },
+ "Extrusion": {
+  "about": "Pushes shapes along a direction: a point makes an edge, an edge a face, a face a solid. Common options: <b>Both sides</b> (as much backwards), <b>Scale</b> (the end section scaled: a taper), <b>Turning</b> (twisted as it goes).",
+  "tabs": {
+   "Components": {
+    "text": "Along a vector given by its components (DX, DY, DZ). The mouse can set it too (G), X / Y / Z keeping one axis.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "Extrusion",
+      "tab": "Components",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ]
+      },
+      "values": {
+       "dz": 0.8
+      }
+     }
+    ],
+    "caption": "A square face pushed up by 0.8: a block."
+   },
+   "Vector": {
+    "text": "Along an edge (its direction); Distance 0 takes the edge's own length.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.6,
+       "y": 0.3,
+       "z": 1
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$6",
+        "$7"
+       ]
+      }
+     },
+     {
+      "op": "Extrusion",
+      "tab": "Vector",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ],
+       "vector": [
+        "$8"
+       ]
+      },
+      "values": {
+       "distance": 0
+      }
+     }
+    ],
+    "caption": "The square pushed along a slanted edge: a leaning block."
+   },
+   "Two points": {
+    "text": "From one point to another: the vector between them."
+   },
+   "Normal": {
+    "text": "Each face along its own normal, by a distance: for faces that are not flat or not facing the same way, a skin of constant thickness.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "Extrusion",
+      "tab": "Normal",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ]
+      },
+      "values": {
+       "normalDistance": 0.4
+      }
+     }
+    ]
+   },
+   "Along path": {
+    "text": "Along a path (edges or a wire): the profile follows it (a sweep). Keep orientation: the profile keeps its direction instead of turning with the path.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.15,
+       "y": -0.15,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.15,
+       "y": -0.15,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.15,
+       "y": 0.15,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.15,
+       "y": 0.15,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0,
+       "z": 1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0,
+       "z": 1.5
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$6",
+        "$7",
+        "$8"
+       ]
+      }
+     },
+     {
+      "op": "Extrusion",
+      "tab": "Along path",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ],
+       "path": [
+        "$9"
+       ]
+      }
+     }
+    ],
+    "caption": "A small square swept along a curve through three points."
+   }
+  }
+ },
+ "Revolution": {
+  "about": "Turns shapes around an axis: a point makes a circle, an edge a surface of revolution, a face a solid. <b>Pitch</b>: a helix (a screw thread); <b>Scale</b> and <b>Turning</b> as for the extrusion.",
+  "tabs": {
+   "Axis": {
+    "text": "Around a straight edge, by an angle (degrees). Keys X / Y / Z put the origin's axes in the field.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 1
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.6,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.6,
+       "y": 0,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$4",
+        "$5",
+        "$6",
+        "$7"
+       ]
+      }
+     },
+     {
+      "op": "Revolution",
+      "tab": "Axis",
+      "inputs": {
+       "shapes": [
+        "$8"
+       ],
+       "axis": [
+        "$3"
+       ]
+      },
+      "values": {
+       "axisAngle": 270
+      }
+     }
+    ],
+    "caption": "A rectangle beside a vertical axis turned by 270 degrees: three quarters of a ring."
+   },
+   "Point + direction": {
+    "text": "Around the line through a point along a direction (DX, DY, DZ): no edge needed."
+   }
+  }
+ },
+ "Fillet": {
+  "about": "Rounds edges of solids and shells (3D), or corners of a face or a wire (2D: give points, or a flat object). The object itself changes, unless Make a copy.",
+  "tabs": {
+   "Uniform radius": {
+    "text": "The same radius everywhere. An edge's tangent neighbours are rounded with it (one contour).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Fillet",
+      "tab": "Uniform radius",
+      "inputs": {
+       "edges": [
+        "$1:edge_1",
+        "$1:edge_2",
+        "$1:edge_5"
+       ]
+      },
+      "values": {
+       "radius": 0.2
+      }
+     }
+    ],
+    "caption": "Three edges of a box rounded with a radius of 0.2."
+   },
+   "Variable radius": {
+    "text": "Each contour with its own law: positions along it (0 to 1) and their radii, in its table (the radius goes smoothly from one to the next). For 2D corners: one radius per point."
+   }
+  }
+ },
+ "Split": {
+  "about": "Cuts shapes like a knife: nothing is removed, the pieces stay together in the object (select them as sub-shapes, or Detach them).",
+  "tabs": {
+   "With tools": {
+    "text": "By other shapes (faces, solids, edges, a plane...): the tools themselves are not changed (Delete tools to remove them).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.8,
+       "y": -0.3,
+       "z": -0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.3,
+       "y": -0.3,
+       "z": 0.9
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.3,
+       "y": 1.3,
+       "z": 0.9
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.8,
+       "y": 1.3,
+       "z": -0.3
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$2",
+        "$3",
+        "$4",
+        "$5"
+       ]
+      }
+     },
+     {
+      "op": "Split",
+      "tab": "With tools",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "tools": [
+        "$6"
+       ]
+      }
+     }
+    ],
+    "caption": "A box cut in two by a slanted face."
+   },
+   "Between their parts": {
+    "text": "Shapes cut by each other where they overlap: two solids give their common part and the rest of each, sharing their faces.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Translation",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "dx": 1,
+       "dy": 0.4,
+       "dz": 0.3,
+       "copy": true
+      }
+     },
+     {
+      "op": "Split",
+      "tab": "Between their parts",
+      "inputs": {
+       "shapes": [
+        "$1",
+        "$2"
+       ]
+      }
+     }
+    ],
+    "caption": "Two overlapping boxes cut by each other."
+   }
+  }
+ },
+ "New filling": {
+  "about": "A surface through profiles (a loft), in their order. <b>Guides</b> (optional): curves the surface follows from profile to profile; with two guides or more crossing every profile, a Gordon surface goes exactly through all of them.",
+  "tabs": {
+   "Edges": {
+    "text": "Profiles given as edges, each one a section of the surface.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0.4
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": -0.2
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0.4
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$5",
+        "$6",
+        "$7"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 2,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 2,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 2,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$9",
+        "$10",
+        "$11"
+       ]
+      }
+     },
+     {
+      "op": "New filling",
+      "tab": "Edges",
+      "inputs": {
+       "edges": [
+        "$4",
+        "$8",
+        "$12"
+       ]
+      }
+     }
+    ],
+    "caption": "A smooth surface through three curves."
+   },
+   "Wires": {
+    "text": "Profiles given as wires (closed ones make a solid-like skin: a tube, a bottle...)."
+   }
+  }
+ },
+ "Translation": {
+  "about": "Moves shapes (whole objects: moved; sub-shapes: copies moved). <b>Repetitions</b>: copies at 2, 3... times the vector.",
+  "tabs": {
+   "Components": {
+    "text": "By a vector given by its components; the mouse (G) moves the shapes, X / Y / Z keep one axis, Ctrl snaps.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Translation",
+      "tab": "Components",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "dx": 1.5,
+       "dz": 0.5,
+       "copy": true
+      }
+     }
+    ],
+    "caption": "A copy of a box moved by (1.5, 0, 0.5)."
+   },
+   "Vector": {
+    "text": "Along an edge, its length or a distance."
+   },
+   "Two points": {
+    "text": "From one point to another."
+   },
+   "Position": {
+    "text": "A reference point (default: the shapes' center) brought to given coordinates, or onto a target point."
+   }
+  }
+ },
+ "Mirror": {
+  "about": "The mirror image of shapes, in place or as a copy.",
+  "tabs": {
+   "Plane": {
+    "text": "Through a plane (a planar face): the usual symmetry of a part.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": -0.5,
+       "z": -0.5
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": 1.5,
+       "z": -0.5
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": 1.5,
+       "z": 1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": -0.5,
+       "z": 1
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$2",
+        "$3",
+        "$4",
+        "$5"
+       ]
+      }
+     },
+     {
+      "op": "Mirror",
+      "tab": "Plane",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "plane": [
+        "$6"
+       ]
+      },
+      "values": {
+       "copy": true
+      }
+     }
+    ],
+    "caption": "A box and its mirror image through a plane beside it."
+   },
+   "Axis": {
+    "text": "Around a straight edge (a half turn)."
+   },
+   "Point": {
+    "text": "Through a point (every point sent to the other side)."
+   }
+  }
+ }
+}

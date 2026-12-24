@@ -567,8 +567,14 @@ void MainWindow::setupAgentServer() {
                 const QJsonObject o = v.toObject();
                 const bool sameOp = o["op"].toString().compare(op, Qt::CaseInsensitive) == 0 ||
                                     o["title"].toString().compare(op, Qt::CaseInsensitive) == 0;
-                if (sameOp && (primitive.isEmpty() || o["primitive"].toString() == primitive))
-                    return QJsonArray{AgentServer::json(o)};
+                if (sameOp && (primitive.isEmpty() || o["primitive"].toString() == primitive)) {
+                    // Its help (the panel's "?"): what it is for, per tab, and an example (run_operation steps, "$k":
+                    // the k-th step's object, "$k:edge_3" one of its sub-shapes).
+                    QJsonObject answer = o;
+                    const QJsonObject help = operationHelp()[o["title"].toString()].toObject();
+                    if (!help.isEmpty()) answer["help"] = help;
+                    return QJsonArray{AgentServer::json(answer)};
+                }
             }
             error = "Unknown operation " + op + " (list_operations without op gives them).";
             return QJsonArray();
@@ -1617,7 +1623,7 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
         error = "Sketches: create_sketch / edit_sketch.";
         return {};
     }
-    if (agentHidden(*op)) {
+    if (agentHidden(*op) && !args["help"].toBool()) {  // (the help's examples: every operation)
         error = "Unknown operation " + name + " (list_operations gives them).";
         return {};
     }
@@ -1700,6 +1706,11 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
                         " (ask the user, or use \"copy\": true where the operation offers it).");
     }
     const QString status = p->statusText();
+    if (args["open"].toBool()) {  // (the help's Try it: left open, filled, for the user to see and OK)
+        myAgentStart = false;
+        myMouseModeDone = false;
+        return QJsonObject{{"open", true}};
+    }
     const int journalBefore = myJournal.size();
     finishOperation(true);
     if (myPanel) return fail("Not done: " + status);

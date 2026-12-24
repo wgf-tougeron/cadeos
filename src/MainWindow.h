@@ -434,6 +434,18 @@ private:
     /// What get_sketch shows: plane, numbered elements, constraints with measured values, freedom.
     QJsonObject agentSketchJson(const sketch::Sketch& s) const;
     QJsonObject runAgentOperation(const QJsonObject& args, QString& error);
+    // --- Help of the operations (MainWindowHelp.cpp): "?" in the panel, Try it, the doc images ---
+    /// docs/operations.json (a resource): per operation title, per tab label ("" without tabs): text, example.
+    static const QJsonObject& operationHelp();
+    static QString helpSlug(const QString& title, const QString& tab);  // its image's name
+    void showOperationHelp(int tab);
+    /// The example of an operation's tab made in a folder of its own ("Examples/<title>"), its last step left
+    /// open in the panel (the user sees how it is filled, then OK); one undo step. False with `error`.
+    bool tryExample(const QString& title, const QString& tab, QString& error, bool open = true);
+public:
+    /// --make-doc-images <dir>: every example run, its view (the preview open) saved as <dir>/<slug>.png; quits.
+    void makeDocImages(const QString& dir);
+private:
     QString agentRefusal() const;  // why an action cannot be done now (empty: it can)
     bool myAgentStart = false;     // an operation opened by an agent: no selection taken
     bool myDescribing = false;

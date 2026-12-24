@@ -42,7 +42,19 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
     myLayout->setContentsMargins(0, 0, 0, 0);
     auto* heading = new QLabel("<b>" + title.toHtmlEscaped() + "</b>");
     heading->setObjectName("opTitle");
-    myLayout->addWidget(heading);
+    {  // its title, and "?" on the right: the operation's help (what for, an example, Try it)
+        auto* row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
+        row->addWidget(heading, 1);
+        auto* help = new QToolButton;
+        help->setObjectName("opHelp");
+        help->setText("?");
+        help->setToolTip("Help");
+        help->setAutoRaise(true);
+        connect(help, &QToolButton::clicked, this, [this] { emit helpRequested(currentTab()); });
+        row->addWidget(help);
+        myLayout->addLayout(row);
+    }
 
     myCommon = new QWidget;
     auto* commonForm = new QFormLayout(myCommon);
