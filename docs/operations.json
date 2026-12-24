@@ -1154,10 +1154,55 @@
     "text": "An iso-line of a face (U or V constant, at a position from 0 to 1, or through a point), trimmed to the face or not."
    },
    "Offset on face": {
-    "text": "A curve on a face at a constant distance from an edge on it, measured on the surface (bands, fillet borders, parallel cuts)."
+    "text": "A curve on a face at a constant distance from an edge on it, measured on the surface (bands, fillet borders, parallel cuts).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 1
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Offset on face",
+      "inputs": {
+       "offsetEdge": [
+        "$1:edge_1"
+       ],
+       "offsetFace": [
+        "$1:face_1"
+       ]
+      },
+      "values": {
+       "offsetDistance": 0.3
+      }
+     }
+    ],
+    "caption": "A circle 0.3 below a cylinder's top, measured on its wall."
    },
    "Silhouette": {
-    "text": "The parting lines of faces for a direction: where the surface turns parallel to it."
+    "text": "The parting lines of faces for a direction: where the surface turns parallel to it.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 1
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Silhouette",
+      "inputs": {
+       "silhouetteShapes": [
+        "$1"
+       ]
+      }
+     }
+    ],
+    "caption": "A sphere's silhouette for Z: its equator."
    }
   }
  },
@@ -1578,10 +1623,62 @@
   "about": "A band along edges lying on a face: a flange, a draft wall, a parting surface.",
   "tabs": {
    "Normal": {
-    "text": "Along the face's normal (perpendicular to it)."
+    "text": "Along the face's normal (perpendicular to it).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 1
+      }
+     },
+     {
+      "op": "Ruled surface",
+      "tab": "Normal",
+      "inputs": {
+       "edges": [
+        "$1:edge_1"
+       ],
+       "face": [
+        "$1:face_1"
+       ]
+      },
+      "values": {
+       "length": 0.4
+      }
+     }
+    ],
+    "caption": "A flat ring (a flange) around a cylinder's top circle."
    },
    "Tangent": {
-    "text": "In the face's tangent plane, away from the face (continuing it)."
+    "text": "In the face's tangent plane, away from the face (continuing it).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 1
+      }
+     },
+     {
+      "op": "Ruled surface",
+      "tab": "Tangent",
+      "inputs": {
+       "edges": [
+        "$1:edge_1"
+       ],
+       "face": [
+        "$1:face_1"
+       ]
+      },
+      "values": {
+       "length": 0.5
+      }
+     }
+    ],
+    "caption": "The wall of a cylinder continued by 0.5 above its top circle."
    },
    "Angle": {
     "text": "At an angle from the face's tangent plane (0: tangent, 90: normal)."
@@ -1592,7 +1689,115 @@
   "about": "A surface between an edge on a face and an edge on another face, tangent to both (G1), or curvature-continuous (G2): smooth transitions. Tension: how far each side's tangency reaches. Check it with Continuity or the zebra stripes.",
   "tabs": {
    "": {
-    "text": "A surface between an edge on a face and an edge on another face, tangent to both (G1), or curvature-continuous (G2): smooth transitions. Tension: how far each side's tangency reaches. Check it with Continuity or the zebra stripes."
+    "text": "A surface between an edge on a face and an edge on another face, tangent to both (G1), or curvature-continuous (G2): smooth transitions. Tension: how far each side's tangency reaches. Check it with Continuity or the zebra stripes.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3,
+       "y": 0,
+       "z": 1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$6",
+        "$7",
+        "$8",
+        "$9"
+       ]
+      }
+     },
+     {
+      "op": "Blend",
+      "inputs": {
+       "edge1": [
+        "$5:edge_2"
+       ],
+       "face1": [
+        "$5"
+       ],
+       "edge2": [
+        "$10:edge_1"
+       ],
+       "face2": [
+        "$10"
+       ]
+      }
+     }
+    ],
+    "caption": "A curvature-continuous blend between two faces apart."
    }
   }
  },
@@ -1600,7 +1805,73 @@
   "about": "A face pulled freely: points on it moved (along the normal and / or by a vector, in the table), the surface following smoothly (its control points moved as little as they can). Keep its border: the border stays. Detail: more control points (a finer shape).",
   "tabs": {
    "": {
-    "text": "A face pulled freely: points on it moved (along the normal and / or by a vector, in the table), the surface following smoothly (its control points moved as little as they can). Keep its border: the border stays. Detail: more control points (a finer shape)."
+    "text": "A face pulled freely: points on it moved (along the normal and / or by a vector, in the table), the surface following smoothly (its control points moved as little as they can). Keep its border: the border stays. Detail: more control points (a finer shape).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 2,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 2,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "Deform face",
+      "inputs": {
+       "face": [
+        "$5"
+       ],
+       "points": [
+        "$6"
+       ]
+      }
+     }
+    ],
+    "caption": "A square pulled up at its center, its border kept."
    }
   }
  },
@@ -1608,7 +1879,245 @@
   "about": "A surface fitted to points: vertices, an imported point cloud or an imported mesh (STL, VTK). For sheets seen from one side (a scan of a panel); the farthest point is said. Grid: finer follows smaller details (and noise).",
   "tabs": {
    "": {
-    "text": "A surface fitted to points: vertices, an imported point cloud or an imported mesh (STL, VTK). For sheets seen from one side (a scan of a panel); the farthest point is said. Grid: finer follows smaller details (and noise)."
+    "text": "A surface fitted to points: vertices, an imported point cloud or an imported mesh (STL, VTK). For sheets seen from one side (a scan of a panel); the farthest point is said. Grid: finer follows smaller details (and noise).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.1683
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.0909
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.07
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.1666
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.11
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1819
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0983
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.0757
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.18
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.1189
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": 0.0282
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": 0.0152
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": -0.0117
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": -0.0279
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": -0.0184
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.1514
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.063
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.1498
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.0989
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
+      }
+     }
+    ],
+    "caption": "A surface fitted to 25 points of a wave."
    }
   }
  },
@@ -1616,7 +2125,87 @@
   "about": "A 3D path with handles (like a sketch's path): nodes (points, in order; G makes them on the fly), each a corner, smooth or symmetric node, with its handles' lengths. 3D constraints on the node chosen in the table: tangent to an edge, tangent to a face, normal to a face; G drags its handle.",
   "tabs": {
    "": {
-    "text": "A 3D path with handles (like a sketch's path): nodes (points, in order; G makes them on the fly), each a corner, smooth or symmetric node, with its handles' lengths. 3D constraints on the node chosen in the table: tangent to an edge, tangent to a face, normal to a face; G drags its handle."
+    "text": "A 3D path with handles (like a sketch's path): nodes (points, in order; G makes them on the fly), each a corner, smooth or symmetric node, with its handles' lengths. 3D constraints on the node chosen in the table: tangent to an edge, tangent to a face, normal to a face; G drags its handle.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3,
+       "y": 0.5,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New path",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     }
+    ],
+    "caption": "A smooth 3D path through four nodes, its handles shown."
+   }
+  }
+ },
+ "Extend face": {
+  "about": "A face made longer beyond one of its sides (the edge given), by a length: the same surface (its bounds widened: a cylinder stays a cylinder), or going on with its curvature (G2) or tangent (G1).",
+  "tabs": {
+   "": {
+    "text": "The face, the edge of the side to extend, the length and how it goes on.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Extend face",
+      "inputs": {
+       "face": [
+        "$1:face_6"
+       ],
+       "edge": [
+        "$1:edge_6"
+       ]
+      },
+      "values": {
+       "length": 0.8
+      }
+     }
+    ],
+    "caption": "A box's top face made longer by 0.8 beyond one of its sides."
    }
   }
  }
