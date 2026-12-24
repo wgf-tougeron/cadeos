@@ -135,7 +135,8 @@ QIcon bezierPath();  // sketch: a curve, its nodes and handles
 QIcon newNode();
 QIcon mergeFaces();  // Modify: a face, its seam fading  // sketch: a curve, a node added on it (a green plus)
 QIcon cutPlane();  // a cube cut by a slanted plane (magenta)
-QIcon zebra();  // 3D view bar: a ball striped black and white (reflection lines)
+QIcon zebra();
+QIcon curvature();  // Measure: a curve and its curvature comb  // 3D view bar: a ball striped black and white (reflection lines)
 QIcon antialiasing();  // 3D view bar: a slanted line, stair-stepped on one half, smooth on the other
 QIcon newSolid();
 QIcon offset();  // Generate: a face and its offset copy, an arrow between  // New solid: a truncated pyramid (not the box)

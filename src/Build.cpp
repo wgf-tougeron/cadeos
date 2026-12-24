@@ -36,6 +36,9 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <array>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
 #include <Extrema_ExtPC.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <GeomLProp_SLProps.hxx>
@@ -910,6 +913,134 @@ TopoDS_Shape path3d(const std::vector<PathNode>& nodes, bool closed, std::vector
     } catch (const Standard_Failure& f) {
         return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
     }
+}
+
+TopoDS_Shape curvatureCombs(const TopoDS_Shape& shape, int teeth, double scale, double* largest) {
+    BRep_Builder builder;
+    TopoDS_Compound combs;
+    builder.MakeCompound(combs);
+    double kMax = 0;
+    teeth = std::clamp(teeth, 2, 2000);
+    struct Tooth {
+        gp_Pnt at;
+        gp_Vec out;  // unit, away from the center of curvature
+        double k;
+    };
+    std::vector<std::vector<Tooth>> all;
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+        if (BRep_Tool::Degenerated(e)) continue;
+        try {
+            BRepAdaptor_Curve c(e);
+            std::vector<Tooth> row;
+            for (int k = 0; k <= teeth; ++k) {
+                const double u = c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k / teeth;
+                BRepLProp_CLProps props(c, u, 2, 1e-9);
+                const double curvature = props.Curvature();
+                gp_Dir normal;
+                gp_Vec out(0, 0, 0);
+                if (curvature > 1e-12) {
+                    props.Normal(normal);  // (towards the center)
+                    out = -gp_Vec(normal);
+                }
+                row.push_back({props.Value(), out, curvature});
+                kMax = std::max(kMax, curvature);
+            }
+            all.push_back(row);
+        } catch (const Standard_Failure&) {
+        }
+    }
+    if (largest) *largest = kMax;
+    if (kMax <= 1e-12) return combs;  // straight everywhere: no comb
+    for (const auto& row : all) {
+        std::vector<gp_Pnt> tips;
+        for (const Tooth& t : row) {
+            const gp_Pnt tip = t.at.Translated(t.out * t.k * scale);
+            tips.push_back(tip);
+            if (t.at.Distance(tip) > 1e-12) builder.Add(combs, BRepBuilderAPI_MakeEdge(t.at, tip).Edge());
+        }
+        for (size_t k = 1; k < tips.size(); ++k)
+            if (tips[k - 1].Distance(tips[k]) > 1e-12) builder.Add(combs, BRepBuilderAPI_MakeEdge(tips[k - 1], tips[k]).Edge());
+    }
+    return combs;
+}
+
+TopoDS_Shape faceNormals(const TopoDS_Shape& shape, int count, double length) {
+    BRep_Builder builder;
+    TopoDS_Compound normals;
+    builder.MakeCompound(normals);
+    count = std::clamp(count, 1, 200);
+    for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(f.Current());
+        try {
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            BRepAdaptor_Surface surface(face);
+            BRepTopAdaptor_FClass2d inside(face, 1e-7);
+            for (int a = 0; a < count; ++a)
+                for (int b = 0; b < count; ++b) {
+                    const double u = u0 + (u1 - u0) * (a + 0.5) / count, v = v0 + (v1 - v0) * (b + 0.5) / count;
+                    if (inside.Perform(gp_Pnt2d(u, v)) != TopAbs_IN) continue;
+                    BRepLProp_SLProps props(surface, u, v, 1, 1e-9);
+                    if (!props.IsNormalDefined()) continue;
+                    gp_Vec n(props.Normal());
+                    if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+                    const gp_Pnt p = props.Value();
+                    builder.Add(normals, BRepBuilderAPI_MakeEdge(p, p.Translated(n * length)).Edge());
+                }
+        } catch (const Standard_Failure&) {
+        }
+    }
+    return normals;
+}
+
+CurvatureMap curvatureMap(const TopoDS_Shape& shape, int measure, double deflection) {
+    CurvatureMap map;
+    const TopoDS_Shape copy = BRepBuilderAPI_Copy(shape).Shape();
+    BRepMesh_IncrementalMesh(copy, deflection, Standard_False, 0.3, Standard_True);
+    bool first = true;
+    for (TopExp_Explorer f(copy, TopAbs_FACE); f.More(); f.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(f.Current());
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation) t = BRep_Tool::Triangulation(face, location);
+        if (t.IsNull() || !t->HasUVNodes()) continue;
+        BRepAdaptor_Surface surface(face);
+        const int offset = int(map.nodes.size());
+        for (int i = 1; i <= t->NbNodes(); ++i) {
+            map.nodes.push_back(t->Node(i).Transformed(location.Transformation()));
+            const gp_Pnt2d uv = t->UVNode(i);
+            double value = 0;
+            gp_Dir normal = gp::DZ();
+            try {
+                BRepLProp_SLProps props(surface, uv.X(), uv.Y(), 2, 1e-9);
+                if (props.IsNormalDefined()) normal = face.Orientation() == TopAbs_REVERSED ? props.Normal().Reversed() : props.Normal();
+                if (props.IsCurvatureDefined()) {
+                    const double k1 = props.MaxCurvature(), k2 = props.MinCurvature();
+                    const double kAbs = std::max(std::abs(k1), std::abs(k2));
+                    value = measure == 0   ? props.MeanCurvature() * (face.Orientation() == TopAbs_REVERSED ? -1 : 1)
+                            : measure == 1 ? props.GaussianCurvature()
+                            : measure == 2 ? kAbs
+                                           : (kAbs > 1e-12 ? 1 / kAbs : 0);
+                }
+            } catch (const Standard_Failure&) {
+            }
+            map.values.push_back(value);
+            map.normals.push_back(normal);
+            if (first || value < map.low) map.low = value;
+            if (first || value > map.high) map.high = value;
+            first = false;
+        }
+        const bool reversed = face.Orientation() == TopAbs_REVERSED;
+        for (int i = 1; i <= t->NbTriangles(); ++i) {
+            int a, b, c;
+            t->Triangle(i).Get(a, b, c);
+            if (reversed) std::swap(b, c);
+            map.triangles.push_back({offset + a - 1, offset + b - 1, offset + c - 1});
+        }
+    }
+    return map;
 }
 
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& given, QString* error) {

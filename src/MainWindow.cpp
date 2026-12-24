@@ -2,6 +2,9 @@
 #include <QRegularExpression>
 #include <optional>
 #include <QComboBox>
+#include <Prs3d_ShadingAspect.hxx>
+#include <TColStd_HArray1OfInteger.hxx>
+#include <AIS_Triangulation.hxx>
 #include <QWheelEvent>
 #include <QCollator>
 #include <QDrag>
@@ -1952,6 +1955,7 @@ void MainWindow::createActions() {
     }
     measureActs.push_back(measureMenu->addAction(icons::normal(), "Normal", this, [this] { startOp(Op::Normal); }));
     measureActs.push_back(measureMenu->addAction(icons::tangent(), "Tangent", this, [this] { startOp(Op::Tangent); }));
+    measureActs.push_back(measureMenu->addAction(icons::curvature(), "Curvature", this, [this] { startOp(Op::Curvature); }));
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
     measureActs.push_back(measureMenu->addAction(icons::boundary(), "Get boundary shapes", this,
@@ -6516,7 +6520,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9691,6 +9695,18 @@ void MainWindow::startOp(Op op) {
             myContourRestore = QJsonArray();
             break;
         }
+        case Op::Curvature: {  // an analysis, drawn while the panel is open: combs, normals, a color map
+            p->addField(-1, {"shapes", "Shapes", "click the edges / faces (or objects)", K::Set, {}, userMode, true, false});
+            const int combs = p->addTab("Combs");
+            p->addInteger(combs, "teeth", "Teeth per edge", 40);
+            p->addNumber(combs, "combScale", "Comb size", 1, 0, 1e9, 3, 0.1);
+            const int normals = p->addTab("Normals");
+            p->addInteger(normals, "normalCount", "Per face (each way)", 8);
+            p->addNumber(normals, "normalLength", "Length (of the size)", 0.05, 0, 1e9, 3, 0.01);
+            const int colors = p->addTab("Color map");
+            p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
+            break;
+        }
         case Op::MergeFaces:  // each object: its faces on one surface made one (in place, or a copy)
             p->addField(-1, {"shapes", "Shapes", "click the objects", K::Set, {}, userMode, true});
             p->addOption(-1, "mergeEdges", "Merge edges too (those on one curve)", true);
@@ -10197,7 +10213,8 @@ void MainWindow::startOp(Op op) {
     // (In-place operations too: with "Make a copy" they make a new object.)
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
-        op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane;
+        op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
+        op == Op::Curvature;  // (an analysis: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -11334,6 +11351,76 @@ void MainWindow::updateOpNow() {
             Quantity_Color::ColorFromHex("#e04cb8", custom->color);
             custom->setShape(square);
             baseName = "CuttingPlane";
+            break;
+        }
+        case Op::Curvature: {
+            const auto shapes = p->shapes("shapes");
+            if (shapes.empty()) {
+                need = "Click the edges (combs) or faces (normals, colors) to analyze.";
+                break;
+            }
+            TopoDS_Compound all;
+            BRep_Builder builder;
+            builder.MakeCompound(all);
+            for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
+            Bnd_Box box;
+            BRepBndLib::Add(all, box);
+            const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+            const Quantity_Color teal(0.18, 0.61, 0.56, Quantity_TOC_RGB);
+            if (tab == 0) {
+                double largest = 0;
+                // Scaled so that the longest tooth is a fifth of the size (times Comb size).
+                build::curvatureCombs(all, 2, 1, &largest);
+                const double scale = largest > 1e-12 ? 0.2 * size / largest * p->number("combScale") : 0;
+                const TopoDS_Shape combs = build::curvatureCombs(all, int(std::lround(p->number("teeth"))), scale, &largest);
+                if (largest <= 1e-12) p->setResult("Straight: no curvature.");
+                else p->setResult(QString("Largest curvature %1 (smallest radius %2).")
+                                      .arg(NumberEdit::format(largest), NumberEdit::format(1 / largest)));
+                addOpMark(combs, teal, 1.0);
+            } else if (tab == 1) {
+                addOpMark(build::faceNormals(all, int(std::lround(p->number("normalCount"))), p->number("normalLength") * size), teal, 1.0);
+                p->setResult(QString());
+            } else {
+                const int measure = p->choice("measure");
+                const build::CurvatureMap map = build::curvatureMap(all, measure, 0.002 * size);
+                if (map.triangles.empty()) {
+                    need = "No face to color (the map is of faces).";
+                    break;
+                }
+                // Blue (low) -> green -> red (high); the mean curvature centered on 0 (flat: green).
+                double low = map.low, high = map.high;
+                if (measure <= 1 && low < 0 && high > 0) high = std::max(-low, high), low = -high;  // (signs: 0 green)
+                const double span = high - low > 1e-15 ? high - low : 1;
+                Handle(Poly_Triangulation) t = new Poly_Triangulation(int(map.nodes.size()), int(map.triangles.size()), Standard_False);
+                t->AddNormals();  // (lit like the faces: the colors with their shading)
+                for (int i = 0; i < int(map.normals.size()); ++i) t->SetNormal(i + 1, map.normals[size_t(i)]);
+                Handle(TColStd_HArray1OfInteger) colors = new TColStd_HArray1OfInteger(1, int(map.nodes.size()));
+                for (int i = 0; i < int(map.nodes.size()); ++i) {
+                    t->SetNode(i + 1, map.nodes[size_t(i)]);
+                    const double f = std::clamp((map.values[size_t(i)] - low) / span, 0.0, 1.0);
+                    const QColor c = QColor::fromHsvF(0.66 * (1 - f), 0.85, 0.95);
+                    colors->SetValue(i + 1, (c.alpha() << 24) | (c.blue() << 16) | (c.green() << 8) | c.red());
+                }
+                for (int i = 0; i < int(map.triangles.size()); ++i)
+                    t->SetTriangle(i + 1, Poly_Triangle(map.triangles[size_t(i)][0] + 1, map.triangles[size_t(i)][1] + 1,
+                                                        map.triangles[size_t(i)][2] + 1));
+                if (!unseenOperation()) {
+                    Handle(AIS_Triangulation) prs = new AIS_Triangulation(t);
+                    prs->SetColors(colors);
+                    // Unlit: the colors as they are (lighting would darken and mix them).
+                    Handle(Prs3d_ShadingAspect) flat = new Prs3d_ShadingAspect;
+                    flat->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit);
+                    prs->Attributes()->SetShadingAspect(flat);
+                    const auto& ctx = myViewer->context();
+                    ctx->Display(prs, 0, -1, Standard_False);
+                    ctx->SetZLayer(prs, Graphic3d_ZLayerId_Top);  // (over the faces, at their depth)
+                    myViewer->showOnlyHere(prs);
+                    myOpMarks.push_back(prs);
+                }
+                static const char* names[] = {"Mean curvature", "Gaussian curvature", "Largest curvature", "Smallest radius"};
+                p->setResult(QString("%1: blue %2, green %3, red %4.").arg(names[std::clamp(measure, 0, 3)])
+                                 .arg(NumberEdit::format(low), NumberEdit::format((low + high) / 2), NumberEdit::format(high)));
+            }
             break;
         }
         case Op::Tangent: {

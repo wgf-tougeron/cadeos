@@ -1229,6 +1229,30 @@ QIcon cutPlane() {
     return render([](QPainter& p) { paintCutCube(p, 3); });  // (crisp when the icons are pixelated)
 }
 
+QIcon curvature() {
+    return render([](QPainter& p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        // A curve (an arc), its comb: teeth outwards, longer where it bends more, and their envelope.
+        const QPointF c(32, 70);
+        std::vector<QPointF> tips;
+        p.setPen(QPen(QColor(0x2E, 0x9C, 0x8E), 2));
+        for (int k = 0; k <= 8; ++k) {
+            const double a = M_PI * (0.18 + 0.64 * k / 8.0);
+            const double r = 46, len = 6 + 12 * std::sin(M_PI * k / 8.0);
+            const QPointF at(c.x() - r * std::cos(a), c.y() - r * std::sin(a));
+            const QPointF tip(c.x() - (r + len) * std::cos(a), c.y() - (r + len) * std::sin(a));
+            p.drawLine(at, tip);
+            tips.push_back(tip);
+        }
+        QPolygonF envelope;
+        for (const QPointF& q : tips) envelope << q;
+        p.drawPolyline(envelope);
+        p.setPen(QPen(QColor(30, 36, 48), 4, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(c.x() - 46, c.y() - 46, 92, 92), int(180 * 16 * 0.18) + 0, int(180 * 16 * 0.64));
+    }, true);
+}
+
 QIcon zebra() {
     return render([](QPainter& p) {
         p.setRenderHint(QPainter::Antialiasing, true);

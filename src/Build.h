@@ -10,6 +10,8 @@
 
 #include <TopoDS_Shape.hxx>
 #include <gp_Pnt.hxx>
+
+#include <array>
 #include <gp_Dir.hxx>
 #include <gp_Vec.hxx>
 #include <QString>
@@ -266,6 +268,22 @@ bool liesOn(const TopoDS_Edge& edge, const TopoDS_Face& face, double tolerance);
 /// Edges joined end to end (a chain, in any order and direction) made one B-spline edge (issue 204): the vertices
 /// between them are gone; the curves are kept exactly (converted to B-splines and concatenated).
 TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& edges, QString* error);
+/// Curvature combs of the shape's edges: at `teeth` points along each edge, a line on the convex side (away from
+/// the center of curvature) as long as the curvature times `scale`, and the line through their ends. `largest`:
+/// the largest curvature met (1 / the smallest radius).
+TopoDS_Shape curvatureCombs(const TopoDS_Shape& shape, int teeth, double scale, double* largest);
+/// The normals of the shape's faces (their outward side): a grid of `count` x `count` lines of `length` per face.
+TopoDS_Shape faceNormals(const TopoDS_Shape& shape, int count, double length);
+/// A curvature map of the shape's faces: their mesh (`deflection`) with a value per node. measure: 0 mean, 1
+/// Gaussian, 2 the largest |principal curvature|, 3 the smallest radius (1 / the largest |principal|).
+struct CurvatureMap {
+    std::vector<gp_Pnt> nodes;
+    std::vector<std::array<int, 3>> triangles;
+    std::vector<double> values;  // per node
+    std::vector<gp_Dir> normals;  // per node (outward)
+    double low = 0, high = 0;
+};
+CurvatureMap curvatureMap(const TopoDS_Shape& shape, int measure, double deflection);
 /// A 3D path (cubic Bezier pieces, like a sketch's path): its nodes, each with a type, its handles' lengths (factors of
 /// a third of the distance to the next / previous node) and what it is tangent to (null: nothing; an edge: along it
 /// where it passes nearest; a face: in its tangent plane at the point of contact).
