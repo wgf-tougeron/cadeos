@@ -2726,5 +2726,37 @@
     "caption": "Two countersunk holes."
    }
   }
+ },
+ "Mass properties": {
+  "about": "The objects taken together as one body: its volume (or area for faces, length for edges), its mass for the density given, its center of mass and its principal moments of inertia (density x the volume's, area's or length's). The principal axes are drawn through the center of mass (red, green, blue: first, second, third) while the panel is open. Nothing is made.",
+  "tabs": {
+   "": {
+    "text": "Click the objects, give the density (in mass per the model's volume unit).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.5
+      }
+     },
+     {
+      "op": "Mass properties",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "density": 7850
+      },
+      "open": true
+     }
+    ],
+    "caption": "A steel block 2 x 1 x 0.5 m: 7850 kg, its principal axes."
+   }
+  }
  }
 }

@@ -70,6 +70,7 @@
 #include <BRepBndLib.hxx>
 #include <ElSLib.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <GProp_PrincipalProps.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepTools.hxx>
 #include <Bnd_Box.hxx>
@@ -1969,6 +1970,7 @@ void MainWindow::createActions() {
     measureActs.push_back(measureMenu->addAction(icons::tangent(), "Tangent", this, [this] { startOp(Op::Tangent); }));
     measureActs.push_back(measureMenu->addAction(icons::curvature(), "Curvature", this, [this] { startOp(Op::Curvature); }));
     measureActs.push_back(measureMenu->addAction(icons::zebra(), "Continuity", this, [this] { startOp(Op::Continuity); }));
+    measureActs.push_back(measureMenu->addAction(icons::measure(0), "Mass properties", this, [this] { startOp(Op::MassProps); }));
     measureActs.push_back(measureMenu->addAction(icons::curvature(), "Draft analysis", this, [this] { startOp(Op::Draft); }));
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
@@ -6560,7 +6562,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9919,6 +9921,10 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "minDraft", "Draft at least (\u00b0)", 1, 0, 90, 3, 0.5);
             break;
         }
+        case Op::MassProps:  // mass, center of mass, principal moments of inertia (the axes drawn while open)
+            p->addField(-1, {"shapes", "Shapes", "click the objects (together: one body)", K::Set, {}, userMode, true, false});
+            p->addNumber(-1, "density", "Density (mass per volume)", 1, -1e12, 1e12, 6, 0.1);
+            break;
         case Op::Interference:  // the parts that overlap, two by two: their common volumes, drawn while open
             p->addField(-1, {"shapes", "Shapes", "click the parts (a folder: its parts)", K::Set, {}, userMode, true, false});
             break;
@@ -10436,7 +10442,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Curvature || op == Op::Continuity || op == Op::Draft || op == Op::Interference;  // (an analysis: nothing made)
+        op == Op::Curvature || op == Op::Continuity || op == Op::Draft || op == Op::Interference || op == Op::MassProps;  // (an analysis: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -12035,6 +12041,48 @@ void MainWindow::updateOpNow() {
                            .arg(int(std::lround(100.0 * good / total))).arg(int(std::lround(100.0 * flat / total)))
                            .arg(int(std::lround(100.0 * under / total)))
                            .arg(QString::number(map.low, 'f', 1), QString::number(map.high, 'f', 1));
+            break;
+        }
+        case Op::MassProps: {
+            const auto shapes = p->shapes("shapes");
+            if (shapes.empty()) {
+                need = "Click the objects.";
+                break;
+            }
+            GProp_GProps volume, surface, line;
+            for (const TopoDS_Shape& s : shapes) {
+                GProp_GProps v, a, l;
+                BRepGProp::VolumeProperties(s, v);
+                BRepGProp::SurfaceProperties(s, a);
+                BRepGProp::LinearProperties(s, l);
+                if (v.Mass() > 1e-15) volume.Add(v);
+                if (a.Mass() > 1e-15) surface.Add(a);
+                if (l.Mass() > 1e-15) line.Add(l);
+            }
+            // The body's kind: a volume if any, else a surface (per area), else lines (per length).
+            const GProp_GProps& g = volume.Mass() > 1e-15 ? volume : surface.Mass() > 1e-15 ? surface : line;
+            const char* what = volume.Mass() > 1e-15 ? "volume" : surface.Mass() > 1e-15 ? "area" : "length";
+            const double density = p->number("density");
+            const gp_Pnt c = g.CentreOfMass();
+            const GProp_PrincipalProps pp = g.PrincipalProperties();
+            double i1, i2, i3;
+            pp.Moments(i1, i2, i3);
+            auto f = [](double v) { return QString::number(v, 'g', 6); };
+            analysis = QString("%1 %2, mass %3; center of mass (%4, %5, %6); principal moments %7, %8, %9")
+                           .arg(what).arg(f(g.Mass())).arg(f(g.Mass() * density)).arg(f(c.X())).arg(f(c.Y())).arg(f(c.Z()))
+                           .arg(f(i1 * density)).arg(f(i2 * density)).arg(f(i3 * density));
+            // The principal axes from the center of mass (red, green, blue), as long as the body is big.
+            Bnd_Box box;
+            for (const TopoDS_Shape& s : shapes) BRepBndLib::Add(s, box);
+            const double half = box.IsVoid() ? 1 : std::sqrt(box.SquareExtent()) / 3;
+            const gp_Vec axes[3] = {pp.FirstAxisOfInertia(), pp.SecondAxisOfInertia(), pp.ThirdAxisOfInertia()};
+            const Quantity_Color colors[3] = {Quantity_NOC_RED, Quantity_NOC_GREEN, Quantity_NOC_BLUE1};
+            for (int k = 0; k < 3; ++k) {
+                if (axes[k].Magnitude() < 1e-12) continue;
+                const gp_Vec d = axes[k].Normalized() * half;
+                addOpMark(BRepBuilderAPI_MakeEdge(c.Translated(-d), c.Translated(d)).Edge(), colors[k], 3.0);
+            }
+            addOpMark(BRepBuilderAPI_MakeVertex(c).Vertex(), Quantity_NOC_BLACK, 1.0);
             break;
         }
         case Op::Interference: {
