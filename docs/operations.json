@@ -2,8 +2,8 @@
  "New box": {
   "about": "A box: a solid with six flat faces.",
   "tabs": {
-   "Dimensions": {
-    "text": "From a corner (the base point) and its three sizes along X, Y and Z. Use it for blocks, plates, housings to cut into.",
+   "Coordinates": {
+    "text": "From a corner (typed: X, Y, Z) and its three sizes along X, Y and Z. Use it for blocks, plates, housings to cut into.",
     "example": [
      {
       "op": "New primitive",
@@ -16,6 +16,9 @@
      }
     ],
     "caption": "A 2 x 1 x 0.6 box from the origin."
+   },
+   "Point": {
+    "text": "From a point clicked (its base corner) and its three sizes."
    },
    "Two points": {
     "text": "Between two opposite corners, clicked or made on the fly (G): handy to fit a box exactly between existing points."
@@ -847,6 +850,585 @@
    },
    "Point": {
     "text": "Through a point (every point sent to the other side)."
+   }
+  }
+ },
+ "Chamfer": {
+  "about": "Cuts edges at an angle (a bevel) on solids and shells, or corners of a face or a wire (2D). One table per contour.",
+  "tabs": {
+   "Symmetric": {
+    "text": "The same distance on both faces of the edge.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Chamfer",
+      "tab": "Symmetric",
+      "inputs": {
+       "edges": [
+        "$1:edge_1",
+        "$1:edge_5"
+       ]
+      }
+     }
+    ],
+    "caption": "Two edges of a box chamfered."
+   },
+   "Two distances": {
+    "text": "A distance on each face (the reference face, tinted, takes the first one; &lt; &gt; exchanges them)."
+   },
+   "Distance and angle": {
+    "text": "A distance on the reference face and the bevel's angle."
+   }
+  }
+ },
+ "Rotation": {
+  "about": "Turns shapes (whole objects: turned; sub-shapes: copies turned). <b>Repetitions</b>: copies at 2, 3... times the angle (a circular pattern).",
+  "tabs": {
+   "Axis": {
+    "text": "Around a straight edge, by an angle; the mouse (G) turns them, X / Y / Z put the origin's axes in the field.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": -1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": -1,
+       "z": 1
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$2",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "Rotation",
+      "tab": "Axis",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "axis": [
+        "$4"
+       ]
+      },
+      "values": {
+       "axisAngle": 60,
+       "repetitions": 3,
+       "copy": true
+      }
+     }
+    ],
+    "caption": "Copies of a box turned by 60 degrees about a vertical edge, three times."
+   },
+   "Point + direction": {
+    "text": "Around the line through a point along a direction (empty point: the shapes' center; V: the viewing direction)."
+   }
+  }
+ },
+ "Scale": {
+  "about": "Makes shapes bigger or smaller about a center (default: the origin), in place or as a copy.",
+  "tabs": {
+   "Factor": {
+    "text": "The same factor in every direction (a similarity: angles kept).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Scale",
+      "tab": "Factor",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "factor": 1.5,
+       "copy": true
+      }
+     }
+    ]
+   },
+   "X, Y, Z": {
+    "text": "A factor per axis (a stretch: circles become ellipses)."
+   },
+   "Along an axis": {
+    "text": "Stretched along one direction only, from the plane through the center normal to the axis."
+   }
+  }
+ },
+ "New face": {
+  "about": "A face from its contour, or from points.",
+  "tabs": {
+   "Edges": {
+    "text": "Edges (or wires) forming a closed contour, in any order; a contour that is not flat gets a surface stretched over it. Several contours: holes.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0.2
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.2,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2"
+       ]
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$2",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$4",
+        "$1"
+       ]
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Edges",
+      "inputs": {
+       "edges": [
+        "$5",
+        "$6",
+        "$7",
+        "$8"
+       ]
+      }
+     }
+    ],
+    "caption": "Four edges that are not in one plane: a face stretched over them."
+   },
+   "Points": {
+    "text": "A flat polygon through points, in order."
+   },
+   "Tangent": {
+    "text": "A closed contour of edges (any number), tangent along each edge to a face it lies on (chosen in the table: the shown faces the edge lies on)."
+   },
+   "On a face": {
+    "text": "A piece of a face's surface, bounded by new contours (edges or wires; not exactly on it: projected)."
+   }
+  }
+ },
+ "New edge": {
+  "about": "An edge through points, or taken from a face.",
+  "tabs": {
+   "Points": {
+    "text": "Two points: a straight edge; more: a smooth curve through them (a spline).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0.5,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3,
+       "y": 0.6,
+       "z": 0.2
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     }
+    ],
+    "caption": "A smooth curve through four points."
+   },
+   "From face": {
+    "text": "An iso-line of a face (U or V constant, at a position from 0 to 1, or through a point), trimmed to the face or not."
+   }
+  }
+ },
+ "New wire": {
+  "about": "A wire: edges joined end to end, one object.",
+  "tabs": {
+   "Edges": {
+    "text": "Edges (or wires) in any order, joined where their ends meet (within the tolerance); pieces apart: several wires in a folder."
+   },
+   "Points": {
+    "text": "A polyline through points, in order; Closed: back to the first one.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.8,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.2,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New wire",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      },
+      "values": {
+       "closed": true
+      }
+     }
+    ]
+   }
+  }
+ },
+ "Fuse": {
+  "about": "One shape made of several: the union of solids (a single solid when they touch), faces, edges...",
+  "tabs": {
+   "": {
+    "text": "The shapes to fuse, in Shapes.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Translation",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "dx": 1,
+       "dy": 0.5,
+       "dz": 0.3,
+       "copy": true
+      }
+     },
+     {
+      "op": "Fuse",
+      "inputs": {
+       "shapes": [
+        "$1",
+        "$2"
+       ]
+      }
+     }
+    ],
+    "caption": "Two overlapping boxes fused into one solid."
+   }
+  }
+ },
+ "Cut": {
+  "about": "Shapes minus tools: what the tools overlap is removed.",
+  "tabs": {
+   "": {
+    "text": "Shapes: what is kept; Tools: what is removed from them (Delete tools to remove the tools themselves).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "x": 1,
+       "y": 0.5,
+       "z": -0.2,
+       "p0": 0.3,
+       "p1": 1
+      }
+     },
+     {
+      "op": "Cut",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "tools": [
+        "$2"
+       ]
+      }
+     }
+    ],
+    "caption": "A hole: a cylinder cut out of a box."
+   }
+  }
+ },
+ "Common": {
+  "about": "What shapes have in common (their intersection): of solids a solid, of faces the shared pieces, of a face and an edge the part of the edge on it...",
+  "tabs": {
+   "": {
+    "text": "The shapes in Shapes.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "x": 1,
+       "y": 0.5,
+       "z": -0.2,
+       "p0": 0.6,
+       "p1": 1
+      }
+     },
+     {
+      "op": "Common",
+      "inputs": {
+       "shapes": [
+        "$1",
+        "$2"
+       ]
+      }
+     }
+    ],
+    "caption": "The part of a cylinder inside a box."
+   }
+  }
+ },
+ "New point": {
+  "about": "A point: at coordinates, on an edge or on a face.",
+  "tabs": {
+   "Coordinates": {
+    "text": "X, Y, Z typed, or the point under the cursor (G: live; Ctrl a vertex, Shift an edge), fixed by a click.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.2,
+       "z": 0.8
+      }
+     }
+    ]
+   },
+   "On edge": {
+    "text": "At a position along connected edges (0: the start, 1: the end)."
+   },
+   "On face": {
+    "text": "At relative U, V (0 to 1) of a face's parameters."
+   }
+  }
+ },
+ "Sewing": {
+  "about": "Faces whose edges meet (within the tolerance) joined: they share their edges (a shell, a solid when closed).",
+  "tabs": {
+   "": {
+    "text": "One object: sewn in place (or a copy); several: sewn together into a new object. Non-manifold: an edge may join more than two faces."
+   }
+  }
+ },
+ "Merge": {
+  "about": "Several made one.",
+  "tabs": {
+   "Edges": {
+    "text": "Edges joined end to end made one edge (the vertices between them gone). Edges of one object: merged in place (its faces made again around); a wire or edges of several objects: a new edge."
+   },
+   "Faces": {
+    "text": "Neighbouring faces on one surface (coplanar, the same cylinder...) made one face; Merge edges too: edges on one curve one edge. Faces of one object: in place; of several objects: sewn together into a new object."
+   }
+  }
+ },
+ "New plane": {
+  "about": "A plane: shown as a square face, used as an infinite plane by the operations taking it (only its point and normal count).",
+  "tabs": {
+   "Point + normal": {
+    "text": "Through a point (the origin by default), normal to a direction."
+   },
+   "On a face": {
+    "text": "The plane of planar faces (one each)."
+   },
+   "Three points": {
+    "text": "Through three points."
+   }
+  }
+ },
+ "Projection": {
+  "about": "Shapes brought onto a face or an edge.",
+  "tabs": {
+   "On a face": {
+    "text": "Points: their closest points on it; edges and wires: projected along the face's normal."
+   },
+   "On an edge": {
+    "text": "Points: their closest points on the edge."
+   }
+  }
+ },
+ "Detach": {
+  "about": "Sub-shapes taken out of their objects into a new object (faces of a solid: a shell...); the objects keep the rest.",
+  "tabs": {
+   "": {
+    "text": "Click the sub-shapes (faces, edges...) to take out."
+   }
+  }
+ },
+ "Duplicate": {
+  "about": "A copy: of a whole object (its kind, parameters, color kept), or of sub-shapes (a new object).",
+  "tabs": {
+   "": {
+    "text": "The shapes to copy; Ctrl+D."
+   }
+  }
+ },
+ "Restore": {
+  "about": "A trimmed face or a cut edge given back its whole surface / curve (or a part of it: relative bounds), extended where it can be.",
+  "tabs": {
+   "": {
+    "text": "The face or edge, its bounds from 0 to 1 (beyond: extended)."
    }
   }
  }
