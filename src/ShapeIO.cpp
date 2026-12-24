@@ -170,7 +170,8 @@ void setModelUnitMeters(bool meters) {
 
 QString importFilter() {
     return "All supported files (*.step *.stp *.STEP *.STP *.iges *.igs *.IGES *.IGS *.brep *.brp "
-           "*.BREP *.BRP);;"
+           "*.BREP *.BRP *.stl *.STL *.vtk *.VTK);;"
+           "Meshes, shown as they are (*.stl *.STL *.vtk *.VTK);;"
            "STEP files (*.step *.stp *.STEP *.STP);;IGES files (*.iges *.igs *.IGES *.IGS);;"
            "BREP files (*.brep *.brp *.BREP *.BRP);;"
            "All files (*)";

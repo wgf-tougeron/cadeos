@@ -44,6 +44,7 @@ bool samePlacement(const gp_Trsf& a, const gp_Trsf& b) {
 /// Same saved data (presentation handles are ignored).
 bool samePart(const Part& a, const Part& b) {
     return a.id == b.id && a.uid == b.uid && a.parents == b.parents && a.name == b.name && a.kind == b.kind && a.base == b.base &&
+           (a.deadMesh.constData() == b.deadMesh.constData() || a.deadMesh == b.deadMesh) &&
            a.params == b.params && a.geomKey == b.geomKey &&
            samePlacement(a.placement, b.placement) && a.color.IsEqual(b.color) &&
            a.visible == b.visible && a.selectable == b.selectable && a.locked == b.locked && a.ghost == b.ghost && a.highlight == b.highlight &&

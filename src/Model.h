@@ -104,6 +104,9 @@ struct Part {
     bool infinitePlane = false;
     /// An imported picture (its PNG bytes): its face shows it (a texture over the whole face); saved.
     QByteArray image;
+    /// An imported mesh (STL, VTK: meshimport's compact form): a "dead" object, no geometry (its shape empty), always
+    /// shown as its triangles; saved.
+    QByteArray deadMesh;
     bool isPlane() const {
         return kind == PrimKind::Face && (infinitePlane || inputs == QStringList{"base plane"});
     }

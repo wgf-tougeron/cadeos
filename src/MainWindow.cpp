@@ -20,6 +20,7 @@
 #include "ShapeIO.h"
 #include "MeshExport.h"
 #include "MeshView.h"
+#include "MeshImport.h"
 #include "Study.h"
 #include "Palette.h"
 #include "OpPanel.h"
@@ -14892,6 +14893,25 @@ void MainWindow::importFiles(const QStringList& files, QStringList* failedOut) {
         std::vector<shapeio::Item> items;
         bool assembly = false;
         QString error;
+        // A mesh (STL, VTK): a "dead" object, its triangles only (no geometry), always shown as its mesh.
+        if (const QString suffix = QFileInfo(file).suffix().toLower(); suffix == "stl" || suffix == "vtk") {
+            int triangles = 0;
+            const QByteArray mesh = meshimport::read(file, &error, &triangles);
+            if (mesh.isEmpty()) {
+                failed << QFileInfo(file).fileName() + ": " + error;
+                continue;
+            }
+            auto part = std::make_unique<Part>();
+            part->kind = PrimKind::Imported;
+            part->name = QFileInfo(file).completeBaseName();
+            TopoDS_Compound none;
+            BRep_Builder().MakeCompound(none);
+            part->setShape(none);
+            part->deadMesh = mesh;
+            part->sourceFile = file;
+            addPart(std::move(part));
+            continue;
+        }
         if (!shapeio::readItems(file, items, assembly, &error)) {
             failed << QFileInfo(file).fileName() + ": " + error;
             continue;
@@ -16075,7 +16095,7 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
             !ancestorsVisibleIn(item, v->id()))
             continue;
         shownViews.insert(v->id());
-        if (mesh && mesh->views.count(v->id())) {
+        if (mesh && (mesh->views.count(v->id()) || !p->deadMesh.isEmpty())) {  // (an imported mesh: always)
             meshViews.insert(v->id());
             continue;
         }
@@ -16371,7 +16391,7 @@ void MainWindow::connectViewer(Viewer* view) {
             if (!p || p->shape.IsNull() || p == mySketchEdited) continue;
             if (!p->lookIn(view->id()).visible || !ancestorsVisibleIn(it, view->id())) continue;
             if (!p->selectable || !ancestorsSelectable(it)) continue;
-            BRepBndLib::Add(p->shape, box);
+            addToBox(p, box);
         }
         if (myOpResult && !myOpResult->shape.IsNull()) BRepBndLib::Add(myOpResult->shape, box);
         if (mySketching) {
@@ -16383,7 +16403,7 @@ void MainWindow::connectViewer(Viewer* view) {
                 const Part* p = partOf(it);
                 if (p && !p->shape.IsNull() && !isViewAid(p->kind) && p->lookIn(view->id()).visible &&
                     ancestorsVisibleIn(it, view->id()))
-                    BRepBndLib::Add(p->shape, box);
+                    addToBox(p, box);
             }
         return box;
     });
@@ -19913,7 +19933,33 @@ bool MainWindow::projectEdgeIntoSketch(const TopoDS_Edge& edge, const Part* owne
 // object in the views where they are shown; only their settings are saved.
 // ---------------------------------------------------------------------------
 
+void MainWindow::addToBox(const Part* p, Bnd_Box& box) {
+    BRepBndLib::Add(p->shape, box);
+    if (p->deadMesh.isEmpty()) return;  // an imported mesh: its nodes (its shape is empty)
+    MeshState* m = freshMesh(const_cast<Part*>(p));
+    if (!m) return;
+    for (const meshview::Mesh::Face& f : m->mesh->faces)
+        for (int i = 1; i <= f.triangulation->NbNodes(); ++i) box.Add(f.triangulation->Node(i).Transformed(p->placement));
+    for (const auto& polyline : m->mesh->edges)
+        for (const gp_Pnt& q : polyline) box.Add(q.Transformed(p->placement));
+}
+
 MainWindow::MeshState* MainWindow::freshMesh(Part* part) {
+    if (!part->deadMesh.isEmpty()) {  // an imported mesh: made from its own data once, always shown
+        MeshState& state = myMeshes[part->id];
+        if (!state.mesh || state.mesh->geomKey != part->geomKey) {
+            auto mesh = meshimport::toMesh(part->deadMesh);
+            if (!mesh) {
+                myMeshes.erase(part->id);
+                return nullptr;
+            }
+            mesh->geomKey = part->geomKey;
+            if (!state.prs.IsNull()) myViewer->context()->Remove(state.prs, Standard_False);
+            state.prs.Nullify();
+            state.mesh = mesh;
+        }
+        return &state;
+    }
     const auto found = myMeshes.find(part->id);
     if (found == myMeshes.end()) return nullptr;
     if (found->second.mesh && found->second.mesh->geomKey == part->geomKey) return &found->second;
@@ -19930,6 +19976,10 @@ void MainWindow::dropMesh(int partId) {
 
 bool MainWindow::computeMesh(Part* part, QString* error, const std::vector<meshview::Local>* added) {
     DLOG_SLOW("MainWindow::computeMesh");
+    if (!part->deadMesh.isEmpty()) {  // (an imported mesh: it is its mesh)
+        if (error) *error = "an imported mesh: it is not meshed again";
+        return false;
+    }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     // The whole shape with its settings (if any), its sub-shapes meshed on their own over it; only
     // the sub-shapes added when it has a mesh (the rest of it kept).
@@ -19971,12 +20021,17 @@ void MainWindow::displayMesh(Part* part, const std::set<int>& views) {
 }
 
 int MainWindow::meshStateOf(Part* part) {
+    if (!part->deadMesh.isEmpty()) return 3;  // an imported mesh: shown, always
     if (MeshState* m = freshMesh(part)) return m->views.count(activeViewId()) ? 3 : 2;
     return hasMeshSettings(part) ? 1 : 0;
 }
 
 void MainWindow::toggleMesh(Part* part) {
     DLOG_SLOW("MainWindow::toggleMesh");
+    if (!part->deadMesh.isEmpty()) {
+        statusBar()->showMessage(part->name + ": an imported mesh, nothing but its triangles: always shown so.", 4000);
+        return;
+    }
     const int view = activeViewId();
     if (MeshState* m = freshMesh(part)) {
         if (!m->views.erase(view)) m->views.insert(view);

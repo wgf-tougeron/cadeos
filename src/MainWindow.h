@@ -1082,6 +1082,7 @@ private:
     std::map<int, MeshState> myMeshes;  // part id -> its mesh
     bool myMeshEdges = false;           // the triangles' edges drawn (Mesh menu)
     MeshState* freshMesh(Part* part);   // its mesh if made for its present geometry (else dropped)
+    void addToBox(const Part* part, Bnd_Box& box);  // its shape, or an imported mesh's nodes
     void dropMesh(int partId);
     /// added: sub-shapes meshed on their own just now, over its present mesh (kept), when it has one.
     bool computeMesh(Part* part, QString* error, const std::vector<meshview::Local>* added = nullptr);
