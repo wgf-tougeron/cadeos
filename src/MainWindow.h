@@ -385,7 +385,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -1102,6 +1102,10 @@ private:
     bool myMeshEdges = false;           // the triangles' edges drawn (Mesh menu)
     MeshState* freshMesh(Part* part);   // its mesh if made for its present geometry (else dropped)
     void addToBox(const Part* part, Bnd_Box& box);  // its shape, or an imported mesh's nodes
+    /// Assemblies (MainWindowAssembly.cpp): every mate of the study solved, the parts moved (their placements; one
+    /// undo step); `extra`: a mate not made yet, taken with them (the panel's test). The report: holds / freedom.
+    bool solveMates(QString* report, const QJsonObject* extra = nullptr, bool apply = true);
+    TopoDS_Shape mateSubShape(const QJsonObject& ref, Part** owner) const;
     /// An analysis's colored mesh (nodes, triangles, normals; a color per node), drawn while the panel is open.
     void showColorMesh(const std::vector<gp_Pnt>& nodes, const std::vector<std::array<int, 3>>& triangles,
                        const std::vector<gp_Dir>& normals, const std::vector<QColor>& colors);

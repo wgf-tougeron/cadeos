@@ -1,0 +1,53 @@
+#pragma once
+
+#include <TopoDS_Shape.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Trsf.hxx>
+
+#include <QString>
+
+#include <vector>
+
+/// Assemblies: mates between parts (coincident, parallel, concentric, distance...) and a solver moving the parts
+/// (their placements only, never their geometry). GUI-independent.
+namespace assembly {
+
+/// What a mate sees of a sub-shape: a point (a vertex, a sphere's center), an axis (a straight edge, a circle, a
+/// cylinder, a cone) or a plane (a planar face), in the part's own coordinates (before its placement).
+struct Geom {
+    enum class Type { None, Point, Axis, Plane };
+    Type type = Type::None;
+    gp_Pnt p;
+    gp_Dir d;  // an axis' direction, a plane's (outward) normal
+};
+Geom geomOf(const TopoDS_Shape& sub);
+
+enum class Kind { Coincident, Parallel, Perpendicular, Concentric, Distance, Angle, Fix };
+struct Mate {
+    Kind kind = Kind::Coincident;
+    int a = -1, b = -1;  // parts (indices); Fix: a only
+    Geom ga, gb;
+    double value = 0;    // a distance, an angle (degrees)
+    bool flip = false;   // planes: aligned instead of facing each other; distances: the other side
+};
+
+struct Result {
+    bool ok = false;
+    std::vector<gp_Trsf> moves;  // per part: applied before its placement (new placement = move * placement)
+    double residual = 0;
+    int freedom = 0;             // degrees of freedom left (of the parts that can move)
+    QString message;
+};
+
+/// The parts moved so that every mate holds, each as little as it can; `weights`: how easily each part moves (a
+/// small weight: it stays); fixed parts do not move. `size`: the assembly's size (scales the rotations).
+Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
+             const std::vector<Mate>& mates, double size);
+
+/// A short name of a mate kind (and its id in files).
+QString kindName(Kind k);
+QString kindId(Kind k);
+bool kindFromId(const QString& id, Kind& k);
+
+}  // namespace assembly

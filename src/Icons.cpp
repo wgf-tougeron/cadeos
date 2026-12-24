@@ -640,6 +640,16 @@ QIcon treeIcon(PrimKind kind) {
                 p.scale(0.25, 0.25);
                 paintCutCube(p, 4);
             });
+        case PrimKind::Mate:
+            return smoothTreeIcon([](QPainter& p) {  // two parts held together: two blocks and a clip
+                p.setPen(treePen(0.8));
+                p.setBrush(kTreeLeft);
+                p.drawRect(QRectF(1.5, 6, 6, 8));
+                p.setBrush(QColor("#5B86F0"));
+                p.drawRect(QRectF(8.5, 2, 6, 8));
+                p.setPen(QPen(QColor("#1A3A8F"), 1.6, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(QPointF(5, 8), QPointF(11, 8));
+            });
         case PrimKind::Compound:
         case PrimKind::Imported:
             break;
@@ -679,6 +689,7 @@ QIcon pixelShapeType(PrimKind kind) {
         case PrimKind::Measure: which = S::Measure; break;
         case PrimKind::Sketch: which = S::Wire; break;
         case PrimKind::CutPlane: which = S::Face; break;
+        case PrimKind::Mate: which = S::Measure; break;
         case PrimKind::Compound:
         case PrimKind::Imported: which = S::Compound; break;
     }
@@ -705,6 +716,7 @@ QIcon primitive(PrimKind kind) {
         case PrimKind::Measure: return renderPixels(pixelicons::icon(I::Distance));
         case PrimKind::Sketch: return renderPixels(pixelicons::icon(I::Sketch));
         case PrimKind::CutPlane: return cutPlane();
+        case PrimKind::Mate: return treeIcon(PrimKind::Mate);
         case PrimKind::Imported: break;
     }
     return {};

@@ -28,15 +28,16 @@ enum class PrimKind {
     Imported,
     Measure,  // a dimension (distance, dX / dY / dZ, angle, radius) of the measured shapes
     Sketch,   // 2D elements on a plane (Part::sketch), making faces / wires
-    CutPlane  // a cutting plane (issue 173): shown, it cuts the views; its shape is the plane (a square face)
+    CutPlane,  // a cutting plane (issue 173): shown, it cuts the views; its shape is the plane (a square face)
+    Mate       // an assembly mate between two parts (Part::mate); its shape is empty
 };
 constexpr PrimKind kAllKinds[] = {
     PrimKind::Point, PrimKind::Vector, PrimKind::Box,   PrimKind::Cylinder, PrimKind::Sphere,
     PrimKind::Cone,  PrimKind::Torus,  PrimKind::Edge,  PrimKind::Wire,     PrimKind::Face,
     PrimKind::Shell, PrimKind::Solid,  PrimKind::CompSolid, PrimKind::Compound, PrimKind::Imported,
-    PrimKind::Measure, PrimKind::Sketch, PrimKind::CutPlane};
+    PrimKind::Measure, PrimKind::Sketch, PrimKind::CutPlane, PrimKind::Mate};
 /// Measures and cutting planes: seen in the views, not shapes of the scene (no faces to show, pick, export...).
-inline bool isViewAid(PrimKind k) { return k == PrimKind::Measure || k == PrimKind::CutPlane; }
+inline bool isViewAid(PrimKind k) { return k == PrimKind::Measure || k == PrimKind::CutPlane || k == PrimKind::Mate; }
 
 /// What an object (or a face / solid) shows: points, edges, faces, cumulative
 /// flags (`Part::display`).
@@ -107,6 +108,9 @@ struct Part {
     /// An imported mesh (STL, VTK: meshimport's compact form): a "dead" object, no geometry (its shape empty), always
     /// shown as its triangles; saved.
     QByteArray deadMesh;
+    /// An assembly mate (kind Mate): {"kind", "a": ref, "b": ref (none for Fix), "value", "flip"}; a ref is the
+    /// journal's (uid, type, index); saved.
+    QJsonObject mate;
     bool isPlane() const {
         return kind == PrimKind::Face && (infinitePlane || inputs == QStringList{"base plane"});
     }

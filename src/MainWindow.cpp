@@ -24,6 +24,7 @@
 #include "MeshExport.h"
 #include "MeshView.h"
 #include "MeshImport.h"
+#include "Assembly.h"
 #include "Study.h"
 #include "Palette.h"
 #include "OpPanel.h"
@@ -2006,6 +2007,16 @@ void MainWindow::createActions() {
         booleanActs.push_back(a);
     }
 
+    // --- Assembly: mates between parts, solved (the parts moved) ---
+    QMenu* assemblyMenu = menuBar()->addMenu("Assembl&y");
+    std::vector<QAction*> assemblyActs;
+    assemblyActs.push_back(assemblyMenu->addAction(icons::common(), "Mate", this, [this] { startOp(Op::Mate); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
+        QString report;
+        solveMates(&report);
+        statusBar()->showMessage(report, 8000);
+    }));
+
     // --- Transform: translation / rotation of the selected objects ---
     QMenu* transformMenu = menuBar()->addMenu("&Transform");
     QAction* translateAct = transformMenu->addAction(icons::translation(), "&Translation", this,
@@ -2196,6 +2207,10 @@ void MainWindow::createActions() {
     booleanBar->setObjectName("BooleanToolbar");
     booleanBar->setIconSize(iconSize);
     for (QAction* a : booleanActs) booleanBar->addAction(a);
+    QToolBar* assemblyBar = addToolBar("Assembly");
+    assemblyBar->setObjectName("AssemblyToolbar");
+    assemblyBar->setIconSize(iconSize);
+    for (QAction* a : assemblyActs) assemblyBar->addAction(a);
     QToolBar* parametricBar = addToolBar("Parametric");
     parametricBar->setObjectName("ParametricToolbar");
     parametricBar->setIconSize(iconSize);
@@ -6527,7 +6542,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9116,6 +9131,12 @@ void MainWindow::commitOpResult() {
     placeAtTarget(insertPart(std::move(part), targetCollection()));
     updateVisibility();
     setModified(true);
+    if (myOp == Op::Mate)  // a new mate: the assembly solved with it (the parts moved)
+        QTimer::singleShot(0, this, [this] {
+            QString report;
+            solveMates(&report);
+            statusBar()->showMessage(report, 8000);
+        });
 }
 
 // ---------------------------------------------------------------------------
@@ -9737,6 +9758,15 @@ void MainWindow::startOp(Op op) {
             p->addNumber(normals, "normalLength", "Length (of the size)", 0.05, 0, 1e9, 3, 0.01);
             const int colors = p->addTab("Color map");
             p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
+            break;
+        }
+        case Op::Mate: {  // a mate between two parts (sub-shapes of each); Fix: one part
+            // Any sub-shape (a face, an edge, a vertex: the selection modes), or a whole part (Fix).
+            p->addField(-1, F{"first", "First", "click a face, an edge or a vertex of a part (it stays)", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Second", "click one of another part (it moves)", K::Single, {}, TopAbs_FACE});
+            p->addChoice(-1, "kind", "Mate", {"Coincident", "Parallel", "Perpendicular", "Concentric", "Distance", "Angle", "Fix"});
+            p->addNumber(-1, "value", "Distance / angle (\u00b0)", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
+            p->addOption(-1, "flip", "Flip (aligned / the other side)");
             break;
         }
         case Op::Extend:  // a face extended beyond one of its sides, tangent or with its curvature
@@ -10911,6 +10941,7 @@ void MainWindow::updateOpNow() {
     const int tab = p->currentTab();
     QString need, error, baseName;
     QString analysis;  // an analysis's result (Curvature, Continuity): shown as a measured value, nothing made
+    QString analysisNote;  // a result's note (a mate: the freedom left), shown with it
     QString resultCopy;  // a measured value, every digit (the result's copy button)
     QStringList extra;
     TopoDS_Shape shape;
@@ -11491,6 +11522,52 @@ void MainWindow::updateOpNow() {
             Quantity_Color::ColorFromHex("#e04cb8", custom->color);
             custom->setShape(square);
             baseName = "CuttingPlane";
+            break;
+        }
+        case Op::Mate: {
+            baseName = "Mate";
+            const TopoDS_Shape first = p->shape("first"), second = p->shape("second");
+            const int mk = p->choice("kind");
+            const bool fix = mk == 6;
+            if (first.IsNull()) {
+                need = fix ? "Click the part to fix." : "Click a face, an edge or a vertex of the first part.";
+                break;
+            }
+            int i1 = 0, i2 = 0;
+            Part* a = wholePartOf(first);
+            if (!a) a = subShapeOwner(first, i1);
+            if (!a) {
+                error = "The first one is not of a part.";
+                break;
+            }
+            QJsonObject mate{{"kind", assembly::kindId(assembly::Kind(mk))}, {"a", shapeRef(a, first)},
+                             {"value", p->number("value")}, {"flip", p->option("flip")}};
+            if (!fix) {
+                if (second.IsNull()) {
+                    need = "Click a face, an edge or a vertex of the second part.";
+                    break;
+                }
+                Part* b = wholePartOf(second);
+                if (!b) b = subShapeOwner(second, i2);
+                if (!b || b == a) {
+                    error = "The second one must be of another part.";
+                    break;
+                }
+                mate["b"] = shapeRef(b, second);
+            }
+            // Tried with the other mates (nothing moved yet): does it hold, what freedom is left.
+            QString report;
+            const bool holds = solveMates(&report, &mate, false);
+            custom = std::make_unique<Part>();
+            custom->kind = PrimKind::Mate;
+            custom->mate = mate;
+            TopoDS_Compound none;
+            BRep_Builder().MakeCompound(none);
+            custom->setShape(none);
+            custom->kind = PrimKind::Mate;
+            extra << assembly::kindName(assembly::Kind(mk));
+            if (!holds) myOpWarning = report;
+            else analysisNote = report;
             break;
         }
         case Op::Extend: {
@@ -12913,6 +12990,8 @@ void MainWindow::updateOpNow() {
         const bool report = myOp == Op::MeasureDistance || myOp == Op::MeasureAngle ||
                             myOp == Op::MeasureRadius;
         if (report) p->setResult(need, resultCopy);
+        else if (!myOpWarning.isEmpty()) p->setWarning("Warning: " + myOpWarning);
+        else if (!analysisNote.isEmpty()) p->setResult(analysisNote);
         else p->setStatus(QString(), false);
         custom->inputs = p->inputNames() + extra;
         if (custom->kind == PrimKind::Measure) custom->inputs << need;  // with its value

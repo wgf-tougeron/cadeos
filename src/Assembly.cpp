@@ -1,0 +1,365 @@
+#include "Assembly.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRep_Tool.hxx>
+#include <TopoDS.hxx>
+#include <gp_Quaternion.hxx>
+
+#include <QStringList>
+
+#include <algorithm>
+#include <cmath>
+
+namespace assembly {
+
+Geom geomOf(const TopoDS_Shape& sub) {
+    Geom g;
+    if (sub.IsNull()) return g;
+    try {
+        switch (sub.ShapeType()) {
+            case TopAbs_VERTEX:
+                g.type = Geom::Type::Point;
+                g.p = BRep_Tool::Pnt(TopoDS::Vertex(sub));
+                break;
+            case TopAbs_EDGE: {
+                BRepAdaptor_Curve c(TopoDS::Edge(sub));
+                if (c.GetType() == GeomAbs_Line) {
+                    g.type = Geom::Type::Axis;
+                    g.p = c.Line().Location();
+                    g.d = c.Line().Direction();
+                } else if (c.GetType() == GeomAbs_Circle) {
+                    g.type = Geom::Type::Axis;
+                    g.p = c.Circle().Location();
+                    g.d = c.Circle().Axis().Direction();
+                } else {
+                    g.type = Geom::Type::Point;  // (another curve: its middle)
+                    g.p = c.Value((c.FirstParameter() + c.LastParameter()) / 2);
+                }
+                break;
+            }
+            case TopAbs_FACE: {
+                const TopoDS_Face& f = TopoDS::Face(sub);
+                BRepAdaptor_Surface s(f);
+                switch (s.GetType()) {
+                    case GeomAbs_Plane: {
+                        g.type = Geom::Type::Plane;
+                        g.p = s.Plane().Location();
+                        gp_Dir n = s.Plane().Axis().Direction();
+                        if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+                        g.d = n;
+                        break;
+                    }
+                    case GeomAbs_Cylinder:
+                        g.type = Geom::Type::Axis;
+                        g.p = s.Cylinder().Location();
+                        g.d = s.Cylinder().Axis().Direction();
+                        break;
+                    case GeomAbs_Cone:
+                        g.type = Geom::Type::Axis;
+                        g.p = s.Cone().Location();
+                        g.d = s.Cone().Axis().Direction();
+                        break;
+                    case GeomAbs_Sphere:
+                        g.type = Geom::Type::Point;
+                        g.p = s.Sphere().Location();
+                        break;
+                    case GeomAbs_Torus:
+                        g.type = Geom::Type::Axis;
+                        g.p = s.Torus().Location();
+                        g.d = s.Torus().Axis().Direction();
+                        break;
+                    default:
+                        break;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    } catch (const Standard_Failure&) {
+        g.type = Geom::Type::None;
+    }
+    return g;
+}
+
+namespace {
+
+/// A part's move from its 6 unknowns: a rotation vector (scaled by the size) and a translation.
+gp_Trsf moveOf(const double* x, double size) {
+    const gp_Vec w(x[0] / size, x[1] / size, x[2] / size);
+    gp_Trsf r;
+    const double angle = w.Magnitude();
+    if (angle > 1e-15) r.SetRotation(gp_Ax1(gp::Origin(), gp_Dir(w)), angle);
+    gp_Trsf t;
+    t.SetTranslation(gp_Vec(x[3], x[4], x[5]));
+    return t * r;
+}
+
+Geom placed(const Geom& g, const gp_Trsf& t) {
+    Geom out = g;
+    out.p = g.p.Transformed(t);
+    out.d = g.d.Transformed(t);
+    return out;
+}
+
+void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& placements, const std::vector<int>& slot,
+               const std::vector<double>& x, double size, std::vector<double>& f) {
+    f.clear();
+    auto where = [&](int part, const Geom& g) {
+        gp_Trsf t = placements[size_t(part)];
+        if (slot[size_t(part)] >= 0) t = moveOf(&x[size_t(slot[size_t(part)])], size) * t;
+        return placed(g, t);
+    };
+    for (const Mate& m : mates) {
+        if (m.kind == Kind::Fix || m.b < 0) continue;
+        const Geom A = where(m.a, m.ga), B = where(m.b, m.gb);
+        const gp_Vec na(A.d), nb(B.d), ab(A.p, B.p);
+        auto push3 = [&](const gp_Vec& v) {
+            f.push_back(v.X());
+            f.push_back(v.Y());
+            f.push_back(v.Z());
+        };
+        using T = Geom::Type;
+        const bool planes = A.type == T::Plane && B.type == T::Plane, axes = A.type == T::Axis && B.type == T::Axis;
+        switch (m.kind) {
+            case Kind::Coincident:
+                if (planes) {  // facing each other (or aligned), in one plane
+                    push3(m.flip ? na - nb : na + nb);
+                    f.push_back(ab.Dot(na));
+                } else if (axes) {
+                    push3(na.Crossed(nb));
+                    push3(ab.Crossed(na));
+                } else if (A.type == T::Point && B.type == T::Point) {
+                    push3(ab);
+                } else if (A.type == T::Plane || B.type == T::Plane) {
+                    const Geom& plane = A.type == T::Plane ? A : B;
+                    const Geom& other = A.type == T::Plane ? B : A;
+                    f.push_back(gp_Vec(plane.p, other.p).Dot(gp_Vec(plane.d)));
+                    if (other.type == T::Axis) f.push_back(gp_Vec(other.d).Dot(gp_Vec(plane.d)));
+                } else {  // a point on an axis
+                    const Geom& axis = A.type == T::Axis ? A : B;
+                    const Geom& point = A.type == T::Axis ? B : A;
+                    push3(gp_Vec(axis.p, point.p).Crossed(gp_Vec(axis.d)));
+                }
+                break;
+            case Kind::Concentric:
+                push3(na.Crossed(nb));
+                push3(ab.Crossed(na));
+                break;
+            case Kind::Parallel:
+                if (A.type == T::Plane && B.type == T::Axis) f.push_back(na.Dot(nb));
+                else if (A.type == T::Axis && B.type == T::Plane) f.push_back(na.Dot(nb));
+                else push3(na.Crossed(nb));
+                break;
+            case Kind::Perpendicular:
+                if ((A.type == T::Plane) != (B.type == T::Plane)) push3(na.Crossed(nb));
+                else f.push_back(na.Dot(nb));
+                break;
+            case Kind::Distance: {
+                const double d = m.value * (m.flip ? -1 : 1);
+                if (planes) {
+                    push3(na + nb);
+                    f.push_back(ab.Dot(na) - d);
+                } else if (A.type == T::Point && B.type == T::Point) {
+                    f.push_back(ab.Magnitude() - std::abs(m.value));
+                } else if (A.type == T::Plane || B.type == T::Plane) {
+                    const Geom& plane = A.type == T::Plane ? A : B;
+                    const Geom& other = A.type == T::Plane ? B : A;
+                    f.push_back(gp_Vec(plane.p, other.p).Dot(gp_Vec(plane.d)) - d);
+                } else if (axes) {  // parallel axes at that distance
+                    push3(na.Crossed(nb));
+                    f.push_back(ab.Crossed(na).Magnitude() - std::abs(m.value));
+                } else {
+                    const Geom& axis = A.type == T::Axis ? A : B;
+                    const Geom& point = A.type == T::Axis ? B : A;
+                    f.push_back(gp_Vec(axis.p, point.p).Crossed(gp_Vec(axis.d)).Magnitude() - std::abs(m.value));
+                }
+                break;
+            }
+            case Kind::Angle: {
+                const double target = m.value * M_PI / 180;
+                f.push_back(std::atan2(na.Crossed(nb).Magnitude(), na.Dot(nb)) - target);
+                break;
+            }
+            case Kind::Fix:
+                break;
+        }
+    }
+    (void)size;
+}
+
+double largest(const std::vector<double>& f) {
+    double m = 0;
+    for (double v : f) m = std::max(m, std::abs(v));
+    return m;
+}
+
+bool cholesky(std::vector<double>& a, std::vector<double>& b, size_t n) {
+    for (size_t j = 0; j < n; ++j) {
+        double s = a[j * n + j];
+        for (size_t k = 0; k < j; ++k) s -= a[j * n + k] * a[j * n + k];
+        if (s <= 0) return false;
+        a[j * n + j] = std::sqrt(s);
+        for (size_t i = j + 1; i < n; ++i) {
+            double t = a[i * n + j];
+            for (size_t k = 0; k < j; ++k) t -= a[i * n + k] * a[j * n + k];
+            a[i * n + j] = t / a[j * n + j];
+        }
+    }
+    for (size_t i = 0; i < n; ++i) {
+        double t = b[i];
+        for (size_t k = 0; k < i; ++k) t -= a[i * n + k] * b[k];
+        b[i] = t / a[i * n + i];
+    }
+    for (size_t i = n; i-- > 0;) {
+        double t = b[i];
+        for (size_t k = i + 1; k < n; ++k) t -= a[k * n + i] * b[k];
+        b[i] = t / a[i * n + i];
+    }
+    return true;
+}
+
+}  // namespace
+
+Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
+             const std::vector<Mate>& mates, double size) {
+    Result result;
+    const size_t parts = placements.size();
+    result.moves.assign(parts, gp_Trsf());
+    size = std::max(size, 1e-9);
+    for (const Mate& m : mates) {
+        if (m.kind == Kind::Fix && m.a >= 0) fixed[size_t(m.a)] = true;
+        if (m.kind != Kind::Fix && (m.ga.type == Geom::Type::None || m.gb.type == Geom::Type::None)) {
+            result.message = "A mate refers to something it cannot use (a plane, an axis or a point is needed).";
+            return result;
+        }
+    }
+    // The unknowns: 6 per part that is in a mate and not fixed.
+    std::vector<bool> used(parts, false);
+    for (const Mate& m : mates)
+        if (m.kind != Kind::Fix) {
+            if (m.a >= 0) used[size_t(m.a)] = true;
+            if (m.b >= 0) used[size_t(m.b)] = true;
+        }
+    std::vector<int> slot(parts, -1);
+    std::vector<double> w;
+    int n = 0;
+    for (size_t i = 0; i < parts; ++i)
+        if (used[i] && !fixed[i]) {
+            slot[i] = n;
+            for (int k = 0; k < 6; ++k) w.push_back(i < weights.size() ? weights[i] : 1.0);
+            n += 6;
+        }
+    std::vector<double> x(size_t(n), 0.0), f, trial;
+    residuals(mates, placements, slot, x, size, f);
+    const size_t m = f.size();
+    if (n == 0 || m == 0) {
+        result.ok = largest(f) < 1e-7 * size;
+        result.residual = largest(f);
+        result.message = n == 0 && m > 0 && !result.ok ? "Every part in these mates is fixed: nothing can move." : QString();
+        return result;
+    }
+    const double tolerance = 1e-10 * size;
+    double error = largest(f);
+    std::vector<double> J(m * size_t(n));
+    auto jacobian = [&]() {
+        std::vector<double> f0, f1;
+        residuals(mates, placements, slot, x, size, f0);
+        for (int k = 0; k < n; ++k) {
+            const double h = 1e-7 * size;
+            std::vector<double> xh = x;
+            xh[size_t(k)] += h;
+            residuals(mates, placements, slot, xh, size, f1);
+            for (size_t i = 0; i < m; ++i) J[i * size_t(n) + size_t(k)] = (f1[i] - f0[i]) / h;
+        }
+    };
+    for (int iteration = 0; iteration < 100 && error > tolerance; ++iteration) {
+        jacobian();
+        // The smallest weighted step: dx = -W J^T (J W J^T + damping)^-1 f.
+        std::vector<double> A(m * m, 0.0);
+        double diagonal = 0;
+        for (size_t i = 0; i < m; ++i)
+            for (size_t j = 0; j <= i; ++j) {
+                double v = 0;
+                for (int k = 0; k < n; ++k) v += J[i * size_t(n) + size_t(k)] * w[size_t(k)] * J[j * size_t(n) + size_t(k)];
+                A[i * m + j] = A[j * m + i] = v;
+            }
+        for (size_t i = 0; i < m; ++i) diagonal = std::max(diagonal, A[i * m + i]);
+        for (size_t i = 0; i < m; ++i) A[i * m + i] += 1e-9 * (1 + diagonal);
+        std::vector<double> y = f;
+        if (!cholesky(A, y, m)) break;
+        std::vector<double> dx(size_t(n), 0.0);
+        for (int k = 0; k < n; ++k) {
+            double v = 0;
+            for (size_t i = 0; i < m; ++i) v += J[i * size_t(n) + size_t(k)] * y[i];
+            dx[size_t(k)] = -w[size_t(k)] * v;
+        }
+        double t = 1;
+        for (int k = 0; k < 20; ++k, t /= 2) {
+            trial = x;
+            for (int i = 0; i < n; ++i) trial[size_t(i)] += t * dx[size_t(i)];
+            residuals(mates, placements, slot, trial, size, f);
+            if (largest(f) < error) break;
+        }
+        x = trial;
+        error = largest(f);
+    }
+    result.residual = error;
+    result.ok = error <= 1e-7 * size;
+    for (size_t i = 0; i < parts; ++i)
+        if (slot[i] >= 0) result.moves[i] = moveOf(&x[size_t(slot[i])], size);
+    // Degrees of freedom left: unknowns minus the rank of the mates' Jacobian there.
+    jacobian();
+    {
+        std::vector<double> M = J;
+        int rank = 0;
+        std::vector<bool> usedRow(m, false);
+        for (int col = 0; col < n; ++col) {
+            size_t best = m;
+            double big = 1e-9;
+            for (size_t r = 0; r < m; ++r)
+                if (!usedRow[r] && std::abs(M[r * size_t(n) + size_t(col)]) > big) big = std::abs(M[r * size_t(n) + size_t(col)]), best = r;
+            if (best == m) continue;
+            usedRow[best] = true;
+            ++rank;
+            for (size_t r = 0; r < m; ++r) {
+                if (r == best) continue;
+                const double fct = M[r * size_t(n) + size_t(col)] / M[best * size_t(n) + size_t(col)];
+                if (fct == 0) continue;
+                for (int c = col; c < n; ++c) M[r * size_t(n) + size_t(c)] -= fct * M[best * size_t(n) + size_t(c)];
+            }
+        }
+        result.freedom = n - rank;
+    }
+    if (!result.ok) result.message = "The mates cannot all hold together (conflicting, or a value out of reach).";
+    return result;
+}
+
+QString kindName(Kind k) {
+    switch (k) {
+        case Kind::Coincident: return "Coincident";
+        case Kind::Parallel: return "Parallel";
+        case Kind::Perpendicular: return "Perpendicular";
+        case Kind::Concentric: return "Concentric";
+        case Kind::Distance: return "Distance";
+        case Kind::Angle: return "Angle";
+        case Kind::Fix: return "Fix";
+    }
+    return {};
+}
+
+QString kindId(Kind k) {
+    return kindName(k).toLower();
+}
+
+bool kindFromId(const QString& id, Kind& k) {
+    for (Kind c : {Kind::Coincident, Kind::Parallel, Kind::Perpendicular, Kind::Concentric, Kind::Distance, Kind::Angle, Kind::Fix})
+        if (kindId(c) == id) {
+            k = c;
+            return true;
+        }
+    return false;
+}
+
+}  // namespace assembly
