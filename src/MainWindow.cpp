@@ -1911,6 +1911,7 @@ void MainWindow::createActions() {
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Ruled surface", this, [this] { startOp(Op::Ruled); }));
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Blend", this, [this] { startOp(Op::Blend); }));
+    generateActs.push_back(generateMenu->addAction(icons::filling(), "Deform face", this, [this] { startOp(Op::Deform); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");
@@ -6523,7 +6524,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9721,6 +9722,32 @@ void MainWindow::startOp(Op op) {
             p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
             break;
         }
+        case Op::Deform: {  // a face pulled at points (its control points moved as little as they can)
+            p->addField(-1, single("face", "Face", "click the face to deform", TopAbs_FACE));
+            p->addField(-1, {"points", "Pulled points", "click points on the face (G: made on the fly)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
+            p->addOption(-1, "keepBorder", "Keep its border", true);
+            p->addInteger(-1, "detail", "Detail", 4);
+            myPulls.clear();
+            myPullTableKey.clear();
+            myPullTable = new QTableWidget(0, 5);
+            myPullTable->setObjectName("pulls");
+            myPullTable->setHorizontalHeaderLabels({"Point", "Along normal", "DX", "DY", "DZ"});
+            myPullTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+            myPullTable->verticalHeader()->hide();
+            myPullTable->setMinimumHeight(myPullTable->verticalHeader()->defaultSectionSize() * 5);
+            connect(myPullTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
+                if (!item || item->column() < 1 || item->row() >= int(myPulls.size())) return;
+                double v = 0;
+                if (!NumberEdit::evaluate(item->text(), v)) return;
+                Pull& pull = myPulls[size_t(item->row())];
+                (item->column() == 1 ? pull.normal : item->column() == 2 ? pull.dx : item->column() == 3 ? pull.dy : pull.dz) = v;
+                QTimer::singleShot(0, this, [this] {
+                    if (myOp == Op::Deform && myOpPanel) updateOp();
+                });
+            });
+            p->addRow(-1, QString(), myPullTable, "pullTable");
+            break;
+        }
         case Op::Blend:  // between an edge on a face and an edge on another: tangent (G1) or curvature-continuous (G2)
             p->addField(-1, single("edge1", "Edge 1", "click an edge on the first face", TopAbs_EDGE));
             p->addField(-1, single("face1", "Face 1", "click the first face", TopAbs_FACE));
@@ -11403,6 +11430,54 @@ void MainWindow::updateOpNow() {
             Quantity_Color::ColorFromHex("#e04cb8", custom->color);
             custom->setShape(square);
             baseName = "CuttingPlane";
+            break;
+        }
+        case Op::Deform: {
+            kind = PrimKind::Face;
+            baseName = "Deformed";
+            const TopoDS_Shape face = p->shape("face");
+            const auto points = p->shapes("points");
+            QStringList names;
+            for (const OpPanel::FieldInputs& f : p->visibleInputs())
+                if (f.name == "points") names = f.names;
+            if (myPulls.size() != points.size()) {
+                const double lift = prim::baseSize() / 10;  // (a new point: pulled along the normal by a tenth)
+                while (myPulls.size() < points.size()) myPulls.push_back({lift, 0, 0, 0});
+                myPulls.resize(points.size());
+            }
+            // The table, rebuilt only when its rows change.
+            if (myPullTable) {
+                QString key = names.join('|');
+                for (const Pull& q : myPulls) key += QString("|%1/%2/%3/%4").arg(q.normal).arg(q.dx).arg(q.dy).arg(q.dz);
+                if (key != myPullTableKey) {
+                    myPullTableKey = key;
+                    QSignalBlocker block(myPullTable);
+                    myPullTable->setRowCount(int(myPulls.size()));
+                    for (int r = 0; r < int(myPulls.size()); ++r) {
+                        auto* name = new QTableWidgetItem(r < names.size() ? names[r] : QString("Point %1").arg(r + 1));
+                        name->setFlags(Qt::ItemIsEnabled);
+                        myPullTable->setItem(r, 0, name);
+                        const Pull& q = myPulls[size_t(r)];
+                        const double values[] = {q.normal, q.dx, q.dy, q.dz};
+                        for (int c = 0; c < 4; ++c) myPullTable->setItem(r, c + 1, new QTableWidgetItem(NumberEdit::format(values[c])));
+                    }
+                }
+            }
+            if (face.IsNull()) {
+                need = "Click the face to deform.";
+                break;
+            }
+            if (points.empty()) {
+                need = "Click the points to pull (on the face; G: made on the fly).";
+                break;
+            }
+            std::vector<std::pair<gp_Pnt, gp_Vec>> pulls;
+            for (size_t i = 0; i < points.size(); ++i) {
+                const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(points[i]));
+                const Pull& q = myPulls[i];
+                pulls.push_back({at, build::faceNormalAt(face, at) * q.normal + gp_Vec(q.dx, q.dy, q.dz)});
+            }
+            shape = build::deformFace(face, pulls, p->option("keepBorder"), int(std::lround(p->number("detail"))), &error);
             break;
         }
         case Op::Blend: {

@@ -36,6 +36,7 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <ShapeAnalysis_Surface.hxx>
 #include <BRepFill.hxx>
 #include <array>
 #include <BRepMesh_IncrementalMesh.hxx>
@@ -1388,6 +1389,160 @@ TopoDS_Shape blend(const TopoDS_Shape& edge1, const TopoDS_Shape& face1, const T
         BRepBuilderAPI_MakeFace face(surface, 1e-7);
         if (!face.IsDone()) return fail(error, "The blend cannot be made.");
         return face.Face();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
+gp_Vec faceNormalAt(const TopoDS_Shape& faceShape, const gp_Pnt& p) {
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return gp_Vec(0, 0, 0);
+    try {
+        const TopoDS_Face& face = TopoDS::Face(faceShape);
+        GeomAPI_ProjectPointOnSurf onFace(p, BRep_Tool::Surface(face));
+        if (onFace.NbPoints() == 0) return gp_Vec(0, 0, 0);
+        double u = 0, v = 0;
+        onFace.LowerDistanceParameters(u, v);
+        BRepAdaptor_Surface adaptor(face);
+        BRepLProp_SLProps props(adaptor, u, v, 1, 1e-9);
+        if (!props.IsNormalDefined()) return gp_Vec(0, 0, 0);
+        gp_Vec n(props.Normal());
+        if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+        return n;
+    } catch (const Standard_Failure&) {
+        return gp_Vec(0, 0, 0);
+    }
+}
+
+TopoDS_Shape deformFace(const TopoDS_Shape& faceShape, const std::vector<std::pair<gp_Pnt, gp_Vec>>& pulls, bool keepBorder,
+                        int detail, QString* error) {
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Click the face to deform.");
+    if (pulls.empty()) return fail(error, "Give the points to pull (on the face).");
+    try {
+        const TopoDS_Face face = TopoDS::Face(faceShape);
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        TopLoc_Location location;
+        const Handle(Geom_Surface) original = BRep_Tool::Surface(face, location);
+        Handle(Geom_BSplineSurface) s = GeomConvert::SurfaceToBSplineSurface(new Geom_RectangularTrimmedSurface(original, u0, u1, v0, v1));
+        if (s.IsNull()) return fail(error, "The face's surface cannot be made a B-spline.");
+        s = Handle(Geom_BSplineSurface)::DownCast(s->Copy());
+        if (!location.IsIdentity()) s->Transform(location.Transformation());
+        // Enough control points to bend it: degree 3, `detail` more spans each way.
+        s->IncreaseDegree(std::max(3, s->UDegree()), std::max(3, s->VDegree()));
+        detail = std::clamp(detail, 0, 40);
+        const double su0 = s->UKnot(1), su1 = s->UKnot(s->NbUKnots()), sv0 = s->VKnot(1), sv1 = s->VKnot(s->NbVKnots());
+        for (int k = 1; k <= detail; ++k) {
+            s->InsertUKnot(su0 + (su1 - su0) * k / (detail + 1), 1, 1e-9);
+            s->InsertVKnot(sv0 + (sv1 - sv0) * k / (detail + 1), 1, 1e-9);
+        }
+        const int nu = s->NbUPoles(), nv = s->NbVPoles();
+        // The free control points.
+        std::vector<std::pair<int, int>> free;
+        for (int i = 1; i <= nu; ++i)
+            for (int j = 1; j <= nv; ++j)
+                if (!keepBorder || (i > 1 && i < nu && j > 1 && j < nv)) free.push_back({i, j});
+        if (free.empty()) return fail(error, "No control point free to move (more Detail, or the border free).");
+        // Each pulled point: its parameters, and how much each free control point moves it (the basis' weight there).
+        const int k = int(pulls.size()), m = int(free.size());
+        std::vector<std::vector<double>> w(size_t(k), std::vector<double>(size_t(m), 0));
+        for (int a = 0; a < k; ++a) {
+            GeomAPI_ProjectPointOnSurf on(pulls[size_t(a)].first, s);
+            if (on.NbPoints() == 0) return fail(error, QString("Point %1 is not on the face.").arg(a + 1));
+            double u = 0, v = 0;
+            on.LowerDistanceParameters(u, v);
+            const gp_Pnt base = s->Value(u, v);
+            for (int b = 0; b < m; ++b) {
+                const auto [i, j] = free[size_t(b)];
+                const gp_Pnt pole = s->Pole(i, j);
+                s->SetPole(i, j, pole.Translated(gp_Vec(1, 0, 0)));
+                w[size_t(a)][size_t(b)] = s->Value(u, v).X() - base.X();
+                s->SetPole(i, j, pole);
+            }
+        }
+        // The smallest moves of the control points making every pulled point move by its vector:
+        // delta = W^T (W W^T)^-1 D, coordinate by coordinate.
+        std::vector<std::vector<double>> g(size_t(k), std::vector<double>(size_t(k), 0));
+        for (int a = 0; a < k; ++a)
+            for (int c = 0; c < k; ++c)
+                for (int b = 0; b < m; ++b) g[size_t(a)][size_t(c)] += w[size_t(a)][size_t(b)] * w[size_t(c)][size_t(b)];
+        for (int a = 0; a < k; ++a) g[size_t(a)][size_t(a)] += 1e-12;
+        std::vector<gp_XYZ> y(static_cast<size_t>(k));
+        for (int a = 0; a < k; ++a) y[size_t(a)] = pulls[size_t(a)].second.XYZ();
+        // Gaussian elimination (k small).
+        for (int col = 0; col < k; ++col) {
+            int pivot = col;
+            for (int r = col + 1; r < k; ++r)
+                if (std::abs(g[size_t(r)][size_t(col)]) > std::abs(g[size_t(pivot)][size_t(col)])) pivot = r;
+            std::swap(g[size_t(col)], g[size_t(pivot)]);
+            std::swap(y[size_t(col)], y[size_t(pivot)]);
+            const double d = g[size_t(col)][size_t(col)];
+            if (std::abs(d) < 1e-15) return fail(error, "Two pulled points pull the same control points the same way (too close?).");
+            for (int r = 0; r < k; ++r) {
+                if (r == col) continue;
+                const double f = g[size_t(r)][size_t(col)] / d;
+                if (f == 0) continue;
+                for (int c = col; c < k; ++c) g[size_t(r)][size_t(c)] -= f * g[size_t(col)][size_t(c)];
+                y[size_t(r)] -= y[size_t(col)] * f;
+            }
+        }
+        for (int a = 0; a < k; ++a) y[size_t(a)] /= g[size_t(a)][size_t(a)];
+        for (int b = 0; b < m; ++b) {
+            gp_XYZ delta(0, 0, 0);
+            for (int a = 0; a < k; ++a) delta += y[size_t(a)] * w[size_t(a)][size_t(b)];
+            const auto [i, j] = free[size_t(b)];
+            s->SetPole(i, j, gp_Pnt(s->Pole(i, j).XYZ() + delta));
+        }
+        // The face again on the new surface: its contours from their curves on the old one (the same parameters).
+        BRepBuilderAPI_MakeFace make(s, 1e-7);
+        bool natural = true;  // (a face whose contour is its surface's bounds: the new surface's bounds)
+        {
+            for (TopExp_Explorer w2(face, TopAbs_WIRE); w2.More() && natural; w2.Next())
+                if (!w2.Current().IsSame(BRepTools::OuterWire(face))) natural = false;
+            if (natural) {
+                // Every edge on the parameter box's border?
+                for (TopExp_Explorer e(face, TopAbs_EDGE); e.More() && natural; e.Next()) {
+                    double f = 0, l = 0;
+                    const Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(TopoDS::Edge(e.Current()), face, f, l);
+                    if (pc.IsNull()) {
+                        natural = false;
+                        break;
+                    }
+                    const gp_Pnt2d mid = pc->Value((f + l) / 2);
+                    const double tol = 1e-7 * std::max(u1 - u0, v1 - v0);
+                    natural = std::abs(mid.X() - u0) < tol || std::abs(mid.X() - u1) < tol || std::abs(mid.Y() - v0) < tol ||
+                              std::abs(mid.Y() - v1) < tol;
+                }
+            }
+        }
+        TopoDS_Shape result;
+        if (natural) {
+            result = make.Face();
+        } else {
+            // Contours rebuilt from their curves in the parameters (the same on the new surface: its bounds kept).
+            TopoDS_Face out;
+            BRep_Builder builder;
+            builder.MakeFace(out, s, 1e-7);
+            for (TopExp_Explorer w2(face, TopAbs_WIRE); w2.More(); w2.Next()) {
+                BRepBuilderAPI_MakeWire wire;
+                for (BRepTools_WireExplorer e(TopoDS::Wire(w2.Current()), face); e.More(); e.Next()) {
+                    double f = 0, l = 0;
+                    const Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(e.Current(), face, f, l);
+                    if (pc.IsNull()) return fail(error, "A contour has no curve in the face's parameters.");
+                    TopoDS_Edge edge = BRepBuilderAPI_MakeEdge(pc, s, f, l).Edge();
+                    if (e.Current().Orientation() == TopAbs_REVERSED) edge.Reverse();
+                    wire.Add(edge);
+                }
+                if (!wire.IsDone()) return fail(error, "A contour cannot be made again.");
+                TopoDS_Wire made = wire.Wire();
+                BRepLib::BuildCurves3d(made);
+                builder.Add(out, w2.Current().Orientation() == TopAbs_REVERSED ? made.Reversed() : made);
+            }
+            ShapeFix_Face fix(out);
+            fix.Perform();
+            result = fix.Face();
+        }
+        if (face.Orientation() == TopAbs_REVERSED) result.Reverse();
+        return result;
     } catch (const Standard_Failure& f) {
         return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
     }

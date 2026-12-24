@@ -232,6 +232,13 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
         r["pathNodes"] = nodes;
         e["pathNodes"] = nodes;
     }
+    // Deform face: each pulled point's displacement (its table).
+    if (myOp == Op::Deform) {
+        QJsonArray pulls;
+        for (const Pull& q : myPulls) pulls.append(QJsonArray{q.normal, q.dx, q.dy, q.dz});
+        r["pulls"] = pulls;
+        e["pulls"] = pulls;
+    }
     // New point snapped to one shape: it follows it (Update).
     if (myOp == Op::Point && p->currentTab() == 0 && mySnapRefs.size() == 1)
         if (const QJsonObject snap = snapRecipe(mySnapRefs.first().toObject(), gp_Pnt(p->number("x"), p->number("y"), p->number("z")));

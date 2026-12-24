@@ -385,7 +385,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -811,6 +811,13 @@ private:
     int myGrabPathRow = -1;  // G on a node: its handle follows the cursor
     std::vector<PathNodeChoice> myPathNodesAtGrab;
     std::vector<PathNodeChoice> myPathNodes;
+    /// Deform face: per pulled point, along its normal and / or by a vector (its table).
+    struct Pull {
+        double normal = 0, dx = 0, dy = 0, dz = 0;
+    };
+    std::vector<Pull> myPulls;
+    class QTableWidget* myPullTable = nullptr;
+    QString myPullTableKey;
     class QTableWidget* myPathTable = nullptr;
     class QPushButton* myPathEdgeButton = nullptr;  // Tangent to an edge / a face, Free: enabled with a node chosen
     class QPushButton* myPathFaceButton = nullptr;

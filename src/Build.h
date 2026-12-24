@@ -256,6 +256,13 @@ TopoDS_Shape tangentLoft(const TopoDS_Shape& first, const TopoDS_Shape& second, 
 /// how far each side's tangency reaches (1: a third of the gap).
 TopoDS_Shape blend(const TopoDS_Shape& edge1, const TopoDS_Shape& face1, const TopoDS_Shape& edge2, const TopoDS_Shape& face2,
                    bool curvature, double tension1, double tension2, QString* error);
+/// A face deformed freely: its surface (made a B-spline, `detail` more spans each way) pulled so that each point of
+/// `pulls` (on the face) moves by its vector, its control points moving as little as they can (and not those of
+/// its border with `keepBorder`); the face keeps its contours (on the new surface). A new face.
+TopoDS_Shape deformFace(const TopoDS_Shape& face, const std::vector<std::pair<gp_Pnt, gp_Vec>>& pulls, bool keepBorder,
+                        int detail, QString* error);
+/// The outward normal of a face at the point of it nearest to `p` (null vector if none).
+gp_Vec faceNormalAt(const TopoDS_Shape& face, const gp_Pnt& p);
 TopoDS_Shape guidedFilling(const std::vector<TopoDS_Shape>& profiles, const std::vector<TopoDS_Shape>& guides, QString* error);
 /// A Gordon surface through a network of curves: every profile crosses every guide; the surface goes exactly through
 /// all of them (the profiles' loft plus the guides' loft minus the surface through their crossings).

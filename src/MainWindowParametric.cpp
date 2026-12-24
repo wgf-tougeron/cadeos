@@ -292,6 +292,14 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
         myContourRestore = r["contours"].toArray();
         myFilletKeys.clear();
     }
+    if (r.contains("pulls")) {  // Deform face: each pulled point's displacement
+        myPulls.clear();
+        for (const QJsonValue& v : r["pulls"].toArray()) {
+            const QJsonArray a = v.toArray();
+            myPulls.push_back({a.at(0).toDouble(), a.at(1).toDouble(), a.at(2).toDouble(), a.at(3).toDouble()});
+        }
+        myPullTableKey.clear();
+    }
     if (r.contains("pathNodes")) {  // New path: each node's settings
         myPathNodes.clear();
         for (const QJsonValue& v : r["pathNodes"].toArray()) {
