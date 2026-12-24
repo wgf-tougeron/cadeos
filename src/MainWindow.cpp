@@ -1827,6 +1827,7 @@ void MainWindow::createActions() {
     addNew(icons::primitive(PrimKind::Point), "New point", [this] { startOp(Op::Point); });
     addNew(icons::primitive(PrimKind::Vector), "New vector", primitive(PrimKind::Vector));
     addNew(icons::primitive(PrimKind::Edge), "New edge", [this] { startOp(Op::Edge); });
+    addNew(icons::bezierPath(), "New path", [this] { startOp(Op::Path); });  // (3D, with handles)
     addNew(icons::primitive(PrimKind::Wire), "New wire", [this] { startOp(Op::Wire); });
     addNew(icons::rectangle(), "Rectangle", [this] { startOp(Op::Rectangle); });
     addNew(icons::arc(), "New arc", [this] { startOp(Op::Arc); });
@@ -6412,7 +6413,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9336,6 +9337,71 @@ void MainWindow::startOp(Op op) {
             p->addOption(points, "closed", "Closed (back to the first point)");
             break;
         }
+        case Op::Path: {  // a 3D path: nodes (points), each with its type, handles and tangency (the table)
+            p->addField(-1, {"points", "Nodes", "click the nodes (points, in order)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
+            for (F f : {F{"tangents", "Tangent to", "", K::List, {TopAbs_EDGE, TopAbs_FACE}, TopAbs_EDGE},
+                        single("edgePick", "Edge", "", TopAbs_EDGE), single("facePick", "Face", "", TopAbs_FACE)}) {
+                f.secondary = true;
+                f.hidden = true;  // (the table's: journal, Update)
+                p->addField(-1, f);
+            }
+            p->addOption(-1, "closed", "Closed (back to the first node)");
+            myPathNodes.clear();
+            myPathPickRow = -1;
+            myPathTableKey.clear();
+            myPathTable = new QTableWidget(0, 5);
+            myPathTable->setObjectName("pathNodes");
+            myPathTable->setHorizontalHeaderLabels({"Node", "Type", "Tangent", "In", "Out"});
+            myPathTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+            for (int column : {3, 4}) myPathTable->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+            myPathTable->verticalHeader()->hide();
+            myPathTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+            myPathTable->setSelectionMode(QAbstractItemView::SingleSelection);
+            myPathTable->setMinimumHeight(myPathTable->verticalHeader()->defaultSectionSize() * 6);
+            connect(myPathTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
+                if (!item || (item->column() != 3 && item->column() != 4) || item->row() >= int(myPathNodes.size())) return;
+                double v = 1;
+                if (!NumberEdit::evaluate(item->text(), v)) return;
+                (item->column() == 3 ? myPathNodes[size_t(item->row())].in : myPathNodes[size_t(item->row())].out) = v;
+                QTimer::singleShot(0, this, [this] {
+                    if (myOp == Op::Path && myOpPanel) updateOp();
+                });
+            });
+            p->addRow(-1, QString(), myPathTable, "pathTable");
+            // The 3D constraints: on the chosen node (grayed until one is chosen).
+            auto* buttons = new QWidget;
+            auto* row = new QHBoxLayout(buttons);
+            row->setContentsMargins(0, 0, 0, 0);
+            myPathEdgeButton = new QPushButton("Tangent: edge");
+            myPathFaceButton = new QPushButton("Tangent: face");
+            myPathFreeButton = new QPushButton("Free");
+            for (QPushButton* b : {myPathEdgeButton, myPathFaceButton, myPathFreeButton}) {
+                b->setEnabled(false);
+                row->addWidget(b);
+            }
+            connect(myPathTable, &QTableWidget::itemSelectionChanged, this, [this] {
+                const bool chosen = myPathTable && myPathTable->currentRow() >= 0 && !myPathTable->selectedItems().isEmpty();
+                for (QPushButton* b : {myPathEdgeButton, myPathFaceButton, myPathFreeButton})
+                    if (b) b->setEnabled(chosen);
+            });
+            auto pick = [this](const QString& field) {
+                if (!myOpPanel || !myPathTable || myPathTable->currentRow() < 0) return;
+                myPathPickRow = myPathTable->currentRow();
+                myOpPanel->activateField(field);  // the next click (an edge / a face) is its tangency
+                statusBar()->showMessage(QString("Node %1: click the %2 it is tangent to.").arg(myPathPickRow + 1)
+                                             .arg(field == "edgePick" ? "edge" : "face"), 5000);
+            };
+            connect(myPathEdgeButton, &QPushButton::clicked, this, [pick] { pick("edgePick"); });
+            connect(myPathFaceButton, &QPushButton::clicked, this, [pick] { pick("facePick"); });
+            connect(myPathFreeButton, &QPushButton::clicked, this, [this] {
+                const int r = myPathTable ? myPathTable->currentRow() : -1;
+                if (r < 0 || r >= int(myPathNodes.size())) return;
+                myPathNodes[size_t(r)].tangent = -1;
+                updateOp();
+            });
+            p->addRow(-1, QString(), buttons, "pathButtons");
+            break;
+        }
         case Op::Face: {
             p->addField(p->addTab("Edges"), edgesList);
             p->addField(p->addTab("Points"), pointsList);
@@ -10674,6 +10740,86 @@ void MainWindow::updateOpNow() {
                 else shape = build::polyline(pointsOf(p->shapes("points")), closed, &error);
             }
             break;
+        case Op::Path: {
+            kind = PrimKind::Edge;
+            baseName = "Path";
+            const auto points = p->shapes("points");
+            QStringList nodeNames, tangentNames;
+            for (const OpPanel::FieldInputs& f : p->visibleInputs()) {
+                if (f.name == "points") nodeNames = f.names;
+                if (f.name == "tangents") tangentNames = f.names;
+            }
+            if (myPathNodes.size() != points.size()) myPathNodes.resize(points.size());
+            // A tangency just clicked (Tangent to an edge / a face): into the tangents list, for its node.
+            for (const char* field : {"edgePick", "facePick"}) {
+                const TopoDS_Shape picked = p->shape(field);
+                if (picked.IsNull()) continue;
+                QString pickedName;
+                for (const OpPanel::FieldInputs& f : p->visibleInputs())
+                    if (f.name == field && !f.names.isEmpty()) pickedName = f.names.front();
+                QSignalBlocker block(p);
+                QString ignored;
+                if (myPathPickRow >= 0 && myPathPickRow < int(myPathNodes.size())) {
+                    std::vector<std::pair<TopoDS_Shape, QString>> list;
+                    const auto tangents = p->shapes("tangents");
+                    int index = -1;
+                    for (size_t k = 0; k < tangents.size(); ++k) {
+                        list.push_back({tangents[k], k < size_t(tangentNames.size()) ? tangentNames[int(k)] : QString()});
+                        if (tangents[k].IsSame(picked)) index = int(k);
+                    }
+                    if (index < 0) {
+                        index = int(list.size());
+                        list.push_back({picked, pickedName});
+                        tangentNames << pickedName;
+                    }
+                    p->setFieldShapes("tangents", list, &ignored);
+                    myPathNodes[size_t(myPathPickRow)].tangent = index;
+                }
+                p->setFieldShapes(field, {}, &ignored);
+                myPathPickRow = -1;
+                p->activateField("points");
+            }
+            const auto tangents = p->shapes("tangents");
+            std::vector<build::PathNode> nodes;
+            for (size_t i = 0; i < points.size(); ++i) {
+                build::PathNode node;
+                node.point = BRep_Tool::Pnt(TopoDS::Vertex(points[i]));
+                const PathNodeChoice& c = myPathNodes[i];
+                node.type = build::PathNode::Type(std::clamp(c.type, 0, 2));
+                node.in = c.in;
+                node.out = c.out;
+                if (c.tangent >= 0 && c.tangent < int(tangents.size())) node.tangent = tangents[size_t(c.tangent)];
+                nodes.push_back(node);
+            }
+            updatePathTable(nodeNames, tangentNames);
+            if (points.size() < 2) {
+                need = "Click two nodes or more (points, in order; G: made on the fly).";
+                break;
+            }
+            std::vector<std::pair<gp_Pnt, gp_Pnt>> handles;
+            shape = build::path3d(nodes, p->option("closed"), &handles, &error);
+            if (shape.IsNull()) break;
+            // The handles: a line from each node to each of its handle points (as in the sketch).
+            TopoDS_Compound marks, dots;
+            BRep_Builder b;
+            b.MakeCompound(marks);
+            b.MakeCompound(dots);
+            const bool closed = p->option("closed");
+            for (size_t i = 0; i < nodes.size(); ++i) {
+                const bool first = i == 0 && !closed, last = i + 1 == nodes.size() && !closed;
+                for (const auto& [end, use] : {std::pair{handles[i].first, !first}, std::pair{handles[i].second, !last}}) {
+                    if (!use || end.Distance(nodes[i].point) < 1e-12) continue;
+                    b.Add(marks, BRepBuilderAPI_MakeEdge(nodes[i].point, end).Shape());
+                    b.Add(dots, BRepBuilderAPI_MakeVertex(end).Shape());
+                }
+            }
+            const Quantity_Color handleColor(0.35, 0.45, 0.65, Quantity_TOC_RGB);
+            addOpMark(marks, handleColor, 1.0);
+            Handle(AIS_Shape) points3d = addOpMark(dots, handleColor, 1.0);
+            points3d->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O_POINT, handleColor, 2.0));
+            myViewer->context()->Redisplay(points3d, Standard_False);
+            break;
+        }
         case Op::Face:
             kind = PrimKind::Face;
             if (tab == 2) {  // Tangent
@@ -20410,4 +20556,49 @@ void MainWindow::updateTangentTable(const std::vector<TopoDS_Shape>& edges, cons
         });
         myTangentTable->setCellWidget(i, 1, combo);
     }
+}
+
+void MainWindow::updatePathTable(const QStringList& nodeNames, const QStringList& tangentNames) {
+    if (!myPathTable) return;
+    // Rebuilt only when what it shows changes (not while a value is typed).
+    QStringList key = nodeNames;
+    for (const PathNodeChoice& c : myPathNodes)
+        key << QString("%1/%2/%3/%4").arg(c.type).arg(c.in).arg(c.out).arg(c.tangent);
+    key << tangentNames;
+    const QString joined = key.join('|');
+    if (joined == myPathTableKey) return;
+    myPathTableKey = joined;
+    const int current = myPathTable->currentRow();
+    QSignalBlocker block(myPathTable);
+    myPathTable->setRowCount(int(myPathNodes.size()));
+    for (int i = 0; i < int(myPathNodes.size()); ++i) {
+        const PathNodeChoice& c = myPathNodes[size_t(i)];
+        auto* name = new QTableWidgetItem(i < nodeNames.size() ? nodeNames[i] : QString("Node %1").arg(i + 1));
+        name->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        myPathTable->setItem(i, 0, name);
+        // Its type: the row's own combo box, kept (only its choice set again).
+        auto* type = qobject_cast<QComboBox*>(myPathTable->cellWidget(i, 1));
+        if (!type) {
+            type = new QComboBox;
+            type->addItems({"Corner", "Smooth", "Symmetric"});
+            connect(type, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, i](int index) {
+                if (i < int(myPathNodes.size())) myPathNodes[size_t(i)].type = index;
+                QTimer::singleShot(0, this, [this] {
+                    if (myOp == Op::Path && myOpPanel) updateOp();
+                });
+            });
+            myPathTable->setCellWidget(i, 1, type);
+        }
+        {
+            QSignalBlocker quiet(type);
+            type->setCurrentIndex(std::clamp(c.type, 0, 2));
+        }
+        auto* tangent = new QTableWidgetItem(c.tangent >= 0 && c.tangent < tangentNames.size() ? tangentNames[c.tangent]
+                                                                                                : QString::fromUtf8("\u2014"));
+        tangent->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        myPathTable->setItem(i, 2, tangent);
+        myPathTable->setItem(i, 3, new QTableWidgetItem(NumberEdit::format(c.in)));
+        myPathTable->setItem(i, 4, new QTableWidgetItem(NumberEdit::format(c.out)));
+    }
+    if (current >= 0 && current < myPathTable->rowCount()) myPathTable->selectRow(current);
 }

@@ -266,6 +266,19 @@ bool liesOn(const TopoDS_Edge& edge, const TopoDS_Face& face, double tolerance);
 /// Edges joined end to end (a chain, in any order and direction) made one B-spline edge (issue 204): the vertices
 /// between them are gone; the curves are kept exactly (converted to B-splines and concatenated).
 TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& edges, QString* error);
+/// A 3D path (cubic Bezier pieces, like a sketch's path): its nodes, each with a type, its handles' lengths (factors of
+/// a third of the distance to the next / previous node) and what it is tangent to (null: nothing; an edge: along it
+/// where it passes nearest; a face: in its tangent plane at the point of contact).
+struct PathNode {
+    enum class Type { Corner, Smooth, Symmetric };
+    gp_Pnt point;
+    Type type = Type::Smooth;
+    double in = 1, out = 1;
+    TopoDS_Shape tangent;
+};
+/// The path's edge (one B-spline edge), and its handles (each node's in / out points) for display.
+TopoDS_Shape path3d(const std::vector<PathNode>& nodes, bool closed, std::vector<std::pair<gp_Pnt, gp_Pnt>>* handles,
+                    QString* error);
 /// The same inside `shape` (its edges): the chain becomes that one edge in its wires and faces (their curves on the
 /// faces made again); the vertices between them must be on no other edge.
 TopoDS_Shape mergeEdgesIn(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, QString* error);

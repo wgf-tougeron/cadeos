@@ -220,6 +220,14 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
         }
         r["contours"] = contours;
     }
+    // New path: each node's type, handles and tangency (the table's, not panel values).
+    if (myOp == Op::Path) {
+        QJsonArray nodes;
+        for (const PathNodeChoice& c : myPathNodes)
+            nodes.append(QJsonObject{{"type", c.type}, {"in", c.in}, {"out", c.out}, {"tangent", c.tangent}});
+        r["pathNodes"] = nodes;
+        e["pathNodes"] = nodes;
+    }
     // New point snapped to one shape: it follows it (Update).
     if (myOp == Op::Point && p->currentTab() == 0 && mySnapRefs.size() == 1)
         if (const QJsonObject snap = snapRecipe(mySnapRefs.first().toObject(), gp_Pnt(p->number("x"), p->number("y"), p->number("z")));

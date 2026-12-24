@@ -292,6 +292,13 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
         myContourRestore = r["contours"].toArray();
         myFilletKeys.clear();
     }
+    if (r.contains("pathNodes")) {  // New path: each node's settings
+        myPathNodes.clear();
+        for (const QJsonValue& v : r["pathNodes"].toArray()) {
+            const QJsonObject o = v.toObject();
+            myPathNodes.push_back({o["type"].toInt(1), o["in"].toDouble(1), o["out"].toDouble(1), o["tangent"].toInt(-1)});
+        }
+    }
     // A snapped point: where its shape puts it now.
     if (const QJsonObject snap = r["snap"].toObject(); !snap.isEmpty()) {
         gp_Pnt at;

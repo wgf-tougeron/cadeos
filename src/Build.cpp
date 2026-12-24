@@ -36,6 +36,8 @@
 #include <BRepOffsetAPI_NormalProjection.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <Extrema_ExtPC.hxx>
+#include <Geom_BezierCurve.hxx>
 #include <GeomLProp_SLProps.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TColgp_Array2OfPnt.hxx>
@@ -795,6 +797,101 @@ TopoDS_Shape mergeEdges(const std::vector<TopoDS_Shape>& shapes, QString* error)
         if (count != edges.Extent()) return fail(error, "The edges are not one chain (a branch?).");
         BRepBuilderAPI_MakeEdge edge(joined.BSplineCurve());
         if (!edge.IsDone()) return fail(error, "The merged edge cannot be made.");
+        return edge.Edge();
+    } catch (const Standard_Failure& f) {
+        return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));
+    }
+}
+
+namespace {
+/// The direction a shape gives at a point: an edge's tangent where it passes nearest (its sign: nearer `hint`), a
+/// face's tangent plane there (`hint` brought into it). Null: none.
+std::optional<gp_Dir> tangentAt(const TopoDS_Shape& shape, const gp_Pnt& p, const gp_Vec& hint) {
+    if (shape.IsNull() || hint.Magnitude() < 1e-15) return std::nullopt;
+    try {
+        if (shape.ShapeType() == TopAbs_EDGE) {
+            BRepAdaptor_Curve c(TopoDS::Edge(shape));
+            Extrema_ExtPC ext(p, c);
+            if (!ext.IsDone() || ext.NbExt() == 0) return std::nullopt;
+            int best = 1;
+            for (int k = 2; k <= ext.NbExt(); ++k)
+                if (ext.SquareDistance(k) < ext.SquareDistance(best)) best = k;
+            gp_Pnt at;
+            gp_Vec t;
+            c.D1(ext.Point(best).Parameter(), at, t);
+            if (t.Magnitude() < 1e-15) return std::nullopt;
+            if (t.Dot(hint) < 0) t.Reverse();
+            return gp_Dir(t);
+        }
+        if (shape.ShapeType() == TopAbs_FACE) {
+            const Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(shape));
+            GeomAPI_ProjectPointOnSurf onIt(p, surface);
+            if (onIt.NbPoints() == 0) return std::nullopt;
+            double u = 0, v = 0;
+            onIt.LowerDistanceParameters(u, v);
+            GeomLProp_SLProps props(surface, u, v, 1, 1e-9);
+            if (!props.IsNormalDefined()) return std::nullopt;
+            const gp_Vec n(props.Normal());
+            gp_Vec t = hint - n * hint.Dot(n);
+            if (t.Magnitude() < 1e-12 * hint.Magnitude()) return std::nullopt;  // (along the normal: no way in the plane)
+            return gp_Dir(t);
+        }
+    } catch (const Standard_Failure&) {
+    }
+    return std::nullopt;
+}
+}  // namespace
+
+TopoDS_Shape path3d(const std::vector<PathNode>& nodes, bool closed, std::vector<std::pair<gp_Pnt, gp_Pnt>>* handles,
+                    QString* error) {
+    const int n = int(nodes.size());
+    if (n < 2) return fail(error, "Click two nodes or more.");
+    if (closed && n < 3) return fail(error, "A closed path needs three nodes or more.");
+    for (int i = 0; i + 1 < n; ++i)
+        if (nodes[size_t(i)].point.Distance(nodes[size_t(i + 1)].point) < 1e-12)
+            return fail(error, QString("Nodes %1 and %2 are at the same place.").arg(i + 1).arg(i + 2));
+    try {
+        auto P = [&](int i) { return nodes[size_t((i % n + n) % n)].point; };
+        auto exists = [&](int i) { return closed || (i >= 0 && i < n); };
+        std::vector<std::pair<gp_Pnt, gp_Pnt>> h(static_cast<size_t>(n));  // in, out points
+        for (int i = 0; i < n; ++i) {
+            const PathNode& node = nodes[size_t(i)];
+            const gp_Pnt p = node.point;
+            const bool hasPrev = exists(i - 1), hasNext = exists(i + 1);
+            const double toPrev = hasPrev ? p.Distance(P(i - 1)) / 3 : 0, toNext = hasNext ? p.Distance(P(i + 1)) / 3 : 0;
+            // Its direction: through the node from its neighbours (an end: towards its neighbour).
+            gp_Vec d = hasPrev && hasNext ? gp_Vec(P(i - 1), P(i + 1)) : hasNext ? gp_Vec(p, P(i + 1)) : gp_Vec(P(i - 1), p);
+            if (const auto t = tangentAt(node.tangent, p, d)) d = gp_Vec(*t);
+            else if (!node.tangent.IsNull())
+                return fail(error, QString("Node %1: no tangent direction there (along the face's normal?).").arg(i + 1));
+            if (d.Magnitude() < 1e-15) return fail(error, QString("Node %1: no direction.").arg(i + 1));
+            d.Normalize();
+            gp_Vec in = -d * toPrev * node.in, out = d * toNext * node.out;
+            if (node.type == PathNode::Type::Symmetric) {
+                const double l = (toPrev * node.in + toNext * node.out) / ((hasPrev ? 1 : 0) + (hasNext ? 1 : 0));
+                in = -d * (hasPrev ? l : 0);
+                out = d * (hasNext ? l : 0);
+            } else if (node.type == PathNode::Type::Corner && node.tangent.IsNull()) {
+                // A corner without tangency: each handle towards its own neighbour (straight there).
+                if (hasPrev) in = gp_Vec(p, P(i - 1)) / 3 * node.in;
+                if (hasNext) out = gp_Vec(p, P(i + 1)) / 3 * node.out;
+            }
+            h[size_t(i)] = {p.Translated(in), p.Translated(out)};
+        }
+        GeomConvert_CompCurveToBSplineCurve joined;
+        const int pieces = closed ? n : n - 1;
+        for (int i = 0; i < pieces; ++i) {
+            TColgp_Array1OfPnt poles(1, 4);
+            poles(1) = P(i);
+            poles(2) = h[size_t(i)].second;
+            poles(3) = h[size_t((i + 1) % n)].first;
+            poles(4) = P(i + 1);
+            Handle(Geom_BSplineCurve) piece = GeomConvert::CurveToBSplineCurve(new Geom_BezierCurve(poles));
+            if (!joined.Add(piece, 1e-9)) return fail(error, "The pieces of the path do not join.");
+        }
+        BRepBuilderAPI_MakeEdge edge(joined.BSplineCurve());
+        if (!edge.IsDone()) return fail(error, "The path cannot be made.");
+        if (handles) *handles = h;
         return edge.Edge();
     } catch (const Standard_Failure& f) {
         return fail(error, QString("OpenCascade error: %1").arg(f.GetMessageString()));

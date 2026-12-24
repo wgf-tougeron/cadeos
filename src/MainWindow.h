@@ -382,11 +382,11 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
-               op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary;  // (Triangulate: offered, issue 157)
+               op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary || op == Op::Path;  // (Triangulate: offered, issue 157)
     }
     static const std::map<Op, QString>& opTitles();
     // --- Agents (MainWindowAgent.cpp): the MCP server's tools ---
@@ -782,6 +782,20 @@ private:
     Part* createGhostPoint(const gp_Pnt& at);
     QJsonObject snapRecipe(const QJsonObject& ref, const gp_Pnt& point) const;  // a snapped point's place on its shape
     bool snappedPoint(const QJsonObject& snap, gp_Pnt& point, QString& error);
+    // New path (3D): per node, its type, handle lengths and tangency (an index in the hidden "tangents" field).
+    struct PathNodeChoice {
+        int type = 1;  // build::PathNode::Type: 0 corner, 1 smooth, 2 symmetric
+        double in = 1, out = 1;
+        int tangent = -1;
+    };
+    std::vector<PathNodeChoice> myPathNodes;
+    class QTableWidget* myPathTable = nullptr;
+    class QPushButton* myPathEdgeButton = nullptr;  // Tangent to an edge / a face, Free: enabled with a node chosen
+    class QPushButton* myPathFaceButton = nullptr;
+    class QPushButton* myPathFreeButton = nullptr;
+    int myPathPickRow = -1;  // the node waiting for its tangent shape
+    QString myPathTableKey;
+    void updatePathTable(const QStringList& nodeNames, const QStringList& tangentNames);
     class QTableWidget* myTangentTable = nullptr;  // Tangent face: per edge, the face it is tangent to
     /// Tangent face: the faces each edge lies on (shown objects), by edge (its TShape), and the one chosen (-1: none).
     struct TangentChoice {
