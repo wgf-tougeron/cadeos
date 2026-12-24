@@ -1446,6 +1446,8 @@ private:
     static sketch::Element bezierPath(const std::vector<gp_Pnt2d>& nodes, const std::vector<gp_Vec2d>& handles);
     void finishSketchSpline();  // the spline being drawn becomes an element
     std::vector<sketch::Ref> mySketchSelection;  // selected points and curves (no tool)
+    QAction* mySketchMergeAct = nullptr;  // Merge splines: two splines selected
+    void mergeSelectedSplines();
     std::set<int> mySketchSelectedConstraints;
     std::vector<sketch::Ref> mySketchPicks;      // a constraint tool's picks
     std::vector<std::pair<int, QPoint>> mySketchLabelPixels;  // constraint symbols on screen

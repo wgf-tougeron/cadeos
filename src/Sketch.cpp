@@ -1437,6 +1437,82 @@ int splineInsertIndex(const Sketch& s, int element, const gp_Pnt2d& point) {
     return best;
 }
 
+namespace {
+/// A spline run the other way: its points reversed, the constraints on them following.
+void reverseSpline(Sketch& s, int element) {
+    Element& e = s.elements[size_t(element)];
+    const int n = int(e.points.size());
+    renumberSpline(s, element, n, n, [n](int k) { return n - 1 - k; });
+    std::reverse(e.points.begin(), e.points.end());
+    std::reverse(e.nodes.begin(), e.nodes.end());
+    std::swap(e.hasStartTangent, e.hasEndTangent);
+    std::swap(e.startTangent, e.endTangent);
+    e.startTangent.Reverse();
+    e.endTangent.Reverse();
+}
+}  // namespace
+
+bool mergeSplines(Sketch& s, int a, int b, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    if (a == b || a < 0 || b < 0 || a >= int(s.elements.size()) || b >= int(s.elements.size()))
+        return fail("Select two splines.");
+    Element& ea = s.elements[size_t(a)];
+    Element& eb = s.elements[size_t(b)];
+    if (ea.type != T::Spline || eb.type != T::Spline) return fail("Only splines can be merged.");
+    if (ea.interpolate != eb.interpolate || ea.bezier != eb.bezier)
+        return fail("Two splines of the same kind (through points, B-spline or path).");
+    // Their ends that meet: the first's end on the second's start (each turned around if needed).
+    const double near = 1e-7 * std::max(1.0, ea.points.front().Distance(ea.points.back()) + eb.points.front().Distance(eb.points.back()));
+    bool found = false;
+    for (int turnA = 0; turnA < 2 && !found; ++turnA)
+        for (int turnB = 0; turnB < 2 && !found; ++turnB) {
+            const gp_Pnt2d endA = turnA ? ea.points.front() : ea.points.back();
+            const gp_Pnt2d startB = turnB ? eb.points.back() : eb.points.front();
+            if (endA.Distance(startB) > near) continue;
+            if (turnA) reverseSpline(s, a);
+            if (turnB) reverseSpline(s, b);
+            found = true;
+        }
+    if (!found) return fail("The two splines do not meet at an end (make their ends coincident first).");
+    Element& A = s.elements[size_t(a)];
+    Element& B = s.elements[size_t(b)];
+    const int nA = int(A.points.size()), nB = int(B.points.size()), count = nA + nB - 1;
+    // The constraints: the first's points keep their numbers (its end becomes an inner point), the second's go after.
+    renumberSpline(s, a, nA, count, [](int k) { return k; });
+    for (Constraint& c : s.constraints)
+        for (Ref* r : {&c.first, &c.second}) {
+            if (r->element != b) continue;
+            if (r->part == P::Curve) {
+                r->element = a;
+            } else if (r->part == P::Handle) {
+                r->element = a;
+                r->index += nA - 1;
+            } else if (const int at = splinePointIndex(s, *r); at >= 0) {
+                *r = splineRef(a, nA - 1 + at, count);
+            }
+        }
+    // Between the two ends joined (now one point), or between the two curves: gone.
+    s.constraints.erase(std::remove_if(s.constraints.begin(), s.constraints.end(), [&](const Constraint& c) {
+                            return arity(c.type) == 2 && c.first.element == a && c.second.element == a &&
+                                   (c.first == c.second || (c.first.part == P::Curve && c.second.part == P::Curve));
+                        }),
+                        s.constraints.end());
+    A.points.insert(A.points.end(), B.points.begin() + 1, B.points.end());
+    if (A.bezier) {
+        A.nodes.resize(size_t((nA - 1) / 3 + 1), Element::Node::Corner);
+        std::vector<Element::Node> nodesB = B.nodes;
+        nodesB.resize(size_t((nB - 1) / 3 + 1), Element::Node::Corner);
+        A.nodes.insert(A.nodes.end(), nodesB.begin() + 1, nodesB.end());
+    }
+    A.hasEndTangent = B.hasEndTangent;
+    A.endTangent = B.endTangent;
+    removeElement(s, b);
+    return true;
+}
+
 void removeElement(Sketch& s, int index) {
     if (index < 0 || index >= int(s.elements.size())) return;
     using C = Constraint::Type;

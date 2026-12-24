@@ -17187,6 +17187,8 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::Bezier, icons::bezierPath(), "Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)");
     addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
     addTool(SketchTool::Node, icons::newNode(), "New node (click a spline or a path; on an end: extended)");
+    mySketchMergeAct = mySketchBar->addAction(icons::mergeEdges(), "Merge splines", this, [this] { mergeSelectedSplines(); });
+    mySketchMergeAct->setEnabled(false);  // (two splines selected, joined end to end)
     mySketchBar->addSeparator();  // (Auxiliary apart from the drawing tools)
     // Auxiliary: like the constraint tools, it takes the selection (all become
     // references "---- - ----", or all plain again if they all were), then each
@@ -18857,6 +18859,14 @@ void MainWindow::sketchEndChain() {
 /// drawn and the cursor (magenta), what is selected or picked (the selection's
 /// color), what is under the cursor (hover color).
 void MainWindow::updateSketchDisplay() {
+    if (mySketchMergeAct) {  // Merge splines: two splines selected
+        int splines = 0;
+        for (const sketch::Ref& r : mySketchSelection)
+            if (r.part == sketch::Ref::Part::Curve && r.element >= 0 && r.element < int(mySketch.elements.size()) &&
+                mySketch.elements[size_t(r.element)].type == sketch::Element::Type::Spline)
+                ++splines;
+        mySketchMergeAct->setEnabled(splines == 2);
+    }
     DLOG_SLOW("MainWindow::updateSketchDisplay");
     syncSketchTree();
     const auto& ctx = myViewer->context();
@@ -20732,4 +20742,29 @@ void MainWindow::updatePathTable(const QStringList& nodeNames, const QStringList
         myPathTable->setItem(i, 4, new QTableWidgetItem(NumberEdit::format(c.out)));
     }
     if (current >= 0 && current < myPathTable->rowCount()) myPathTable->selectRow(current);
+}
+
+void MainWindow::mergeSelectedSplines() {
+    std::vector<int> splines;
+    for (const sketch::Ref& r : mySketchSelection)
+        if (r.part == sketch::Ref::Part::Curve && r.element >= 0 && r.element < int(mySketch.elements.size()) &&
+            mySketch.elements[size_t(r.element)].type == sketch::Element::Type::Spline &&
+            std::find(splines.begin(), splines.end(), r.element) == splines.end())
+            splines.push_back(r.element);
+    if (splines.size() != 2) {
+        showError("Merge splines: select two splines joined end to end.");
+        return;
+    }
+    const sketch::Sketch before = mySketch;
+    QString error;
+    if (!sketch::mergeSplines(mySketch, splines[0], splines[1], &error)) {
+        mySketch = before;
+        showError("Merge splines: " + error);
+        return;
+    }
+    sketch::solve(mySketch);
+    mySketchUndo.push_back(before);
+    mySketchSelection.clear();
+    dlog::write("sketch", "splines merged");
+    sketchChanged();
 }

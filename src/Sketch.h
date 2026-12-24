@@ -165,6 +165,10 @@ Fixedness fixedness(const Sketch& sketch);
 
 /// Removes an element and the constraints using it.
 void removeElement(Sketch& sketch, int element);
+/// Two splines of the same kind (through points, B-spline poles or path) joined end to end made one (the first one
+/// kept, the second removed); the constraints keep their points (renumbered), those between the two ends joined go.
+/// False with `error` when they cannot be.
+bool mergeSplines(Sketch& sketch, int first, int second, QString* error);
 /// A spline's point number (0 = start, its last = end); -1: not one of its points.
 int splinePointIndex(const Sketch& sketch, const Ref& ref);
 /// A point added to a spline at `index` (0: before its start, its point count: after its end); the constraints
