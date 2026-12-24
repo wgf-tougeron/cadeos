@@ -15,6 +15,8 @@ QIcon primitive(PrimKind kind);
 /// Scene tree icon of a shape kind (pixel art, 16 x 16).
 QIcon shapeType(PrimKind kind);  // tree icons: anti-aliased vector drawings
 QIcon treeIcon(PrimKind kind);
+QIcon treeImageIcon();  // an image object: a polaroid (a picture in a square, a wider margin below)
+QIcon treePlaneIcon();  // a plane object: a face and its normal arrow
 QIcon pixelShapeType(PrimKind kind);  // the former pixel-art ones
 /// Measure icons: 0 distance, 1 angle, 2 radius.
 QIcon measure(int type);

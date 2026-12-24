@@ -536,6 +536,36 @@ void treeDot(QPainter& p, QPointF c, double r) {
 
 }  // namespace
 
+QIcon treeImageIcon() {
+    return smoothTreeIcon([](QPainter& p) {
+        p.setPen(treePen(0.9));
+        p.setBrush(QColor("#FAFAFA"));
+        p.drawRect(QRectF(1.5, 1.5, 13, 13));  // the print
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#9DC3F0"));  // the picture: sky...
+        p.drawRect(QRectF(3.5, 3.5, 9, 7));
+        p.setBrush(QColor("#5E9E58"));  // ... and a hill
+        p.drawPolygon(QPolygonF({{3.5, 10.5}, {6.5, 7}, {9, 9}, {10.5, 8}, {12.5, 10.5}}));
+        p.setPen(treePen(0.6));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(3.5, 3.5, 9, 7));
+    });
+}
+
+QIcon treePlaneIcon() {
+    return smoothTreeIcon([](QPainter& p) {
+        p.setPen(treePen(0.9));
+        p.setBrush(QColor("#C8C8C8"));
+        p.drawPolygon(QPolygonF({{8, 7}, {15, 10.5}, {8, 14}, {1, 10.5}}));
+        const QColor blue("#1A3A8F");
+        p.setPen(QPen(blue, 1.2, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(8, 10.5), QPointF(8, 3.5));  // the normal
+        p.setPen(Qt::NoPen);
+        p.setBrush(blue);
+        p.drawPolygon(QPolygonF({{8, 0.8}, {10.2, 4.4}, {5.8, 4.4}}));
+    });
+}
+
 QIcon treeIcon(PrimKind kind) {
     switch (kind) {
         case PrimKind::Point:

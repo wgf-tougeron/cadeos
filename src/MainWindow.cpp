@@ -438,8 +438,12 @@ QIcon treeIcon(const Part& part, int state = 0) {
     }
     // An empty object (no vertex): its icon grayed.
     const bool empty = !isViewAid(kind) && isEmptyShape(part.shape);
-    auto it = cache.find({kind, false});
-    if (it == cache.end()) it = cache.emplace(std::make_pair(kind, false), icons::shapeType(kind)).first;
+    // An image, a plane: their own icons (kept under the Box / Point kinds' second key).
+    const bool image = !part.image.isEmpty(), plane = !image && part.isPlane();
+    const std::pair<PrimKind, bool> key{image ? PrimKind::Box : plane ? PrimKind::Point : kind, image || plane};
+    auto it = cache.find(key);
+    if (it == cache.end())
+        it = cache.emplace(key, image ? icons::treeImageIcon() : plane ? icons::treePlaneIcon() : icons::shapeType(kind)).first;
     // Out of date (or its Update failed): orange while shown and active; otherwise the usual blue.
     const bool stale = part.hasRemake() && (part.stale || !part.remakeError.isEmpty());
     return iconVariant(it->second, empty || state == 2 ? 3 : state == 1 ? (stale ? 5 : 1) : 0);
@@ -8863,6 +8867,16 @@ void MainWindow::commitOpResult() {
     // New plane: a plane (infinite when used).
     if (myOp == Op::Plane && !myOpResult->shape.IsNull() && myOpResult->shape.ShapeType() == TopAbs_FACE)
         myOpResult->infinitePlane = true;
+    // Made of one image (or one plane) and still one face (a copy moved, turned, scaled, mirrored...): an image (a
+    // plane) too.
+    if (myOpPanel && !myOpResult->shape.IsNull() && myOpResult->shape.ShapeType() == TopAbs_FACE) {
+        const auto sources = myOpPanel->shapes(myOpPanel->mainFieldName());
+        if (sources.size() == 1)
+            if (const Part* source = wholePartOf(sources.front())) {
+                if (myOpResult->image.isEmpty()) myOpResult->image = source->image;
+                if (source->isPlane()) myOpResult->infinitePlane = true;
+            }
+    }
     // Its own geometry (not shared with the objects it was made from).
     if (myOpResult->placement.Form() == gp_Identity && !myOpResult->shape.IsNull())
         if (const TopoDS_Shape own = ownGeometry(myOpResult->shape); !own.IsSame(myOpResult->shape)) {
