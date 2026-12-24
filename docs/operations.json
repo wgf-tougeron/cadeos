@@ -1152,6 +1152,12 @@
    },
    "From face": {
     "text": "An iso-line of a face (U or V constant, at a position from 0 to 1, or through a point), trimmed to the face or not."
+   },
+   "Offset on face": {
+    "text": "A curve on a face at a constant distance from an edge on it, measured on the surface (bands, fillet borders, parallel cuts)."
+   },
+   "Silhouette": {
+    "text": "The parting lines of faces for a direction: where the surface turns parallel to it."
    }
   }
  },
@@ -1429,6 +1435,188 @@
   "tabs": {
    "": {
     "text": "The face or edge, its bounds from 0 to 1 (beyond: extended)."
+   }
+  }
+ },
+ "Curvature": {
+  "about": "An analysis, drawn while the panel is open (nothing is made): how curved edges and faces are.",
+  "tabs": {
+   "Combs": {
+    "text": "On the edges: teeth on the convex side, as long as the curvature (the longest a fifth of the size, times Comb size), and their envelope. A smooth envelope: a smooth curve; a jump: a curvature break.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0.6,
+       "z": 0.2
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": -0.3,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3,
+       "y": 0.4,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "Curvature",
+      "tab": "Combs",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ]
+      }
+     }
+    ],
+    "caption": "The curvature comb of a spline."
+   },
+   "Normals": {
+    "text": "On the faces: a grid of outward normals (which way the faces face)."
+   },
+   "Color map": {
+    "text": "The faces colored by their curvature: mean, Gaussian, the largest, or the smallest radius; blue (low) to red (high), the scale in the panel."
+   }
+  }
+ },
+ "Continuity": {
+  "about": "An analysis across the edges shared by two faces: are they joined (G0), tangent (G1), of the same curvature (G2)?",
+  "tabs": {
+   "": {
+    "text": "Objects (all their shared edges) or edges. A dot per sample: green (G2), red (a gap), orange (an angle), yellow (a curvature jump); the panel says how many of each and the largest values. See also the zebra stripes (the 3D view's bar).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Fillet",
+      "tab": "Uniform radius",
+      "inputs": {
+       "edges": [
+        "$1:edge_1"
+       ]
+      },
+      "values": {
+       "radius": 0.2
+      }
+     },
+     {
+      "op": "Continuity",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      }
+     }
+    ],
+    "caption": "A filleted box: sharp edges in orange, the fillet's sides tangent but with a curvature jump (yellow)."
+   }
+  }
+ },
+ "Draft analysis": {
+  "about": "Molds: can the faces leave the mold along a pull direction?",
+  "tabs": {
+   "": {
+    "text": "The faces colored by their draft angle for the direction (DX, DY, DZ, or an edge): green at least the minimum draft, yellow less, red undercut. The parting line: New edge, Silhouette.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 1
+      }
+     },
+     {
+      "op": "Draft analysis",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      }
+     }
+    ],
+    "caption": "A sphere pulled along Z: its top half leaves the mold, its bottom half is undercut."
+   }
+  }
+ },
+ "Ruled surface": {
+  "about": "A band along edges lying on a face: a flange, a draft wall, a parting surface.",
+  "tabs": {
+   "Normal": {
+    "text": "Along the face's normal (perpendicular to it)."
+   },
+   "Tangent": {
+    "text": "In the face's tangent plane, away from the face (continuing it)."
+   },
+   "Angle": {
+    "text": "At an angle from the face's tangent plane (0: tangent, 90: normal)."
+   }
+  }
+ },
+ "Blend": {
+  "about": "A surface between an edge on a face and an edge on another face, tangent to both (G1), or curvature-continuous (G2): smooth transitions. Tension: how far each side's tangency reaches. Check it with Continuity or the zebra stripes.",
+  "tabs": {
+   "": {
+    "text": "A surface between an edge on a face and an edge on another face, tangent to both (G1), or curvature-continuous (G2): smooth transitions. Tension: how far each side's tangency reaches. Check it with Continuity or the zebra stripes."
+   }
+  }
+ },
+ "Deform face": {
+  "about": "A face pulled freely: points on it moved (along the normal and / or by a vector, in the table), the surface following smoothly (its control points moved as little as they can). Keep its border: the border stays. Detail: more control points (a finer shape).",
+  "tabs": {
+   "": {
+    "text": "A face pulled freely: points on it moved (along the normal and / or by a vector, in the table), the surface following smoothly (its control points moved as little as they can). Keep its border: the border stays. Detail: more control points (a finer shape)."
+   }
+  }
+ },
+ "Fit surface": {
+  "about": "A surface fitted to points: vertices, an imported point cloud or an imported mesh (STL, VTK). For sheets seen from one side (a scan of a panel); the farthest point is said. Grid: finer follows smaller details (and noise).",
+  "tabs": {
+   "": {
+    "text": "A surface fitted to points: vertices, an imported point cloud or an imported mesh (STL, VTK). For sheets seen from one side (a scan of a panel); the farthest point is said. Grid: finer follows smaller details (and noise)."
+   }
+  }
+ },
+ "New path": {
+  "about": "A 3D path with handles (like a sketch's path): nodes (points, in order; G makes them on the fly), each a corner, smooth or symmetric node, with its handles' lengths. 3D constraints on the node chosen in the table: tangent to an edge, tangent to a face, normal to a face; G drags its handle.",
+  "tabs": {
+   "": {
+    "text": "A 3D path with handles (like a sketch's path): nodes (points, in order; G makes them on the fly), each a corner, smooth or symmetric node, with its handles' lengths. 3D constraints on the node chosen in the table: tangent to an edge, tangent to a face, normal to a face; G drags its handle."
    }
   }
  }
