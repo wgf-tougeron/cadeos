@@ -15295,7 +15295,12 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
     // STL holds triangles only: a shape without faces (edges, points) goes to VTK instead (issue 112), its edges
     // cut into separate segments like STL's triangles (issue 238).
     bool segments = false;
-    if (format == 0 && !item.shape.IsNull() && !TopExp_Explorer(item.shape, TopAbs_FACE).More() &&
+    // Imported meshes (dead objects) in it: written as they are (their shapes are empty).
+    bool dead = false;
+    if (const Part* p = partOf(item.item)) dead = !p->deadMesh.isEmpty();
+    else if (item.item && isCollection(item.item))
+        walk(item.item, [&](QTreeWidgetItem* it) { if (const Part* q = partOf(it); q && !q->deadMesh.isEmpty()) dead = true; });
+    if (!dead && format == 0 && !item.shape.IsNull() && !TopExp_Explorer(item.shape, TopAbs_FACE).More() &&
         TopExp_Explorer(item.shape, TopAbs_VERTEX).More()) {
         format = 1;
         segments = true;
@@ -15305,8 +15310,8 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
     const QString label = QFileInfo(path).fileName();
     const bool mesh = format <= kLastMeshFormat;
     // STL: faces only; VTK, OBJ: faces, edges (polylines) or points.
-    if (item.shape.IsNull() || (format == 0 && !TopExp_Explorer(item.shape, TopAbs_FACE).More()) ||
-        ((format == 1 || format == 2) && !TopExp_Explorer(item.shape, TopAbs_VERTEX).More())) {
+    if (!(dead && mesh) && (item.shape.IsNull() || (format == 0 && !TopExp_Explorer(item.shape, TopAbs_FACE).More()) ||
+                            ((format == 1 || format == 2) && !TopExp_Explorer(item.shape, TopAbs_VERTEX).More()))) {
         report.skipped << item.name;
         return;
     }
@@ -20353,7 +20358,7 @@ bool MainWindow::meshedTriangles(QTreeWidgetItem* item, const meshview::Settings
     else if (isCollection(item)) walk(item, [&](QTreeWidgetItem* it) { if (Part* p = partOf(it)) parts.push_back(p); });
     bool any = false;
     for (Part* p : parts) {
-        if (isViewAid(p->kind) || isEmptyShape(p->shape)) continue;
+        if (isViewAid(p->kind) || (isEmptyShape(p->shape) && p->deadMesh.isEmpty())) continue;
         std::shared_ptr<const meshview::Mesh> mesh;
         if (MeshState* m = freshMesh(p)) {
             mesh = m->mesh;
