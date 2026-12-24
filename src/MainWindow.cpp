@@ -2196,9 +2196,11 @@ void MainWindow::createActions() {
     for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, newBar, generateBar,
                           modifyBar, booleanBar, measureBar, meshBar, transformBar, parametricBar})
         toolbarsMenu->addAction(bar->toggleViewAction());
-    // Preference "Buttons on one scrolling row" (next start): every bar shown in full, side by side, in one strip
-    // scrolled sideways (the wheel), instead of bars folded when the window is too narrow.
-    if (openSettings()->value("toolbar/scrollingRow", false).toBool()) {
+    // Preference "Toolbar rows" (next start; 0: the usual bars): every bar shown in full, on that many rows as long as
+    // they need (no limit at the window's width), the whole scrolled sideways (the wheel), instead of bars folded
+    // behind their arrow when the window is too narrow.
+    const int stripRows = std::clamp(openSettings()->value("toolbar/rows", openSettings()->value("toolbar/scrollingRow", false).toBool() ? 1 : 0).toInt(), 0, 6);
+    if (stripRows > 0) {
         auto* strip = new QToolBar("Buttons", this);
         strip->setObjectName("ButtonsStrip");
         strip->setMovable(false);
@@ -2210,22 +2212,38 @@ void MainWindow::createActions() {
         area->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         area->setWidgetResizable(false);
         auto* content = new QWidget;
-        auto* row = new QHBoxLayout(content);
-        row->setContentsMargins(0, 0, 0, 0);
-        row->setSpacing(6);
+        auto* rows = new QVBoxLayout(content);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(0);
         // Every bar of the window (Primitives, Sketch... too), in their order on screen.
         std::vector<QToolBar*> bars;
         for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
             if (bar != strip && toolBarArea(bar) == Qt::TopToolBarArea) bars.push_back(bar);
+        // The bars in order, cut into rows of about the same length.
+        double total = 0;
+        for (QToolBar* bar : bars) total += bar->sizeHint().width();
+        const double perRow = total / stripRows;
+        QHBoxLayout* row = nullptr;
+        double used = 0;
+        int made = 0;
         for (QToolBar* bar : bars) {
+            const double w = bar->sizeHint().width();
+            if (!row || (made < stripRows && used > 0 && used + w / 2 > perRow * made)) {
+                if (row) row->addStretch();
+                row = new QHBoxLayout;
+                row->setSpacing(6);
+                rows->addLayout(row);
+                ++made;
+            }
             removeToolBar(bar);
             bar->setMovable(false);
             bar->setFloatable(false);
             row->addWidget(bar);
             myStripBars.push_back(bar);
             bar->show();
+            used += w;
         }
-        row->addStretch();
+        if (row) row->addStretch();
         content->adjustSize();
         area->setWidget(content);
         // Its height: the bars' own; its width: what the window gives (the rest is scrolled to).
@@ -13725,10 +13743,12 @@ void MainWindow::showPreferences(const QString& openTab) {
             applyToolbarLabels();
         });
         form->addRow("Toolbar labels", position);
-        auto* strip = new QCheckBox("All the buttons on one row, scrolled with the wheel (next start)");
-        strip->setChecked(s->value("toolbar/scrollingRow", false).toBool());
-        connect(strip, &QCheckBox::toggled, this, [](bool on) { openSettings()->setValue("toolbar/scrollingRow", on); });
-        form->addRow("Toolbars", strip);
+        auto* strip = new QComboBox;  // (rows as long as they need, scrolled with the wheel)
+        strip->addItems({"Folded to the window's width", "1 row, scrolled", "2 rows, scrolled", "3 rows, scrolled",
+                         "4 rows, scrolled"});
+        strip->setCurrentIndex(std::clamp(s->value("toolbar/rows", s->value("toolbar/scrollingRow", false).toBool() ? 1 : 0).toInt(), 0, 4));
+        connect(strip, &QComboBox::currentIndexChanged, this, [](int index) { openSettings()->setValue("toolbar/rows", index); });
+        form->addRow("Toolbars (next start)", strip);
         auto* fontSize = new NumberEdit(s->value("toolbar/labelFontSize", 0.0).toDouble());
         fontSize->setStep(1);
         onCommit(fontSize, [this, fontSize, refuse] {
