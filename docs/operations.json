@@ -2515,5 +2515,43 @@
     "caption": "A shaft 1 across threaded with a pitch of 0.2 (ISO depth)."
    }
   }
+ },
+ "Taper faces": {
+  "about": "Faces tapered (a draft, for parts taken out of a mold): each face turns by the angle about the line where it meets the neutral plane, leaning away from the pull direction (Z unless an edge is given); its neighbors follow. The faces must be parallel to the pull direction before. The object is changed in place (or a copy is made). Draft analysis shows the result.",
+  "tabs": {
+   "": {
+    "text": "Click the faces, the neutral plane (a planar face: the faces keep their place there), the angle.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 1
+      }
+     },
+     {
+      "op": "Taper faces",
+      "inputs": {
+       "faces": [
+        "$1:face_1",
+        "$1:face_2",
+        "$1:face_3",
+        "$1:face_4"
+       ],
+       "neutral": [
+        "$1:face_5"
+       ]
+      },
+      "values": {
+       "angle": 5
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box's four sides tapered by 5 degrees from its bottom."
+   }
+  }
  }
 }

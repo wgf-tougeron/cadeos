@@ -429,4 +429,9 @@ TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& 
 TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& face, double pitch, double depth, double length,
                     bool leftHanded, QString* error = nullptr);
 
+/// Faces tapered (a draft for molds): each turned by the angle about its line on the neutral plane, so that it leans
+/// away from the pull direction (OpenCascade's draft angle).
+TopoDS_Shape taperFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& faces, const gp_Dir& pull,
+                        const TopoDS_Shape& neutralFace, double angleDeg, QString* error = nullptr);
+
 }  // namespace build

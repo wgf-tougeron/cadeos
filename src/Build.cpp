@@ -64,6 +64,7 @@
 #include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
@@ -5303,6 +5304,39 @@ TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, do
         return cut.Shape();
     } catch (const Standard_Failure& e) {
         return failed(QString("The thread failed: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape taperFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& faces, const gp_Dir& pull,
+                        const TopoDS_Shape& neutralFace, double angleDeg, QString* error) {
+    auto failed = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (faces.empty()) return failed("Click the faces to taper.");
+    gp_Pln neutral;
+    {
+        if (neutralFace.IsNull() || neutralFace.ShapeType() != TopAbs_FACE) return failed("Click the neutral plane (a planar face).");
+        BRepAdaptor_Surface s(TopoDS::Face(neutralFace));
+        if (s.GetType() != GeomAbs_Plane) return failed("The neutral plane must be a planar face.");
+        neutral = s.Plane();
+    }
+    try {
+        BRepOffsetAPI_DraftAngle draft(shape);
+        const double angle = angleDeg * M_PI / 180;
+        for (const TopoDS_Shape& f : faces) {
+            if (f.ShapeType() != TopAbs_FACE) continue;
+            draft.Add(TopoDS::Face(f), pull, angle, neutral);
+            if (!draft.AddDone()) {
+                draft.Remove(TopoDS::Face(f));
+                return failed("A face cannot be tapered (parallel to the pull direction is needed, and a neighbor that can follow).");
+            }
+        }
+        draft.Build();
+        if (!draft.IsDone()) return failed("The faces could not be tapered.");
+        return draft.Shape();
+    } catch (const Standard_Failure& e) {
+        return failed(QString("Tapering failed: %1").arg(e.GetMessageString()));
     }
 }
 

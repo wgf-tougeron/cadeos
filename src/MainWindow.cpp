@@ -1930,6 +1930,7 @@ void MainWindow::createActions() {
     modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
     modifyActs.push_back(modifyMenu->addAction(icons::offset(), "Hollow", this, [this] { startOp(Op::Hollow); }));
     modifyActs.push_back(modifyMenu->addAction(icons::revolution(), "Thread", this, [this] { startOp(Op::Thread); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::scale(), "Taper faces", this, [this] { startOp(Op::Taper); }));
     modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
     modifyActs.push_back(modifyMenu->addAction(icons::reverseEdges(), "Reverse", this,
                                                [this] { startOp(Op::ReverseEdges); }));  // edges and faces
@@ -6557,7 +6558,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Taper, "Taper faces"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9378,7 +9379,7 @@ void MainWindow::startOp(Op op) {
     {
         const bool moves = op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale ||
                            op == Op::Mirror;
-        const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Flange || op == Op::Bend || op == Op::Hollow || op == Op::Thread || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
+        const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Flange || op == Op::Bend || op == Op::Hollow || op == Op::Thread || op == Op::Taper || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                              op == Op::ReverseEdges ||
                              op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
         const bool copies = gOptions.copy && op != Op::Detach &&
@@ -9780,6 +9781,12 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "angle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
             p->addNumber(-1, "radius", "Inner bend radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
             p->addOption(-1, "down", "Bend the other way");
+            break;
+        case Op::Taper:  // in place: faces tapered about a neutral plane (a draft for molds)
+            p->addField(-1, F{"faces", "Faces", "click the faces to taper", K::Set, {TopAbs_FACE}, TopAbs_FACE});
+            p->addField(-1, single("neutral", "Neutral plane", "click a planar face (where the faces keep their place)", TopAbs_FACE));
+            p->addField(-1, single("pull", "Pull direction", "Z", TopAbs_EDGE));
+            p->addNumber(-1, "angle", "Angle (\u00b0)", 3, -1e12, 1e12, 6, 0.5);
             break;
         case Op::Thread:  // in place: a real thread cut into a shaft or a hole
             p->addField(-1, single("face", "Face", "click a cylindrical face (a shaft or a hole)", TopAbs_FACE));
@@ -10417,7 +10424,7 @@ void MainWindow::startOp(Op op) {
     // is a new object (moves: the objects stay, copies move).
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||
         op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
-        op == Op::AddSubShapes || op == Op::Cut || op == Op::ReverseEdges || op == Op::MergeFaces || op == Op::Flange || op == Op::Bend || op == Op::Hollow || op == Op::Thread)
+        op == Op::AddSubShapes || op == Op::Cut || op == Op::ReverseEdges || op == Op::MergeFaces || op == Op::Flange || op == Op::Bend || op == Op::Hollow || op == Op::Thread || op == Op::Taper)
         // Add / Remove sub-shapes: never a copy by default (issue 104).
         p->addOption(-1, "copy", "Make a copy",
                      op == Op::AddSubShapes || op == Op::RemoveSubShapes ? false  // (Split: the default, issue 203)
@@ -10769,7 +10776,7 @@ bool MainWindow::resultOverSources() const {
     const Op op = myOp;
     return op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
            op == Op::Chamfer || op == Op::Fuse || op == Op::Cut || op == Op::MergeEdges || op == Op::MergeFaces ||
-           op == Op::Flange || op == Op::Unfold || op == Op::Bend || op == Op::Hollow || op == Op::Thread;
+           op == Op::Flange || op == Op::Unfold || op == Op::Bend || op == Op::Hollow || op == Op::Thread || op == Op::Taper;
 }
 
 void MainWindow::updateBlindSources() {
@@ -10821,7 +10828,7 @@ void MainWindow::updateOpNow() {
         const bool changesItsSources = myOp == Op::Split || myOp == Op::Cut || myOp == Op::Fuse || myOp == Op::Common ||
                                        myOp == Op::Fillet || myOp == Op::Chamfer || myOp == Op::Sew || myOp == Op::MergeEdges ||
                                        myOp == Op::Restore || myOp == Op::RemoveSubShapes || myOp == Op::AddSubShapes ||
-                                       myOp == Op::Detach || myOp == Op::MergeFaces || myOp == Op::Flange || myOp == Op::Bend || myOp == Op::Hollow || myOp == Op::Thread;
+                                       myOp == Op::Detach || myOp == Op::MergeFaces || myOp == Op::Flange || myOp == Op::Bend || myOp == Op::Hollow || myOp == Op::Thread || myOp == Op::Taper;
         if (changesItsSources)
             for (const TopoDS_Shape& s : panel->shapes(panel->mainFieldName()))
                 if (const Part* plane = planeOf(s)) {
@@ -11595,6 +11602,46 @@ void MainWindow::updateOpNow() {
             shape = build::simplest(result);
             kind = kindFor(shape);
             baseName = "Flanged";
+            break;
+        }
+        case Op::Taper: {
+            myInPlace.clear();
+            const auto faces = p->shapes("faces");
+            if (faces.empty()) {
+                need = "Click the faces to taper.";
+                break;
+            }
+            const TopoDS_Shape neutral = p->shape("neutral");
+            if (neutral.IsNull()) {
+                need = "Click the neutral plane (a planar face).";
+                break;
+            }
+            int index = 0;
+            Part* owner = subShapeOwner(faces.front(), index);
+            for (const TopoDS_Shape& f : faces) {
+                int i = 0;
+                if (subShapeOwner(f, i) != owner) owner = nullptr;
+            }
+            if (!owner) {
+                error = "The faces must all belong to one object.";
+                break;
+            }
+            gp_Dir pull = gp::DZ();
+            if (const TopoDS_Shape axis = p->shape("pull"); !axis.IsNull() && axis.ShapeType() == TopAbs_EDGE) {
+                BRepAdaptor_Curve c(TopoDS::Edge(axis));
+                if (c.GetType() != GeomAbs_Line) {
+                    error = "The pull direction must be a straight edge.";
+                    break;
+                }
+                pull = c.Line().Direction();
+                if (axis.Orientation() == TopAbs_REVERSED) pull.Reverse();
+            }
+            const TopoDS_Shape result = build::taperFaces(owner->shape, faces, pull, neutral, p->number("angle"), &error);
+            if (result.IsNull()) break;
+            myInPlace.emplace_back(owner, build::simplest(result));
+            shape = build::simplest(result);
+            kind = kindFor(shape);
+            baseName = "Tapered";
             break;
         }
         case Op::Thread: {
@@ -13165,7 +13212,7 @@ void MainWindow::updateOpNow() {
     // Modify operations: each object gets its own new shape (on OK).
     if (myOp != Op::RemoveSubShapes && myOp != Op::AddSubShapes && myOp != Op::Detach && myOp != Op::Split &&
         myOp != Op::Fillet && myOp != Op::Chamfer && myOp != Op::Sew && myOp != Op::Cut && myOp != Op::ReverseEdges &&
-        myOp != Op::MergeFaces && myOp != Op::MergeEdges && myOp != Op::Flange && myOp != Op::Bend && myOp != Op::Hollow && myOp != Op::Thread)
+        myOp != Op::MergeFaces && myOp != Op::MergeEdges && myOp != Op::Flange && myOp != Op::Bend && myOp != Op::Hollow && myOp != Op::Thread && myOp != Op::Taper)
         myInPlace.clear();
     if (shape.IsNull()) {
         myInPlace.clear();
