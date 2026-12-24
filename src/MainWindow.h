@@ -1083,6 +1083,11 @@ private:
     bool myMeshEdges = false;           // the triangles' edges drawn (Mesh menu)
     MeshState* freshMesh(Part* part);   // its mesh if made for its present geometry (else dropped)
     void addToBox(const Part* part, Bnd_Box& box);  // its shape, or an imported mesh's nodes
+    /// The 3D views not drawn while many objects change one by one (Update, out-of-date marks), drawn once at the
+    /// end (nested: only the outermost resume draws them).
+    void pauseViews();
+    void resumeViews();
+    int myViewsPaused = 0;
     void dropMesh(int partId);
     /// added: sub-shapes meshed on their own just now, over its present mesh (kept), when it has one.
     bool computeMesh(Part* part, QString* error, const std::vector<meshview::Local>* added = nullptr);

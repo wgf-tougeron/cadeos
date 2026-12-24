@@ -19345,8 +19345,23 @@ std::set<qint64> MainWindow::descendantsOf(qint64 uid) const {
     return found;
 }
 
+void MainWindow::pauseViews() {
+    if (myViewsPaused++ > 0) return;
+    const Handle(V3d_Viewer) viewer = myViewer->view()->Viewer();
+    for (Viewer* v : myViews) viewer->SetViewOff(v->view());
+}
+
+void MainWindow::resumeViews() {
+    if (myViewsPaused <= 0 || --myViewsPaused > 0) return;
+    const Handle(V3d_Viewer) viewer = myViewer->view()->Viewer();
+    for (Viewer* v : myViews) viewer->SetViewOn(v->view());
+    myViewer->context()->UpdateCurrentViewer();
+}
+
 void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
     DLOG_SLOW("MainWindow::markDescendantsStale");
+    pauseViews();  // (each child redrawn in red one by one: drawn once at the end)
+    const auto resume = qScopeGuard([this] { resumeViews(); });
     std::set<qint64> reached = changedUids;
     std::vector<qint64> todo(changedUids.begin(), changedUids.end());
     bool any = false;
