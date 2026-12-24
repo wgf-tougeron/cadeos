@@ -2408,5 +2408,40 @@
     "caption": "A plate bent up by 90 degrees along a line across its middle."
    }
   }
+ },
+ "Hollow": {
+  "about": "A solid hollowed out, its walls as thick as asked: the faces clicked are left open (a box without lid), none: a closed hollow inside. The walls are inside the solid (outward: outside it, the solid then being the empty space). The object is changed in place (or a copy is made).",
+  "tabs": {
+   "": {
+    "text": "Click the solid, then the faces to leave open (optional).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Hollow",
+      "inputs": {
+       "solid": [
+        "$1"
+       ],
+       "open": [
+        "$1:face_6"
+       ]
+      },
+      "values": {
+       "thickness": 0.1
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box hollowed out with walls 0.1 thick, its top left open."
+   }
+  }
  }
 }

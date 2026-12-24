@@ -419,4 +419,9 @@ TopoDS_Shape unfold(const TopoDS_Shape& shape, const TopoDS_Shape& baseFace, dou
 TopoDS_Shape bendAlong(const TopoDS_Shape& shape, const TopoDS_Shape& line, double angleDeg, double radius,
                        double kFactor, bool down, bool otherSide, QString* error = nullptr);
 
+/// A solid hollowed out with walls of that thickness, the faces given left open (none: a closed hollow), the walls
+/// inside the solid (outward: outside it).
+TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& openFaces, double thickness,
+                    bool outward, QString* error = nullptr);
+
 }  // namespace build

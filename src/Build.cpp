@@ -64,6 +64,9 @@
 #include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
+#include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <TopTools_ListOfShape.hxx>
@@ -5203,6 +5206,38 @@ TopoDS_Shape bendAlong(const TopoDS_Shape& shape, const TopoDS_Shape& lineShape,
         return unify.Shape();
     } catch (const Standard_Failure& e) {
         return fail(QString("The bend failed: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& openFaces, double thickness,
+                    bool outward, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (thickness <= 0) return fail("The thickness must be positive.");
+    try {
+        if (openFaces.empty()) {  // closed: the solid minus its inner offset (or its outer offset minus it)
+            BRepOffsetAPI_MakeOffsetShape offset;
+            offset.PerformByJoin(solid, outward ? thickness : -thickness, 1e-6, BRepOffset_Skin, false, false, GeomAbs_Arc);
+            if (!offset.IsDone()) return fail("The wall could not be made (thicker than the solid allows?).");
+            BRepBuilderAPI_MakeSolid makeSolid;
+            for (TopExp_Explorer ex(offset.Shape(), TopAbs_SHELL); ex.More(); ex.Next()) makeSolid.Add(TopoDS::Shell(ex.Current()));
+            TopoDS_Shape other = makeSolid.IsDone() ? TopoDS_Shape(makeSolid.Solid()) : offset.Shape();
+            BRepLib::OrientClosedSolid(TopoDS::Solid(other));
+            const TopoDS_Shape result = outward ? BRepAlgoAPI_Cut(other, solid).Shape() : BRepAlgoAPI_Cut(solid, other).Shape();
+            if (result.IsNull()) return fail("The wall could not be made.");
+            return result;
+        }
+        TopTools_ListOfShape faces;
+        for (const TopoDS_Shape& f : openFaces) faces.Append(f);
+        BRepOffsetAPI_MakeThickSolid thick;
+        thick.MakeThickSolidByJoin(solid, faces, outward ? thickness : -thickness, 1e-6, BRepOffset_Skin, false, false,
+                                   GeomAbs_Arc);
+        if (!thick.IsDone()) return fail("The solid could not be hollowed (a wall thicker than the solid allows?).");
+        return thick.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(QString("Hollowing failed: %1").arg(e.GetMessageString()));
     }
 }
 
