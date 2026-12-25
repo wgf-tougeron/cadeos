@@ -3358,246 +3358,18 @@
     "text": "Points: their closest points on it; edges and wires: projected along the face's normal.",
     "example": [
      {
-      "op": "New point",
+      "op": "New primitive",
+      "primitive": "sphere",
       "values": {
-       "x": 0.0,
-       "y": 0.0,
-       "z": 0.0
+       "p0": 1
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 0.0,
-       "y": 0.5,
-       "z": 0.0
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 0.0,
-       "y": 1.0,
-       "z": -0.0
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 0.0,
-       "y": 1.5,
-       "z": -0.0
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 0.0,
-       "y": 2.0,
-       "z": -0.0
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 0.5,
-       "y": 0.0,
-       "z": 0.3372
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 0.5,
-       "y": 0.5,
-       "z": 0.153
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 0.5,
-       "y": 1.0,
-       "z": -0.1985
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 0.5,
-       "y": 1.5,
-       "z": -0.333
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 0.5,
-       "y": 2.0,
-       "z": -0.1036
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.0,
-       "y": 0.0,
-       "z": 0.1804
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.0,
-       "y": 0.5,
-       "z": 0.0818
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.0,
-       "y": 1.0,
-       "z": -0.1062
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.0,
-       "y": 1.5,
-       "z": -0.1782
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.0,
-       "y": 2.0,
-       "z": -0.0555
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.5,
-       "y": 0.0,
-       "z": -0.2407
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.5,
-       "y": 0.5,
-       "z": -0.1092
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.5,
-       "y": 1.0,
-       "z": 0.1417
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.5,
-       "y": 1.5,
-       "z": 0.2377
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1.5,
-       "y": 2.0,
-       "z": 0.074
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 2.0,
-       "y": 0.0,
-       "z": -0.3092
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 2.0,
-       "y": 0.5,
-       "z": -0.1403
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 2.0,
-       "y": 1.0,
-       "z": 0.182
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 2.0,
-       "y": 1.5,
-       "z": 0.3053
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 2.0,
-       "y": 2.0,
-       "z": 0.095
-      }
-     },
-     {
-      "op": "Fit surface",
-      "inputs": {
-       "points": [
-        "$1",
-        "$2",
-        "$3",
-        "$4",
-        "$5",
-        "$6",
-        "$7",
-        "$8",
-        "$9",
-        "$10",
-        "$11",
-        "$12",
-        "$13",
-        "$14",
-        "$15",
-        "$16",
-        "$17",
-        "$18",
-        "$19",
-        "$20",
-        "$21",
-        "$22",
-        "$23",
-        "$24",
-        "$25"
-       ]
-      },
-      "values": {
-       "grid": 8
-      }
-     },
-     {
-      "op": "New point",
-      "values": {
-       "x": 1,
-       "y": 1,
-       "z": 1
+       "x": 0,
+       "y": 0,
+       "z": 1.5
       }
      },
      {
@@ -3605,7 +3377,7 @@
       "tab": "Center + radius",
       "inputs": {
        "center": [
-        "$27"
+        "$2"
        ]
       },
       "values": {
@@ -3617,16 +3389,16 @@
       "tab": "On a face",
       "inputs": {
        "shapes": [
-        "$28"
+        "$3"
        ],
        "face": [
-        "$26"
+        "$1:face_1"
        ]
       },
       "open": true
      }
     ],
-    "caption": "A circle projected onto a wavy face."
+    "caption": "A circle above a sphere projected onto it."
    },
    "On an edge": {
     "text": "Points: their closest points on the edge.",

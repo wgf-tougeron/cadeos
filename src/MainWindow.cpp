@@ -2000,6 +2000,15 @@ void MainWindow::createActions() {
     QMenu* assemblyMenu = menuBar()->addMenu("Assembl&y");
     std::vector<QAction*> assemblyActs;
     assemblyActs.push_back(assemblyMenu->addAction(icons::common(), "Mate", this, [this] { startOp(Op::Mate); }));
+    {  // one button per kind of mate: Mate with that kind chosen
+        const char* kinds[] = {"Coincident", "Parallel", "Perpendicular", "Concentric", "Distance", "Angle", "Fix"};
+        for (int k = 0; k < 7; ++k)
+            assemblyActs.push_back(assemblyMenu->addAction(icons::common(), kinds[k], this, [this, k] {
+                myMateKind = k;
+                startOp(Op::Mate);
+            }));
+        assemblyMenu->addSeparator();
+    }
     assemblyActs.push_back(assemblyMenu->addAction(icons::cut(), "Interferences", this, [this] { startOp(Op::Interference); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::scale(), "Exploded view", this, [this] { startOp(Op::Explode); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
@@ -10120,6 +10129,11 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, F{"first", "First", "click a face, an edge or a vertex of a part (it stays)", K::Single, {}, TopAbs_FACE});
             p->addField(-1, F{"second", "Second", "click one of another part (it moves)", K::Single, {}, TopAbs_FACE});
             p->addChoice(-1, "kind", "Mate", {"Coincident", "Parallel", "Perpendicular", "Concentric", "Distance", "Angle", "Fix"});
+            if (myMateKind >= 0) {  // (a mate kind's own button)
+                QString ignored;
+                p->setValues(QJsonObject{{"kind", myMateKind}}, &ignored);
+                myMateKind = -1;
+            }
             p->addNumber(-1, "value", "Value", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
             p->addOption(-1, "flip", "Flip (aligned / the other side)");
             break;

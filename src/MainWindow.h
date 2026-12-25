@@ -1385,7 +1385,8 @@ private:
     void applyDraftColors();
     void showOperationError(const QString& text);
     void selectByName(const QString& name);  // a shape named in a result (Box_1:edge_3): selected  // an operation panel's error, in the popup too
-    qint64 myExampleEdit = 0;  // Try it: the result to open by Edit once the example is made
+    qint64 myExampleEdit = 0;
+    int myMateKind = -1;  // Assembly: the mate kind of the button clicked (Mate: the panel's choice)  // Try it: the result to open by Edit once the example is made
     /// A color map's color at f (0..1): 0 Cool to warm (ParaView's), 1 Rainbow, 2 Viridis.
     static QColor colormapColor(int map, double f);
     static Handle(Prs3d_ShadingAspect) colorMapShading();  // unlit (the shading baked into the colors)
