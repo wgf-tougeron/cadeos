@@ -9037,7 +9037,8 @@ std::vector<Handle(AIS_InteractiveObject)> MainWindow::analysisMarks(Part& part,
         Handle(TColStd_HArray1OfInteger) colors = new TColStd_HArray1OfInteger(1, int(cm.nodes.size()));
         for (int i = 0; i < int(cm.nodes.size()); ++i) {
             t->SetNode(i + 1, cm.nodes[size_t(i)]);
-            const QColor c = colormapColor(map, (cm.values[size_t(i)] - low) / span);
+            QColor c = colormapColor(map, (cm.values[size_t(i)] - low) / span);
+            if (i < int(cm.normals.size())) c = shadedColor(c, cm.normals[size_t(i)]);
             colors->SetValue(i + 1, (c.alpha() << 24) | (c.blue() << 16) | (c.green() << 8) | c.red());
         }
         for (int i = 0; i < int(cm.triangles.size()); ++i)
@@ -9045,9 +9046,7 @@ std::vector<Handle(AIS_InteractiveObject)> MainWindow::analysisMarks(Part& part,
                                                 cm.triangles[size_t(i)][2] + 1));
         Handle(AIS_Triangulation) prs = new AIS_Triangulation(t);
         prs->SetColors(colors);
-        Handle(Prs3d_ShadingAspect) flat = new Prs3d_ShadingAspect;  // unlit: the colors as they are
-        flat->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit);
-        prs->Attributes()->SetShadingAspect(flat);
+        prs->Attributes()->SetShadingAspect(colorMapShading());  // (unlit: the shading is in the colors)
         prs->SetZLayer(Graphic3d_ZLayerId_Topmost);  // (over the faces and their selection highlight)
         marks.push_back(prs);
         static const char* names[] = {"Mean curvature", "Gaussian curvature", "Largest curvature", "Smallest radius"};
@@ -9056,6 +9055,24 @@ std::vector<Handle(AIS_InteractiveObject)> MainWindow::analysisMarks(Part& part,
     }
     part.marks = marks;
     return marks;
+}
+
+/// Color maps' shading: lit (the faces' relief seen), matte, a soft ambient so that the colors stay readable without
+/// glowing (unlit, they hurt the eyes).
+Handle(Prs3d_ShadingAspect) MainWindow::colorMapShading() {
+    // (OpenCascade's lighting with per-vertex colors came out far too dark: drawn unlit, the shading baked into the
+    // colors by shadedColor.)
+    Handle(Prs3d_ShadingAspect) aspect = new Prs3d_ShadingAspect;
+    aspect->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit);
+    return aspect;
+}
+
+/// A color map's color shaded by the face's slope to a fixed light from above and in front (the relief seen,
+/// 45 % at the darkest): no glow.
+QColor MainWindow::shadedColor(const QColor& c, const gp_Dir& normal) {
+    static const gp_Dir light(-0.35, -0.45, 0.82);
+    const double lit = 0.45 + 0.55 * std::abs(normal.Dot(light));  // (either side of a face: the same)
+    return QColor::fromRgbF(float(c.redF() * lit), float(c.greenF() * lit), float(c.blueF() * lit));
 }
 
 QColor MainWindow::colormapColor(int map, double f) {
@@ -17632,16 +17649,15 @@ void MainWindow::showColorMesh(const std::vector<gp_Pnt>& nodes, const std::vect
     for (int i = 0; i < int(nodes.size()); ++i) {
         t->SetNode(i + 1, nodes[size_t(i)]);
         if (normals.size() == nodes.size()) t->SetNormal(i + 1, normals[size_t(i)]);
-        const QColor c = i < int(colors.size()) ? colors[size_t(i)] : QColor(Qt::gray);
+        QColor c = i < int(colors.size()) ? colors[size_t(i)] : QColor(Qt::gray);
+        if (normals.size() == nodes.size()) c = shadedColor(c, normals[size_t(i)]);
         packed->SetValue(i + 1, (255 << 24) | (c.blue() << 16) | (c.green() << 8) | c.red());
     }
     for (int i = 0; i < int(triangles.size()); ++i)
         t->SetTriangle(i + 1, Poly_Triangle(triangles[size_t(i)][0] + 1, triangles[size_t(i)][1] + 1, triangles[size_t(i)][2] + 1));
     Handle(AIS_Triangulation) prs = new AIS_Triangulation(t);
     prs->SetColors(packed);
-    Handle(Prs3d_ShadingAspect) flat = new Prs3d_ShadingAspect;
-    flat->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit);
-    prs->Attributes()->SetShadingAspect(flat);
+    prs->Attributes()->SetShadingAspect(colorMapShading());
     const auto& ctx = myViewer->context();
     ctx->Display(prs, 0, -1, Standard_False);
     ctx->SetZLayer(prs, Graphic3d_ZLayerId_Topmost);  // (over the faces and their selection highlight)
