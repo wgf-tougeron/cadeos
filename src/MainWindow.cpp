@@ -26,6 +26,7 @@
 #include "MeshExport.h"
 #include "MeshView.h"
 #include "MeshImport.h"
+#include "ToolTabs.h"
 #include "Assembly.h"
 #include "Study.h"
 #include "Palette.h"
@@ -2223,11 +2224,73 @@ void MainWindow::createActions() {
     parametricBar->addAction(myUpdateAct);
     parametricBar->addAction(myUpdateAllAct);
 
-    QMenu* toolbarsMenu = viewMenu->addMenu("Toolbars");
-    for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, newBar, generateBar,
-                          modifyBar, booleanBar, measureBar, meshBar, transformBar, parametricBar})
-        toolbarsMenu->addAction(bar->toggleViewAction());
+    // The toolbars into tabs under the menu bar (ToolTabs), no longer QMainWindow's.
+    setupToolTabs({fileBar, viewBar, displayBar, selectBar, newBar, primitivesBar, generateBar, transformBar, modifyBar,
+                   measureBar, meshBar, booleanBar, sheetBar, assemblyBar, parametricBar});
 
+}
+
+void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars) {
+    myMenuBar = menuBar();
+    for (QToolBar* bar : bars) removeToolBar(bar);
+    myToolTabs = new ToolTabs;
+    myToolTabs->setGroups(bars);
+    // The menu widget: the menu bar, the tabs under it.
+    auto* top = new QWidget;
+    auto* column = new QVBoxLayout(top);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+    column->addWidget(myMenuBar);
+    column->addWidget(myToolTabs);
+    setMenuWidget(top);
+    // The tabs saved, or a first organization.
+    const auto settings = openSettings();
+    std::vector<ToolTabs::Tab> tabs;
+    for (const QJsonValue& v : QJsonDocument::fromJson(settings->value("toolTabs/tabs").toByteArray()).array()) {
+        ToolTabs::Tab t;
+        t.name = v.toObject()["name"].toString();
+        for (const QJsonValue& g : v.toObject()["groups"].toArray()) t.groups << g.toString();
+        tabs.push_back(t);
+    }
+    if (tabs.empty())
+        tabs = {{"Home", {"FileToolbar", "ViewToolbar", "DisplayToolbar", "SelectionToolbar"}},
+                {"Create", {"NewToolbar", "PrimitivesToolbar", "GenerateToolbar"}},
+                {"Modify", {"ModifyToolbar", "TransformToolbar", "BooleanToolbar"}},
+                {"Analyze", {"MeasureToolbar", "MeshToolbar"}},
+                {"Sheet metal", {"SheetMetalToolbar"}},
+                {"Assembly", {"AssemblyToolbar"}},
+                {"Parametric", {"ParametricToolbar"}}};
+    myToolTabs->setTabs(tabs, settings->value("toolTabs/current", 0).toInt());
+    connect(myToolTabs, &ToolTabs::changed, this, &MainWindow::saveToolTabs);
+    connect(myToolTabs, &ToolTabs::newTabAsked, this, [this] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, "New tab", "Name", QLineEdit::Normal, "Tab", &ok);
+        if (ok && !name.trimmed().isEmpty()) myToolTabs->addTab(name.trimmed());
+    });
+    connect(myToolTabs, &ToolTabs::renameAsked, this, [this](int index) {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, "Rename tab", "Name", QLineEdit::Normal,
+                                                   myToolTabs->tabs()[size_t(index)].name, &ok);
+        if (ok) myToolTabs->renameTab(index, name);
+    });
+}
+
+std::vector<QToolBar*> MainWindow::allToolbars() const {
+    std::vector<QToolBar*> bars;
+    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly)) bars.push_back(bar);
+    if (myToolTabs)
+        for (QToolBar* bar : myToolTabs->findChildren<QToolBar*>()) bars.push_back(bar);
+    return bars;
+}
+
+void MainWindow::saveToolTabs() {
+    if (!myToolTabs) return;
+    QJsonArray tabs;
+    for (const ToolTabs::Tab& t : myToolTabs->tabs())
+        tabs.append(QJsonObject{{"name", t.name}, {"groups", QJsonArray::fromStringList(t.groups)}});
+    const auto settings = openSettings();
+    settings->setValue("toolTabs/tabs", QJsonDocument(tabs).toJson(QJsonDocument::Compact));
+    settings->setValue("toolTabs/current", myToolTabs->currentTab());
 }
 
 namespace {
@@ -2255,7 +2318,7 @@ void MainWindow::buildShortcutRegistry() {
             myShortcuts.push_back({"menu/" + path + "/" + text, path, text, a->shortcut(), a, -1});
         }
     };
-    for (QAction* top : menuBar()->actions())
+    for (QAction* top : myMenuBar->actions())
         if (top->menu()) walk(top->menu(), cleanText(top->text()));
     // Default keys (issue 220, the user's): over the menus' own ("" = none).
     static const std::map<QString, QString> defaultKeys = {
@@ -2392,7 +2455,7 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
 QString MainWindow::toolbarActionId(QAction* action) const {
     for (const ShortcutEntry& e : myShortcuts)
         if (e.action == action) return e.id;
-    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
+    for (QToolBar* bar : allToolbars())
         if (bar->actions().contains(action)) return "toolbar/" + bar->objectName() + "/" + cleanText(action->text());
     return cleanText(action->text());
 }
@@ -2409,7 +2472,7 @@ void MainWindow::applyToolbarLabels() {
     font.setBold(s->value("toolbar/labelBold", false).toBool());
     font.setItalic(s->value("toolbar/labelItalic", false).toBool());
     // The main window's toolbars (not the 3D views' own bars).
-    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly)) {
+    for (QToolBar* bar : allToolbars()) {
         bar->setToolButtonStyle(style);
         bar->setFont(font);
         for (QAction* a : bar->actions()) {
@@ -2441,7 +2504,7 @@ void MainWindow::editToolbarLabels(QWidget* parent) {
     table->verticalHeader()->hide();
     const auto s = openSettings();
     std::vector<QString> ids;
-    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
+    for (QToolBar* bar : allToolbars())
         for (QAction* a : bar->actions()) {
             if (a->isSeparator() || a->text().isEmpty()) continue;
             const QString id = toolbarActionId(a);
@@ -14659,7 +14722,6 @@ void MainWindow::restoreLayout() {
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
     if (mySketchDock && !mySketching) mySketchDock->hide();  // (saved while sketching: only while sketching)
-    setupToolbarTabs();  // (the toolbars of the tab shown)
     // (Restoring a dock gives it its content's minimum width: the tree can be narrow.)
     myDock->setMinimumWidth(120);
     // A layout saved before the Cameras panel existed: above the tree.
@@ -15782,7 +15844,6 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (myOp == Op::Path && myOpPanel && pathHandleEvent(watched, event)) return true;  // (its handles dragged)
-    if (qobject_cast<QToolBar*>(watched)) toolbarTabsEvent(watched, event);  // (a toolbar dragged onto a tab)
     DLOG_SLOW("MainWindow::eventFilter");
     if (myAgentWorking && agentInputBlocked(watched, event)) return true;  // an agent at work
     if (event->type() == QEvent::Wheel) myLastWheelMs = QDateTime::currentMSecsSinceEpoch();  // (camera history)
@@ -18715,6 +18776,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
     mySketching = true;
     if (!mySketchBar) createSketchBar();
     mySketchHiddenBars.clear();
+    if (myToolTabs) myToolTabs->hide();  // (the sketch's own bar meanwhile)
     for (QToolBar* bar : findChildren<QToolBar*>())
         if (bar->parentWidget() == this && bar != mySketchBar && bar->isVisible()) {
             mySketchHiddenBars.push_back(bar);
@@ -20599,6 +20661,7 @@ void MainWindow::finishSketch(bool accept) {
     mySketchBar->hide();
     for (QToolBar* bar : mySketchHiddenBars) bar->show();
     mySketchHiddenBars.clear();
+    if (myToolTabs) myToolTabs->show();
     for (QAction* a : mySketchDisabledActs) a->setEnabled(true);
     mySketchDisabledActs.clear();
     mySketchDock->hide();
@@ -21985,7 +22048,8 @@ void MainWindow::setFullScreenView(bool on) {
         myFullScreenViewArea = myViewArea->saveState();
         myFullScreenWasMaximized = isMaximized();
         myFullScreen = true;
-        menuBar()->hide();
+        myMenuBar->hide();
+        myToolTabs->hide();
         statusBar()->hide();
         for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly)) bar->hide();
         for (QDockWidget* d : findChildren<QDockWidget*>(QString(), Qt::FindDirectChildrenOnly)) d->hide();
@@ -21998,7 +22062,8 @@ void MainWindow::setFullScreenView(bool on) {
         showFullScreen();
     } else {
         myFullScreen = false;
-        menuBar()->show();
+        myMenuBar->show();
+        myToolTabs->show();
         statusBar()->show();
         for (QDockWidget* d : myViewDocks) {
             if (QWidget* title = d->titleBarWidget()) {

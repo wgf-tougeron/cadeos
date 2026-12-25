@@ -154,7 +154,6 @@ protected:
     void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
-    QMenu* createPopupMenu() override;  // the toolbars' menu, and New toolbar tab
 
 private:
     // UI construction
@@ -1517,25 +1516,12 @@ private:
     std::vector<std::pair<int, QPoint>> mySketchLabelPixels;  // constraint symbols on screen
     std::vector<std::pair<int, QRectF>> mySketchDimensionBoxes;  // dimensions: their value's box (physical pixels)
     QToolBar* mySketchBar = nullptr;
-    // Toolbar tabs (MainWindowToolbarTabs.cpp): pages of the main toolbars, tabs in the menu bar's corner.
-    struct BarPage {
-        QString name;
-        QStringList bars;  // toolbars' object names
-    };
-    std::vector<BarPage> myBarPages;
-    class QTabBar* myBarTabs = nullptr;
-    bool myBarTabsLoading = false;
-    QToolBar* myDraggedBar = nullptr;  // a toolbar being dragged by its grip
-    QTimer* myBarTabHover = nullptr;   // held over a tab: it goes there
-    int myBarTabHoverIndex = -1;
-    std::vector<QToolBar*> mainToolbars() const;
-    void setupToolbarTabs();
-    void applyToolbarPage();
-    void saveToolbarTabs();
-    void addToolbarTab();
-    void renameToolbarTab(int index);
-    void removeToolbarTab(int index);
-    bool toolbarTabsEvent(QObject* watched, QEvent* event);
+    // Toolbar tabs (ToolTabs): the main toolbars in tabs, under the menu bar.
+    class ToolTabs* myToolTabs = nullptr;
+    class QMenuBar* myMenuBar = nullptr;  // (the menu widget is a box holding it and the tabs)
+    void setupToolTabs(const std::vector<QToolBar*>& bars);
+    void saveToolTabs();
+    std::vector<QToolBar*> allToolbars() const;  // the window's and the tabs' toolbars
     std::map<SketchTool, QAction*> mySketchToolActs;
     std::vector<QToolBar*> mySketchHiddenBars;  // the toolbars hidden while sketching
     std::vector<QAction*> mySketchKeptActs;     // camera actions, still available while sketching

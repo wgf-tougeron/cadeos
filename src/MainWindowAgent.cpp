@@ -1437,7 +1437,7 @@ void MainWindow::beginAgentWork(const QString& message) {
             v->context()->ClearDetected(Standard_True);
         }
         myAgentWorking = true;
-        menuBar()->setEnabled(false);  // grayed: nothing to choose meanwhile (keys are held too)
+        myMenuBar->setEnabled(false);  // grayed: nothing to choose meanwhile (keys are held too)
         finishOperation();
         beginUndoGroup();  // everything until end_work: one step
         dlog::write("agent", "work begins: " + message);
@@ -1452,7 +1452,7 @@ void MainWindow::endAgentWork(bool stoppedByUser) {
     if (stoppedByUser) myAgentStopped = true;
     if (!myAgentWorking) return;
     myAgentWorking = false;
-    menuBar()->setEnabled(true);
+    myMenuBar->setEnabled(true);
     for (Viewer* v : myViews) v->setHoverEnabled(myHoverAct->isChecked());
     if (myPanel) finishOperation(false);
     myNextUndoLabel = "Agent";

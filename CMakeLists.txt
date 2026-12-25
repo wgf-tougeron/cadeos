@@ -50,7 +50,7 @@ add_executable(cadeos
   src/OperationPanel.h
   src/MainWindowJournal.cpp src/MainWindowParametric.cpp src/Expression.cpp src/Expression.h src/MainWindowParameters.cpp src/LineageGutter.cpp src/LineageGutter.h
   src/MainWindowAgent.cpp src/AgentServer.cpp src/AgentServer.h
-  src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/MainWindowToolbarTabs.cpp
+  src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/ToolTabs.cpp src/ToolTabs.h
   docs/docs.qrc
 )
 # The version shown by the application (splash screen, About, --version): the date of
