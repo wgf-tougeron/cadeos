@@ -1176,6 +1176,10 @@ TopoDS_Shape ruledSurface(const std::vector<TopoDS_Shape>& edgeShapes, const Top
             BRepAdaptor_Curve curve(edge);
             const int n = 40;
             TColgp_Array1OfPnt near(1, n + 1), far(1, n + 1);
+            // Per sample: the point, the face's normal there, the direction across the edge in the tangent plane.
+            std::vector<gp_Pnt> points(size_t(n + 1));
+            std::vector<gp_Vec> normals(size_t(n + 1)), acrosses(size_t(n + 1));
+            std::vector<double> us(size_t(n + 1)), vs(size_t(n + 1));
             for (int i = 0; i <= n; ++i) {
                 const double u = curve.FirstParameter() + (curve.LastParameter() - curve.FirstParameter()) * i / n;
                 gp_Pnt p;
@@ -1189,25 +1193,34 @@ TopoDS_Shape ruledSurface(const std::vector<TopoDS_Shape>& edgeShapes, const Top
                 if (!props.IsNormalDefined() || t.Magnitude() < 1e-15) return fail(error, "No normal or tangent at a point.");
                 gp_Vec normal(props.Normal());
                 if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
-                gp_Vec across = normal.Crossed(t).Normalized();  // in the tangent plane, across the edge
-                // Away from the face: a small step that way leaves it.
-                gp_Vec du, dv;
+                points[size_t(i)] = p;
+                normals[size_t(i)] = normal;
+                acrosses[size_t(i)] = normal.Crossed(t).Normalized();
+                us[size_t(i)] = fu;
+                vs[size_t(i)] = fv;
+            }
+            // Away from the face: decided once, in the middle of the edge (at its ends, on the face's border, the
+            // inside test cannot tell: the band went one way at one end, the other way at the other).
+            {
+                const size_t m = size_t(n / 2);
                 gp_Pnt q;
-                adaptor.D1(fu, fv, q, du, dv);
-                const double step = 1e-3 * std::max(1e-9, std::sqrt(du.SquareMagnitude() + dv.SquareMagnitude()));
-                (void)step;
-                {
-                    // across in UV: solve across = x du + y dv (least squares)
-                    const double a11 = du.Dot(du), a12 = du.Dot(dv), a22 = dv.Dot(dv);
-                    const double b1 = across.Dot(du), b2 = across.Dot(dv), det = a11 * a22 - a12 * a12;
-                    if (std::abs(det) > 1e-18) {
-                        const double x = (b1 * a22 - b2 * a12) / det, y = (a11 * b2 - a12 * b1) / det;
-                        const double len = std::sqrt(x * x + y * y);
-                        const double e = 1e-4 * std::max(adaptor.LastUParameter() - adaptor.FirstUParameter(), 1e-9);
-                        if (len > 1e-18 && inside.Perform(gp_Pnt2d(fu + x / len * e, fv + y / len * e)) == TopAbs_IN) across.Reverse();
-                    }
+                gp_Vec du, dv;
+                adaptor.D1(us[m], vs[m], q, du, dv);
+                const double a11 = du.Dot(du), a12 = du.Dot(dv), a22 = dv.Dot(dv);
+                const double b1 = acrosses[m].Dot(du), b2 = acrosses[m].Dot(dv), det = a11 * a22 - a12 * a12;
+                bool reverse = false;
+                if (std::abs(det) > 1e-18) {
+                    const double x = (b1 * a22 - b2 * a12) / det, y = (a11 * b2 - a12 * b1) / det;
+                    const double len = std::sqrt(x * x + y * y);
+                    const double e = 1e-4 * std::max(adaptor.LastUParameter() - adaptor.FirstUParameter(), 1e-9);
+                    reverse = len > 1e-18 && inside.Perform(gp_Pnt2d(us[m] + x / len * e, vs[m] + y / len * e)) == TopAbs_IN;
                 }
-                gp_Vec d = across * std::cos(a) + normal * std::sin(a);
+                if (reverse)
+                    for (gp_Vec& v : acrosses) v.Reverse();
+            }
+            for (int i = 0; i <= n; ++i) {
+                const gp_Pnt& p = points[size_t(i)];
+                gp_Vec d = acrosses[size_t(i)] * std::cos(a) + normals[size_t(i)] * std::sin(a);
                 if (flip) d.Reverse();
                 near(i + 1) = bothSides ? p.Translated(-d * length) : p;
                 far(i + 1) = p.Translated(d * length);
@@ -1221,12 +1234,11 @@ TopoDS_Shape ruledSurface(const std::vector<TopoDS_Shape>& edgeShapes, const Top
             };
             const Handle(Geom_BSplineCurve) outer = curveThrough(far);
             if (outer.IsNull()) return fail(error, "The band's far side cannot be made.");
-            TopoDS_Edge first = edge;
-            if (bothSides) {
-                const Handle(Geom_BSplineCurve) inner = curveThrough(near);
-                if (inner.IsNull()) return fail(error, "The band's other side cannot be made.");
-                first = BRepBuilderAPI_MakeEdge(inner).Edge();
-            }
+            // The near side made like the far one, through the same samples (the edge itself, in a face, may run the
+            // other way: the band crossed itself half way).
+            const Handle(Geom_BSplineCurve) inner = curveThrough(near);
+            if (inner.IsNull()) return fail(error, "The band's near side cannot be made.");
+            const TopoDS_Edge first = BRepBuilderAPI_MakeEdge(inner).Edge();
             const TopoDS_Face band = BRepFill::Face(first, BRepBuilderAPI_MakeEdge(outer).Edge());
             if (band.IsNull()) return fail(error, "The band cannot be made.");
             sewing.Add(band);
