@@ -29,15 +29,17 @@ enum class PrimKind {
     Measure,  // a dimension (distance, dX / dY / dZ, angle, radius) of the measured shapes
     Sketch,   // 2D elements on a plane (Part::sketch), making faces / wires
     CutPlane,  // a cutting plane (issue 173): shown, it cuts the views; its shape is the plane (a square face)
-    Mate       // an assembly mate between two parts (Part::mate); its shape is empty
+    Mate,      // an assembly mate between two parts (Part::mate); its shape is empty
+    Analysis   // an analysis kept (curvature combs, normals, color map): its shape = what it analyzes, Part::analysis
 };
 constexpr PrimKind kAllKinds[] = {
     PrimKind::Point, PrimKind::Vector, PrimKind::Box,   PrimKind::Cylinder, PrimKind::Sphere,
     PrimKind::Cone,  PrimKind::Torus,  PrimKind::Edge,  PrimKind::Wire,     PrimKind::Face,
     PrimKind::Shell, PrimKind::Solid,  PrimKind::CompSolid, PrimKind::Compound, PrimKind::Imported,
-    PrimKind::Measure, PrimKind::Sketch, PrimKind::CutPlane, PrimKind::Mate};
+    PrimKind::Measure, PrimKind::Sketch, PrimKind::CutPlane, PrimKind::Mate, PrimKind::Analysis};
 /// Measures and cutting planes: seen in the views, not shapes of the scene (no faces to show, pick, export...).
-inline bool isViewAid(PrimKind k) { return k == PrimKind::Measure || k == PrimKind::CutPlane || k == PrimKind::Mate; }
+inline bool isViewAid(PrimKind k) { return k == PrimKind::Measure || k == PrimKind::CutPlane || k == PrimKind::Mate ||
+                                         k == PrimKind::Analysis; }
 
 /// What an object (or a face / solid) shows: points, edges, faces, cumulative
 /// flags (`Part::display`).
@@ -111,6 +113,9 @@ struct Part {
     /// An assembly mate (kind Mate): {"kind", "a": ref, "b": ref (none for Fix), "value", "flip"}; a ref is the
     /// journal's (uid, type, index); saved.
     QJsonObject mate;
+    /// An analysis kept (kind Analysis): {"op", "tab", its settings}; drawn by `marks` (rebuilt from it). Saved.
+    QJsonObject analysis;
+    std::vector<Handle(AIS_InteractiveObject)> marks;
     bool isPlane() const {
         return kind == PrimKind::Face && (infinitePlane || inputs == QStringList{"base plane"});
     }
@@ -260,6 +265,7 @@ struct Part {
         wireEnds.Nullify();
         orientation.Nullify();
         dimension.Nullify();
+        marks.clear();
     }
 
     void setShape(const TopoDS_Shape& newGeometry) {

@@ -197,9 +197,11 @@ void MainWindow::restoreScene(const SceneState& state) {
             auto apply = [p, &saved] {
                 const Part::Presentations own = p->savePresentations();
                 const Handle(AIS_InteractiveObject) dimension = p->dimension;
+                const auto marks = p->marks;  // (an analysis' drawings: its own, kept)
                 *p = saved;
                 p->restorePresentations(own);
                 p->dimension = dimension;
+                p->marks = marks;
                 p->updatePlacedShape();
             };
             if (geometryChanged) {
@@ -225,6 +227,8 @@ void MainWindow::restoreScene(const SceneState& state) {
         for (const Handle(AIS_Shape)& o : (*it)->presentations())
             if (!o.IsNull()) ctx->Remove(o, Standard_False);
         if (!(*it)->dimension.IsNull()) ctx->Remove((*it)->dimension, Standard_False);
+        for (const auto& m : (*it)->marks)
+            if (!m.IsNull()) ctx->Remove(m, Standard_False);
         removeShadows((*it)->id);
         it = myParts.erase(it);
     }

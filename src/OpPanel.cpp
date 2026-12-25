@@ -987,6 +987,32 @@ void OpPanel::setResult(const QString& text, const QString& copy) {
                                text.mid(colon + 2).toHtmlEscaped()));
 }
 
+void OpPanel::setResultLines(const QList<QPair<QString, QString>>& lines) {
+    myStatusError = false;
+    myStatusResult = true;
+    QStringList plain, html;
+    for (const auto& [label, value] : lines) {
+        plain << label + ": " + value;
+        html << QString("%1: %2 <a href='copy:%3'>%4</a>")
+                    .arg(label.toHtmlEscaped(), value.toHtmlEscaped(), value.toHtmlEscaped(), icons::copyImageHtml());
+    }
+    myStatus->setProperty("plain", plain.join("\n"));
+    myStatus->setStyleSheet("color: palette(text); font-weight: bold");
+    myStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
+    myStatus->setTextFormat(Qt::RichText);
+    myStatus->setText(html.join("<br>"));
+}
+
+QString OpPanel::number4(double value) {
+    if (value != 0 && (std::abs(value) >= 1e9 || std::abs(value) < 1e-4)) return QString::number(value, 'g', 4);
+    QString s = QString::number(value, 'f', 4);
+    if (s.contains('.')) {
+        while (s.endsWith('0')) s.chop(1);
+        if (s.endsWith('.')) s.chop(1);
+    }
+    return s == "-0" ? "0" : s;
+}
+
 void OpPanel::setWarning(const QString& text) {
     myStatusError = false;
     myStatusResult = false;

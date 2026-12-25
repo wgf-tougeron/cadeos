@@ -1370,6 +1370,17 @@ private:
     Handle(AIS_Shape) addOpMark(const TopoDS_Shape& shape, const Quantity_Color& color, double width,
                                 int mode = AIS_WireFrame);
     void clearOpMarks();
+    /// A color map's color at f (0..1): 0 Cool to warm (ParaView's), 1 Rainbow, 2 Viridis.
+    static QColor colormapColor(int map, double f);
+    /// The color map's legend (a bar with its values, the view's lower left).
+    static Handle(AIS_InteractiveObject) colorLegend(const QString& title, double low, double high, int map);
+public:
+    /// An analysis object's drawings (combs, normals, a color map and its legend), built from its shape and settings
+    /// (Part::analysis) in that color (a color map keeps its colors); its old ones removed. lines: its values.
+    static std::vector<Handle(AIS_InteractiveObject)> analysisMarks(Part& part, const Quantity_Color& color,
+                                                                    QList<QPair<QString, QString>>* lines = nullptr,
+                                                                    QString* why = nullptr);
+private:
     // Chamfer: a one-row table per contour in each tab (Symmetric, Two distances,
     // Distance and angle), the texts typed kept per contour.
     struct ChamferValues {

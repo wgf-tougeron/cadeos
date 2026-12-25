@@ -5,6 +5,8 @@
 #include <Prs3d_ShadingAspect.hxx>
 #include <TColStd_HArray1OfInteger.hxx>
 #include <AIS_Triangulation.hxx>
+#include <AIS_ColorScale.hxx>
+#include <Aspect_SequenceOfColor.hxx>
 #include <QWheelEvent>
 #include <QCollator>
 #include <QDrag>
@@ -1256,6 +1258,7 @@ void updatePresentation(Part& part) {
         }
     }
     if (part.kind == PrimKind::Measure) updateDimension(part, part.color);
+    if (part.kind == PrimKind::Analysis && part.marks.empty()) MainWindow::analysisMarks(part, part.color);
 }
 
 QColor toQColor(const Quantity_Color& c) {
@@ -4383,6 +4386,8 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     for (const Handle(AIS_Shape)& o : p->presentations())
         if (!o.IsNull()) ctx->Remove(o, Standard_False);
     if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
+    for (const auto& m : p->marks)
+        if (!m.IsNull()) ctx->Remove(m, Standard_False);
     removeShadows(p->id);
     if (it == myActiveCollection) myActiveCollection = nullptr;  // the target (an object) goes
     {
@@ -4671,6 +4676,8 @@ void MainWindow::clearScene() {
         for (const Handle(AIS_Shape)& o : p->presentations())
             if (!o.IsNull()) ctx->Remove(o, Standard_False);
         if (!p->dimension.IsNull()) ctx->Remove(p->dimension, Standard_False);
+        for (const auto& m : p->marks)
+            if (!m.IsNull()) ctx->Remove(m, Standard_False);
         removeShadows(p->id);
     }
     {
@@ -4724,6 +4731,11 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
     ctx->ClearSelected(Standard_False);
 
     change();
+    if (part->kind == PrimKind::Analysis) {  // its drawings made again (updateVisibility shows them)
+        for (const auto& m : part->marks)
+            if (!m.IsNull()) ctx->Remove(m, Standard_False);
+        part->marks.clear();
+    }
     updatePresentation(*part);
     ctx->Redisplay(part->ais, Standard_False);
     ctx->Redisplay(part->edges, Standard_False);
@@ -8363,6 +8375,19 @@ void MainWindow::updateVisibility() {
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
             continue;
         }
+        if (p->kind == PrimKind::Analysis) {  // only its drawings are shown, view by view
+            if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
+            for (const auto& m : p->marks) {
+                if (m.IsNull()) continue;
+                if (!shown) {
+                    if (ctx->IsDisplayed(m)) ctx->Erase(m, Standard_False);
+                    continue;
+                }
+                if (!ctx->IsDisplayed(m)) ctx->Display(m, 0, -1, Standard_False);
+                for (Viewer* v : myViews) ctx->SetViewAffinity(m, v->view(), shownIn(v->id()));
+            }
+            continue;
+        }
         if (p->kind == PrimKind::Measure) {  // only its dimension is shown
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
             if (p->dimension.IsNull()) continue;
@@ -8736,6 +8761,129 @@ void MainWindow::applyInPlace() {
     setModified(true);
 }
 
+std::vector<Handle(AIS_InteractiveObject)> MainWindow::analysisMarks(Part& part, const Quantity_Color& color,
+                                                                    QList<QPair<QString, QString>>* lines, QString* why) {
+    std::vector<Handle(AIS_InteractiveObject)> marks;
+    for (const auto& m : part.marks)  // (the old ones go)
+        if (!m.IsNull() && m->HasInteractiveContext()) m->GetContext()->Remove(m, Standard_False);
+    part.marks.clear();
+    const QJsonObject& s = part.analysis;
+    if (s["op"].toString() != "Curvature" || part.shape.IsNull()) return marks;
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    for (TopoDS_Iterator it(part.shape); it.More(); it.Next()) builder.Add(all, it.Value());
+    Bnd_Box box;
+    BRepBndLib::Add(all, box);
+    const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+    auto lineMark = [&](const TopoDS_Shape& shape) {
+        Handle(AIS_Shape) prs = new AIS_Shape(shape);
+        prs->SetColor(color);
+        prs->SetWidth(1.0);
+        marks.push_back(prs);
+    };
+    const int tab = s["tab"].toInt();
+    if (tab == 0) {
+        double largest = 0;
+        // Faces: combs on isolines too (Nb. U at constant u, Nb. V at constant v, evenly inside).
+        const int nu = std::max(0, int(std::lround(s["isoU"].toDouble()))), nv = std::max(0, int(std::lround(s["isoV"].toDouble())));
+        if (nu + nv > 0)
+            for (TopExp_Explorer ex(part.shape, TopAbs_FACE); ex.More(); ex.Next())
+                for (int dir = 0; dir < 2; ++dir)
+                    for (int k = 1; k <= (dir == 0 ? nu : nv); ++k) {
+                        QString e;
+                        const TopoDS_Shape iso = build::isoLine(ex.Current(), dir == 1, double(k) / ((dir == 0 ? nu : nv) + 1), true, &e);
+                        if (!iso.IsNull()) builder.Add(all, iso);
+                    }
+        // Scaled so that the longest tooth is a fifth of the size (times Size).
+        build::curvatureCombs(all, 2, 1, &largest);
+        const double scale = largest > 1e-12 ? 0.2 * size / largest * s["combScale"].toDouble(1) : 0;
+        lineMark(build::curvatureCombs(all, int(std::lround(s["teeth"].toDouble(40))), scale, &largest));
+        if (lines) {
+            if (largest <= 1e-12) *lines = {{"Largest curvature", "0"}};
+            else *lines = {{"Largest curvature", OpPanel::number4(largest)}, {"Smallest radius", OpPanel::number4(1 / largest)}};
+        }
+    } else if (tab == 1) {
+        lineMark(build::faceNormals(all, int(std::lround(s["normalCount"].toDouble(8))), s["normalLength"].toDouble(0.05) * size));
+    } else {
+        const int measure = s["measure"].toInt();
+        const int map = s["colormap"].toInt();
+        const build::CurvatureMap cm = build::curvatureMap(all, measure, 0.002 * size);
+        if (cm.triangles.empty()) {
+            if (why) *why = "No face to color (the map is of faces).";
+            return marks;
+        }
+        // The mean / Gaussian curvature centered on 0 (flat: the middle color).
+        double low = cm.low, high = cm.high;
+        if (measure <= 1 && low < 0 && high > 0) high = std::max(-low, high), low = -high;
+        const double span = high - low > 1e-15 ? high - low : 1;
+        Handle(Poly_Triangulation) t = new Poly_Triangulation(int(cm.nodes.size()), int(cm.triangles.size()), Standard_False);
+        t->AddNormals();
+        for (int i = 0; i < int(cm.normals.size()); ++i) t->SetNormal(i + 1, cm.normals[size_t(i)]);
+        Handle(TColStd_HArray1OfInteger) colors = new TColStd_HArray1OfInteger(1, int(cm.nodes.size()));
+        for (int i = 0; i < int(cm.nodes.size()); ++i) {
+            t->SetNode(i + 1, cm.nodes[size_t(i)]);
+            const QColor c = colormapColor(map, (cm.values[size_t(i)] - low) / span);
+            colors->SetValue(i + 1, (c.alpha() << 24) | (c.blue() << 16) | (c.green() << 8) | c.red());
+        }
+        for (int i = 0; i < int(cm.triangles.size()); ++i)
+            t->SetTriangle(i + 1, Poly_Triangle(cm.triangles[size_t(i)][0] + 1, cm.triangles[size_t(i)][1] + 1,
+                                                cm.triangles[size_t(i)][2] + 1));
+        Handle(AIS_Triangulation) prs = new AIS_Triangulation(t);
+        prs->SetColors(colors);
+        Handle(Prs3d_ShadingAspect) flat = new Prs3d_ShadingAspect;  // unlit: the colors as they are
+        flat->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit);
+        prs->Attributes()->SetShadingAspect(flat);
+        prs->SetZLayer(Graphic3d_ZLayerId_Topmost);  // (over the faces and their selection highlight)
+        marks.push_back(prs);
+        static const char* names[] = {"Mean curvature", "Gaussian curvature", "Largest curvature", "Smallest radius"};
+        marks.push_back(colorLegend(names[std::clamp(measure, 0, 3)], low, high, map));
+        if (lines) *lines = {{"Min", OpPanel::number4(low)}, {"Max", OpPanel::number4(high)}};
+    }
+    part.marks = marks;
+    return marks;
+}
+
+QColor MainWindow::colormapColor(int map, double f) {
+    f = std::clamp(f, 0.0, 1.0);
+    // Control points (ParaView's "Cool to Warm", a rainbow, matplotlib's viridis), linear in between.
+    static const std::vector<std::array<double, 3>> maps[3] = {
+        {{0.230, 0.299, 0.754}, {0.552, 0.690, 0.996}, {0.865, 0.865, 0.865}, {0.958, 0.604, 0.482}, {0.706, 0.016, 0.150}},
+        {{0.0, 0.0, 1.0}, {0.0, 1.0, 1.0}, {0.0, 1.0, 0.0}, {1.0, 1.0, 0.0}, {1.0, 0.0, 0.0}},
+        {{0.267, 0.005, 0.329}, {0.229, 0.322, 0.546}, {0.128, 0.567, 0.551}, {0.369, 0.789, 0.383}, {0.993, 0.906, 0.144}}};
+    const auto& points = maps[std::clamp(map, 0, 2)];
+    const double x = f * double(points.size() - 1);
+    const size_t i = std::min(size_t(x), points.size() - 2);
+    const double t = x - double(i);
+    auto mix = [&](int k) { return points[i][size_t(k)] * (1 - t) + points[i + 1][size_t(k)] * t; };
+    return QColor::fromRgbF(float(mix(0)), float(mix(1)), float(mix(2)));
+}
+
+Handle(AIS_InteractiveObject) MainWindow::colorLegend(const QString& title, double low, double high, int map) {
+    Handle(AIS_ColorScale) scale = new AIS_ColorScale;
+    const int intervals = 10;
+    Aspect_SequenceOfColor colors;
+    for (int i = 0; i < intervals; ++i) {
+        const QColor c = colormapColor(map, (i + 0.5) / intervals);
+        colors.Append(Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB));
+    }
+    scale->SetColorType(Aspect_TOCSD_USER);
+    scale->SetColors(colors);
+    scale->SetSmoothTransition(true);
+    scale->SetNumberOfIntervals(intervals);
+    scale->SetRange(low, high < low + 1e-15 ? low + 1e-15 : high);
+    scale->SetFormat("%.4g");
+    scale->SetTitle(TCollection_ExtendedString(title.toUtf8().constData(), true));
+    scale->SetTextHeight(14);
+    scale->SetSize(80, 260);
+    scale->SetBreadth(24);
+    scale->SetPosition(12, 110);  // (above the trihedron)
+    scale->SetColor(Quantity_NOC_BLACK);
+    scale->SetTransformPersistence(new Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_LOWER));
+    scale->SetZLayer(Graphic3d_ZLayerId_TopOSD);
+    return scale;
+}
+
 void MainWindow::clearOpResult() {
     DLOG_SLOW("MainWindow::clearOpResult");
     if (!myOpResult) return;
@@ -8743,6 +8891,8 @@ void MainWindow::clearOpResult() {
     for (const Handle(AIS_Shape)& obj : myOpResult->presentations())
         if (!obj.IsNull()) ctx->Remove(obj, Standard_False);
     if (!myOpResult->dimension.IsNull()) ctx->Remove(myOpResult->dimension, Standard_False);
+    for (const auto& m : myOpResult->marks)
+        if (!m.IsNull()) ctx->Remove(m, Standard_False);
     const bool wasCut = myOpResult->kind == PrimKind::CutPlane;
     if (!myCutPreview.IsNull()) ctx->Remove(myCutPreview, Standard_False);
     myCutPreview.Nullify();
@@ -8782,6 +8932,8 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     if (myOpResult) {  // reuse the presentations: no flicker
         part->restorePresentations(myOpResult->savePresentations());
         part->dimension = myOpResult->dimension;
+        for (const auto& m : myOpResult->marks)  // (an analysis: its new drawings are the part's own)
+            if (!m.IsNull()) ctx->Remove(m, Standard_False);
         myOpResult.reset();
     }
     myOpResult = std::move(part);
@@ -8828,6 +8980,16 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
             myViewer->showOnlyHere(myCutPreview);
         }
         updateCutPlanes();
+        ctx->UpdateCurrentViewer();
+        return;
+    }
+    if (myOpResult->kind == PrimKind::Analysis) {  // only its drawings (combs, normals, a color map), in the active view
+        if (myOpResult->ais && ctx->IsDisplayed(myOpResult->ais)) ctx->Erase(myOpResult->ais, Standard_False);
+        for (const auto& m : myOpResult->marks) {
+            if (m.IsNull()) continue;
+            ctx->Display(m, 0, -1, Standard_False);
+            myViewer->showOnlyHere(m);
+        }
         ctx->UpdateCurrentViewer();
         return;
     }
@@ -9041,6 +9203,8 @@ void MainWindow::commitOpResult() {
     for (const Handle(AIS_Shape)& obj : myOpResult->presentations())
         if (!obj.IsNull()) ctx->Remove(obj, Standard_False);
     if (!myOpResult->dimension.IsNull()) ctx->Remove(myOpResult->dimension, Standard_False);
+    for (const auto& m : myOpResult->marks)  // (an analysis: drawn again in its own color)
+        if (!m.IsNull()) ctx->Remove(m, Standard_False);
     std::unique_ptr<Part> part = std::move(myOpResult);
     part->nullifyPresentations();  // new, selectable presentations
     part->display = myOpResultDisplay;  // its own display, not the preview's
@@ -9671,13 +9835,16 @@ void MainWindow::startOp(Op op) {
         case Op::Curvature: {  // an analysis, drawn while the panel is open: combs, normals, a color map
             p->addField(-1, {"shapes", "Shapes", "click the edges / faces (or objects)", K::Set, {}, userMode, true, false});
             const int combs = p->addTab("Combs");
-            p->addInteger(combs, "teeth", "Teeth per edge", 40);
-            p->addNumber(combs, "combScale", "Comb size", 1, 0, 1e9, 3, 0.1);
+            p->addInteger(combs, "teeth", "Nb. teeth", 40);
+            p->addNumber(combs, "combScale", "Size", 1, 0, 1e9, 3, 0.1);
+            p->addInteger(combs, "isoU", "Nb. U", 0);  // faces: combs on that many isolines too
+            p->addInteger(combs, "isoV", "Nb. V", 0);
             const int normals = p->addTab("Normals");
-            p->addInteger(normals, "normalCount", "Per face (each way)", 8);
-            p->addNumber(normals, "normalLength", "Length (of the size)", 0.05, 0, 1e9, 3, 0.01);
+            p->addInteger(normals, "normalCount", "Per face", 8);
+            p->addNumber(normals, "normalLength", "Size", 0.05, 0, 1e9, 3, 0.01);
             const int colors = p->addTab("Color map");
             p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
+            p->addChoice(colors, "colormap", "Colors", {"Cool to warm", "Rainbow", "Viridis"});
             break;
         }
         case Op::Flange:  // in place: a flange bent along a straight edge of a plate
@@ -10348,7 +10515,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Curvature || op == Op::Continuity || op == Op::Draft || op == Op::Interference || op == Op::MassProps;  // (an analysis: nothing made)
+        op == Op::Continuity || op == Op::Draft || op == Op::Interference || op == Op::MassProps;  // (an analysis: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -10939,6 +11106,8 @@ void MainWindow::updateOpNow() {
     QString need, error, baseName;
     QString analysis;  // an analysis's result (Curvature, Continuity): shown as a measured value, nothing made
     QString analysisNote;  // a result's note (a mate: the freedom left), shown with it
+    QList<QPair<QString, QString>> analysisLines;  // an analysis's values, one line each (copy buttons)
+    bool analysisQuiet = false;                    // an analysis drawn, nothing to say
     QString resultCopy;  // a measured value, every digit (the result's copy button)
     QStringList extra;
     TopoDS_Shape shape;
@@ -12142,64 +12311,25 @@ void MainWindow::updateOpNow() {
             BRep_Builder builder;
             builder.MakeCompound(all);
             for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
-            Bnd_Box box;
-            BRepBndLib::Add(all, box);
-            const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
-            const Quantity_Color teal(0.18, 0.61, 0.56, Quantity_TOC_RGB);
-            if (tab == 0) {
-                double largest = 0;
-                // Scaled so that the longest tooth is a fifth of the size (times Comb size).
-                build::curvatureCombs(all, 2, 1, &largest);
-                const double scale = largest > 1e-12 ? 0.2 * size / largest * p->number("combScale") : 0;
-                const TopoDS_Shape combs = build::curvatureCombs(all, int(std::lround(p->number("teeth"))), scale, &largest);
-                if (largest <= 1e-12) analysis = "Straight: no curvature.";
-                else analysis = (QString("Largest curvature %1 (smallest radius %2).")
-                                      .arg(NumberEdit::format(largest), NumberEdit::format(1 / largest)));
-                addOpMark(combs, teal, 1.0);
-            } else if (tab == 1) {
-                addOpMark(build::faceNormals(all, int(std::lround(p->number("normalCount"))), p->number("normalLength") * size), teal, 1.0);
-                analysis = "Normals drawn.";
-            } else {
-                const int measure = p->choice("measure");
-                const build::CurvatureMap map = build::curvatureMap(all, measure, 0.002 * size);
-                if (map.triangles.empty()) {
-                    need = "No face to color (the map is of faces).";
-                    break;
-                }
-                // Blue (low) -> green -> red (high); the mean curvature centered on 0 (flat: green).
-                double low = map.low, high = map.high;
-                if (measure <= 1 && low < 0 && high > 0) high = std::max(-low, high), low = -high;  // (signs: 0 green)
-                const double span = high - low > 1e-15 ? high - low : 1;
-                Handle(Poly_Triangulation) t = new Poly_Triangulation(int(map.nodes.size()), int(map.triangles.size()), Standard_False);
-                t->AddNormals();  // (lit like the faces: the colors with their shading)
-                for (int i = 0; i < int(map.normals.size()); ++i) t->SetNormal(i + 1, map.normals[size_t(i)]);
-                Handle(TColStd_HArray1OfInteger) colors = new TColStd_HArray1OfInteger(1, int(map.nodes.size()));
-                for (int i = 0; i < int(map.nodes.size()); ++i) {
-                    t->SetNode(i + 1, map.nodes[size_t(i)]);
-                    const double f = std::clamp((map.values[size_t(i)] - low) / span, 0.0, 1.0);
-                    const QColor c = QColor::fromHsvF(0.66 * (1 - f), 0.85, 0.95);
-                    colors->SetValue(i + 1, (c.alpha() << 24) | (c.blue() << 16) | (c.green() << 8) | c.red());
-                }
-                for (int i = 0; i < int(map.triangles.size()); ++i)
-                    t->SetTriangle(i + 1, Poly_Triangle(map.triangles[size_t(i)][0] + 1, map.triangles[size_t(i)][1] + 1,
-                                                        map.triangles[size_t(i)][2] + 1));
-                if (!unseenOperation()) {
-                    Handle(AIS_Triangulation) prs = new AIS_Triangulation(t);
-                    prs->SetColors(colors);
-                    // Unlit: the colors as they are (lighting would darken and mix them).
-                    Handle(Prs3d_ShadingAspect) flat = new Prs3d_ShadingAspect;
-                    flat->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit);
-                    prs->Attributes()->SetShadingAspect(flat);
-                    const auto& ctx = myViewer->context();
-                    ctx->Display(prs, 0, -1, Standard_False);
-                    ctx->SetZLayer(prs, Graphic3d_ZLayerId_Topmost);  // (over the faces and their selection highlight)
-                    myViewer->showOnlyHere(prs);
-                    myOpMarks.push_back(prs);
-                }
-                static const char* names[] = {"Mean curvature", "Gaussian curvature", "Largest curvature", "Smallest radius"};
-                analysis = (QString("%1: blue %2, green %3, red %4.").arg(names[std::clamp(measure, 0, 3)])
-                                 .arg(NumberEdit::format(low), NumberEdit::format((low + high) / 2), NumberEdit::format(high)));
+            // Kept as an object on OK (like a measure): what it analyzes and its settings; drawn from them.
+            custom = std::make_unique<Part>();
+            custom->kind = PrimKind::Analysis;
+            custom->color = defaultColor(PrimKind::Analysis);
+            custom->analysis = QJsonObject{{"op", "Curvature"}, {"tab", tab},
+                                           {"teeth", p->number("teeth")}, {"combScale", p->number("combScale")},
+                                           {"isoU", p->number("isoU")}, {"isoV", p->number("isoV")},
+                                           {"normalCount", p->number("normalCount")}, {"normalLength", p->number("normalLength")},
+                                           {"measure", p->choice("measure")}, {"colormap", p->choice("colormap")}};
+            custom->setShape(all);
+            custom->kind = PrimKind::Analysis;
+            QString why;
+            analysisMarks(*custom, previewColor(), &analysisLines, &why);
+            if (!why.isEmpty()) {
+                need = why;
+                custom.reset();
+                break;
             }
+            baseName = "Curvature";
             break;
         }
         case Op::Tangent: {
@@ -13332,6 +13462,7 @@ void MainWindow::updateOpNow() {
                             myOp == Op::MeasureRadius;
         if (report) p->setResult(need, resultCopy);
         else if (!myOpWarning.isEmpty()) p->setWarning("Warning: " + myOpWarning);
+        else if (!analysisLines.isEmpty()) p->setResultLines(analysisLines);
         else if (!analysisNote.isEmpty()) p->setResult(analysisNote);
         else p->setStatus(QString(), false);
         custom->inputs = p->inputNames() + extra;
@@ -13340,7 +13471,9 @@ void MainWindow::updateOpNow() {
         return;
     }
     if (shape.IsNull()) {
-        if (!analysis.isEmpty() && error.isEmpty() && need.isEmpty()) p->setResult(analysis);
+        if (!analysisLines.isEmpty() && error.isEmpty() && need.isEmpty()) p->setResultLines(analysisLines);
+        else if (analysisQuiet && error.isEmpty() && need.isEmpty()) p->setStatus(QString(), false);
+        else if (!analysis.isEmpty() && error.isEmpty() && need.isEmpty()) p->setResult(analysis);
         else p->setStatus(error.isEmpty() ? need : error, !error.isEmpty());
         clearOpResult();
         return;

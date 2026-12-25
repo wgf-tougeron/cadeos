@@ -134,6 +134,7 @@ QJsonObject recipeOf(const Part& p) {
     if (!p.image.isEmpty()) r["image"] = QString::fromLatin1(p.image.toBase64());
     if (!p.deadMesh.isEmpty()) r["deadMesh"] = QString::fromLatin1(p.deadMesh.toBase64());
     if (!p.mate.isEmpty()) r["mate"] = p.mate;
+    if (!p.analysis.isEmpty()) r["analysis"] = p.analysis;
     if (p.deflection != 0) r["deflection"] = p.deflection;
     if (p.meshDeflection != 0) r["meshDeflection"] = p.meshDeflection;  // its saved mesh
     if (!p.sketch.isEmpty()) r["sketch"] = p.sketch;  // a sketch's plane and elements
@@ -226,6 +227,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.image = QByteArray::fromBase64(r["image"].toString().toLatin1());
     p.deadMesh = QByteArray::fromBase64(r["deadMesh"].toString().toLatin1());
     p.mate = r["mate"].toObject();
+    p.analysis = r["analysis"].toObject();
     p.deflection = r["deflection"].toDouble(0);
     p.meshDeflection = r["meshDeflection"].toDouble(0);
     p.sketch = r["sketch"].toObject();
