@@ -17239,6 +17239,10 @@ void MainWindow::updateOrientationSelected() {
 }
 
 void MainWindow::onTreeSelectionChanged() {
+    if (mySketching && mySketchTool == SketchTool::Project && !myLoading && !mySyncing)  // projected at once
+        QTimer::singleShot(0, this, [this] {
+            if (mySketching && mySketchTool == SketchTool::Project) projectSelectionIntoSketch();
+        });
     DLOG_SLOW("MainWindow::onTreeSelectionChanged");
     if (!mySyncing && !myLoading) noteChange();  // an undo step
     if (!mySyncing) {
@@ -17886,6 +17890,7 @@ void MainWindow::connectViewer(Viewer* view) {
         if (std::find(c.parts.begin(), c.parts.end(), found->id) == c.parts.end()) c.parts.push_back(found->id);
         restoreSelection(c);
         noteChange();
+        if (mySketching && mySketchTool == SketchTool::Project) projectSelectionIntoSketch();  // (sketch: projected)
     });
     connect(view, &Viewer::voidClicked, this, [this] {
         if (!myPanel || myAgentStart || (myOp != Op::ChangeColor && myOp != Op::Transparency && myOp != Op::Deflection)) return;

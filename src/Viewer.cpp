@@ -824,6 +824,23 @@ void Viewer::setViewCube(bool on, int size) {
 }
 
 
+QString Viewer::detectedCornerName() const {
+    // The corner axes' element under the cursor (after MoveTo): "O", "OX"... "OZX"; empty: none.
+    if (!myContext->HasDetected()) return {};
+    const auto corner = theCornerNames.find(myContext->DetectedInteractive().get());
+    if (corner == theCornerNames.end()) return {};
+    if (!corner->second.isEmpty()) return corner->second;
+    if (const auto owner = Handle(AIS_TrihedronOwner)::DownCast(myContext->DetectedOwner()); !owner.IsNull())
+        switch (owner->DatumPart()) {  // the trihedron: which of its parts
+            case Prs3d_DatumParts_Origin: return "O";
+            case Prs3d_DatumParts_XAxis: case Prs3d_DatumParts_XArrow: return "OX";
+            case Prs3d_DatumParts_YAxis: case Prs3d_DatumParts_YArrow: return "OY";
+            case Prs3d_DatumParts_ZAxis: case Prs3d_DatumParts_ZArrow: return "OZ";
+            default: break;
+        }
+    return {};
+}
+
 bool Viewer::alwaysHovered(const Handle(AIS_InteractiveObject)& object) const {
     return !object.IsNull() && (object == theViewCube || theCornerNames.count(object.get()));
 }
@@ -1341,7 +1358,14 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
                              .arg(devicePixelRatioF())
                              .arg(myProbe).arg(myCircleMode).arg(int(myScheme)));
 
-    if (mySketchMode && e->button() == Qt::LeftButton) {  // drawing: the sketch takes it
+    if (mySketchMode && e->button() == Qt::LeftButton) {  // drawing: the sketch takes it (the corner axes: theirs)
+        myContext->MoveTo(p.x(), p.y(), myView, Standard_False);
+        const QString corner = detectedCornerName();
+        if (!myHoverEnabled) myContext->ClearDetected(Standard_False);
+        if (!corner.isEmpty()) {
+            emit originClicked(corner, e->modifiers() & Qt::ShiftModifier);
+            return;
+        }
         emit sketchClicked(p);
         return;
     }
@@ -1662,20 +1686,9 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
             myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
             const auto corner = myContext->HasDetected() ? theCornerNames.find(myContext->DetectedInteractive().get())
                                                          : theCornerNames.end();
-            QString name = corner != theCornerNames.end() ? corner->second : QString();
-            if (corner != theCornerNames.end() && name.isEmpty())  // the trihedron: which of its parts
-                if (const auto owner = Handle(AIS_TrihedronOwner)::DownCast(myContext->DetectedOwner()); !owner.IsNull())
-                    switch (owner->DatumPart()) {
-                        case Prs3d_DatumParts_Origin: name = "O"; break;
-                        case Prs3d_DatumParts_XAxis: case Prs3d_DatumParts_XArrow: name = "OX"; break;
-                        case Prs3d_DatumParts_YAxis: case Prs3d_DatumParts_YArrow: name = "OY"; break;
-                        case Prs3d_DatumParts_ZAxis: case Prs3d_DatumParts_ZArrow: name = "OZ"; break;
-                        default: break;
-                    }
-            if (corner != theCornerNames.end() && !name.isEmpty()) emit originClicked(name, e->modifiers() & Qt::ShiftModifier);
-            else if (corner != theCornerNames.end()) {
-            }
-            else clickedViewCube();
+            const QString name = detectedCornerName();
+            if (!name.isEmpty()) emit originClicked(name, e->modifiers() & Qt::ShiftModifier);
+            else if (corner == theCornerNames.end()) clickedViewCube();
             if (!myHoverEnabled) myContext->ClearDetected(Standard_True);
             return;
         }

@@ -405,6 +405,7 @@ private:
     static inline std::vector<Handle(AIS_InteractiveObject)> theCornerObjects;
     static inline std::map<const AIS_InteractiveObject*, QString> theCornerNames;
     bool alwaysHovered(const Handle(AIS_InteractiveObject)& object) const;
+    QString detectedCornerName() const;  // the corner axes' element detected: "O", "OX"...; empty: none
     bool clickedViewCube();
     bool myPressOnCube = false;  // the left button pressed on the orientation cube       // the detected owner is the cube's: the view turned, true
     void dropViewCubeSelection();  // the cube never stays selected (region selections)
