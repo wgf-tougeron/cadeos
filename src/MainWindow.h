@@ -1049,8 +1049,6 @@ private:
     static qint64 itemUid(const QTreeWidgetItem* it);
     static void setItemUid(QTreeWidgetItem* it, qint64 uid);
     void giveItemUids();  // to the folders and labels without one (an older study)
-    std::vector<QToolBar*> myStripBars;  // the bars in the buttons strip (preference: one scrolling row)
-    std::vector<QToolBar*> mainBars() const;  // the main window's bars (those in the strip too)
     /// The row under the cursor in the tree: what it shows in the active view drawn in the hover color (and its row
     /// washed in it); null: nothing.
     void treeHovered(QTreeWidgetItem* item);

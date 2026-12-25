@@ -199,36 +199,6 @@ static void labelLook(const QString& own, QFont& font, QColor& color) {
 
 QColor treeHoverColor();  // (the theme's hover color, below)
 
-/// The buttons strip: the wheel scrolls it sideways.
-class WheelSideways : public QObject {
-public:
-    explicit WheelSideways(QScrollArea* area) : QObject(area), myArea(area) {}
-    bool eventFilter(QObject*, QEvent* event) override {
-        if (event->type() != QEvent::Wheel) return false;
-        auto* wheel = static_cast<QWheelEvent*>(event);
-        const int delta = wheel->angleDelta().y() != 0 ? wheel->angleDelta().y() : wheel->angleDelta().x();
-        QScrollBar* bar = myArea->horizontalScrollBar();
-        bar->setValue(bar->value() - delta);
-        return true;
-    }
-
-private:
-    QScrollArea* myArea;
-};
-
-/// The buttons strip's content: laid out again (labels, icon size...): the strip fitted to it.
-class StripResizer : public QObject {
-public:
-    StripResizer(QObject* parent, std::function<void()> fit) : QObject(parent), myFit(std::move(fit)) {}
-    bool eventFilter(QObject*, QEvent* event) override {
-        if (event->type() == QEvent::LayoutRequest) QTimer::singleShot(0, this, [this] { myFit(); });
-        return false;
-    }
-
-private:
-    std::function<void()> myFit;
-};
-
 /// Tree names: cut items (Ctrl+X) half way to the background, selected or not.
 class CutItemDelegate : public QStyledItemDelegate {
 public:
@@ -2244,68 +2214,6 @@ void MainWindow::createActions() {
     for (QToolBar* bar : {fileBar, viewBar, displayBar, selectBar, newBar, generateBar,
                           modifyBar, booleanBar, measureBar, meshBar, transformBar, parametricBar})
         toolbarsMenu->addAction(bar->toggleViewAction());
-    // Preference "Toolbar rows" (next start; 0: the usual bars): every bar shown in full, on that many rows as long as
-    // they need (no limit at the window's width), the whole scrolled sideways (the wheel), instead of bars folded
-    // behind their arrow when the window is too narrow.
-    const int stripRows = std::clamp(openSettings()->value("toolbar/rows", openSettings()->value("toolbar/scrollingRow", false).toBool() ? 1 : 0).toInt(), 0, 6);
-    if (stripRows > 0) {
-        auto* strip = new QToolBar("Buttons", this);
-        strip->setObjectName("ButtonsStrip");
-        strip->setMovable(false);
-        strip->setFloatable(false);
-        auto* area = new QScrollArea;
-        area->setObjectName("buttonsScroll");
-        area->setFrameShape(QFrame::NoFrame);
-        area->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-        area->setWidgetResizable(false);
-        auto* content = new QWidget;
-        auto* rows = new QVBoxLayout(content);
-        rows->setContentsMargins(0, 0, 0, 0);
-        rows->setSpacing(0);
-        // Every bar of the window (Primitives, Sketch... too), in their order on screen.
-        std::vector<QToolBar*> bars;
-        for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
-            if (bar != strip && toolBarArea(bar) == Qt::TopToolBarArea) bars.push_back(bar);
-        // The bars in order, cut into rows of about the same length.
-        double total = 0;
-        for (QToolBar* bar : bars) total += bar->sizeHint().width();
-        const double perRow = total / stripRows;
-        QHBoxLayout* row = nullptr;
-        double used = 0;
-        int made = 0;
-        for (QToolBar* bar : bars) {
-            const double w = bar->sizeHint().width();
-            if (!row || (made < stripRows && used > 0 && used + w / 2 > perRow * made)) {
-                if (row) row->addStretch();
-                row = new QHBoxLayout;
-                row->setSpacing(6);
-                rows->addLayout(row);
-                ++made;
-            }
-            removeToolBar(bar);
-            bar->setMovable(false);
-            bar->setFloatable(false);
-            row->addWidget(bar);
-            myStripBars.push_back(bar);
-            bar->show();
-            used += w;
-        }
-        if (row) row->addStretch();
-        content->adjustSize();
-        area->setWidget(content);
-        // Its height: the bars' own; its width: what the window gives (the rest is scrolled to).
-        auto fit = [area, content] {
-            content->adjustSize();
-            area->setFixedHeight(content->sizeHint().height() +
-                                 (area->horizontalScrollBar()->isVisible() ? area->horizontalScrollBar()->sizeHint().height() : 0));
-        };
-        content->installEventFilter(new StripResizer(content, fit));
-        area->viewport()->installEventFilter(new WheelSideways(area));
-        strip->addWidget(area);
-        addToolBar(Qt::TopToolBarArea, strip);
-        QTimer::singleShot(0, this, fit);
-    }
 
 }
 
@@ -2468,18 +2376,10 @@ static const std::map<QString, QString>& defaultToolbarLabels() {
     return labels;
 }
 
-std::vector<QToolBar*> MainWindow::mainBars() const {
-    std::vector<QToolBar*> bars;
-    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
-        if (bar->objectName() != "ButtonsStrip") bars.push_back(bar);
-    bars.insert(bars.end(), myStripBars.begin(), myStripBars.end());
-    return bars;
-}
-
 QString MainWindow::toolbarActionId(QAction* action) const {
     for (const ShortcutEntry& e : myShortcuts)
         if (e.action == action) return e.id;
-    for (QToolBar* bar : mainBars())
+    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
         if (bar->actions().contains(action)) return "toolbar/" + bar->objectName() + "/" + cleanText(action->text());
     return cleanText(action->text());
 }
@@ -2496,7 +2396,7 @@ void MainWindow::applyToolbarLabels() {
     font.setBold(s->value("toolbar/labelBold", false).toBool());
     font.setItalic(s->value("toolbar/labelItalic", false).toBool());
     // The main window's toolbars (not the 3D views' own bars).
-    for (QToolBar* bar : mainBars()) {
+    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly)) {
         bar->setToolButtonStyle(style);
         bar->setFont(font);
         for (QAction* a : bar->actions()) {
@@ -2528,7 +2428,7 @@ void MainWindow::editToolbarLabels(QWidget* parent) {
     table->verticalHeader()->hide();
     const auto s = openSettings();
     std::vector<QString> ids;
-    for (QToolBar* bar : mainBars())
+    for (QToolBar* bar : findChildren<QToolBar*>(QString(), Qt::FindDirectChildrenOnly))
         for (QAction* a : bar->actions()) {
             if (a->isSeparator() || a->text().isEmpty()) continue;
             const QString id = toolbarActionId(a);
@@ -14714,12 +14614,6 @@ void MainWindow::showPreferences(const QString& openTab) {
             applyToolbarLabels();
         });
         form->addRow("Toolbar labels", position);
-        auto* strip = new QComboBox;  // (rows as long as they need, scrolled with the wheel)
-        strip->addItems({"Folded to the window's width", "1 row, scrolled", "2 rows, scrolled", "3 rows, scrolled",
-                         "4 rows, scrolled"});
-        strip->setCurrentIndex(std::clamp(s->value("toolbar/rows", s->value("toolbar/scrollingRow", false).toBool() ? 1 : 0).toInt(), 0, 4));
-        connect(strip, &QComboBox::currentIndexChanged, this, [](int index) { openSettings()->setValue("toolbar/rows", index); });
-        form->addRow("Toolbars (next start)", strip);
         auto* fontSize = new NumberEdit(s->value("toolbar/labelFontSize", 0.0).toDouble());
         fontSize->setStep(1);
         onCommit(fontSize, [this, fontSize, refuse] {
