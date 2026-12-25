@@ -987,6 +987,12 @@ void ascii(QImage& im, const char* const rows[kSize]) {
                 case 'b': px(im, x, y, QColor("#5B86F0")); break;  // (faces: blues)
                 case 'c': px(im, x, y, QColor("#C9D7F7")); break;
                 case 'd': px(im, x, y, QColor("#8E96A3")); break;  // a seam fading
+                case 'r': px(im, x, y, QColor("#D23C32")); break;  // red (a mark, an undercut)
+                case 'y': px(im, x, y, QColor("#F0C81E")); break;
+                case 'o': px(im, x, y, QColor("#F08C28")); break;
+                case 'w': px(im, x, y, QColor("#FFFFFF")); break;
+                case 'm': px(im, x, y, QColor("#B4BBC6")); break;  // light gray (metal)
+                case 'n': px(im, x, y, QColor("#6E7682")); break;  // dark gray
                 default: break;
             }
 }
@@ -1340,6 +1346,576 @@ QImage icon(Icon which) {
                 ".kkkkkkkkk.kk.kkkkkkkkk.",
                 "........................",
                 "...........kk...........",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::MateConcentric: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........kkkkkkk.........",
+                "......kkccccccckk.......",
+                ".....kccccccccccck......",
+                "....kccccccccccccck.....",
+                "...kccccccccccccccck....",
+                "..kcccccckkkkkcccccck...",
+                "..kccccckbbbbbkccccck...",
+                ".kccccckbbbbbbbkccccck..",
+                ".kcccckbbbbbbbbbkcccck..",
+                ".kcccckbbbkkkbbbkcccck..",
+                ".kcccckbbbkkkbbbkcccck..",
+                ".kcccckbbbkkkbbbkcccck..",
+                ".kcccckbbbbbbbbbkcccck..",
+                ".kccccckbbbbbbbkccccck..",
+                "..kccccckbbbbbkccccck...",
+                "..kcccccckkkkkcccccck...",
+                "...kccccccccccccccck....",
+                "....kccccccccccccck.....",
+                ".....kccccccccccck......",
+                "......kkccccccckk.......",
+                "........kkkkkkk.........",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Mate: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                ".............kkkkkkkkkk.",
+                ".............kcccccccck.",
+                ".............kcccccccck.",
+                ".............kcccccccck.",
+                ".............kcccccccck.",
+                ".............kcccccccck.",
+                ".kkkkkkkkkk..kcccccccck.",
+                ".kbbbbbbbbk..kcccccccck.",
+                ".kbbbbbbbbkrrkcccccccck.",
+                ".kbbbbbbbbkrrkcccccccck.",
+                ".kbbbbbbbbk..kcccccccck.",
+                ".kbbbbbbbbk..kkkkkkkkkk.",
+                ".kbbbbbbbbk.............",
+                ".kbbbbbbbbk.............",
+                ".kbbbbbbbbk.............",
+                ".kbbbbbbbbk.............",
+                ".kbbbbbbbbk.............",
+                ".kkkkkkkkkk.............",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Interferences: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "..kkkkkkkkkkkkk.........",
+                "..kccccccccccck.........",
+                "..kccccccccccck.........",
+                "..kccccccccccck.........",
+                "..kccccccccccck.........",
+                "..kccccccccccck.........",
+                "..kccccccccccck.........",
+                "..kcccccckkkkkkkkkkkkk..",
+                "..kcccccckrrrrkcccccck..",
+                "..kcccccckrrrrkcccccck..",
+                "..kcccccckrrrrkcccccck..",
+                "..kcccccckrrrrkcccccck..",
+                "..kkkkkkkkkkkkkcccccck..",
+                ".........kccccccccccck..",
+                ".........kccccccccccck..",
+                ".........kccccccccccck..",
+                ".........kccccccccccck..",
+                ".........kccccccccccck..",
+                ".........kccccccccccck..",
+                ".........kkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Explode: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                ".................kkkkkkk",
+                ".................kbbbbbk",
+                ".................kbbbbbk",
+                ".................kbbbbbk",
+                ".................kbbbbbk",
+                ".................kbbbbbk",
+                ".........kkkkkkk.kkkkkkk",
+                ".........kccccck........",
+                ".........kccccck........",
+                ".........kccccck........",
+                "........dkccccck........",
+                ".kkkkkkk.kccccck........",
+                ".kbbbbbk.kkkkkkk........",
+                ".kbbbbbk................",
+                ".kbbbbbk................",
+                ".kbbbbbk................",
+                ".kbbbbbk................",
+                ".kkkkkkk................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Flange: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "..................kkkkk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                "..................kbbbk.",
+                ".kkkkkkkkkkkkkkkkkbbbbk.",
+                ".kbbbbbbbbbbbbbbbbbbbk..",
+                ".kbbbbbbbbbbbbbbbbbbk...",
+                ".kbbbbbbbbbbbbbbbbbk....",
+                ".kkkkkkkkkkkkkkkkkk.....",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Bend: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "...........r............",
+                "........................",
+                "...........r............",
+                "........................",
+                "...........r.......k....",
+                "...................kkk..",
+                "...........r......kbbk..",
+                ".................kbbbk..",
+                "...........r....kbbbk...",
+                "...............kbbbk....",
+                "...........r..kbbbk.....",
+                ".............kbbbk......",
+                "...........rkbbbk.......",
+                ".kkkkkkkkkkkbbbk........",
+                ".kbbbbbbbbbrbbk.........",
+                ".kbbbbbbbbbkbk..........",
+                ".kkkkkkkkkkrk...........",
+                "........................",
+                "...........r............",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Unfold: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                ".kkk....................",
+                ".kbk....................",
+                ".kbk....................",
+                ".kbk............g.......",
+                ".kbk.............g......",
+                ".kbk........ggggggg.....",
+                ".kbk.............g......",
+                ".kbk............g.......",
+                ".kbk....................",
+                ".kbk....................",
+                ".kbkkkkkkk..............",
+                ".kbbbbbbbk..............",
+                ".kkkkkkkkk..............",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                ".kbbbbbbbbbbbbbbbbbbbbk.",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Hollow: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "..kkkkk..........kkkkk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbk..........kbbbk..",
+                "..kbbbkkkkkkkkkkkkbbbk..",
+                "..kbbbbbbbbbbbbbbbbbbk..",
+                "..kbbbbbbbbbbbbbbbbbbk..",
+                "..kbbbbbbbbbbbbbbbbbbk..",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Thread: {
+            static const char* const rows[kSize] = {
+                "........................",
+                ".....kkkkkkkkkkkkkk.....",
+                ".....kddddddddddddk.....",
+                ".....kddddddddddddk.....",
+                ".....kdddddddkddddk.....",
+                ".....kkkkkkkkkkkkkk.....",
+                "........kmkkmmkk........",
+                "........kkkmmkmk........",
+                "........kkmmkmmk........",
+                "........kmkkmmkk........",
+                "........kkkmmkmk........",
+                "........kkmmkmmk........",
+                "........kmkkmmkk........",
+                "........kkkmmkmk........",
+                "........kkmmkmmk........",
+                "........kmkkmmkk........",
+                "........kkkmmkmk........",
+                "........kkmmkmmk........",
+                "........kmkkmmmk........",
+                "........kkkmmmmk........",
+                "........kkmmmmmk........",
+                "........kmmmmmmk........",
+                "........kkkkkkkk........",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Taper: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "......kkkkkkkkkkkk...d..",
+                ".....kkbbbbbbbbbbk......",
+                "....k.kbbbbbbbbbbk...d..",
+                "...k..kbbbbbbbbbbk......",
+                "..k..kbbbbbbbbbbbbk..d..",
+                ".....kbbbbbbbbbbbbk.....",
+                ".....kbbbbbbbbbbbbk..d..",
+                ".....kbbbbbbbbbbbbk.....",
+                "....kbbbbbbbbbbbbbbk.d..",
+                "....kbbbbbbbbbbbbbbk....",
+                "....kbbbbbbbbbbbbbbk.d..",
+                "....kbbbbbbbbbbbbbbk....",
+                "...kbbbbbbbbbbbbbbbbkd..",
+                "...kbbbbbbbbbbbbbbbbk...",
+                "...kbbbbbbbbbbbbbbbbkd..",
+                "...kbbbbbbbbbbbbbbbbk...",
+                "..kbbbbbbbbbbbbbbbbbbd..",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Holes: {
+            static const char* const rows[kSize] = {
+                "........................",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                ".kcccccccccccccccccccck.",
+                ".kccccccckkkkkcccccccck.",
+                ".kccccckknnnnnkkcccccck.",
+                ".kccccknnnnnnnnnkccccck.",
+                ".kcccknnnnnnnnnnnkcccck.",
+                ".kccknnnnnkkknnnnnkccck.",
+                ".kccknnnkkwwwkknnnkccck.",
+                ".kcknnnnkwwwwwknnnnkcck.",
+                ".kcknnnkwwwwwwwknnnkcck.",
+                ".kcknnnkwwwwwwwknnnkcck.",
+                ".kcknnnkwwwwwwwknnnkcck.",
+                ".kcknnnnkwwwwwknnnnkcck.",
+                ".kccknnnkkwwwkknnnkccck.",
+                ".kccknnnnnkkknnnnnkccck.",
+                ".kcccknnnnnnnnnnnkcccck.",
+                ".kccccknnnnnnnnnkccccck.",
+                ".kccccckknnnnnkkcccccck.",
+                ".kccccccckkkkkcccccccck.",
+                ".kcccccccccccccccccccck.",
+                ".kcccccccccccccccccccck.",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Text: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "...kkkkkkkkkkkkkkkkkk...",
+                "...knnnnnnnnnnnnnnnnk...",
+                "...knnnnnnnnnnnnnnnnk...",
+                "...knnnnnnnnnnnnnnnnk...",
+                "...kkkkkkknnnnkkkkkkk...",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........knnnnk.........",
+                ".........kkkkkk.........",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::MassProps: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........kkkkkkk.........",
+                "......kkkkkwwwwkk.......",
+                ".....kkkkkkwwwwwwk......",
+                "....kkkkkkkwwwwwwwk.....",
+                "...kkkkkkkkwwwwwwwwk....",
+                "..kkkkkkkkkwwwwwwwwwk...",
+                "..kkkkkkkkkwwwwwwwwwk...",
+                ".kkkkkkkkkkwwwwwwwwwwk..",
+                ".kkkkkkkkkkwwwwwwwwwwk..",
+                ".kkkkkkkkkkwwwwwwwwwwk..",
+                ".kwwwwwwwwwwwwwwwwwwwk..",
+                ".kwwwwwwwwwwkkkkkkkkkk..",
+                ".kwwwwwwwwwwkkkkkkkkkk..",
+                ".kwwwwwwwwwwkkkkkkkkkk..",
+                "..kwwwwwwwwwkkkkkkkkk...",
+                "..kwwwwwwwwwkkkkkkkkk...",
+                "...kwwwwwwwwkkkkkkkk....",
+                "....kwwwwwwwkkkkkkk.....",
+                ".....kwwwwwwkkkkkk......",
+                "......kkwwwwkkkkk.......",
+                "........kkkkkkk.........",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::DraftAnalysis: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "......kkkkkkkkkkkk......",
+                "......kggggggggggk......",
+                "......kggggggggggk......",
+                "......kggggggggggk......",
+                ".....kggggggggggggk.....",
+                ".....kggggggggggggk.....",
+                ".....kggggggggggggk.....",
+                ".....kyyyyyyyyyyyyk.....",
+                "....kyyyyyyyyyyyyyyk....",
+                "....kyyyyyyyyyyyyyyk....",
+                "....kyyyyyyyyyyyyyyk....",
+                "....kyyyyyyyyyyyyyyk....",
+                "...krrrrrrrrrrrrrrrrk...",
+                "...krrrrrrrrrrrrrrrrk...",
+                "...krrrrrrrrrrrrrrrrk...",
+                "...krrrrrrrrrrrrrrrrk...",
+                "..krrrrrrrrrrrrrrrrrrk..",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Ruled: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..bcccb...b...b...b.....",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Blend: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "................kkkkkkk.",
+                "...............k........",
+                "...............kbbbbbbb.",
+                "..............k.........",
+                "..............k.........",
+                ".............k..b.......",
+                "............k..b........",
+                "...........k..b.........",
+                "..........k..b..........",
+                "..........k.b...........",
+                ".........k.b............",
+                ".kkkkkkkk.b.............",
+                ".........b..............",
+                ".bbbbbbbb...............",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::Deform: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "...........gg...........",
+                "..........gggg..........",
+                ".........g.gg.g.........",
+                "...........gg...........",
+                "...........gg...........",
+                "...........gg...........",
+                "...........gg...........",
+                "........................",
+                "........................",
+                "..........kkkk..........",
+                ".........kcccck.........",
+                "........kcccccck........",
+                ".......kcccccccck.......",
+                ".kkkkkkcccccccccckkkkkk.",
+                ".kcccccccccccccccccccck.",
+                ".kcccccccccccccccccccck.",
+                ".kcccccccccccccccccccck.",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::FitSurface: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "....................rrr.",
+                "....................rrr.",
+                "..........rrr.......rrr.",
+                "..........rrr........b..",
+                "..........rbbb.rrr..b...",
+                ".....rrr.bb...bbrr.b....",
+                ".....rrbb......rbbb.....",
+                ".....rbr................",
+                ".....b..................",
+                "....b...................",
+                ".rrb....................",
+                ".rbr....................",
+                ".brr....................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::ExtendFace: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                ".kkkkkkkkkkkk.k.k.k.k.k.",
+                ".kbbbbbbbbbbk.........k.",
+                ".kbbbbbbbbbbk...........",
+                ".kbbbbbbbbbbk.........k.",
+                ".kbbbbbbbbbbk.....g.....",
+                ".kbbbbbbbbbbk......g..k.",
+                ".kbbbbbbbbbbk.ggggggg...",
+                ".kbbbbbbbbbbk......g..k.",
+                ".kbbbbbbbbbbk.....g.....",
+                ".kbbbbbbbbbbk.........k.",
+                ".kbbbbbbbbbbk...........",
+                ".kbbbbbbbbbbk.........k.",
+                ".kkkkkkkkkkkk.k.k.k.k.k.",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
                 "........................",
             };
             ascii(im, rows);

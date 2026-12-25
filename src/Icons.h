@@ -18,6 +18,7 @@ QIcon treeIcon(PrimKind kind);
 QIcon treeImageIcon();  // an image object: a polaroid (a picture in a square, a wider margin below)
 QIcon treePlaneIcon();  // a plane object: a face and its normal arrow
 QIcon pixelShapeType(PrimKind kind);  // the former pixel-art ones
+QIcon pixel(int which);  // a toolbar pixel-art icon (pixelicons::Icon)
 /// Measure icons: 0 distance, 1 angle, 2 radius.
 QIcon measure(int type);
 QIcon newFolder();

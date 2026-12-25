@@ -27,6 +27,7 @@
 #include "MeshView.h"
 #include "MeshImport.h"
 #include "ToolTabs.h"
+#include "PixelIcons.h"
 #include "Assembly.h"
 #include "Study.h"
 #include "Palette.h"
@@ -1857,7 +1858,7 @@ void MainWindow::createActions() {
     newActs.push_back(newMenu->addSeparator());  // (sketches and cutting planes apart)
     addNew(icons::sketch(), "New sketch", [this] { startSketch(); });
     addNew(icons::cutPlane(), "New cutting plane", [this] { startOp(Op::CutPlane); });  // (issue 173)
-    addNew(icons::sketch(), "New text", [this] { startOp(Op::Text); });
+    addNew(icons::pixel(int(pixelicons::Icon::Text)), "New text", [this] { startOp(Op::Text); });
     newMenu->addSeparator();  // (New folder: the tree's button)
     newMenu->addAction("To folder", this, &MainWindow::compoundToCollection);
     newMenu->addAction("To wire", this, [this] { collectionTo(PrimKind::Wire); });
@@ -1888,11 +1889,11 @@ void MainWindow::createActions() {
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
     generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
-    generateActs.push_back(generateMenu->addAction(icons::offset(), "Ruled surface", this, [this] { startOp(Op::Ruled); }));
-    generateActs.push_back(generateMenu->addAction(icons::filling(), "Blend", this, [this] { startOp(Op::Blend); }));
-    generateActs.push_back(generateMenu->addAction(icons::filling(), "Deform face", this, [this] { startOp(Op::Deform); }));
-    generateActs.push_back(generateMenu->addAction(icons::filling(), "Fit surface", this, [this] { startOp(Op::FitSurface); }));
-    generateActs.push_back(generateMenu->addAction(icons::filling(), "Extend face", this, [this] { startOp(Op::Extend); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Ruled)), "Ruled surface", this, [this] { startOp(Op::Ruled); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Blend)), "Blend", this, [this] { startOp(Op::Blend); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Deform)), "Deform face", this, [this] { startOp(Op::Deform); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::FitSurface)), "Fit surface", this, [this] { startOp(Op::FitSurface); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::ExtendFace)), "Extend face", this, [this] { startOp(Op::Extend); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");
@@ -1905,10 +1906,10 @@ void MainWindow::createActions() {
     modifyMenu->addSeparator();
     modifyActs.push_back(nullptr);  // (a separator on the bar)
     modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
-    modifyActs.push_back(modifyMenu->addAction(icons::offset(), "Hollow", this, [this] { startOp(Op::Hollow); }));
-    modifyActs.push_back(modifyMenu->addAction(icons::revolution(), "Thread", this, [this] { startOp(Op::Thread); }));
-    modifyActs.push_back(modifyMenu->addAction(icons::scale(), "Taper faces", this, [this] { startOp(Op::Taper); }));
-    modifyActs.push_back(modifyMenu->addAction(icons::cut(), "Holes", this, [this] { startOp(Op::Hole); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Hollow)), "Hollow", this, [this] { startOp(Op::Hollow); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Thread)), "Thread", this, [this] { startOp(Op::Thread); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Taper)), "Taper faces", this, [this] { startOp(Op::Taper); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Holes)), "Holes", this, [this] { startOp(Op::Hole); }));
     modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
     modifyActs.push_back(modifyMenu->addAction(icons::reverseEdges(), "Reverse", this,
                                                [this] { startOp(Op::ReverseEdges); }));  // edges and faces
@@ -1945,8 +1946,8 @@ void MainWindow::createActions() {
     measureActs.push_back(measureMenu->addAction(icons::tangent(), "Tangent", this, [this] { startOp(Op::Tangent); }));
     measureActs.push_back(measureMenu->addAction(icons::curvature(), "Curvature", this, [this] { startOp(Op::Curvature); }));
     measureActs.push_back(measureMenu->addAction(icons::zebra(), "Continuity", this, [this] { startOp(Op::Continuity); }));
-    measureActs.push_back(measureMenu->addAction(icons::measure(0), "Mass properties", this, [this] { startOp(Op::MassProps); }));
-    measureActs.push_back(measureMenu->addAction(icons::curvature(), "Draft analysis", this, [this] { startOp(Op::Draft); }));
+    measureActs.push_back(measureMenu->addAction(icons::pixel(int(pixelicons::Icon::MassProps)), "Mass properties", this, [this] { startOp(Op::MassProps); }));
+    measureActs.push_back(measureMenu->addAction(icons::pixel(int(pixelicons::Icon::DraftAnalysis)), "Draft analysis", this, [this] { startOp(Op::Draft); }));
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
     measureActs.push_back(measureMenu->addAction(icons::boundary(), "Get boundary shapes", this,
@@ -1993,25 +1994,28 @@ void MainWindow::createActions() {
     // --- Sheet metal: flanges bent along a plate's edges, the plate unfolded ---
     QMenu* sheetMenu = menuBar()->addMenu("S&heet metal");
     std::vector<QAction*> sheetActs;
-    sheetActs.push_back(sheetMenu->addAction(icons::extrusion(), "Flange", this, [this] { startOp(Op::Flange); }));
-    sheetActs.push_back(sheetMenu->addAction(icons::revolution(), "Bend", this, [this] { startOp(Op::Bend); }));
-    sheetActs.push_back(sheetMenu->addAction(icons::offset(), "Unfold", this, [this] { startOp(Op::Unfold); }));
+    sheetActs.push_back(sheetMenu->addAction(icons::pixel(int(pixelicons::Icon::Flange)), "Flange", this, [this] { startOp(Op::Flange); }));
+    sheetActs.push_back(sheetMenu->addAction(icons::pixel(int(pixelicons::Icon::Bend)), "Bend", this, [this] { startOp(Op::Bend); }));
+    sheetActs.push_back(sheetMenu->addAction(icons::pixel(int(pixelicons::Icon::Unfold)), "Unfold", this, [this] { startOp(Op::Unfold); }));
 
     // --- Assembly: mates between parts, solved (the parts moved) ---
     QMenu* assemblyMenu = menuBar()->addMenu("Assembl&y");
     std::vector<QAction*> assemblyActs;
-    assemblyActs.push_back(assemblyMenu->addAction(icons::common(), "Mate", this, [this] { startOp(Op::Mate); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Mate)), "Mate", this, [this] { startOp(Op::Mate); }));
     {  // one button per kind of mate: Mate with that kind chosen
         const char* kinds[] = {"Coincident", "Parallel", "Perpendicular", "Concentric", "Distance", "Angle", "Fix"};
+        using PI = pixelicons::Icon;
+        const PI kindIcons[] = {PI::ConstraintCoincident, PI::ConstraintParallel, PI::ConstraintPerpendicular, PI::MateConcentric,
+                                PI::ConstraintDistance, PI::ConstraintAngle, PI::ConstraintAnchor};
         for (int k = 0; k < 7; ++k)
-            assemblyActs.push_back(assemblyMenu->addAction(icons::common(), kinds[k], this, [this, k] {
+            assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(kindIcons[k])), kinds[k], this, [this, k] {
                 myMateKind = k;
                 startOp(Op::Mate);
             }));
         assemblyMenu->addSeparator();
     }
-    assemblyActs.push_back(assemblyMenu->addAction(icons::cut(), "Interferences", this, [this] { startOp(Op::Interference); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::scale(), "Exploded view", this, [this] { startOp(Op::Explode); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Interferences)), "Interferences", this, [this] { startOp(Op::Interference); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Explode)), "Exploded view", this, [this] { startOp(Op::Explode); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
         QString report;
         solveMates(&report);

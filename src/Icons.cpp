@@ -55,6 +55,7 @@ QIcon renderPixels(const QImage& image) {
     return icon;
 }
 
+
 /// A 16 x 16 pixel-art icon (scene tree): scaled by whole factors, centered.
 QIcon renderSmallPixels(const QImage& image) {
     QIcon icon;
@@ -1479,6 +1480,10 @@ QIcon importShape() {
 
 QIcon exportShape() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::Export));
+}
+
+QIcon pixel(int which) {
+    return renderPixels(pixelicons::icon(pixelicons::Icon(which)));
 }
 
 }  // namespace icons
