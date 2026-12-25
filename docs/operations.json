@@ -1580,6 +1580,9 @@
       "inputs": {
        "edges": [
         "$1:edge_1"
+       ],
+       "shape": [
+        "$1"
        ]
       },
       "values": {
@@ -1590,7 +1593,7 @@
       "op": "Continuity",
       "inputs": {
        "shapes": [
-        "$1"
+        "$2"
        ]
       }
      }

@@ -3275,6 +3275,8 @@ void MainWindow::createSidePanel() {
         if (link == "measure") {
             myInfoMeasureKey = infoSelectionKey();
             updateInfo();
+        } else if (link.startsWith("select:")) {
+            selectByName(link.mid(7));
         } else if (link.startsWith("copy:")) {
             QGuiApplication::clipboard()->setText(link.mid(5));
             statusBar()->showMessage("Copied: " + link.mid(5), 2000);
@@ -8436,6 +8438,8 @@ void MainWindow::updateVisibility() {
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
             for (const auto& m : p->marks) {
                 if (m.IsNull()) continue;
+                // A legend measures its text in a view: not while the views are paused (shown when they come back).
+                if (myViewsPaused > 0 && !Handle(AIS_ColorScale)::DownCast(m).IsNull()) continue;
                 if (!shown) {
                     if (ctx->IsDisplayed(m)) ctx->Erase(m, Standard_False);
                     continue;
@@ -8824,8 +8828,135 @@ std::vector<Handle(AIS_InteractiveObject)> MainWindow::analysisMarks(Part& part,
     for (const auto& m : part.marks)  // (the old ones go)
         if (!m.IsNull() && m->HasInteractiveContext()) m->GetContext()->Remove(m, Standard_False);
     part.marks.clear();
-    const QJsonObject& s = part.analysis;
-    if (s["op"].toString() != "Curvature" || part.shape.IsNull()) return marks;
+    const QJsonObject s = part.analysis;
+    if (part.shape.IsNull()) return marks;
+    auto keepLines = [&](const QList<QPair<QString, QString>>& values) {  // (Info shows them once published)
+        QJsonArray rows;
+        for (const auto& [label, value] : values) rows.append(QJsonArray{label, value});
+        part.analysis["lines"] = rows;
+        if (lines) *lines = values;
+    };
+    if (s["op"].toString() == "Continuity") {
+        // Each object analyzed (a child of the shape): its edges given (indices; none: all shared by two faces).
+        const QJsonArray edgeLists = s["edges"].toArray(), names = s["names"].toArray();
+        const double gapTol = s["gapTolerance"].toDouble(), angleTol = s["angleTolerance"].toDouble(),
+                     curvatureTol = s["curvatureTolerance"].toDouble() / 100;
+        const int measure = s["measure"].toInt(), map = s["colormap"].toInt();
+        struct Dot {
+            gp_Pnt at;
+            double value;
+        };
+        std::vector<Dot> dots;
+        int edges = 0, bad0 = 0, bad1 = 0, bad2 = 0, child = 0;
+        double worstGap = 0, worstAngle = 0, worstJump = 0;
+        QString worstName;
+        for (TopoDS_Iterator it(part.shape); it.More(); it.Next(), ++child) {
+            TopTools_IndexedMapOfShape all;
+            TopExp::MapShapes(it.Value(), TopAbs_EDGE, all);
+            std::vector<TopoDS_Shape> given;
+            for (const QJsonValue& v : edgeLists.at(child).toArray())
+                if (v.toInt() >= 1 && v.toInt() <= all.Extent()) given.push_back(all(v.toInt()));
+            const QString owner = names.at(child).toString();
+            for (const build::EdgeContinuity& ec : build::continuity(it.Value(), given, int(std::lround(s["samples"].toDouble(20))))) {
+                ++edges;
+                if (ec.gap > gapTol) ++bad0;
+                else if (ec.angle > angleTol) ++bad1;
+                else if (ec.curvatureJump > curvatureTol) ++bad2;
+                if (ec.angle > worstAngle) worstName = QString("%1:edge_%2").arg(owner).arg(ec.edge);
+                worstGap = std::max(worstGap, ec.gap);
+                worstAngle = std::max(worstAngle, ec.angle);
+                worstJump = std::max(worstJump, ec.curvatureJump);
+                for (const build::ContinuitySample& sample : ec.samples)
+                    dots.push_back({sample.at, measure == 1 ? sample.curvatureJump * 100 : measure == 2 ? sample.gap : sample.angle});
+            }
+        }
+        if (edges == 0) {
+            if (why) *why = "No edge shared by two faces there.";
+            return marks;
+        }
+        // The samples as filled disks in the color map's colors (by tenths of the range), its legend.
+        double high = 0;
+        for (const Dot& d : dots) high = std::max(high, d.value);
+        if (high <= 0) high = 1e-12;
+        const int buckets = 10;
+        std::vector<TopoDS_Compound> groups(static_cast<size_t>(buckets));
+        BRep_Builder b2;
+        for (TopoDS_Compound& c : groups) b2.MakeCompound(c);
+        for (const Dot& d : dots) {
+            const int k = std::clamp(int(d.value / high * buckets), 0, buckets - 1);
+            b2.Add(groups[size_t(k)], BRepBuilderAPI_MakeVertex(d.at).Vertex());
+        }
+        for (int k = 0; k < buckets; ++k) {
+            if (!TopoDS_Iterator(groups[size_t(k)]).More()) continue;
+            const QColor qc = colormapColor(map, (k + 0.5) / buckets);
+            const Quantity_Color c(qc.redF(), qc.greenF(), qc.blueF(), Quantity_TOC_sRGB);
+            Handle(AIS_Shape) prs = new AIS_Shape(groups[size_t(k)]);
+            prs->Attributes()->SetPointAspect(pointAspect(c));
+            prs->SetZLayer(Graphic3d_ZLayerId_Topmost);
+            marks.push_back(prs);
+        }
+        static const char* titles[] = {"Angle (deg)", "Curvature jump (%)", "Gap"};  // (ASCII: the legend's font)
+        marks.push_back(colorLegend(QString::fromUtf8(titles[std::clamp(measure, 0, 2)]), 0, high, map));
+        QList<QPair<QString, QString>> values{{"Edges", QString::number(edges)},
+                                              {"Not joined (G0)", QString::number(bad0)},
+                                              {"Not tangent (G1)", QString::number(bad1)},
+                                              {"Curvature jumps (G2)", QString::number(bad2)},
+                                              {"Largest gap", OpPanel::number4(worstGap)},
+                                              {QString::fromUtf8("Largest angle (\u00b0)"), OpPanel::number4(worstAngle)},
+                                              {"Largest jump (%)", OpPanel::number4(worstJump * 100)}};
+        if (!worstName.isEmpty() && worstAngle > 0) values.append({"Worst edge", "@" + worstName});
+        keepLines(values);
+        part.marks = marks;
+        return marks;
+    }
+    if (s["op"].toString() == "Mass properties") {
+        GProp_GProps volume, surface, line;
+        for (TopoDS_Iterator it(part.shape); it.More(); it.Next()) {
+            GProp_GProps v, a, l;
+            BRepGProp::VolumeProperties(it.Value(), v);
+            BRepGProp::SurfaceProperties(it.Value(), a);
+            BRepGProp::LinearProperties(it.Value(), l);
+            if (v.Mass() > 1e-15) volume.Add(v);
+            if (a.Mass() > 1e-15) surface.Add(a);
+            if (l.Mass() > 1e-15) line.Add(l);
+        }
+        const GProp_GProps& g = volume.Mass() > 1e-15 ? volume : surface.Mass() > 1e-15 ? surface : line;
+        const QString what = volume.Mass() > 1e-15 ? "Volume" : surface.Mass() > 1e-15 ? "Area" : "Length";
+        const double density = s["density"].toDouble(1);
+        const gp_Pnt c = g.CentreOfMass();
+        const GProp_PrincipalProps pp = g.PrincipalProperties();
+        double i1, i2, i3;
+        pp.Moments(i1, i2, i3);
+        Bnd_Box box;
+        BRepBndLib::Add(part.shape, box);
+        const double half = box.IsVoid() ? 1 : std::sqrt(box.SquareExtent()) / 3;
+        const gp_Vec axes[3] = {pp.FirstAxisOfInertia(), pp.SecondAxisOfInertia(), pp.ThirdAxisOfInertia()};
+        const Quantity_Color colors[3] = {Quantity_NOC_RED, Quantity_NOC_GREEN, Quantity_NOC_BLUE1};
+        for (int k = 0; k < 3; ++k) {
+            if (axes[k].Magnitude() < 1e-12) continue;
+            const gp_Vec d = axes[k].Normalized() * half;
+            Handle(AIS_Shape) prs = new AIS_Shape(BRepBuilderAPI_MakeEdge(c.Translated(-d), c.Translated(d)).Edge());
+            prs->SetColor(colors[k]);
+            prs->SetWidth(3.0);
+            prs->SetZLayer(Graphic3d_ZLayerId_Topmost);
+            marks.push_back(prs);
+        }
+        Handle(AIS_Shape) center = new AIS_Shape(BRepBuilderAPI_MakeVertex(c).Vertex());
+        center->Attributes()->SetPointAspect(pointAspect(color));
+        center->SetZLayer(Graphic3d_ZLayerId_Topmost);
+        marks.push_back(center);
+        keepLines({{what, OpPanel::number4(g.Mass())},
+                   {"Mass", OpPanel::number4(g.Mass() * density)},
+                   {"Center X", OpPanel::number4(c.X())},
+                   {"Center Y", OpPanel::number4(c.Y())},
+                   {"Center Z", OpPanel::number4(c.Z())},
+                   {"Moment 1 (red)", OpPanel::number4(i1 * density)},
+                   {"Moment 2 (green)", OpPanel::number4(i2 * density)},
+                   {"Moment 3 (blue)", OpPanel::number4(i3 * density)}});
+        part.marks = marks;
+        return marks;
+    }
+    if (s["op"].toString() != "Curvature") return marks;
     TopoDS_Compound all;
     BRep_Builder builder;
     builder.MakeCompound(all);
@@ -8856,10 +8987,8 @@ std::vector<Handle(AIS_InteractiveObject)> MainWindow::analysisMarks(Part& part,
         build::curvatureCombs(all, 2, 1, &largest);
         const double scale = largest > 1e-12 ? 0.2 * size / largest * s["combScale"].toDouble(1) : 0;
         lineMark(build::curvatureCombs(all, int(std::lround(s["teeth"].toDouble(40))), scale, &largest));
-        if (lines) {
-            if (largest <= 1e-12) *lines = {{"Largest curvature", "0"}};
-            else *lines = {{"Largest curvature", OpPanel::number4(largest)}, {"Smallest radius", OpPanel::number4(1 / largest)}};
-        }
+        if (largest <= 1e-12) keepLines({{"Largest curvature", "0"}});
+        else keepLines({{"Largest curvature", OpPanel::number4(largest)}, {"Smallest radius", OpPanel::number4(1 / largest)}});
     } else if (tab == 1) {
         lineMark(build::faceNormals(all, int(std::lround(s["normalCount"].toDouble(8))), s["normalLength"].toDouble(0.05) * size));
     } else {
@@ -8895,7 +9024,7 @@ std::vector<Handle(AIS_InteractiveObject)> MainWindow::analysisMarks(Part& part,
         marks.push_back(prs);
         static const char* names[] = {"Mean curvature", "Gaussian curvature", "Largest curvature", "Smallest radius"};
         marks.push_back(colorLegend(names[std::clamp(measure, 0, 3)], low, high, map));
-        if (lines) *lines = {{"Min", OpPanel::number4(low)}, {"Max", OpPanel::number4(high)}};
+        keepLines({{"Min", OpPanel::number4(low)}, {"Max", OpPanel::number4(high)}});
     }
     part.marks = marks;
     return marks;
@@ -9044,6 +9173,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
         if (myOpResult->ais && ctx->IsDisplayed(myOpResult->ais)) ctx->Erase(myOpResult->ais, Standard_False);
         for (const auto& m : myOpResult->marks) {
             if (m.IsNull()) continue;
+            if (myViewsPaused > 0 && !Handle(AIS_ColorScale)::DownCast(m).IsNull()) continue;  // (it needs a view)
             ctx->Display(m, 0, -1, Standard_False);
             myViewer->showOnlyHere(m);
         }
@@ -10081,6 +10211,8 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "gapTolerance", "G0: gap at most", prim::baseSize() * 1e-5, 0, 1e9, 8, prim::baseSize() * 1e-5);
             p->addNumber(-1, "angleTolerance", "G1: angle at most (\u00b0)", 0.5, 0, 180, 3, 0.1);
             p->addNumber(-1, "curvatureTolerance", "G2: curvature jump at most (%)", 10, 0, 1e9, 2, 1);
+            p->addChoice(-1, "measure", "Colors by", {"Angle", "Curvature jump", "Gap"});
+            p->addChoice(-1, "colormap", "Colors", {"Cool to warm", "Rainbow", "Viridis"});
             break;
         case Op::MergeFaces:  // each object: its faces on one surface made one (in place, or a copy)
             p->addField(-1, {"shapes", "Shapes", "click the objects", K::Set, {}, userMode, true});
@@ -10589,7 +10721,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Continuity || op == Op::Draft || op == Op::Interference || op == Op::MassProps;  // (an analysis: nothing made)
+        op == Op::Draft || op == Op::Interference;  // (an analysis: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -10727,6 +10859,7 @@ void MainWindow::startOp(Op op) {
     myTransformed.clear();
     connect(p, &OpPanel::helpRequested, this, [this](int tab) { showOperationHelp(tab); });
     connect(p, &OpPanel::errorShown, this, [this](const QString& text) { showOperationError(text); });
+    connect(p, &OpPanel::selectRequested, this, [this](const QString& name) { selectByName(name); });
     connect(p, &OpPanel::lookChanged, this, [this](const QString& name) {
         if (name == "showOriginal") {
             updateInputMarker();
@@ -12259,40 +12392,18 @@ void MainWindow::updateOpNow() {
                 need = "Click the objects.";
                 break;
             }
-            GProp_GProps volume, surface, line;
-            for (const TopoDS_Shape& s : shapes) {
-                GProp_GProps v, a, l;
-                BRepGProp::VolumeProperties(s, v);
-                BRepGProp::SurfaceProperties(s, a);
-                BRepGProp::LinearProperties(s, l);
-                if (v.Mass() > 1e-15) volume.Add(v);
-                if (a.Mass() > 1e-15) surface.Add(a);
-                if (l.Mass() > 1e-15) line.Add(l);
-            }
-            // The body's kind: a volume if any, else a surface (per area), else lines (per length).
-            const GProp_GProps& g = volume.Mass() > 1e-15 ? volume : surface.Mass() > 1e-15 ? surface : line;
-            const char* what = volume.Mass() > 1e-15 ? "volume" : surface.Mass() > 1e-15 ? "area" : "length";
-            const double density = p->number("density");
-            const gp_Pnt c = g.CentreOfMass();
-            const GProp_PrincipalProps pp = g.PrincipalProperties();
-            double i1, i2, i3;
-            pp.Moments(i1, i2, i3);
-            auto f = [](double v) { return QString::number(v, 'g', 6); };
-            analysis = QString("%1 %2, mass %3; center of mass (%4, %5, %6); principal moments %7, %8, %9")
-                           .arg(what).arg(f(g.Mass())).arg(f(g.Mass() * density)).arg(f(c.X())).arg(f(c.Y())).arg(f(c.Z()))
-                           .arg(f(i1 * density)).arg(f(i2 * density)).arg(f(i3 * density));
-            // The principal axes from the center of mass (red, green, blue), as long as the body is big.
-            Bnd_Box box;
-            for (const TopoDS_Shape& s : shapes) BRepBndLib::Add(s, box);
-            const double half = box.IsVoid() ? 1 : std::sqrt(box.SquareExtent()) / 3;
-            const gp_Vec axes[3] = {pp.FirstAxisOfInertia(), pp.SecondAxisOfInertia(), pp.ThirdAxisOfInertia()};
-            const Quantity_Color colors[3] = {Quantity_NOC_RED, Quantity_NOC_GREEN, Quantity_NOC_BLUE1};
-            for (int k = 0; k < 3; ++k) {
-                if (axes[k].Magnitude() < 1e-12) continue;
-                const gp_Vec d = axes[k].Normalized() * half;
-                addOpMark(BRepBuilderAPI_MakeEdge(c.Translated(-d), c.Translated(d)).Edge(), colors[k], 3.0);
-            }
-            addOpMark(BRepBuilderAPI_MakeVertex(c).Vertex(), Quantity_NOC_BLACK, 1.0);
+            TopoDS_Compound all;
+            BRep_Builder builder;
+            builder.MakeCompound(all);
+            for (const TopoDS_Shape& sh : shapes) builder.Add(all, sh);
+            custom = std::make_unique<Part>();  // (kept as an object on OK, like Curvature)
+            custom->kind = PrimKind::Analysis;
+            custom->color = defaultColor(PrimKind::Analysis);
+            custom->analysis = QJsonObject{{"op", "Mass properties"}, {"density", p->number("density")}};
+            custom->setShape(all);
+            custom->kind = PrimKind::Analysis;
+            analysisMarks(*custom, previewColor(), &analysisLines);
+            baseName = "Mass";
             break;
         }
         case Op::Interference: {
@@ -12339,59 +12450,45 @@ void MainWindow::updateOpNow() {
                 need = "Click the objects (their shared edges) or the edges to check.";
                 break;
             }
-            // Edges given: each in its object; objects: all their edges shared by two faces.
-            std::map<Part*, std::vector<TopoDS_Shape>> byOwner;
-            for (const TopoDS_Shape& s : shapes) {
+            // Edges given: each in its object; objects: all their edges shared by two faces. Kept as an object on
+            // OK (like Curvature): the objects analyzed, their edges' indices, the settings.
+            std::vector<std::pair<Part*, QJsonArray>> owners;
+            for (const TopoDS_Shape& sh : shapes) {
                 int index = 0;
-                if (Part* whole = wholePartOf(s)) byOwner[whole];
-                else if (Part* owner = subShapeOwner(s, index)) byOwner[owner].push_back(s);
+                Part* whole = wholePartOf(sh);
+                Part* owner = whole ? whole : subShapeOwner(sh, index);
+                if (!owner) continue;
+                auto it = std::find_if(owners.begin(), owners.end(), [&](const auto& o) { return o.first == owner; });
+                if (it == owners.end()) it = owners.insert(owners.end(), {owner, QJsonArray()});
+                if (!whole) it->second.append(subShapeMap(owner, TopAbs_EDGE).FindIndex(sh));
             }
-            const double gapTol = p->number("gapTolerance"), angleTol = p->number("angleTolerance"),
-                         curvatureTol = p->number("curvatureTolerance") / 100;
+            TopoDS_Compound all;
             BRep_Builder builder;
-            TopoDS_Compound good, g0, g1, g2;
-            for (TopoDS_Compound* c : {&good, &g0, &g1, &g2}) builder.MakeCompound(*c);
-            int edges = 0, bad0 = 0, bad1 = 0, bad2 = 0;
-            double worstGap = 0, worstAngle = 0, worstJump = 0;
-            QString worstName;
-            for (auto& [part, given] : byOwner) {
-                for (const build::EdgeContinuity& ec : build::continuity(part->shape, given, int(std::lround(p->number("samples"))))) {
-                    ++edges;
-                    if (ec.gap > gapTol) ++bad0;
-                    else if (ec.angle > angleTol) ++bad1;
-                    else if (ec.curvatureJump > curvatureTol) ++bad2;
-                    if (ec.angle > worstAngle) worstName = QString("%1:edge_%2").arg(part->name).arg(ec.edge);
-                    worstGap = std::max(worstGap, ec.gap);
-                    worstAngle = std::max(worstAngle, ec.angle);
-                    worstJump = std::max(worstJump, ec.curvatureJump);
-                    for (const build::ContinuitySample& sample : ec.samples) {
-                        TopoDS_Compound& c = sample.gap > gapTol ? g0 : sample.angle > angleTol ? g1
-                                             : sample.curvatureJump > curvatureTol ? g2 : good;
-                        builder.Add(c, BRepBuilderAPI_MakeVertex(sample.at).Vertex());
-                    }
-                }
+            builder.MakeCompound(all);
+            QJsonArray edgeLists, names;
+            for (const auto& [owner, list] : owners) {
+                builder.Add(all, owner->shape);
+                edgeLists.append(list);
+                names.append(owner->name);
             }
-            if (edges == 0) {
-                need = "No edge shared by two faces there.";
+            custom = std::make_unique<Part>();
+            custom->kind = PrimKind::Analysis;
+            custom->color = defaultColor(PrimKind::Analysis);
+            custom->analysis = QJsonObject{{"op", "Continuity"}, {"edges", edgeLists}, {"names", names},
+                                           {"samples", p->number("samples")}, {"gapTolerance", p->number("gapTolerance")},
+                                           {"angleTolerance", p->number("angleTolerance")},
+                                           {"curvatureTolerance", p->number("curvatureTolerance")},
+                                           {"measure", p->choice("measure")}, {"colormap", p->choice("colormap")}};
+            custom->setShape(all);
+            custom->kind = PrimKind::Analysis;
+            QString why;
+            analysisMarks(*custom, previewColor(), &analysisLines, &why);
+            if (!why.isEmpty()) {
+                need = why;
+                custom.reset();
                 break;
             }
-            const std::pair<TopoDS_Compound*, Quantity_Color> colors[] = {
-                {&good, Quantity_Color(0.2, 0.75, 0.3, Quantity_TOC_RGB)}, {&g0, Quantity_Color(0.9, 0.1, 0.1, Quantity_TOC_RGB)},
-                {&g1, Quantity_Color(1.0, 0.55, 0.0, Quantity_TOC_RGB)}, {&g2, Quantity_Color(0.95, 0.85, 0.1, Quantity_TOC_RGB)}};
-            for (const auto& [shape, color] : colors) {
-                if (!TopoDS_Iterator(*shape).More()) continue;
-                Handle(AIS_Shape) dots = addOpMark(*shape, color, 1.0);
-                dots->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_BALL, color, 3.0));
-                myViewer->context()->Redisplay(dots, Standard_False);
-            }
-            QString text = QString("%1 edge%2: ").arg(edges).arg(edges > 1 ? "s" : "");
-            if (bad0 + bad1 + bad2 == 0) text += "all G2 (curvature-continuous). ";
-            else text += QString("%1 not joined (G0, red), %2 not tangent (G1, orange), %3 curvature jumps (G2, yellow). ")
-                             .arg(bad0).arg(bad1).arg(bad2);
-            text += QString("Largest gap %1, angle %2\u00b0, curvature jump %3%")
-                        .arg(QString::number(worstGap, 'g', 3), QString::number(worstAngle, 'g', 3), QString::number(worstJump * 100, 'g', 3));
-            if (!worstName.isEmpty() && worstAngle > angleTol) text += " (" + worstName + ")";
-            analysis = text + ".";
+            baseName = "Continuity";
             break;
         }
         case Op::Curvature: {
@@ -18049,7 +18146,7 @@ void MainWindow::updateInfo() {
     };
     std::vector<std::pair<QString, gp_XYZ>> pointList;  // the points selected: name, coordinates
     Section measures{"Measures", {}}, points{"Points", {}}, vectors{"Vectors", {}}, meshes{"Meshes", {}},
-        files{"Imported from", {}};
+        files{"Imported from", {}}, analyses{"Analyses", {}};
     // Volume of the solids, area of the faces, length of the edges (each counted once; issue 127), only when asked
     // (issue 192: the link computes them for this selection), each with a copy button (issue 189).
     static const QString copyIcon = icons::copyImageHtml();
@@ -18088,6 +18185,20 @@ void MainWindow::updateInfo() {
         if (p->kind != PrimKind::Measure || !measureOf(*p, value)) continue;
         const QString unit = p->measureType == Part::MeasureType::Angle ? QString::fromUtf8("°") : QString();
         measures.rows.emplace_back(p->name.toHtmlEscaped(), copyable(num(value)) + unit);
+    }
+    // Analyses kept (Curvature, Continuity, Mass properties): their values, as the panel gave them.
+    for (const Part* p : parts) {
+        if (p->kind != PrimKind::Analysis) continue;
+        const QJsonArray rows = p->analysis["lines"].toArray();
+        if (rows.isEmpty()) continue;
+        analyses.rows.emplace_back(p->name.toHtmlEscaped(), QString());
+        for (const QJsonValue& r : rows) {
+            const QString label = r.toArray().at(0).toString(), value = r.toArray().at(1).toString();
+            analyses.rows.emplace_back(label.toHtmlEscaped(),
+                                       value.startsWith('@') ? QString("<a href='select:%1'>%1</a> ").arg(value.mid(1).toHtmlEscaped()) +
+                                                                   copyable(value.mid(1)).section(' ', 0, -2)
+                                                             : copyable(value));
+        }
     }
     for (const Part* p : parts) {
         if (p->shape.IsNull()) continue;
@@ -18141,7 +18252,7 @@ void MainWindow::updateInfo() {
     QString html = "<style>td.k{color:#2f5f9e; font-weight:bold; padding-right:8px; vertical-align:top} "
                    "td.t{font-weight:bold; padding-top:6px} span.g{color:#808080}</style><table cellspacing='0' cellpadding='1'>";
     bool anyRow = false;
-    for (const Section* section : {&measures, &points, &vectors, &meshes, &files}) {
+    for (const Section* section : {&analyses, &measures, &points, &vectors, &meshes, &files}) {
         if (section->rows.empty()) continue;
         anyRow = true;
         html += QString("<tr><td class='t' colspan='2'>%1</td></tr>").arg(section->title);
@@ -20524,6 +20635,7 @@ void MainWindow::resumeViews() {
     if (myViewsPaused <= 0 || --myViewsPaused > 0) return;
     const Handle(V3d_Viewer) viewer = myViewer->view()->Viewer();
     for (Viewer* v : myViews) viewer->SetViewOn(v->view());
+    updateVisibility();  // (what waited for the views: the legends of analyses)
     myViewer->context()->UpdateCurrentViewer();
 }
 
@@ -20567,6 +20679,29 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
 
 /// A refusal or an error: in a window, non-modal (it may come from a click: the mouse is never held by it), one at a
 /// time (a new one replaces its text). While an agent works: the status bar (the agent gets its own answer).
+void MainWindow::selectByName(const QString& name) {
+    // A shape named in a result (Box_1:edge_3, an object): selected (during an operation: shown, the panel's selection
+    // is its own, so the status says it).
+    std::pair<TopoDS_Shape, QString> shape;
+    QString error;
+    if (!agentRef(QJsonValue(name), shape, error)) {
+        showError(error);
+        return;
+    }
+    if (myPanel) {
+        statusBar()->showMessage(name + ": close the operation to select it.", 5000);
+        return;
+    }
+    int index = 0;
+    Part* owner = ownerOf(shape.first, index);
+    if (!owner) return;
+    Channel c;
+    if (index == 0) c.parts.push_back(owner->id);
+    else c.subShapes.push_back({owner->id, shape.first, shape.second});
+    restoreSelection(c);
+    noteChange();
+}
+
 void MainWindow::showOperationError(const QString& text) {
     // An operation's error (its panel's status): in the error popup too, without taking the focus (a value being
     // typed keeps it).

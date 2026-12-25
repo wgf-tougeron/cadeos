@@ -100,6 +100,10 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
     myStatus = new QLabel;
     myStatus->setObjectName("status");
     connect(myStatus, &QLabel::linkActivated, this, [this](const QString& link) {  // a measure's copy button
+        if (link.startsWith("select:")) {
+            emit selectRequested(link.mid(7));
+            return;
+        }
         if (!link.startsWith("copy:")) return;
         QGuiApplication::clipboard()->setText(link.mid(5));
         QToolTip::showText(QCursor::pos(), "Copied: " + link.mid(5), myStatus);
@@ -1037,6 +1041,13 @@ void OpPanel::setResultLines(const QList<QPair<QString, QString>>& lines) {
     myStatusResult = true;
     QStringList plain, html;
     for (const auto& [label, value] : lines) {
+        if (value.startsWith('@')) {  // a shape's name: a link selecting it
+            const QString name = value.mid(1);
+            plain << label + ": " + name;
+            html << QString("%1: <a href='select:%2'>%3</a> <a href='copy:%2'>%4</a>")
+                        .arg(label.toHtmlEscaped(), name.toHtmlEscaped(), name.toHtmlEscaped(), icons::copyImageHtml());
+            continue;
+        }
         plain << label + ": " + value;
         html << QString("%1: %2 <a href='copy:%3'>%4</a>")
                     .arg(label.toHtmlEscaped(), value.toHtmlEscaped(), value.toHtmlEscaped(), icons::copyImageHtml());
@@ -1049,6 +1060,7 @@ void OpPanel::setResultLines(const QList<QPair<QString, QString>>& lines) {
 }
 
 QString OpPanel::number4(double value) {
+    if (std::abs(value) < 1e-12) return "0";  // (a numerical zero)
     if (value != 0 && (std::abs(value) >= 1e9 || std::abs(value) < 1e-4)) return QString::number(value, 'g', 4);
     QString s = QString::number(value, 'f', 4);
     if (s.contains('.')) {

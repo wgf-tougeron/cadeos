@@ -269,6 +269,8 @@ signals:
     void helpRequested(int tab);
     /// An error just said in the status (a new one): shown in a popup too (errors must be seen).
     void errorShown(const QString& text);
+    /// A shape's name clicked in the results: to select.
+    void selectRequested(const QString& name);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

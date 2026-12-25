@@ -90,7 +90,7 @@ bool MainWindow::tryExample(const QString& title, const QString& tab, QString& e
         const bool last = i + 1 == steps.size();
         // The last step: published, then opened again by Edit (Cancel keeps it); an analysis (nothing made): left
         // open as it is.
-        static const QStringList analyses{"Continuity", "Draft analysis", "Interferences", "Mass properties"};
+        static const QStringList analyses{"Draft analysis", "Interferences"};
         const bool editAfter = last && open && !analyses.contains(args["op"].toString());
         if (last && open && !editAfter) args["open"] = true;
         if (editAfter) args.remove("open");
