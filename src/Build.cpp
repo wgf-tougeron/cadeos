@@ -880,16 +880,27 @@ TopoDS_Shape path3d(const std::vector<PathNode>& nodes, bool closed, std::vector
             const double toPrev = hasPrev ? p.Distance(P(i - 1)) / 3 : 0, toNext = hasNext ? p.Distance(P(i + 1)) / 3 : 0;
             // Its direction: through the node from its neighbours (an end: towards its neighbour).
             gp_Vec d = hasPrev && hasNext ? gp_Vec(P(i - 1), P(i + 1)) : hasNext ? gp_Vec(p, P(i + 1)) : gp_Vec(P(i - 1), p);
-            if (node.custom && node.handle.Magnitude() > 1e-15) {
-                const gp_Vec handle = hasNext ? node.handle : -node.handle;  // (the last node's: its in handle)
-                const gp_Vec dir = handle.Normalized();
-                gp_Vec in = node.type == PathNode::Type::Symmetric ? -handle : -dir * toPrev * node.in;
-                gp_Vec out = handle;
-                if (!hasNext) {
-                    in = node.handle;
-                    out = gp_Vec(0, 0, 0);
+            if ((node.custom && node.handle.Magnitude() > 1e-15) || (node.customIn && node.inHandle.Magnitude() > 1e-15)) {
+                // Dragged handles (like a sketch's): the direction from the one dragged last, kept along a tangency.
+                gp_Vec out = node.custom ? (hasNext ? node.handle : gp_Vec(0, 0, 0)) : gp_Vec(0, 0, 0);
+                gp_Vec in = node.customIn ? node.inHandle : (!hasNext && node.custom ? node.handle : gp_Vec(0, 0, 0));
+                gp_Vec dir = out.Magnitude() > 1e-15 ? out.Normalized() : -in.Normalized();
+                if (!node.tangent.IsNull()) {
+                    if (const auto t = tangentAt(node.tangent, p, dir, node.normal)) {
+                        gp_Vec along(*t);
+                        if (along.Dot(dir) < 0) along.Reverse();
+                        dir = along;
+                    }
                 }
-                if (node.type == PathNode::Type::Corner && hasPrev && hasNext) in = gp_Vec(p, P(i - 1)) / 3 * node.in;
+                const double outLength = out.Magnitude() > 1e-15 ? std::abs(out.Dot(dir)) : toNext * node.out;
+                const double inLength = in.Magnitude() > 1e-15 ? std::abs(in.Dot(dir)) : toPrev * node.in;
+                out = hasNext ? dir * outLength : gp_Vec(0, 0, 0);
+                in = hasPrev ? -dir * inLength : gp_Vec(0, 0, 0);
+                if (node.type == PathNode::Type::Symmetric) {  // the one dragged gives both
+                    const double l = node.customIn && !node.custom ? inLength : outLength;
+                    if (hasNext) out = dir * l;
+                    if (hasPrev) in = -dir * l;
+                }
                 h[size_t(i)] = {p.Translated(in), p.Translated(out)};
                 continue;
             }

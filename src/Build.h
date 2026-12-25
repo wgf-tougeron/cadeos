@@ -349,9 +349,13 @@ struct PathNode {
     double in = 1, out = 1;
     TopoDS_Shape tangent;
     bool normal = false;  // a face: along its normal there (not in its tangent plane)
-    /// Its handle dragged (G): from the node to its out handle point (the last node of an open path: its in one).
+    /// Its out handle dragged: from the node to its out handle point (the last node of an open path: its in one).
     bool custom = false;
     gp_Vec handle;
+    /// Its in handle dragged: from the node to its in handle point (Smooth: only its length counts, it stays opposite
+    /// the out one; Symmetric: the out one is its opposite).
+    bool customIn = false;
+    gp_Vec inHandle;
 };
 /// The path's edge (one B-spline edge), and its handles (each node's in / out points) for display.
 TopoDS_Shape path3d(const std::vector<PathNode>& nodes, bool closed, std::vector<std::pair<gp_Pnt, gp_Pnt>>* handles,

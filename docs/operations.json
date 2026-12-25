@@ -5650,10 +5650,10 @@
   }
  },
  "New path": {
-  "about": "A 3D path with handles (like a sketch's path): nodes (points, in order; G makes them on the fly), each a corner, smooth or symmetric node, with its handles' lengths. 3D constraints on the node chosen in the table: tangent to an edge, tangent to a face, normal to a face; G drags its handle.",
+  "about": "A smooth 3D path through nodes (points), like a sketch's path: each node has two handles, dragged directly in the view (press one and move: it follows the cursor on the plane facing the screen; turn the view to move it another way). Symmetric: both handles as long; otherwise each keeps its own length, always opposite each other (no corner: the curve stays smooth; two paths side by side make a corner). A node can be made tangent to an edge or a face: its handles then only lengthen along that tangent. G makes nodes on the fly.",
   "tabs": {
    "": {
-    "text": "A 3D path with handles (like a sketch's path): nodes (points, in order; G makes them on the fly), each a corner, smooth or symmetric node, with its handles' lengths. 3D constraints on the node chosen in the table: tangent to an edge, tangent to a face, normal to a face; G drags its handle.",
+    "text": "One row per node: Symmetric, and the edge or face it is tangent to (Edge... / Face... then click it; x: none).",
     "example": [
      {
       "op": "New point",
@@ -5701,6 +5701,15 @@
     ],
     "caption": "A smooth 3D path through four nodes, its handles shown."
    }
+  },
+  "fields": {
+   "points": "The nodes, in order (G: made on the fly where you click).",
+   "tangents": "(The table's tangencies.)",
+   "edgePick": "(The table's pick: the next edge clicked.)",
+   "facePick": "(The table's pick: the next face clicked.)"
+  },
+  "values": {
+   "closed": "Back from the last node to the first one (a closed path)."
   }
  },
  "Extend face": {

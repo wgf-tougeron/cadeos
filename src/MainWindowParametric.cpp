@@ -314,6 +314,11 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
                 c.custom = true;
                 c.handle = gp_Vec(h[0].toDouble(), h[1].toDouble(), h[2].toDouble());
             }
+            if (const QJsonArray h = o["inHandle"].toArray(); h.size() == 3) {
+                c.customIn = true;
+                c.inHandle = gp_Vec(h[0].toDouble(), h[1].toDouble(), h[2].toDouble());
+            }
+            if (c.type == 0) c.type = 1;  // (no corner any more: smooth)
             myPathNodes.push_back(c);
         }
     }

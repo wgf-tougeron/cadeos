@@ -806,11 +806,17 @@ private:
         double in = 1, out = 1;
         int tangent = -1;
         bool normal = false;  // a face: along its normal
-        bool custom = false;  // its handle dragged (G): node -> handle point
+        bool custom = false;  // its out handle dragged: node -> handle point
         gp_Vec handle;
+        bool customIn = false;  // its in handle dragged
+        gp_Vec inHandle;
     };
     std::vector<std::pair<gp_Pnt, gp_Pnt>> myPathHandles;  // as last computed (in, out points per node)
     int myGrabPathRow = -1;  // G on a node: its handle follows the cursor
+    int myPathDragRow = -1;      // New path: the node whose handle is dragged in the view
+    bool myPathDragIn = false;   // its in handle (otherwise its out one)
+    gp_Pnt myPathDragFrom;       // where the handle was when pressed
+    bool pathHandleEvent(QObject* watched, QEvent* event);  // a handle pressed / dragged / released in the view
     std::vector<PathNodeChoice> myPathNodesAtGrab;
     std::vector<PathNodeChoice> myPathNodes;
     /// Deform face: per pulled point, along its normal and / or by a vector (its table).
