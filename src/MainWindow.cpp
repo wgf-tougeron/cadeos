@@ -20431,10 +20431,11 @@ void MainWindow::updateSketchDisplay() {
             mySketchShown.push_back(rings);
         }
     }
-    show(drawing, occColor(gTheme.lines), 0.5);
-    show(fixed, kSketchFixedColor, 0.5);
-    show(drawingAux, occColor(gTheme.lines), 0.5, true);
-    show(fixedAux, kSketchFixedColor, 0.5, true);
+    // (Much thicker than the other objects' edges: the sketch's own are not mistaken for them.)
+    show(drawing, occColor(gTheme.lines), 2.0);
+    show(fixed, kSketchFixedColor, 2.0);
+    show(drawingAux, occColor(gTheme.lines), 2.0, true);
+    show(fixedAux, kSketchFixedColor, 2.0, true);
     // Hover, then the selection / picks over it.
     // (auxiliary curves stay dashed).
     auto showRefs = [&](const std::vector<sketch::Ref>& refs, const Quantity_Color& color) {
@@ -20444,8 +20445,8 @@ void MainWindow::updateSketchDisplay() {
             const TopoDS_Shape shape = shapeOf(r);
             if (!shape.IsNull()) builder.Add(aux ? dashed : plain, shape);
         }
-        show(plain, color, 1.5);
-        show(dashed, color, 1.5, true);
+        show(plain, color, 3.0);
+        show(dashed, color, 3.0, true);
     };
     if (mySketchHover && mySketchHover->ref) showRefs({*mySketchHover->ref}, occColor(gTheme.hover));
     const std::vector<sketch::Ref>& chosen = mySketchTool >= SketchTool::Coincident ? mySketchPicks : mySketchSelection;

@@ -21,6 +21,7 @@
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <AIS_PointCloud.hxx>
 #include <AIS_ViewCube.hxx>
+#include <Prs3d_DatumAspect.hxx>
 #include <Geom_Axis2Placement.hxx>
 #include <AIS_TrihedronOwner.hxx>
 #include <AIS_Trihedron.hxx>
@@ -838,8 +839,10 @@ void Viewer::setCornerAxes(bool on) {
     // The trihedron as it was (OpenCascade's: shaded axes with arrows, a ball at the origin, X / Y / Z), in the lower
     // left corner, its origin and axes clickable; the base planes as black squares (a corner at O) in wireframe.
     const Handle(Graphic3d_TransformPers) corner =
-        new Graphic3d_TransformPers(Graphic3d_TMF_TriedronPers, Aspect_TOTP_LEFT_LOWER, Graphic3d_Vec2i(70, 70));
-    const double size = 90;
+        new Graphic3d_TransformPers(Graphic3d_TMF_TriedronPers, Aspect_TOTP_LEFT_LOWER, Graphic3d_Vec2i(50, 50));
+    // The proportions of the former one (V3d_Trihedron at scale 0.1: length 40, tube radius 2 over 30, cone radius 4
+    // and length 10, a white ball of radius 4 at the origin, 50 pixels from the corner).
+    const double size = 40;
     Handle(AIS_Trihedron) trihedron = new AIS_Trihedron(new Geom_Axis2Placement(gp::XOY()));
     trihedron->SetDatumDisplayMode(Prs3d_DM_Shaded);
     trihedron->SetDrawArrows(Standard_True);
@@ -857,7 +860,14 @@ void Viewer::setCornerAxes(bool on) {
     myContext->Activate(trihedron, AIS_TrihedronSelectionMode_Origin);
     // (Settings that update its selection: only once displayed.)
     attempt([&] { trihedron->SetSize(size); });
-    attempt([&] { trihedron->SetDatumPartColor(Prs3d_DatumParts_Origin, Quantity_Color(0.45, 0.45, 0.48, Quantity_TOC_RGB)); });
+    attempt([&] {
+        const Handle(Prs3d_DatumAspect) aspect = trihedron->Attributes()->DatumAspect();
+        aspect->SetAttribute(Prs3d_DatumAttribute_ShadingTubeRadiusPercent, 0.05);
+        aspect->SetAttribute(Prs3d_DatumAttribute_ShadingConeRadiusPercent, 0.10);
+        aspect->SetAttribute(Prs3d_DatumAttribute_ShadingConeLengthPercent, 0.25);
+        aspect->SetAttribute(Prs3d_DatumAttribute_ShadingOriginRadiusPercent, 0.10);
+    });
+    attempt([&] { trihedron->SetDatumPartColor(Prs3d_DatumParts_Origin, Quantity_NOC_WHITE); });
     attempt([&] { trihedron->SetTextColor(Quantity_NOC_BLACK); });
     const std::pair<Prs3d_DatumParts, Prs3d_DatumParts> parts[] = {{Prs3d_DatumParts_XAxis, Prs3d_DatumParts_XArrow},
                                                                    {Prs3d_DatumParts_YAxis, Prs3d_DatumParts_YArrow},
@@ -870,7 +880,7 @@ void Viewer::setCornerAxes(bool on) {
     myContext->Redisplay(trihedron, Standard_False);
     theCornerObjects.push_back(trihedron);
     theCornerNames[trihedron.get()] = "";  // (its part: the owner's datum part)
-    const double square = size * 0.45;
+    const double square = 18;  // (below the arrow heads, which start at 30)
     const std::tuple<const char*, gp_Dir, gp_Dir> planes[] = {
         {"OXY", gp::DX(), gp::DY()}, {"OYZ", gp::DY(), gp::DZ()}, {"OZX", gp::DZ(), gp::DX()}};
     for (const auto& [name, u, v] : planes) {
