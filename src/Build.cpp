@@ -64,6 +64,7 @@
 #include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <Geom_BezierSurface.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <NCollection_String.hxx>
@@ -1958,6 +1959,18 @@ TopoDS_Shape extendFace(const TopoDS_Shape& faceShape, const TopoDS_Shape& edgeS
             (side == 0 ? a0 : side == 1 ? a1 : side == 2 ? b0 : b1) += (side == 0 || side == 2 ? -d : d);
             double s0, s1, t0, t1;
             original->Bounds(s0, s1, t0, t1);  // (not beyond what the surface has: a sphere's poles, a bounded surface)
+            // A B-spline / Bezier surface already at its bound there (a fitted surface...): extended by its own shape
+            // (continuity as high as it goes, C3) instead of not at all.
+            Handle(Geom_Surface) basis = original;
+            while (auto t = Handle(Geom_RectangularTrimmedSurface)::DownCast(basis)) basis = t->BasisSurface();
+            const bool bounded = !Handle(Geom_BSplineSurface)::DownCast(basis).IsNull() || !Handle(Geom_BezierSurface)::DownCast(basis).IsNull();
+            const double tol = 1e-9 * (1 + std::abs(d));
+            const bool atBound = (side == 0 && !original->IsUPeriodic() && a0 < s0 - tol && u0 <= s0 + tol) ||
+                                 (side == 1 && !original->IsUPeriodic() && a1 > s1 + tol && u1 >= s1 - tol) ||
+                                 (side == 2 && !original->IsVPeriodic() && b0 < t0 - tol && v0 <= t0 + tol) ||
+                                 (side == 3 && !original->IsVPeriodic() && b1 > t1 + tol && v1 >= t1 - tol);
+            if (bounded && atBound) continuity = 3;
+            else {
             if (!original->IsUPeriodic()) a0 = std::max(a0, s0), a1 = std::min(a1, s1);
             if (!original->IsVPeriodic()) b0 = std::max(b0, t0), b1 = std::min(b1, t1);
             BRepBuilderAPI_MakeFace made(original, a0, a1, b0, b1, 1e-7);
@@ -1965,13 +1978,14 @@ TopoDS_Shape extendFace(const TopoDS_Shape& faceShape, const TopoDS_Shape& edgeS
             TopoDS_Shape result = made.Face().Moved(location);
             if (face.Orientation() == TopAbs_REVERSED) result.Reverse();
             return result;
+            }
         }
         Handle(Geom_BSplineSurface) s = GeomConvert::SurfaceToBSplineSurface(new Geom_RectangularTrimmedSurface(original, u0, u1, v0, v1));
         if (s.IsNull()) return fail(error, "The face's surface cannot be made a B-spline.");
         s = Handle(Geom_BSplineSurface)::DownCast(s->Copy());
         if (!location.IsIdentity()) s->Transform(location.Transformation());
         Handle(Geom_BoundedSurface) bounded = s;
-        GeomLib::ExtendSurfByLength(bounded, length, continuity >= 2 ? 2 : 1, side <= 1, side == 1 || side == 3);
+        GeomLib::ExtendSurfByLength(bounded, length, std::clamp(continuity, 1, 3), side <= 1, side == 1 || side == 3);
         if (bounded.IsNull()) return fail(error, "The surface cannot be extended.");
         BRepBuilderAPI_MakeFace made(bounded, 1e-7);
         if (!made.IsDone()) return fail(error, "The extended face cannot be made.");

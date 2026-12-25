@@ -3,6 +3,7 @@
 #include "NumberEdit.h"
 
 #include <QColorDialog>
+#include <QPainter>
 
 #include <BRep_Builder.hxx>
 #include <TopExp.hxx>
@@ -48,9 +49,29 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
         row->addWidget(heading, 1);
         auto* help = new QToolButton;
         help->setObjectName("opHelp");
-        help->setText("?");
         help->setToolTip("Help");
         help->setAutoRaise(true);
+        {  // a blue disk with a white "?": easy to see
+            const int size = 22;
+            const qreal dpr = help->devicePixelRatioF();
+            QPixmap pm(int(size * dpr), int(size * dpr));
+            pm.setDevicePixelRatio(dpr);
+            pm.fill(Qt::transparent);
+            QPainter painter(&pm);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor("#2f6fd6"));
+            painter.drawEllipse(QRectF(1, 1, size - 2, size - 2));
+            QFont font = help->font();
+            font.setBold(true);
+            font.setPixelSize(15);
+            painter.setFont(font);
+            painter.setPen(Qt::white);
+            painter.drawText(QRectF(0, 0, size, size), Qt::AlignCenter, "?");
+            painter.end();
+            help->setIcon(QIcon(pm));
+            help->setIconSize(QSize(size, size));
+        }
         connect(help, &QToolButton::clicked, this, [this] { emit helpRequested(currentTab()); });
         row->addWidget(help);
         myLayout->addLayout(row);
