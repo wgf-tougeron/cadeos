@@ -532,8 +532,8 @@ OperationOptions gOptions;
 std::function<void()> iconsWhenNarrow(QWidget* row, const std::vector<QPushButton*>& buttons);  // (below)
 
 /// Points are drawn as filled circles, whatever the display mode.
-Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color) {
-    const int kSize = gPointSize;  // pixels (preference)
+Handle(Prs3d_PointAspect) pointAspect(const Quantity_Color& color, int size = -1) {
+    const int kSize = size > 0 ? size : gPointSize;  // pixels (preference; a sketch being edited: bigger)
     const int kRowBytes = (kSize + 7) / 8;
     static Handle(TColStd_HArray1OfByte) bitmap;
     static int bitmapSize = 0;
@@ -11612,7 +11612,7 @@ void MainWindow::updateOpNow() {
                     b.Add(dots, BRepBuilderAPI_MakeVertex(end).Shape());
                 }
             }
-            const Quantity_Color handleColor(0.35, 0.45, 0.65, Quantity_TOC_RGB);
+            const Quantity_Color handleColor(0.20, 0.22, 0.26, Quantity_TOC_RGB);  // (dark gray: seen on any background)
             addOpMark(marks, handleColor, 1.0);
             Handle(AIS_Shape) points3d = addOpMark(dots, handleColor, 1.0);
             points3d->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O_POINT, handleColor, 2.0));
@@ -17241,7 +17241,8 @@ void MainWindow::updateOrientationSelected() {
 void MainWindow::onTreeSelectionChanged() {
     if (mySketching && mySketchTool == SketchTool::Project && !myLoading && !mySyncing)  // projected at once
         QTimer::singleShot(0, this, [this] {
-            if (mySketching && mySketchTool == SketchTool::Project) projectSelectionIntoSketch();
+            if (mySketching && mySketchTool == SketchTool::Project && projectSelectionIntoSketch())
+                setSketchTool(SketchTool::None);  // (projected: the tool is left, as after a click in the view)
         });
     DLOG_SLOW("MainWindow::onTreeSelectionChanged");
     if (!mySyncing && !myLoading) noteChange();  // an undo step
@@ -17890,7 +17891,8 @@ void MainWindow::connectViewer(Viewer* view) {
         if (std::find(c.parts.begin(), c.parts.end(), found->id) == c.parts.end()) c.parts.push_back(found->id);
         restoreSelection(c);
         noteChange();
-        if (mySketching && mySketchTool == SketchTool::Project) projectSelectionIntoSketch();  // (sketch: projected)
+        if (mySketching && mySketchTool == SketchTool::Project && projectSelectionIntoSketch())  // (sketch: projected,
+            setSketchTool(SketchTool::None);                                                    // the tool left)
     });
     connect(view, &Viewer::voidClicked, this, [this] {
         if (!myPanel || myAgentStart || (myOp != Op::ChangeColor && myOp != Op::Transparency && myOp != Op::Deflection)) return;
@@ -18671,7 +18673,6 @@ void MainWindow::createSketchBar() {
     addTool(SketchTool::Spline, icons::sketchTool(2), "Spline (through points)");
     addTool(SketchTool::BSpline, icons::sketchTool(3), "B-spline (poles)");
     addTool(SketchTool::Bezier, icons::bezierPath(), "Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)");
-    addTool(SketchTool::Project, icons::sketchProject(), "Project an edge");
     addTool(SketchTool::Node, icons::newNode(), "New node (click a spline or a path; on an end: extended)");
     mySketchMergeAct = mySketchBar->addAction(icons::mergeEdges(), "Merge splines", this, [this] { mergeSelectedSplines(); });
     mySketchMergeAct->setEnabled(false);  // (two splines selected, joined end to end)
@@ -18680,6 +18681,7 @@ void MainWindow::createSketchBar() {
     // references "---- - ----", or all plain again if they all were), then each
     // clicked element changes.
     addTool(SketchTool::Auxiliary, icons::sketchAuxiliary(), "Auxiliary");
+    addTool(SketchTool::Project, icons::sketchProject(), "Project");  // (next to Auxiliary: elements from elsewhere)
     mySketchBar->addSeparator();
     using C = sketch::Constraint::Type;
     for (C c : {C::Coincident, C::Horizontal, C::Vertical, C::Parallel, C::Perpendicular, C::Tangent, C::Equal})
@@ -18705,7 +18707,7 @@ void MainWindow::createSketchBar() {
         {"Point", "Point"}, {"Segment", "Seg."}, {"Arc", "Arc"}, {"Circle", "Circle"}, {"Rectangle", "Rect."},
         {"Ellipse", "Ellipse"}, {"Spline (through points)", "Spline"}, {"B-spline (poles)", "B-spl."},
         {"Path (B\u00e9zier: a click makes a corner node, a drag a smooth one)", "Path"},
-        {"Project an edge", "Proj."}, {"New node (click a spline or a path; on an end: extended)", "Node"}, {"Auxiliary", "Aux."}, {"Coincident", "Coinc."}, {"Horizontal", "Horiz."},
+        {"Project", "Proj."}, {"New node (click a spline or a path; on an end: extended)", "Node"}, {"Auxiliary", "Aux."}, {"Coincident", "Coinc."}, {"Horizontal", "Horiz."},
         {"Vertical", "Vert."}, {"Parallel", "Para."}, {"Perpendicular", "Perp."}, {"Tangent", "Tang."},
         {"Equal", "Equal"}, {"Distance", "Dist."}, {"Horizontal distance", "H dist."},
         {"Vertical distance", "V dist."}, {"Radius", "Radius"}, {"Angle", "Angle"}, {"Measure only", "Meas."},
@@ -20374,7 +20376,8 @@ void MainWindow::updateSketchDisplay() {
             line->Aspect()->SetLinePattern(kAuxiliaryPattern);
             ais->Attributes()->SetWireAspect(line);
         }
-        ais->Attributes()->SetPointAspect(pointAspect(color));
+        // (Its points bigger than the other objects', like its edges thicker.)
+        ais->Attributes()->SetPointAspect(pointAspect(color, extraWidth > 0 ? int(gPointSize) + 4 : -1));
         ctx->Display(ais, AIS_WireFrame, -1, Standard_False);  // not selectable
         ctx->SetZLayer(ais, Graphic3d_ZLayerId_Topmost);
         myViewer->showOnlyHere(ais);
@@ -20425,7 +20428,7 @@ void MainWindow::updateSketchDisplay() {
                 builder.Add(knobs, BRepBuilderAPI_MakeVertex(sketch::toSpace(mySketch, e.points[size_t(k)])).Shape());
             }
         }
-        const Quantity_Color gray(0.36, 0.39, 0.46, Quantity_TOC_RGB);
+        const Quantity_Color gray(0.20, 0.22, 0.26, Quantity_TOC_RGB);  // (dark: seen on any part of the background)
         show(handles, gray, 0);
         if (TopoDS_Iterator(knobs).More()) {
             Handle(AIS_Shape) rings = new AIS_Shape(knobs);
