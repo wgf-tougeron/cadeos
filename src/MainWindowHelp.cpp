@@ -88,8 +88,22 @@ bool MainWindow::tryExample(const QString& title, const QString& tab, QString& e
         args["folder"] = path;
         args["help"] = true;
         const bool last = i + 1 == steps.size();
-        if (last && open) args["open"] = true;
+        // The last step: published, then opened again by Edit (Cancel keeps it); an analysis (nothing made): left
+        // open as it is.
+        static const QStringList analyses{"Continuity", "Draft analysis", "Interferences", "Mass properties"};
+        const bool editAfter = last && open && !analyses.contains(args["op"].toString());
+        if (last && open && !editAfter) args["open"] = true;
+        if (editAfter) args.remove("open");
         const QJsonObject result = runAgentOperation(args, error);
+        if (editAfter && !result.isEmpty()) {
+            qint64 uid = 0;
+            const QJsonArray objects = result["made"].toArray();
+            if (!objects.isEmpty()) uid = objects[0].toObject()["uid"].toInteger();
+            else
+                for (const QJsonValue& v : result["journal"].toObject()["changed"].toArray())
+                    if (!uid) uid = v.toObject()["uid"].toInteger();
+            myExampleEdit = uid;
+        }
         if (result.isEmpty()) {
             error = QString("Step %1 (%2): %3").arg(i + 1).arg(args["op"].toString(), error);
             ok = false;
@@ -101,6 +115,11 @@ bool MainWindow::tryExample(const QString& title, const QString& tab, QString& e
     endUndoGroup();
     resumeViews();
     if (!ok) return false;
+    if (myExampleEdit) {  // the result published: its Edit opened (Cancel keeps it as it is)
+        Part* part = partByUid(myExampleEdit);
+        myExampleEdit = 0;
+        if (part && part->hasRemake()) editOperation(part);
+    }
     // Seen: framed on the example (the folder's content and the preview).
     if (QTreeWidgetItem* folder = agentFolder(path, false, why)) {
         folder->setExpanded(true);

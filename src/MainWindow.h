@@ -1372,6 +1372,7 @@ private:
     Handle(AIS_Shape) addOpMark(const TopoDS_Shape& shape, const Quantity_Color& color, double width,
                                 int mode = AIS_WireFrame);
     void clearOpMarks();
+    qint64 myExampleEdit = 0;  // Try it: the result to open by Edit once the example is made
     /// A color map's color at f (0..1): 0 Cool to warm (ParaView's), 1 Rainbow, 2 Viridis.
     static QColor colormapColor(int map, double f);
     /// The color map's legend (a bar with its values, the view's lower left).

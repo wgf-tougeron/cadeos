@@ -9895,7 +9895,9 @@ void MainWindow::startOp(Op op) {
         case Op::Thread:  // in place: a real thread cut into a shaft or a hole
             p->addField(-1, single("face", "Face", "click a cylindrical face (a shaft or a hole)", TopAbs_FACE));
             p->addNumber(-1, "pitch", "Pitch", prim::baseSize() / 20, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "depth", "Depth", 0, -1e12, 1e12, 6, prim::baseSize() / 100);
+            p->addNumber(-1, "depth", "Depth (0: ISO)", 0, -1e12, 1e12, 6, prim::baseSize() / 100);
+            p->addNumber(-1, "angle", "Angle (\u00b0)", 60, -1e12, 1e12, 6, 5);
+            p->addNumber(-1, "width", "Width", 0, -1e12, 1e12, 6, prim::baseSize() / 100);
             p->addNumber(-1, "length", "Length", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
             p->addOption(-1, "leftHanded", "Left-handed");
             break;
@@ -11840,7 +11842,8 @@ void MainWindow::updateOpNow() {
                 break;
             }
             const TopoDS_Shape result = build::thread(owner->shape, face, p->number("pitch"), p->number("depth"),
-                                                      p->number("length"), p->option("leftHanded"), &error);
+                                                      p->number("length"), p->option("leftHanded"), p->number("angle"),
+                                                      p->number("width"), &error);
             if (result.IsNull()) break;
             myInPlace.emplace_back(owner, build::simplest(result));
             shape = build::simplest(result);

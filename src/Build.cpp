@@ -5288,7 +5288,7 @@ TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& 
 }
 
 TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, double pitch, double depth,
-                    double length, bool leftHanded, QString* error) {
+                    double length, bool leftHanded, double angleDeg, double width, QString* error) {
     auto failed = [&](const QString& why) {
         if (error) *error = why;
         return TopoDS_Shape();
@@ -5299,6 +5299,8 @@ TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, do
     if (surface.GetType() != GeomAbs_Cylinder) return failed("The face must be cylindrical (a shaft or a hole).");
     if (pitch <= 0) return failed("The pitch must be positive.");
     if (depth <= 0) depth = 0.6134 * pitch;  // (ISO metric: 0.6134 x pitch)
+    if (angleDeg <= 0 || angleDeg >= 180) return failed("The thread's angle must be between 0 and 180 degrees.");
+    if (width >= pitch) return failed("The groove must be narrower than the pitch.");
     const gp_Cylinder cylinder = surface.Cylinder();
     const double r = cylinder.Radius();
     gp_Ax1 axis = cylinder.Axis();
@@ -5327,14 +5329,17 @@ TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, do
     const gp_Dir zDir = axis.Direction();
     const gp_Dir xDir(radial);
     const gp_Pnt base = axis.Location().Translated(gp_Vec(zDir) * (z0 + pitch / 2));
-    const double half = std::tan(M_PI / 6);  // flank slope: 30 degrees from the radial direction
+    const double half = std::tan(angleDeg * M_PI / 360);  // flank slope: half the thread's angle from the radial
     const double out = 0.15 * depth;          // beyond the surface
     const double sign = shaft ? -1 : 1;       // the groove goes into the material
     auto at = [&](double radius, double dz) {
         return base.Translated(gp_Vec(xDir) * radius + gp_Vec(zDir) * dz);
     };
     const double rOut = r - sign * out, rTip = r + sign * depth;
-    const double wOut = (depth + out) * half, wTip = 0.02 * pitch;
+    // A V (width 0), or a groove that wide at the surface with a flat bottom.
+    const double wTip = width > 0 ? std::max(0.01 * pitch, width / 2 - depth * half) : 0.01 * pitch;
+    const double wOut = width > 0 ? width / 2 + out * half : (depth + out) * half;
+    if (wOut >= pitch / 2) return failed("The groove is wider than the pitch (a smaller depth or angle).");
     BRepBuilderAPI_MakePolygon polygon(at(rOut, -wOut), at(rTip, -wTip), at(rTip, wTip), at(rOut, wOut), true);
     BRepBuilderAPI_MakeFace profile(polygon.Wire(), true);
     if (!profile.IsDone()) return failed("The thread's profile could not be made.");

@@ -2486,7 +2486,7 @@
   }
  },
  "Thread": {
-  "about": "A real thread cut into a cylindrical face: a shaft gets it outside, a hole inside (found by itself). A 60-degree V groove follows a helix of the pitch; depth 0 = the ISO metric depth (0.6134 x pitch); over the whole face, or the length given from its lower end; right-handed unless told. The object is changed in place (or a copy is made).",
+  "about": "A real thread cut into a cylindrical face: a shaft gets it outside, a hole inside (found by itself). A V groove (Angle: 60 degrees for metric threads, 55 for Whitworth...) follows a helix of the pitch; Width 0: a sharp V, otherwise the groove that wide at the surface with a flat bottom; depth 0 = the ISO metric depth (0.6134 x pitch); over the whole face, or the length given from its lower end; right-handed unless told. The object is changed in place (or a copy is made).",
   "tabs": {
    "": {
     "text": "Click the cylindrical face, give the pitch.",

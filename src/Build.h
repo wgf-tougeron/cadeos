@@ -428,7 +428,7 @@ TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& 
 /// A real thread cut into a cylindrical face (a shaft: outside; a hole: inside): a 60-degree V groove along a helix
 /// of that pitch, depth 0 = ISO (0.6134 x pitch), over the face's length (or less), right-handed unless told.
 TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& face, double pitch, double depth, double length,
-                    bool leftHanded, QString* error = nullptr);
+                    bool leftHanded, double angleDeg = 60, double width = 0, QString* error = nullptr);
 
 /// Faces tapered (a draft for molds): each turned by the angle about its line on the neutral plane, so that it leans
 /// away from the pull direction (OpenCascade's draft angle).
