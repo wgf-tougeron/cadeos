@@ -21,6 +21,11 @@
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <AIS_PointCloud.hxx>
 #include <AIS_ViewCube.hxx>
+#include <Prs3d_ShadingAspect.hxx>
+#include <Graphic3d_MaterialAspect.hxx>
+#include <Font_NameOfFont.hxx>
+#include <Prs3d_TextAspect.hxx>
+#include <Prs3d_Text.hxx>
 #include <Prs3d_DatumAspect.hxx>
 #include <Geom_Axis2Placement.hxx>
 #include <AIS_TrihedronOwner.hxx>
@@ -845,6 +850,35 @@ bool Viewer::alwaysHovered(const Handle(AIS_InteractiveObject)& object) const {
     return !object.IsNull() && (object == theViewCube || theCornerNames.count(object.get()));
 }
 
+namespace {
+/// OpenCascade's trihedron (its parts clickable, highlighted one by one) with the former corner trihedron's labels:
+/// a monospaced font 16 high, black, where V3d_Trihedron put them (Z centered above its axis).
+class CornerTrihedron : public AIS_Trihedron {
+public:
+    explicit CornerTrihedron(const Handle(Geom_Axis2Placement)& placement) : AIS_Trihedron(placement) {
+        for (Prs3d_DatumParts part : {Prs3d_DatumParts_XAxis, Prs3d_DatumParts_YAxis, Prs3d_DatumParts_ZAxis})
+            SetLabel(part, "");  // (its own labels: drawn here)
+    }
+protected:
+    void Compute(const Handle(PrsMgr_PresentationManager)& manager, const Handle(Prs3d_Presentation)& prs, const Standard_Integer mode) override {
+        AIS_Trihedron::Compute(manager, prs, mode);
+        Handle(Prs3d_TextAspect) text = new Prs3d_TextAspect;
+        text->SetFont(Font_NOF_ASCII_MONO);
+        text->SetHeight(16);
+        text->SetColor(Quantity_NOC_BLACK);
+        text->Aspect()->SetTextFontAspect(Font_FA_Regular);
+        text->SetHorizontalJustification(Graphic3d_HTA_LEFT);
+        text->SetVerticalJustification(Graphic3d_VTA_BOTTOM);
+        const double scale = 40, rayon = scale / 30.0;  // (V3d_Trihedron at scale 0.1)
+        const gp_Pnt points[3] = {gp_Pnt(scale + 2.0 * rayon, 0.0, -rayon), gp_Pnt(rayon, scale + 3.0 * rayon, 2.0 * rayon),
+                                  gp_Pnt(-2.0 * rayon, 0.5 * rayon, scale + 3.0 * rayon)};
+        const char* labels[3] = {"X", "Y", "Z"};
+        Handle(Graphic3d_Group) group = prs->NewGroup();
+        for (int k = 0; k < 3; ++k) Prs3d_Text::Draw(group, text, TCollection_ExtendedString(labels[k]), points[k]);
+    }
+};
+}  // namespace
+
 void Viewer::setCornerAxes(bool on) {
     for (const auto& o : theCornerObjects) myContext->Remove(o, Standard_False);
     theCornerObjects.clear();
@@ -860,7 +894,7 @@ void Viewer::setCornerAxes(bool on) {
     // The proportions of the former one (V3d_Trihedron at scale 0.1: length 40, tube radius 2 over 30, cone radius 4
     // and length 10, a white ball of radius 4 at the origin, 50 pixels from the corner).
     const double size = 40;
-    Handle(AIS_Trihedron) trihedron = new AIS_Trihedron(new Geom_Axis2Placement(gp::XOY()));
+    Handle(AIS_Trihedron) trihedron = new CornerTrihedron(new Geom_Axis2Placement(gp::XOY()));
     trihedron->SetDatumDisplayMode(Prs3d_DM_Shaded);
     trihedron->SetDrawArrows(Standard_True);
     // (Each setting on its own: OpenCascade refuses some before the trihedron is drawn.)
@@ -884,16 +918,27 @@ void Viewer::setCornerAxes(bool on) {
         aspect->SetAttribute(Prs3d_DatumAttribute_ShadingConeLengthPercent, 0.25);
         aspect->SetAttribute(Prs3d_DatumAttribute_ShadingOriginRadiusPercent, 0.10);
     });
-    attempt([&] { trihedron->SetDatumPartColor(Prs3d_DatumParts_Origin, Quantity_NOC_WHITE); });
-    attempt([&] { trihedron->SetTextColor(Quantity_NOC_BLACK); });
-    const std::pair<Prs3d_DatumParts, Prs3d_DatumParts> parts[] = {{Prs3d_DatumParts_XAxis, Prs3d_DatumParts_XArrow},
-                                                                   {Prs3d_DatumParts_YAxis, Prs3d_DatumParts_YArrow},
-                                                                   {Prs3d_DatumParts_ZAxis, Prs3d_DatumParts_ZArrow}};
-    const Quantity_Color colors[] = {Quantity_NOC_RED, Quantity_NOC_GREEN, Quantity_NOC_BLUE1};
-    for (int k = 0; k < 3; ++k) {
-        attempt([&] { trihedron->SetDatumPartColor(parts[k].first, colors[k]); });
-        attempt([&] { trihedron->SetDatumPartColor(parts[k].second, colors[k]); });
-    }
+    // The former material: no shine (specular black), its own colors, no environment map; pure red, green, blue, a
+    // white ball.
+    attempt([&] {
+        Graphic3d_MaterialAspect matte;
+        matte.SetSpecularColor(Quantity_NOC_BLACK);
+        matte.SetMaterialType(Graphic3d_MATERIAL_ASPECT);
+        const Handle(Prs3d_DatumAspect) aspect = trihedron->Attributes()->DatumAspect();
+        const std::pair<Prs3d_DatumParts, Quantity_Color> parts[] = {
+            {Prs3d_DatumParts_Origin, Quantity_NOC_WHITE},
+            {Prs3d_DatumParts_XAxis, Quantity_NOC_RED}, {Prs3d_DatumParts_XArrow, Quantity_NOC_RED},
+            {Prs3d_DatumParts_YAxis, Quantity_NOC_GREEN}, {Prs3d_DatumParts_YArrow, Quantity_NOC_GREEN},
+            {Prs3d_DatumParts_ZAxis, Quantity_NOC_BLUE}, {Prs3d_DatumParts_ZArrow, Quantity_NOC_BLUE}};
+        for (const auto& [part, color] : parts) {
+            const Handle(Prs3d_ShadingAspect)& shading = aspect->ShadingAspect(part);
+            if (shading.IsNull()) continue;
+            shading->SetMaterial(matte);
+            shading->SetColor(color);
+            shading->Aspect()->SetTextureMapOn();
+            shading->Aspect()->SetInteriorStyle(Aspect_IS_SOLID);
+        }
+    });
     myContext->Redisplay(trihedron, Standard_False);
     theCornerObjects.push_back(trihedron);
     theCornerNames[trihedron.get()] = "";  // (its part: the owner's datum part)
