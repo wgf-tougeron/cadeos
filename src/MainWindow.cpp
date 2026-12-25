@@ -72,6 +72,7 @@
 #include <BRepBndLib.hxx>
 #include <ElSLib.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
 #include <GProp_PrincipalProps.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepTools.hxx>
@@ -6555,6 +6556,8 @@ void MainWindow::finishOperation(bool accept) {
         for (int k : myOpChannels)
             if (k != myActiveChannel) myChannels[k] = Channel();
     myOpChannels.clear();
+    if (accept && myOp == Op::Draft && !myDraftFaceColors.empty()) applyDraftColors();
+    myDraftFaceColors.clear();
     // New sketch: OK makes no object, it starts drawing on the chosen plane.
     if (myOp == Op::Sketch) {
         if (accept && mySketchPlaneChoice) {
@@ -7816,6 +7819,31 @@ void MainWindow::reanchorGrab(const std::optional<gp_Pnt>& start) {
 }
 
 /// Applies a new color (the geometry is unchanged).
+/// Draft analysis' OK: each face of the objects analyzed colored by its draft (red undercut, yellow too little, green),
+/// on the objects themselves or (Make a copy) on copies of them.
+void MainWindow::applyDraftColors() {
+    const bool copy = myOpPanel && myOpPanel->hasOption("copy") && myOpPanel->option("copy");
+    for (const auto& [part, faces] : myDraftFaceColors) {
+        Part* target = part;
+        if (copy) {
+            auto c = std::make_unique<Part>();
+            const TopoDS_Shape shape = BRepBuilderAPI_Copy(part->shape).Shape();  // (the same face numbering)
+            c->kind = kindFor(shape);
+            c->color = part->color;
+            c->setShape(shape);
+            c->name = nextName(part->name + "_draft");
+            for (const auto& [index, rgb] : faces) c->subColors[{int(TopAbs_FACE), index}] = rgb;
+            placeAtTarget(insertPart(std::move(c), targetCollection()));
+            continue;
+        }
+        if (isLocked(target)) continue;
+        for (const auto& [index, rgb] : faces) target->subColors[{int(TopAbs_FACE), index}] = rgb;
+        recolor(target);
+    }
+    updateVisibility();
+    setModified(true);
+}
+
 void MainWindow::recolor(Part* part) {
     DLOG_SLOW("MainWindow::recolor");
     refreshGeometry(part, [] {});  // the overlays follow the colors too
@@ -10746,7 +10774,7 @@ void MainWindow::startOp(Op op) {
     // is a new object (moves: the objects stay, copies move).
     if (op == Op::Translation || op == Op::Rotation || op == Op::MoveTo || op == Op::Scale || op == Op::Mirror ||
         op == Op::Split || op == Op::Fillet || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
-        op == Op::AddSubShapes || op == Op::Cut || op == Op::ReverseEdges || op == Op::MergeFaces || op == Op::Flange || op == Op::Bend || op == Op::Hollow || op == Op::Thread || op == Op::Taper || op == Op::Hole)
+        op == Op::AddSubShapes || op == Op::Cut || op == Op::ReverseEdges || op == Op::MergeFaces || op == Op::Flange || op == Op::Bend || op == Op::Hollow || op == Op::Thread || op == Op::Taper || op == Op::Hole || op == Op::Draft)
         // Add / Remove sub-shapes: never a copy by default (issue 104).
         p->addOption(-1, "copy", "Make a copy",
                      op == Op::AddSubShapes || op == Op::RemoveSubShapes ? false  // (Split: the default, issue 203)
@@ -12346,6 +12374,38 @@ void MainWindow::updateOpNow() {
                 else ++flat, colors.push_back(QColor(240, 200, 30));
             }
             showColorMesh(map.nodes, map.triangles, map.normals, colors);
+            // Each face's worst draft (sampled), for OK: the faces of the objects colored (red undercut, yellow too
+            // little, green fine), so that they are found again in Taper faces.
+            myDraftFaceColors.clear();
+            for (const TopoDS_Shape& sh : shapes) {
+                int index = 0;
+                Part* owner = wholePartOf(sh);
+                if (!owner) owner = subShapeOwner(sh, index);
+                if (!owner) continue;
+                const TopTools_IndexedMapOfShape& faces = subShapeMap(owner, TopAbs_FACE);
+                for (TopExp_Explorer ex(sh, TopAbs_FACE); ex.More(); ex.Next()) {
+                    const TopoDS_Face& face = TopoDS::Face(ex.Current());
+                    BRepAdaptor_Surface surface(face);
+                    double u0, u1, v0, v1;
+                    BRepTools::UVBounds(face, u0, u1, v0, v1);
+                    BRepTopAdaptor_FClass2d inside(face, 1e-7);
+                    double worst = 90;
+                    for (int i = 0; i <= 6; ++i)
+                        for (int j = 0; j <= 6; ++j) {
+                            const double u = u0 + (u1 - u0) * (0.02 + 0.96 * i / 6), v = v0 + (v1 - v0) * (0.02 + 0.96 * j / 6);
+                            if (inside.Perform(gp_Pnt2d(u, v)) == TopAbs_OUT) continue;
+                            BRepLProp_SLProps props(surface, u, v, 1, 1e-9);
+                            if (!props.IsNormalDefined()) continue;
+                            gp_Dir n = props.Normal();
+                            if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+                            worst = std::min(worst, std::asin(std::clamp(n.Dot(gp_Dir(d)), -1.0, 1.0)) * 180 / M_PI);
+                        }
+                    const int k = faces.FindIndex(face);
+                    if (k == 0) continue;
+                    const quint32 rgb = worst >= minDraft ? 0x3cb44b : worst <= -minDraft ? 0xdc3228 : 0xf0c81e;
+                    myDraftFaceColors[owner][k] = rgb;
+                }
+            }
             const double total = std::max<size_t>(1, map.values.size());
             analysis = QString("Green: draft of %1\u00b0 or more (%2%); yellow: less (%3%); red: undercut (%4%). Draft from "
                                "%5\u00b0 to %6\u00b0.").arg(NumberEdit::format(minDraft))

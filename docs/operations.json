@@ -4142,7 +4142,7 @@
   }
  },
  "Draft analysis": {
-  "about": "Molds: can the faces leave the mold along a pull direction?",
+  "about": "Molds: can the faces leave the mold along a pull direction? On OK each face of the objects keeps the color of its worst part (red: an undercut somewhere, yellow: too little draft, green: fine), on the objects themselves or on copies (Make a copy): the faces to correct with Taper faces are found again.",
   "tabs": {
    "": {
     "text": "The faces colored by their draft angle for the direction (DX, DY, DZ, or an edge): green at least the minimum draft, yellow less, red undercut. The parting line: New edge, Silhouette.",

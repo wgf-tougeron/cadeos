@@ -1375,6 +1375,8 @@ private:
     Handle(AIS_Shape) addOpMark(const TopoDS_Shape& shape, const Quantity_Color& color, double width,
                                 int mode = AIS_WireFrame);
     void clearOpMarks();
+    std::map<Part*, std::map<int, quint32>> myDraftFaceColors;  // Draft analysis: per object, its faces' colors
+    void applyDraftColors();
     void showOperationError(const QString& text);
     void selectByName(const QString& name);  // a shape named in a result (Box_1:edge_3): selected  // an operation panel's error, in the popup too
     qint64 myExampleEdit = 0;  // Try it: the result to open by Edit once the example is made
