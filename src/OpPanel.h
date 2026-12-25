@@ -158,6 +158,9 @@ public:
     int currentTab() const;  // -1 without tabs
     void setCurrentTab(int tab);
     QString currentTabLabel() const;  // empty without tabs
+    int tabIndexOf(const QString& label) const;  // -1: no such tab
+    /// Fields of different tabs holding the same thing (New face's edges): their content goes with a change of tab.
+    void setTabCarry(const QStringList& fields) { myTabCarry = fields; }
     /// The input fields shown (common ones, then the current tab's) and what they hold.
     struct FieldInputs {
         QString name, label;
@@ -323,6 +326,7 @@ private:
     int myTabWheel = 0;  // wheel steps not yet turned into a tab scroll
     std::vector<QWidget*> myPages;
     QLabel* myStatus = nullptr;
+    QStringList myTabCarry;
     bool myStatusError = false;
     QLineEdit* myName = nullptr;
     QLineEdit* myFolder = nullptr;

@@ -568,8 +568,24 @@ void OpPanel::finish() {
         if (v.widget) v.widget->installEventFilter(this);  // clicked or focused: no field active
     // Another tab: its fields start empty (the common ones are kept, and the secondary ones: their defaults).
     connect(myTabs, &QTabWidget::currentChanged, this, [this] {
+        // A carried field's content (the first one holding something) goes to the new tab's field.
+        Field* carriedFrom = nullptr;
         for (auto& f : myFields)
-            if (f->tab >= 0 && !f->spec.secondary) {
+            if (myTabCarry.contains(f->spec.name) && !f->shapes.empty() && f->tab != currentTab()) carriedFrom = f.get();
+        std::vector<TopoDS_Shape> carriedShapes;
+        QStringList carriedNames;
+        auto carriedIds = carriedFrom ? carriedFrom->ids : decltype(carriedFrom->ids)();
+        if (carriedFrom) carriedShapes = carriedFrom->shapes, carriedNames = carriedFrom->names;
+        for (auto& f : myFields)
+            if (carriedFrom && myTabCarry.contains(f->spec.name) && f->tab == currentTab() && f.get() != carriedFrom) {
+                f->shapes = carriedShapes;
+                f->names = carriedNames;
+                f->ids = carriedIds;
+                carriedFrom = nullptr;
+                break;
+            }
+        for (auto& f : myFields)
+            if (f->tab >= 0 && !f->spec.secondary && !(myTabCarry.contains(f->spec.name) && f->tab == currentTab())) {
                 f->shapes.clear();
                 f->names.clear();
                 f->ids.clear();
@@ -594,6 +610,12 @@ int OpPanel::currentTab() const {
 
 void OpPanel::setCurrentTab(int tab) {
     if (tab != currentTab()) myTabs->setCurrentIndex(tab);
+}
+
+int OpPanel::tabIndexOf(const QString& label) const {
+    for (int i = 0; i < myTabs->count(); ++i)
+        if (myTabs->tabText(i).remove('&') == label) return i;
+    return -1;
 }
 
 QString OpPanel::currentTabLabel() const {

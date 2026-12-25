@@ -199,7 +199,8 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     if (!myInPlace.empty()) e["inPlace"] = true;
     // The remake (the operation again, by field and uid): always in the journal (Make parametric takes it
     // later), on the objects made only when parametric.
-    QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"inputs", remakeInputs}, {"values", values}};
+    QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"tabLabel", p->currentTabLabel()}, {"inputs", remakeInputs},
+                  {"values", values}};
     if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
     // Fillet (variable radius), chamfer: each contour's table, in the contours' order.
     if (myOp == Op::Fillet && p->currentTab() == 1) {
@@ -704,7 +705,8 @@ void MainWindow::redoJournalEntry(int index) {
         if (op == Op::Primitive && !prim::kindFromId(e["prim"].toString(), myPrimKind)) return;
         startOp(op);
         if (!myOpPanel) return;
-        const int tab = e["tabIndex"].toInt(-1);
+        int tab = myOpPanel->tabIndexOf(e["tab"].toString());  // (by its label: tabs may be reordered)
+        if (tab < 0) tab = e["tabIndex"].toInt(-1);
         if (tab >= 0) myOpPanel->setCurrentTab(tab);
         myOpPanel->applyValues(e["values"].toArray());
         updateOp();

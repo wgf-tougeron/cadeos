@@ -271,7 +271,11 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
     }
     myMouseModeDone = true;  // no mouse mode: the values are the remake's
     myPointLive = false;
-    const int tab = r["tab"].toInt(-1);
+    int tab = r.contains("tabLabel") ? p->tabIndexOf(r["tabLabel"].toString()) : -1;  // (by its label: tabs may move)
+    if (tab < 0) {
+        tab = r["tab"].toInt(-1);
+        if (name == "New face" && tab >= 1 && tab <= 2) tab = 3 - tab;  // (older: Edges, Points, Tangent, On a face)
+    }
     if (tab >= 0) p->setCurrentTab(tab);
     for (const auto& [field, shapes] : inputs)
         if (!p->setFieldShapes(field, shapes, &error)) {

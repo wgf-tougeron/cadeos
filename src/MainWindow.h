@@ -834,9 +834,11 @@ private:
         int chosen = -1;
     };
     std::map<const void*, TangentChoice> myTangentChoices;
+    int myTangentPickRow = -1;  // New face, Tangent: the row whose face is being picked
+    QString myTangentPickError;  // New face, Tangent: a face picked that does not hold its edge (said until the next pick)
     /// Per contour edge, its tangent face (null: none): the table's choices (the user), else the supports field's
     /// (agents, Update); also written into the supports field (journal, Update).
-    std::vector<TopoDS_Shape> tangentSupports(const std::vector<TopoDS_Shape>& edges);
+    std::vector<TopoDS_Shape> tangentSupports(const std::vector<TopoDS_Shape>& edges, QString* error = nullptr);
     void updateTangentTable(const std::vector<TopoDS_Shape>& edges, const QStringList& names);
     bool myGrabIso = false;  // New edge from a face: the mouse mode moves the iso-line (issue 225)
     void updateIsoGrab(const QPoint& pixel);
