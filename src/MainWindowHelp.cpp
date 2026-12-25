@@ -4,6 +4,9 @@
 #include "OpPanel.h"
 #include "Viewer.h"
 
+#include <Graphic3d_Camera.hxx>
+#include <V3d_View.hxx>
+
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -66,7 +69,7 @@ QJsonValue substitute(const QJsonValue& v, const std::vector<qint64>& made) {
 }
 }  // namespace
 
-bool MainWindow::tryExample(const QString& title, const QString& tab, QString& error, bool open) {
+bool MainWindow::tryExample(const QString& title, const QString& tab, QString& error, bool open, bool withoutLast) {
     const QJsonObject entry = operationHelp()[title].toObject()["tabs"].toObject()[tab].toObject();
     const QJsonArray steps = entry["example"].toArray();
     if (steps.isEmpty()) {
@@ -83,11 +86,12 @@ bool MainWindow::tryExample(const QString& title, const QString& tab, QString& e
     pauseViews();  // (each step would redraw the views: drawn once, at the end)
     std::vector<qint64> made;
     bool ok = true;
-    for (int i = 0; i < steps.size() && ok; ++i) {
+    const int count = withoutLast ? int(steps.size()) - 1 : int(steps.size());
+    for (int i = 0; i < count && ok; ++i) {
         QJsonObject args = substitute(steps[i], made).toObject();
         args["folder"] = path;
         args["help"] = true;
-        const bool last = i + 1 == steps.size();
+        const bool last = !withoutLast && i + 1 == steps.size();
         // The last step: published, then opened again by Edit (Cancel keeps it); an analysis (nothing made): left
         // open as it is.
         static const QStringList analyses{"Draft analysis", "Interferences"};
@@ -187,6 +191,16 @@ void MainWindow::showOperationHelp(int current) {
         label->setWordWrap(true);
         label->setTextFormat(Qt::RichText);
         v->addWidget(label);
+        QPixmap inputs(":/docs/images/" + helpSlug(title, tab) + "-inputs.png");
+        if (!inputs.isNull()) {  // the inputs alone first (the result may hide them)
+            auto* picture = new QLabel;
+            picture->setPixmap(inputs.scaledToWidth(std::min(inputs.width(), 520), Qt::SmoothTransformation));
+            picture->setAlignment(Qt::AlignCenter);
+            v->addWidget(picture);
+            auto* c = new QLabel("<i>Before:</i>");
+            c->setAlignment(Qt::AlignCenter);
+            v->addWidget(c);
+        }
         QPixmap image(":/docs/images/" + helpSlug(title, tab) + ".png");
         if (!image.isNull()) {
             auto* picture = new QLabel;
@@ -259,9 +273,31 @@ void MainWindow::makeDocImages(const QString& dir) {
                 continue;
             }
             QApplication::processEvents();
-            const QImage image = myViewer->image(900);
-            image.save(QDir(dir).filePath(helpSlug(op.key(), tab.key()) + ".png"));
+            // No axes, no orientation cube, a transparent background (the user's choice for the doc).
+            const QString slug = helpSlug(op.key(), tab.key());
+            myViewer->image(false, Viewer::ImageBackground::Transparent, false).save(QDir(dir).filePath(slug + ".png"));
             ++made;
+            finishOperation(false);
+            // The inputs alone (every step but the last), framed the same: seen before the result hides them.
+            if (tab.value().toObject()["example"].toArray().size() > 1) {
+                Handle(Graphic3d_Camera) camera = new Graphic3d_Camera();
+                camera->Copy(myViewer->view()->Camera());
+                myModified = false;
+                newStudy();
+                setViewSize(myViewer, QSize(900, 560));
+                QApplication::processEvents();
+                for (const auto& up : myParts)
+                    if (isViewAid(up->kind) || up->name.startsWith("O")) setPartVisible(up.get(), false);
+                updateVisibility();
+                if (tryExample(op.key(), tab.key(), error, true, true)) {
+                    myViewer->view()->Camera()->Copy(camera);
+                    myViewer->view()->Redraw();
+                    QApplication::processEvents();
+                    myViewer->image(false, Viewer::ImageBackground::Transparent, false).save(QDir(dir).filePath(slug + "-inputs.png"));
+                }
+                finishOperation(false);
+            }
+            continue;
             finishOperation(false);
         }
     }

@@ -26,14 +26,74 @@
     "text": "From a point clicked (its base corner) and its three sizes.",
     "fields": {
      "at": "A point: the corner."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "tab": "Point",
+      "values": {
+       "dx": 1,
+       "dy": 1,
+       "dz": 1
+      },
+      "inputs": {
+       "at": [
+        "$1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box at a point."
    },
    "Two points": {
     "text": "Between two opposite corners, clicked or made on the fly (G): handy to fit a box exactly between existing points.",
     "fields": {
      "corner1": "A corner.",
      "corner2": "The opposite corner (the sizes follow)."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0.6
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "tab": "Two points",
+      "inputs": {
+       "corner1": [
+        "$1"
+       ],
+       "corner2": [
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box between two corners."
    }
   },
   "values": {
@@ -214,7 +274,49 @@
     "fields": {
      "from": "The start of the vector.",
      "to": "Its end."
-    }
+    },
+    "example": [
+     {
+      "op": "New disk",
+      "tab": "Center + radius",
+      "values": {
+       "radius": 0.5
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 1
+      }
+     },
+     {
+      "op": "Extrusion",
+      "tab": "Two points",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "from": [
+        "$2"
+       ],
+       "to": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A disk extruded from one point to another."
    },
    "Normal": {
     "text": "Each face along its own normal, by a distance: for faces that are not flat or not facing the same way, a skin of constant thickness.",
@@ -502,7 +604,52 @@
      "dirY": "Y component.",
      "dirZ": "Z component.",
      "dirAngle": "The angle turned, in degrees."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "inputs": {
+       "at": [
+        "$1"
+       ]
+      },
+      "values": {
+       "plane": "ZX",
+       "width": 0.5,
+       "height": 0.4,
+       "filled": true
+      }
+     },
+     {
+      "op": "Revolution",
+      "tab": "Point + direction",
+      "inputs": {
+       "shapes": [
+        "$2"
+       ],
+       "point": [
+        "O"
+       ]
+      },
+      "values": {
+       "dirX": 0,
+       "dirY": 0,
+       "dirZ": 1,
+       "dirAngle": 270
+      },
+      "open": true
+     }
+    ],
+    "caption": "A rectangle turned 270 degrees about Z."
    }
   },
   "values": {
@@ -550,7 +697,32 @@
     }
    },
    "Variable radius": {
-    "text": "Each contour with its own law: positions along it (0 to 1) and their radii, in its table (the radius goes smoothly from one to the next). For 2D corners: one radius per point."
+    "text": "Each contour with its own law: positions along it (0 to 1) and their radii, in its table (the radius goes smoothly from one to the next). For 2D corners: one radius per point.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Fillet",
+      "tab": "Variable radius",
+      "inputs": {
+       "shape": [
+        "$1"
+       ],
+       "edges": [
+        "$1:edge_6"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box's edge rounded, its radius varying along it (the table)."
    }
   },
   "fields": {
@@ -572,52 +744,244 @@
       "primitive": "box",
       "values": {
        "dx": 2,
-       "dy": 1,
-       "dz": 0.6
+       "dy": 2,
+       "dz": 1,
+       "z": -0.5
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 0.8,
-       "y": -0.3,
-       "z": -0.3
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 1.3,
-       "y": -0.3,
-       "z": 0.9
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 1.3,
-       "y": 1.3,
-       "z": 0.9
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 0.8,
-       "y": 1.3,
-       "z": -0.3
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
       }
      },
      {
-      "op": "New face",
-      "tab": "Points",
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
       "inputs": {
        "points": [
         "$2",
         "$3",
         "$4",
-        "$5"
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25",
+        "$26"
        ]
+      },
+      "values": {
+       "grid": 8
       }
      },
      {
@@ -628,12 +992,13 @@
         "$1"
        ],
        "tools": [
-        "$6"
+        "$27"
        ]
-      }
+      },
+      "open": true
      }
     ],
-    "caption": "A box cut in two by a slanted face.",
+    "caption": "A block split by a wavy surface (fitted to points).",
     "fields": {
      "tools": "The cutting shapes (faces, solids, planes...); the shapes are cut where they meet them, nothing removed."
     }
@@ -811,7 +1176,52 @@
     "text": "Profiles given as wires (closed ones make a solid-like skin: a tube, a bottle...).",
     "fields": {
      "wires": "The profiles: wires, in order (closed wires give a closed surface)."
-    }
+    },
+    "example": [
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "values": {
+       "width": 2,
+       "height": 1,
+       "filled": false
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.25,
+       "z": 1
+      }
+     },
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "inputs": {
+       "at": [
+        "$2"
+       ]
+      },
+      "values": {
+       "width": 1,
+       "height": 0.5,
+       "filled": false
+      }
+     },
+     {
+      "op": "New filling",
+      "tab": "Wires",
+      "inputs": {
+       "wires": [
+        "$1",
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A surface through two rectangular wires."
    }
   },
   "fields": {
@@ -867,14 +1277,90 @@
     },
     "values": {
      "distance": "How far along it (0: the edge's own length)."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Translation",
+      "tab": "Vector",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "vector": [
+        "OX"
+       ]
+      },
+      "values": {
+       "distance": 2.5,
+       "copy": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A copy of a box moved 2.5 along OX."
    },
    "Two points": {
     "text": "From one point to another.",
     "fields": {
      "from": "From this point...",
      "to": "...to this one."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 2,
+       "z": 1
+      }
+     },
+     {
+      "op": "Translation",
+      "tab": "Two points",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "from": [
+        "$2"
+       ],
+       "to": [
+        "$3"
+       ]
+      },
+      "values": {
+       "copy": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A copy of a box moved from one point to another."
    },
    "Position": {
     "text": "A reference point (default: the shapes' center) brought to given coordinates, or onto a target point.",
@@ -886,7 +1372,35 @@
      "x": "Where the reference goes: X.",
      "y": "Y.",
      "z": "Z."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Translation",
+      "tab": "Position",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "x": 3,
+       "y": 1,
+       "z": 1,
+       "copy": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A copy of a box whose center goes to (3, 1, 1)."
    }
   }
  },
@@ -974,13 +1488,78 @@
     "text": "Around a straight edge (a half turn).",
     "fields": {
      "axis": "A straight edge: turned half a turn about it."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6,
+       "x": 0.5
+      }
+     },
+     {
+      "op": "Mirror",
+      "tab": "Axis",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "axis": [
+        "OZ"
+       ]
+      },
+      "values": {
+       "copy": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A copy of a box turned half a turn about Z."
    },
    "Point": {
     "text": "Through a point (every point sent to the other side).",
     "fields": {
      "point": "A point: everything sent through it to the other side."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.5,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "Mirror",
+      "tab": "Point",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "point": [
+        "$2"
+       ]
+      },
+      "values": {
+       "copy": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A copy of a box sent through a point."
    }
   }
  },
@@ -1016,10 +1595,60 @@
     "caption": "Two edges of a box chamfered."
    },
    "Two distances": {
-    "text": "A distance on each face (the reference face, tinted, takes the first one; &lt; &gt; exchanges them)."
+    "text": "A distance on each face (the reference face, tinted, takes the first one; &lt; &gt; exchanges them).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Chamfer",
+      "tab": "Two distances",
+      "inputs": {
+       "shape": [
+        "$1"
+       ],
+       "edges": [
+        "$1:edge_6"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box's edge chamfered with two distances."
    },
    "Distance and angle": {
-    "text": "A distance on the reference face and the bevel's angle."
+    "text": "A distance on the reference face and the bevel's angle.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Chamfer",
+      "tab": "Distance and angle",
+      "inputs": {
+       "shape": [
+        "$1"
+       ],
+       "edges": [
+        "$1:edge_6"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box's edge chamfered by a distance and an angle."
    }
   },
   "fields": {
@@ -1107,7 +1736,36 @@
      "dirY": "Y component.",
      "dirZ": "Z component.",
      "dirAngle": "The angle, in degrees."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Rotation",
+      "tab": "Point + direction",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "dirX": 0,
+       "dirY": 0,
+       "dirZ": 1,
+       "dirAngle": 45,
+       "copy": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A copy of a box turned 45 degrees about its center's vertical."
    }
   }
  },
@@ -1150,7 +1808,35 @@
      "fx": "Factor along X.",
      "fy": "Factor along Y.",
      "fz": "Factor along Z."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Scale",
+      "tab": "X, Y, Z",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "fx": 1,
+       "fy": 2,
+       "fz": 0.5,
+       "copy": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A copy of a box twice as deep and half as high."
    },
    "Along an axis": {
     "text": "Stretched along one direction only, from the plane through the center normal to the axis.",
@@ -1159,7 +1845,34 @@
     },
     "values": {
      "axisFactor": "The factor along that direction (across it: unchanged)."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 1
+      }
+     },
+     {
+      "op": "Scale",
+      "tab": "Along an axis",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "axis": [
+        "OZ"
+       ]
+      },
+      "values": {
+       "axisFactor": 2,
+       "copy": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A sphere stretched twice along Z."
    }
   },
   "fields": {
@@ -1266,7 +1979,55 @@
     "text": "A flat polygon through points, in order.",
     "fields": {
      "points": "Three points or more, in order around the face (a polygon)."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0.4
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0.4
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A face through four points."
    },
    "Tangent": {
     "text": "A closed contour of edges (any number), tangent along each edge to a face it lies on (chosen in the table: the shown faces the edge lies on).",
@@ -1274,14 +2035,86 @@
      "contour": "The edges of the closed contour (any number), in order around it.",
      "supports": "(Filled by the table: the faces the edges are tangent to.)",
      "tangentPick": "(The table's pick: the next face clicked.)"
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Tangent",
+      "inputs": {
+       "contour": [
+        "$1:edge_2",
+        "$1:edge_10",
+        "$1:edge_6",
+        "$1:edge_12"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A face filling the top contour of a box (no tangency picked)."
    },
    "On a face": {
     "text": "A piece of a face's surface, bounded by new contours (edges or wires; not exactly on it: projected).",
     "fields": {
      "surfaceFace": "The face whose surface is used.",
      "boundary": "The contour(s): closed, the first one outside, the others holes."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.2,
+       "y": 0,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New circle",
+      "tab": "Center + radius",
+      "inputs": {
+       "center": [
+        "$2"
+       ],
+       "axis": [
+        "OX"
+       ]
+      },
+      "values": {
+       "radius": 0.3
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "On a face",
+      "inputs": {
+       "surfaceFace": [
+        "$1:face_1"
+       ],
+       "boundary": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A circle projected onto a cylinder's wall bounds a piece of it."
    }
   }
  },
@@ -1351,17 +2184,495 @@
      "iso": "Which parameter stays constant: U (the curve runs along V) or V (along U).",
      "position": "Where, from 0 to 1 of the face's U (or V) bounds.",
      "trim": "Only the parts inside the face (holes left out); unchecked: the whole iso-curve of the surface."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "From face",
+      "inputs": {
+       "faces": [
+        "$26"
+       ]
+      },
+      "values": {
+       "position": 0.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "An iso-line across a wavy face."
    },
    "Offset on face": {
     "text": "A curve on a face at a constant distance from an edge on it, measured on the surface (bands, fillet borders, parallel cuts).",
     "example": [
      {
-      "op": "New primitive",
-      "primitive": "cylinder",
+      "op": "New point",
       "values": {
-       "p0": 1,
-       "p1": 1
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
       }
      },
      {
@@ -1369,18 +2680,19 @@
       "tab": "Offset on face",
       "inputs": {
        "offsetEdge": [
-        "$1:edge_1"
+        "$26:edge_1"
        ],
        "offsetFace": [
-        "$1:face_1"
+        "$26"
        ]
       },
       "values": {
-       "offsetDistance": 0.3
-      }
+       "offsetDistance": 0.4
+      },
+      "open": true
      }
     ],
-    "caption": "A circle 0.3 below a cylinder's top, measured on its wall.",
+    "caption": "A curve 0.4 from a wavy face's border, measured on the face.",
     "fields": {
      "offsetEdge": "The edge to offset (it must lie on the face).",
      "offsetFace": "The face it lies on; the new edge lies on it too."
@@ -1395,9 +2707,10 @@
     "example": [
      {
       "op": "New primitive",
-      "primitive": "sphere",
+      "primitive": "torus",
       "values": {
-       "p0": 1
+       "p0": 1,
+       "p1": 0.35
       }
      },
      {
@@ -1407,10 +2720,16 @@
        "silhouetteShapes": [
         "$1"
        ]
-      }
+      },
+      "values": {
+       "silX": 1,
+       "silY": 0.3,
+       "silZ": 0.6
+      },
+      "open": true
      }
     ],
-    "caption": "A sphere's silhouette for Z: its equator.",
+    "caption": "A torus' outline seen from a slanted direction.",
     "fields": {
      "silhouetteShapes": "The faces (or objects: all their faces) whose outline is wanted."
     },
@@ -1430,7 +2749,32 @@
     "text": "Edges (or wires) in any order, joined where their ends meet (within the tolerance); pieces apart: several wires in a folder.",
     "fields": {
      "edges": "The edges (any order)."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New wire",
+      "tab": "Edges",
+      "inputs": {
+       "edges": [
+        "$1:edge_2",
+        "$1:edge_10",
+        "$1:edge_6",
+        "$1:edge_12"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The four top edges of a box joined into a wire."
    },
    "Points": {
     "text": "A polyline through points, in order; Closed: back to the first one.",
@@ -1648,14 +2992,65 @@
     },
     "values": {
      "position": "Where along the edges: 0 at the start of the first one, 1 at the end of the last one, 0.5 half way."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "tab": "On edge",
+      "inputs": {
+       "edges": [
+        "$1:edge_9"
+       ]
+      },
+      "values": {
+       "position": 0.3
+      },
+      "open": true
+     }
+    ],
+    "caption": "A point at 0.3 of a box's edge."
    },
    "On face": {
     "text": "At relative U, V (0 to 1) of a face's parameters.",
     "values": {
      "u": "U, from 0 to 1 across the face's U bounds.",
      "v": "V, from 0 to 1 across the face's V bounds."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "tab": "On face",
+      "inputs": {
+       "face": [
+        "$1:face_6"
+       ]
+      },
+      "values": {
+       "u": 0.3,
+       "v": 0.7
+      },
+      "open": true
+     }
+    ],
+    "caption": "A point on a box's top at U 0.3, V 0.7."
    }
   }
  },
@@ -1663,7 +3058,51 @@
   "about": "Faces whose edges meet (within the tolerance) joined: they share their edges (a shell, a solid when closed).",
   "tabs": {
    "": {
-    "text": "One object: sewn in place (or a copy); several: sewn together into a new object. Non-manifold: an edge may join more than two faces."
+    "text": "One object: sewn in place (or a copy); several: sewn together into a new object. Non-manifold: an edge may join more than two faces.",
+    "example": [
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "values": {
+       "width": 1,
+       "height": 1,
+       "filled": true
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "inputs": {
+       "at": [
+        "$2"
+       ]
+      },
+      "values": {
+       "width": 1,
+       "height": 1,
+       "filled": true
+      }
+     },
+     {
+      "op": "Sewing",
+      "inputs": {
+       "shapes": [
+        "$1",
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "Two squares sewn along their common edge."
    }
   },
   "values": {
@@ -1680,7 +3119,55 @@
     },
     "values": {
      "copyEdges": "A new object; unchecked: merged in place in their object."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New wire",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "Merge",
+      "tab": "Edges",
+      "inputs": {
+       "edges": [
+        "$4"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A wire of two edges on one line, merged into one edge."
    },
    "Faces": {
     "text": "Neighbouring faces on one surface (coplanar, the same cylinder...) made one face; Merge edges too: edges on one curve one edge. Faces of one object: in place; of several objects: sewn together into a new object.",
@@ -1689,7 +3176,60 @@
     },
     "values": {
      "mergeEdges": "Edges lying on one curve are merged too."
-    }
+    },
+    "example": [
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "values": {
+       "width": 1,
+       "height": 1,
+       "filled": true
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "values": {
+       "width": 1,
+       "height": 1,
+       "filled": true
+      },
+      "inputs": {
+       "at": [
+        "$2"
+       ]
+      }
+     },
+     {
+      "op": "Sewing",
+      "inputs": {
+       "shapes": [
+        "$1",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "Merge",
+      "tab": "Faces",
+      "inputs": {
+       "faces": [
+        "$4"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "Two squares sewn side by side, merged into one face."
    }
   }
  },
@@ -1701,13 +3241,59 @@
     "fields": {
      "point": "A point of the plane (default: the origin).",
      "normal": "A straight edge: its normal."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New plane",
+      "tab": "Point + normal",
+      "inputs": {
+       "point": [
+        "$1"
+       ],
+       "normal": [
+        "OZ"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A plane through a point, normal to Z."
    },
    "On a face": {
     "text": "The plane of planar faces (one each).",
     "fields": {
      "faces": "Planar faces: a plane through each."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New plane",
+      "tab": "On a face",
+      "inputs": {
+       "faces": [
+        "$1:face_2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The plane of a box's side."
    },
    "Three points": {
     "text": "Through three points.",
@@ -1715,7 +3301,50 @@
      "point1": "A first point.",
      "point2": "A second one.",
      "point3": "A third one (not on the line of the first two)."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0.6
+      }
+     },
+     {
+      "op": "New plane",
+      "tab": "Three points",
+      "inputs": {
+       "point1": [
+        "$1"
+       ],
+       "point2": [
+        "$2"
+       ],
+       "point3": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The plane through three points."
    }
   },
   "values": {
@@ -1726,13 +3355,317 @@
   "about": "Shapes brought onto a face or an edge.",
   "tabs": {
    "On a face": {
-    "text": "Points: their closest points on it; edges and wires: projected along the face's normal."
+    "text": "Points: their closest points on it; edges and wires: projected along the face's normal.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "op": "New circle",
+      "tab": "Center + radius",
+      "inputs": {
+       "center": [
+        "$27"
+       ]
+      },
+      "values": {
+       "radius": 0.6
+      }
+     },
+     {
+      "op": "Projection",
+      "tab": "On a face",
+      "inputs": {
+       "shapes": [
+        "$28"
+       ],
+       "face": [
+        "$26"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A circle projected onto a wavy face."
    },
    "On an edge": {
     "text": "Points: their closest points on the edge.",
     "fields": {
      "edge": "The edge the vertices are projected onto (the closest point of it)."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": -1,
+       "z": 1
+      }
+     },
+     {
+      "op": "Projection",
+      "tab": "On an edge",
+      "inputs": {
+       "shapes": [
+        "$2"
+       ],
+       "edge": [
+        "$1:edge_10"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A point projected onto a box's edge."
    }
   }
  },
@@ -1740,7 +3673,28 @@
   "about": "Sub-shapes taken out of their objects into a new object (faces of a solid: a shell...); the objects keep the rest.",
   "tabs": {
    "": {
-    "text": "Click the sub-shapes (faces, edges...) to take out."
+    "text": "Click the sub-shapes (faces, edges...) to take out.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Detach",
+      "inputs": {
+       "subShapes": [
+        "$1:face_6"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box's top taken out into an object of its own."
    }
   },
   "fields": {
@@ -1751,7 +3705,28 @@
   "about": "A copy: of a whole object (its kind, parameters, color kept), or of sub-shapes (a new object).",
   "tabs": {
    "": {
-    "text": "The shapes to copy; Ctrl+D."
+    "text": "The shapes to copy; Ctrl+D.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Duplicate",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A copy of a box, in place."
    }
   }
  },
@@ -1759,7 +3734,32 @@
   "about": "A trimmed face or a cut edge given back its whole surface / curve (or a part of it: relative bounds), extended where it can be.",
   "tabs": {
    "": {
-    "text": "The face or edge, its bounds from 0 to 1 (beyond: extended)."
+    "text": "The face or edge, its bounds from 0 to 1 (beyond: extended).",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Restore",
+      "inputs": {
+       "shapes": [
+        "$1:edge_9"
+       ]
+      },
+      "values": {
+       "uMin": -0.5,
+       "uMax": 1.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box's edge extended to twice its length."
    }
   },
   "values": {
@@ -1778,45 +3778,236 @@
      {
       "op": "New point",
       "values": {
-       "x": 0,
-       "y": 0,
-       "z": 0
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 1,
-       "y": 0.6,
-       "z": 0.2
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 2,
-       "y": -0.3,
-       "z": 0.3
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 3,
-       "y": 0.4,
-       "z": 0
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
       }
      },
      {
-      "op": "New edge",
-      "tab": "Points",
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
       "inputs": {
        "points": [
         "$1",
         "$2",
         "$3",
-        "$4"
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
        ]
+      },
+      "values": {
+       "grid": 8
       }
      },
      {
@@ -1824,12 +4015,17 @@
       "tab": "Combs",
       "inputs": {
        "shapes": [
-        "$5"
+        "$26"
        ]
-      }
+      },
+      "values": {
+       "isoU": 3,
+       "isoV": 3
+      },
+      "open": true
      }
     ],
-    "caption": "The curvature comb of a spline.",
+    "caption": "Curvature combs on a wavy face's border and on three iso-lines each way.",
     "values": {
      "teeth": "How many teeth along each edge.",
      "combScale": "How long the teeth are (1: the longest a fifth of the size).",
@@ -1842,14 +4038,55 @@
     "values": {
      "normalCount": "How many normals per face, each way.",
      "normalLength": "Their length, relative to the size."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 1
+      }
+     },
+     {
+      "op": "Curvature",
+      "tab": "Normals",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "Normals of a sphere."
    },
    "Color map": {
     "text": "The faces colored by their curvature: mean, Gaussian, the largest, or the smallest radius; blue (low) to red (high), the scale in the panel.",
     "values": {
      "measure": "Mean, Gaussian, largest curvature, or the smallest radius.",
      "colormap": "The colors: Cool to warm (blue, white, red), Rainbow, Viridis."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "torus",
+      "values": {
+       "p0": 1,
+       "p1": 0.3
+      }
+     },
+     {
+      "op": "Curvature",
+      "tab": "Color map",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A torus colored by its mean curvature."
    }
   }
  },
@@ -1911,22 +4148,263 @@
     "text": "The faces colored by their draft angle for the direction (DX, DY, DZ, or an edge): green at least the minimum draft, yellow less, red undercut. The parting line: New edge, Silhouette.",
     "example": [
      {
-      "op": "New primitive",
-      "primitive": "sphere",
+      "op": "New point",
       "values": {
-       "p0": 1
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
+      }
+     },
+     {
+      "op": "Extrusion",
+      "tab": "Components",
+      "inputs": {
+       "shapes": [
+        "$26"
+       ]
+      },
+      "values": {
+       "dz": 0.5
       }
      },
      {
       "op": "Draft analysis",
       "inputs": {
        "shapes": [
-        "$1"
+        "$27"
        ]
-      }
+      },
+      "open": true
      }
     ],
-    "caption": "A sphere pulled along Z: its top half leaves the mold, its bottom half is undercut."
+    "caption": "A wavy block: the faces a mold could release along Z in green, the undercuts in red."
    }
   },
   "fields": {
@@ -1946,11 +4424,238 @@
     "text": "Along the face's normal (perpendicular to it).",
     "example": [
      {
-      "op": "New primitive",
-      "primitive": "cylinder",
+      "op": "New point",
       "values": {
-       "p0": 1,
-       "p1": 1
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
       }
      },
      {
@@ -1958,21 +4663,282 @@
       "tab": "Normal",
       "inputs": {
        "edges": [
-        "$1:edge_1"
+        "$26:edge_1"
        ],
        "face": [
-        "$1:face_1"
+        "$26"
        ]
       },
       "values": {
        "length": 0.4
-      }
+      },
+      "open": true
      }
     ],
-    "caption": "A flat ring (a flange) around a cylinder's top circle."
+    "caption": "A band along a wavy face's border, normal to the face."
    },
    "Tangent": {
     "text": "In the face's tangent plane, away from the face (continuing it).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
+      }
+     },
+     {
+      "op": "Ruled surface",
+      "tab": "Tangent",
+      "inputs": {
+       "edges": [
+        "$26:edge_1"
+       ],
+       "face": [
+        "$26"
+       ]
+      },
+      "values": {
+       "length": 0.4
+      },
+      "open": true
+     }
+    ],
+    "caption": "A wavy face continued tangentially beyond its border."
+   },
+   "Angle": {
+    "text": "At an angle from the face's tangent plane (0: tangent, 90: normal).",
+    "values": {
+     "angle": "The angle from the face's tangent plane, in degrees (0: tangent, 90: along the normal)."
+    },
     "example": [
      {
       "op": "New primitive",
@@ -1984,7 +4950,7 @@
      },
      {
       "op": "Ruled surface",
-      "tab": "Tangent",
+      "tab": "Angle",
       "inputs": {
        "edges": [
         "$1:edge_1"
@@ -1994,17 +4960,13 @@
        ]
       },
       "values": {
-       "length": 0.5
-      }
+       "angle": 45,
+       "length": 0.4
+      },
+      "open": true
      }
     ],
-    "caption": "The wall of a cylinder continued by 0.5 above its top circle."
-   },
-   "Angle": {
-    "text": "At an angle from the face's tangent plane (0: tangent, 90: normal).",
-    "values": {
-     "angle": "The angle from the face's tangent plane, in degrees (0: tangent, 90: along the normal)."
-    }
+    "caption": "A band leaving a cylinder's top circle at 45 degrees."
    }
   },
   "fields": {
@@ -2152,45 +5114,236 @@
      {
       "op": "New point",
       "values": {
-       "x": 0,
-       "y": 0,
-       "z": 0
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 2,
-       "y": 0,
-       "z": 0
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 2,
-       "y": 2,
-       "z": 0
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
       }
      },
      {
       "op": "New point",
       "values": {
-       "x": 0,
-       "y": 2,
-       "z": 0
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
       }
      },
      {
-      "op": "New face",
-      "tab": "Points",
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
       "inputs": {
        "points": [
         "$1",
         "$2",
         "$3",
-        "$4"
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
        ]
+      },
+      "values": {
+       "grid": 8
       }
      },
      {
@@ -2198,22 +5351,38 @@
       "values": {
        "x": 1,
        "y": 1,
-       "z": 0
+       "z": 1
+      }
+     },
+     {
+      "op": "Projection",
+      "tab": "On a face",
+      "inputs": {
+       "shapes": [
+        "$27"
+       ],
+       "face": [
+        "$26"
+       ]
       }
      },
      {
       "op": "Deform face",
       "inputs": {
        "face": [
-        "$5"
+        "$26"
        ],
        "points": [
-        "$6"
+        "$28"
        ]
-      }
+      },
+      "values": {
+       "radius": 0.5
+      },
+      "open": true
      }
     ],
-    "caption": "A square pulled up at its center, its border kept."
+    "caption": "A wavy face pulled up at a point, within half its size."
    }
   },
   "fields": {
@@ -2541,30 +5710,258 @@
     "text": "The face, the edge of the side to extend, the length and how it goes on.",
     "example": [
      {
-      "op": "New primitive",
-      "primitive": "box",
+      "op": "New point",
       "values": {
-       "dx": 2,
-       "dy": 1,
-       "dz": 0.6
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
       }
      },
      {
       "op": "Extend face",
       "inputs": {
        "face": [
-        "$1:face_6"
+        "$26"
        ],
        "edge": [
-        "$1:edge_6"
+        "$26:edge_2"
        ]
       },
       "values": {
-       "length": 0.8
-      }
+       "length": 0.6,
+       "continuity": 1
+      },
+      "open": true
      }
     ],
-    "caption": "A box's top face made longer by 0.8 beyond one of its sides."
+    "caption": "A wavy face (fitted to points) extended by 0.6, going on with its curvature."
    }
   },
   "fields": {
@@ -3330,7 +6727,30 @@
   },
   "tabs": {
    "": {
-    "text": "Click the faces; touching edges (within the tolerance) are joined."
+    "text": "Click the faces; touching edges (within the tolerance) are joined.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New shell",
+      "inputs": {
+       "faces": [
+        "$1:face_6",
+        "$1:face_2",
+        "$1:face_4"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "Three faces of a box sewn into a shell."
    }
   }
  },
@@ -3341,7 +6761,33 @@
   },
   "tabs": {
    "": {
-    "text": "Click faces enclosing a volume, without gaps."
+    "text": "Click faces enclosing a volume, without gaps.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New solid",
+      "inputs": {
+       "faces": [
+        "$1:face_1",
+        "$1:face_2",
+        "$1:face_3",
+        "$1:face_4",
+        "$1:face_5",
+        "$1:face_6"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A solid from the six faces of a box."
    }
   }
  },
@@ -3349,7 +6795,37 @@
   "about": "A compound: any shapes kept together as one object, untouched (nothing joined).",
   "tabs": {
    "": {
-    "text": "Click the shapes to put together."
+    "text": "Click the shapes to put together.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 0.5,
+       "x": 3
+      }
+     },
+     {
+      "op": "New compound",
+      "inputs": {
+       "shapes": [
+        "$1",
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box and a sphere kept together in one compound."
    }
   }
  },
@@ -3360,7 +6836,39 @@
   },
   "tabs": {
    "": {
-    "text": "Click the solids."
+    "text": "Click the solids.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 1,
+       "dy": 1,
+       "dz": 1
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 1,
+       "dy": 1,
+       "dz": 1,
+       "x": 1
+      }
+     },
+     {
+      "op": "New compsolid",
+      "inputs": {
+       "solids": [
+        "$1",
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "Two touching boxes sharing their common face."
    }
   }
  },
@@ -3372,7 +6880,53 @@
   },
   "tabs": {
    "": {
-    "text": "Click the bottom face, then the top face."
+    "text": "Click the bottom face, then the top face.",
+    "example": [
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "values": {
+       "width": 2,
+       "height": 1,
+       "filled": true
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.3,
+       "y": 0.2,
+       "z": 1
+      }
+     },
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "inputs": {
+       "at": [
+        "$2"
+       ]
+      },
+      "values": {
+       "width": 1.4,
+       "height": 0.6,
+       "filled": true
+      }
+     },
+     {
+      "op": "New block",
+      "inputs": {
+       "bottom": [
+        "$1"
+       ],
+       "top": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A block between two rectangles."
    }
   }
  },
@@ -3383,7 +6937,28 @@
   },
   "tabs": {
    "": {
-    "text": "Click the sub-shapes to remove."
+    "text": "Click the sub-shapes to remove.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Remove sub-shapes",
+      "inputs": {
+       "subShapes": [
+        "$1:face_6"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box without its top: an open shell."
    }
   }
  },
@@ -3398,7 +6973,53 @@
   },
   "tabs": {
    "": {
-    "text": "Click the object, then the shapes to add."
+    "text": "Click the object, then the shapes to add.",
+    "example": [
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "values": {
+       "width": 1,
+       "height": 1,
+       "filled": true
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "inputs": {
+       "at": [
+        "$2"
+       ]
+      },
+      "values": {
+       "width": 1,
+       "height": 1,
+       "filled": true
+      }
+     },
+     {
+      "op": "Add sub-shapes",
+      "inputs": {
+       "object": [
+        "$1"
+       ],
+       "added": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A square added to another: a shell of two faces."
    }
   }
  },
@@ -3406,13 +7027,293 @@
   "about": "A unit vector object normal to a face (pointing out of it, its orientation taken into account).",
   "tabs": {
    "At the center": {
-    "text": "At the face's parametric center."
+    "text": "At the face's parametric center.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 1
+      }
+     },
+     {
+      "op": "Normal",
+      "tab": "At the center",
+      "inputs": {
+       "face": [
+        "$1:face_1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The normal at a cylinder wall's center."
    },
    "At a point": {
     "text": "Under a point (the point projected on the face).",
     "fields": {
      "point": "The point; the normal is taken where it projects onto the face."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.3372
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.153
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1985
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.333
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": -0.1036
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.1804
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0818
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.1062
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.1782
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": -0.0555
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.2407
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.1092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1417
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.2377
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": 0.074
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.3092
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.1403
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.182
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.3053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": 0.095
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 8
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "op": "Normal",
+      "tab": "At a point",
+      "inputs": {
+       "face": [
+        "$26"
+       ],
+       "point": [
+        "$27"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The normal of a wavy face under a point."
    }
   }
  },
@@ -3426,13 +7327,69 @@
     "values": {
      "position": "Where along the edge: 0 at its start, 1 at its end."
     },
-    "text": "At a fraction of the edge's length."
+    "text": "At a fraction of the edge's length.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 1
+      }
+     },
+     {
+      "op": "Tangent",
+      "tab": "At a position",
+      "inputs": {
+       "edge": [
+        "$1:edge_1"
+       ]
+      },
+      "values": {
+       "position": 0.25
+      },
+      "open": true
+     }
+    ],
+    "caption": "The tangent of a circle at a quarter of it."
    },
    "At a point": {
     "fields": {
      "point": "The point; the tangent is taken where it projects onto the edge."
     },
-    "text": "Where a point projects onto the edge."
+    "text": "Where a point projects onto the edge.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "op": "Tangent",
+      "tab": "At a point",
+      "inputs": {
+       "edge": [
+        "$1:edge_1"
+       ],
+       "point": [
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The tangent of a circle where a point projects."
    }
   }
  },
@@ -3444,7 +7401,41 @@
   },
   "tabs": {
    "": {
-    "text": "Click two shapes."
+    "text": "Click two shapes.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 0.5
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 1,
+       "dy": 1,
+       "dz": 1,
+       "x": 2,
+       "y": 0.5,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "Closest points",
+      "inputs": {
+       "shape1": [
+        "$1"
+       ],
+       "shape2": [
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The closest points of a sphere and a box, and their distance."
    }
   }
  },
@@ -3459,7 +7450,38 @@
   },
   "tabs": {
    "": {
-    "text": "Click two points; drag the value in the view to move it."
+    "text": "Click two points; drag the value in the view to move it.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "Distance",
+      "inputs": {
+       "from": [
+        "$1"
+       ],
+       "to": [
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The distance between two points, kept in the tree."
    }
   }
  },
@@ -3471,7 +7493,31 @@
   },
   "tabs": {
    "": {
-    "text": "Click two straight edges."
+    "text": "Click two straight edges.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Angle",
+      "inputs": {
+       "edge1": [
+        "$1:edge_9"
+       ],
+       "edge2": [
+        "$1:edge_1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The angle between two edges of a box."
    }
   }
  },
@@ -3482,7 +7528,27 @@
   },
   "tabs": {
    "": {
-    "text": "Click an arc or a circle."
+    "text": "Click an arc or a circle.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 1
+      }
+     },
+     {
+      "op": "Radius",
+      "inputs": {
+       "arc": [
+        "$1:edge_1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The radius of a cylinder's top circle."
    }
   }
  },
@@ -3500,7 +7566,18 @@
     "values": {
      "radius": "The radius."
     },
-    "text": "A circle around a center, in the plane normal to an axis."
+    "text": "A circle around a center, in the plane normal to an axis.",
+    "example": [
+     {
+      "op": "New circle",
+      "tab": "Center + radius",
+      "values": {
+       "radius": 0.8
+      },
+      "open": true
+     }
+    ],
+    "caption": "A circle of radius 0.8 around the origin."
    },
    "Three points": {
     "text": "The circle through three points.",
@@ -3508,7 +7585,50 @@
      "p1": "A first point on the circle.",
      "p2": "A second one.",
      "p3": "A third one."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New circle",
+      "tab": "Three points",
+      "inputs": {
+       "p1": [
+        "$1"
+       ],
+       "p2": [
+        "$2"
+       ],
+       "p3": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The circle through three points."
    }
   }
  },
@@ -3521,7 +7641,50 @@
      "middle": "A point it passes through.",
      "end": "Where it ends."
     },
-    "text": "The arc from a start point to an end point through a third one."
+    "text": "The arc from a start point to an end point through a third one.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New arc",
+      "tab": "Three points",
+      "inputs": {
+       "start": [
+        "$1"
+       ],
+       "middle": [
+        "$2"
+       ],
+       "end": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "An arc through three points."
    },
    "Center + two points": {
     "fields": {
@@ -3529,7 +7692,50 @@
      "from": "The start point (it gives the radius).",
      "to": "A point giving the direction it ends at (counterclockwise from the start)."
     },
-    "text": "An arc around a center, from a start point, counterclockwise to the direction of a third point."
+    "text": "An arc around a center, from a start point, counterclockwise to the direction of a third point.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New arc",
+      "tab": "Center + two points",
+      "inputs": {
+       "center": [
+        "$1"
+       ],
+       "from": [
+        "$2"
+       ],
+       "to": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A quarter circle around a center."
    }
   }
  },
@@ -3544,7 +7750,18 @@
     "values": {
      "radius": "The radius."
     },
-    "text": "A disk around a center, in the plane normal to an axis."
+    "text": "A disk around a center, in the plane normal to an axis.",
+    "example": [
+     {
+      "op": "New disk",
+      "tab": "Center + radius",
+      "values": {
+       "radius": 0.8
+      },
+      "open": true
+     }
+    ],
+    "caption": "A disk of radius 0.8 around the origin."
    },
    "Three points": {
     "fields": {
@@ -3552,7 +7769,50 @@
      "p2": "A second one.",
      "p3": "A third one."
     },
-    "text": "The disk whose rim passes through three points."
+    "text": "The disk whose rim passes through three points.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New disk",
+      "tab": "Three points",
+      "inputs": {
+       "p1": [
+        "$1"
+       ],
+       "p2": [
+        "$2"
+       ],
+       "p3": [
+        "$3"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The disk whose rim passes through three points."
    }
   }
  },
@@ -3572,14 +7832,62 @@
      "height": "Along its second axis (Y for XY).",
      "centered": "The point is its center instead of its corner."
     },
-    "text": "A width and a height in one of the main planes, from a corner (or centered on a point)."
+    "text": "A width and a height in one of the main planes, from a corner (or centered on a point).",
+    "example": [
+     {
+      "op": "New rectangle",
+      "tab": "Dimensions",
+      "values": {
+       "width": 2,
+       "height": 1,
+       "filled": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A 2 x 1 rectangle in XY."
    },
    "Two points": {
     "fields": {
      "corner1": "A corner.",
      "corner2": "The opposite corner (the rectangle is in the plane of the view's main axes through them)."
     },
-    "text": "Two opposite corners."
+    "text": "Two opposite corners.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New rectangle",
+      "tab": "Two points",
+      "inputs": {
+       "corner1": [
+        "$1"
+       ],
+       "corner2": [
+        "$2"
+       ]
+      },
+      "values": {
+       "filled": true
+      },
+      "open": true
+     }
+    ],
+    "caption": "A rectangle between two corners."
    }
   }
  },
@@ -3593,18 +7901,66 @@
   },
   "tabs": {
    "": {
-    "text": "Click the objects or sub-shapes, choose the color."
+    "text": "Click the objects or sub-shapes, choose the color.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Change color",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "color": "#3080c0"
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box colored blue."
    }
   }
  },
  "Transparency": {
   "about": "How transparent objects (or faces, solids) are, live.",
   "values": {
-   "value": "0: opaque, 100: invisible (percent)."
+   "value": "0: opaque, 1: invisible."
   },
   "tabs": {
    "": {
-    "text": "Click the objects, set the transparency."
+    "text": "Click the objects, set the transparency.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Transparency",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "value": 0.6
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box 60 % transparent."
    }
   }
  },
@@ -3615,7 +7971,29 @@
   },
   "tabs": {
    "": {
-    "text": "Click the objects, set the level."
+    "text": "Click the objects, set the level.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 1
+      }
+     },
+     {
+      "op": "Display precision",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "value": 1
+      },
+      "open": true
+     }
+    ],
+    "caption": "A sphere drawn coarsely (level 1)."
    }
   }
  },
@@ -3632,7 +8010,33 @@
   },
   "tabs": {
    "": {
-    "text": "Click the shapes, then give the position."
+    "text": "Click the shapes, then give the position.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Move to",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "values": {
+       "x": 3,
+       "y": 2,
+       "z": 0
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box whose center goes to (3, 2, 0)."
    }
   }
  },
@@ -3646,21 +8050,81 @@
      "OpenCascade/deviation": "Largest distance allowed between the triangles and the surface.",
      "OpenCascade/angle": "Largest angle between neighboring triangles, in degrees.",
      "OpenCascade/relative": "The deviation relative to each edge's size."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 1
+      }
+     },
+     {
+      "op": "Triangulate",
+      "tab": "OpenCascade",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A sphere meshed by OpenCascade's mesher."
    },
    "Uniform": {
     "text": "Triangles of about the same size everywhere.",
     "values": {
      "Uniform/level": "Detail level (sets the size).",
      "Uniform/cellSize": "The triangles' size."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 1
+      }
+     },
+     {
+      "op": "Triangulate",
+      "tab": "Uniform",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A sphere meshed with even triangles."
    },
    "Mefisto": {
     "text": "The Mefisto mesher (a fallback).",
     "values": {
      "Mefisto/level": "Detail level (sets the size).",
      "Mefisto/cellSize": "The triangles' size."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "values": {
+       "p0": 1
+      }
+     },
+     {
+      "op": "Triangulate",
+      "tab": "Mefisto",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A sphere meshed by Mefisto."
    }
   }
  },
@@ -3682,7 +8146,31 @@
   },
   "tabs": {
    "": {
-    "text": "Click a planar face; then move and turn the plane."
+    "text": "Click a planar face; then move and turn the plane.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "Cutting plane",
+      "inputs": {
+       "plane": [
+        "OZX"
+       ]
+      },
+      "values": {
+       "shift": 0.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "A box cut half way by a plane (its cut face hatched)."
    }
   }
  },
@@ -3700,14 +8188,61 @@
      "x": "The start's X.",
      "y": "The start's Y.",
      "z": "The start's Z."
-    }
+    },
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "vector",
+      "tab": "Coordinates",
+      "values": {
+       "p0": 1,
+       "p1": 1,
+       "p2": 0.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "A vector (1, 1, 0.5) from the origin."
    },
    "Two points": {
     "text": "From a point to another.",
     "fields": {
      "from": "The start (default: the origin).",
      "to": "The end."
-    }
+    },
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 2,
+       "z": 1
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "vector",
+      "tab": "Two points",
+      "inputs": {
+       "from": [
+        "$1"
+       ],
+       "to": [
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A vector from one point to another."
    }
   }
  },
@@ -3728,27 +8263,134 @@
      "dirY": "Y component.",
      "dirZ": "Z component."
     },
-    "text": "The base center and the axis typed."
+    "text": "The base center and the axis typed.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "tab": "Coordinates",
+      "values": {
+       "p0": 0.5,
+       "p1": 1.5,
+       "dirX": 1,
+       "dirY": 0,
+       "dirZ": 1
+      },
+      "open": true
+     }
+    ],
+    "caption": "A cylinder along a slanted axis."
    },
    "Point + axis": {
     "fields": {
      "at": "The base center.",
      "axis": "A straight edge: the axis."
     },
-    "text": "The base center and the axis clicked (O and Z by default)."
+    "text": "The base center and the axis clicked (O and Z by default).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "tab": "Point + axis",
+      "values": {
+       "p0": 0.4,
+       "p1": 1
+      },
+      "inputs": {
+       "at": [
+        "$1"
+       ],
+       "axis": [
+        "OX"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A cylinder at a point, along OX."
    },
    "Two points": {
     "fields": {
      "from": "The base center.",
      "to": "The top center (the height follows)."
     },
-    "text": "The base center and the top center: the axis and the height follow."
+    "text": "The base center and the top center: the axis and the height follow.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 1.5
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "tab": "Two points",
+      "values": {
+       "p0": 0.3
+      },
+      "inputs": {
+       "from": [
+        "$1"
+       ],
+       "to": [
+        "$2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A cylinder from one point to another."
    },
    "Edge": {
     "fields": {
      "edge": "A straight edge from the base center to the top center."
     },
-    "text": "A straight edge from the base center to the top center."
+    "text": "A straight edge from the base center to the top center.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "box",
+      "values": {
+       "dx": 2,
+       "dy": 1,
+       "dz": 0.6
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "tab": "Edge",
+      "values": {
+       "p0": 0.15
+      },
+      "inputs": {
+       "edge": [
+        "$1:edge_1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A cylinder along a box's edge."
    }
   }
  },
@@ -3764,13 +8406,53 @@
      "y": "Its Y.",
      "z": "Its Z."
     },
-    "text": "The center typed."
+    "text": "The center typed.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "tab": "Coordinates",
+      "values": {
+       "p0": 0.8,
+       "x": 1,
+       "y": 0,
+       "z": 0
+      },
+      "open": true
+     }
+    ],
+    "caption": "A sphere at (1, 0, 0)."
    },
    "Point": {
     "fields": {
      "at": "The center."
     },
-    "text": "The center clicked (O by default)."
+    "text": "The center clicked (O by default).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "sphere",
+      "tab": "Point",
+      "values": {
+       "p0": 0.5
+      },
+      "inputs": {
+       "at": [
+        "$1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A sphere at a point."
    }
   }
  },
@@ -3790,14 +8472,59 @@
      "dirY": "Y component.",
      "dirZ": "Z component."
     },
-    "text": "The center and the axis typed."
+    "text": "The center and the axis typed.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "torus",
+      "tab": "Coordinates",
+      "values": {
+       "p0": 1,
+       "p1": 0.25,
+       "dirX": 0,
+       "dirY": 1,
+       "dirZ": 0
+      },
+      "open": true
+     }
+    ],
+    "caption": "A torus standing up (axis Y)."
    },
    "Point + axis": {
     "fields": {
      "at": "The center.",
      "axis": "A straight edge: the axis."
     },
-    "text": "The center and the axis clicked (O and Z by default)."
+    "text": "The center and the axis clicked (O and Z by default).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 1
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "torus",
+      "tab": "Point + axis",
+      "values": {
+       "p0": 1,
+       "p1": 0.25
+      },
+      "inputs": {
+       "at": [
+        "$1"
+       ],
+       "axis": [
+        "OX"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A torus at a point, about OX."
    }
   }
  }

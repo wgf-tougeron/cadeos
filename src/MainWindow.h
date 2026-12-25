@@ -442,7 +442,8 @@ private:
     void showOperationHelp(int tab);
     /// The example of an operation's tab made in a folder of its own ("Examples/<title>"), its last step left
     /// open in the panel (the user sees how it is filled, then OK); one undo step. False with `error`.
-    bool tryExample(const QString& title, const QString& tab, QString& error, bool open = true);
+    /// withoutLast: every step but the last (the doc's image of the inputs only).
+    bool tryExample(const QString& title, const QString& tab, QString& error, bool open = true, bool withoutLast = false);
 public:
     /// --make-doc-images <dir>: every example run, its view (the preview open) saved as <dir>/<slug>.png; quits.
     void makeDocImages(const QString& dir);

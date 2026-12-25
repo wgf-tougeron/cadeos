@@ -11317,7 +11317,7 @@ void MainWindow::updateOpNow() {
         QString invalid;
         if (p->invalidNumber(&invalid)) p->setStatus(invalid + ": not a number.", true);
         else if (p->shapes("shapes").empty()) p->setStatus("Missing: Shapes.", false);
-        else p->setStatus("OK meshes them.", false);
+        else p->setStatus(QString(), false);  // (OK meshes them: nothing missing)
         return;
     }
     const int tab = p->currentTab();
@@ -15947,6 +15947,12 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         for (Viewer* v : myViews) v->setCircleSelection(false);  // Esc leaves the circle selection first
         return true;
     }
+    if (myPointPick && event->type() == QEvent::KeyPress &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        setPointPick(false);  // Esc leaves the points made on the fly first (the operation stays open)
+        scheduleKeyHints();
+        return true;
+    }
     if (myPanel && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
         finishOperation(false);  // Esc = Cancel
@@ -17680,7 +17686,14 @@ void MainWindow::connectViewer(Viewer* view) {
     // A right click during an operation cancels it, like Esc (no context menu then).
     // During an operation a right click does nothing (no context menu; it never ends
     // the operation: Cancel / Esc do).
-    view->setRightClickHandler([this] { return myPanel != nullptr; });
+    view->setRightClickHandler([this] {
+        if (myPointPick) {  // like Esc: the points made on the fly left, the operation stays open
+            setPointPick(false);
+            scheduleKeyHints();
+            return true;
+        }
+        return myPanel != nullptr;
+    });
     connect(view, &Viewer::sketchReleased, this, &MainWindow::sketchReleased);
     connect(view, &Viewer::sketchDoubleClicked, this, &MainWindow::sketchDoubleClicked);
     connect(view, &Viewer::sketchRegion, this, &MainWindow::sketchRegion);

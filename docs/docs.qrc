@@ -1,53 +1,245 @@
 <RCC>
   <qresource prefix="/docs">
     <file>operations.json</file>
-    <file>images/blend.png</file>
+    <file>images/add-sub-shapes-inputs.png</file>
+    <file>images/add-sub-shapes.png</file>
+    <file>images/angle-inputs.png</file>
+    <file>images/angle.png</file>
+    <file>images/bend-inputs.png</file>
     <file>images/bend.png</file>
+    <file>images/blend-inputs.png</file>
+    <file>images/blend.png</file>
+    <file>images/chamfer-distance-and-angle-inputs.png</file>
+    <file>images/chamfer-distance-and-angle.png</file>
+    <file>images/chamfer-symmetric-inputs.png</file>
     <file>images/chamfer-symmetric.png</file>
+    <file>images/chamfer-two-distances-inputs.png</file>
+    <file>images/chamfer-two-distances.png</file>
+    <file>images/change-color-inputs.png</file>
+    <file>images/change-color.png</file>
+    <file>images/closest-points-inputs.png</file>
+    <file>images/closest-points.png</file>
+    <file>images/common-inputs.png</file>
     <file>images/common.png</file>
+    <file>images/continuity-inputs.png</file>
     <file>images/continuity.png</file>
+    <file>images/curvature-color-map-inputs.png</file>
+    <file>images/curvature-color-map.png</file>
+    <file>images/curvature-combs-inputs.png</file>
     <file>images/curvature-combs.png</file>
+    <file>images/curvature-normals-inputs.png</file>
+    <file>images/curvature-normals.png</file>
+    <file>images/cut-inputs.png</file>
     <file>images/cut.png</file>
+    <file>images/cutting-plane-inputs.png</file>
+    <file>images/cutting-plane.png</file>
+    <file>images/deform-face-inputs.png</file>
     <file>images/deform-face.png</file>
+    <file>images/detach-inputs.png</file>
+    <file>images/detach.png</file>
+    <file>images/display-precision-inputs.png</file>
+    <file>images/display-precision.png</file>
+    <file>images/distance-inputs.png</file>
+    <file>images/distance.png</file>
+    <file>images/draft-analysis-inputs.png</file>
     <file>images/draft-analysis.png</file>
-    <file>images/extend-face.png</file>
+    <file>images/duplicate-inputs.png</file>
+    <file>images/duplicate.png</file>
+    <file>images/exploded-view-inputs.png</file>
     <file>images/exploded-view.png</file>
+    <file>images/extend-face-inputs.png</file>
+    <file>images/extend-face.png</file>
+    <file>images/extrusion-along-path-inputs.png</file>
     <file>images/extrusion-along-path.png</file>
+    <file>images/extrusion-components-inputs.png</file>
     <file>images/extrusion-components.png</file>
+    <file>images/extrusion-normal-inputs.png</file>
     <file>images/extrusion-normal.png</file>
+    <file>images/extrusion-two-points-inputs.png</file>
+    <file>images/extrusion-two-points.png</file>
+    <file>images/extrusion-vector-inputs.png</file>
     <file>images/extrusion-vector.png</file>
+    <file>images/fillet-uniform-radius-inputs.png</file>
     <file>images/fillet-uniform-radius.png</file>
+    <file>images/fillet-variable-radius-inputs.png</file>
+    <file>images/fillet-variable-radius.png</file>
+    <file>images/fit-surface-inputs.png</file>
     <file>images/fit-surface.png</file>
+    <file>images/flange-inputs.png</file>
     <file>images/flange.png</file>
-    <file>images/mate.png</file>
-    <file>images/mass-properties.png</file>
+    <file>images/fuse-inputs.png</file>
     <file>images/fuse.png</file>
-    <file>images/hollow.png</file>
-    <file>images/holes-countersink.png</file>
+    <file>images/holes-counterbore-inputs.png</file>
     <file>images/holes-counterbore.png</file>
+    <file>images/holes-countersink-inputs.png</file>
+    <file>images/holes-countersink.png</file>
+    <file>images/holes-simple-inputs.png</file>
     <file>images/holes-simple.png</file>
+    <file>images/hollow-inputs.png</file>
+    <file>images/hollow.png</file>
+    <file>images/interferences-inputs.png</file>
     <file>images/interferences.png</file>
+    <file>images/mass-properties-inputs.png</file>
+    <file>images/mass-properties.png</file>
+    <file>images/mate-inputs.png</file>
+    <file>images/mate.png</file>
+    <file>images/merge-edges-inputs.png</file>
+    <file>images/merge-edges.png</file>
+    <file>images/merge-faces-inputs.png</file>
+    <file>images/merge-faces.png</file>
+    <file>images/mirror-axis-inputs.png</file>
+    <file>images/mirror-axis.png</file>
+    <file>images/mirror-plane-inputs.png</file>
     <file>images/mirror-plane.png</file>
+    <file>images/mirror-point-inputs.png</file>
+    <file>images/mirror-point.png</file>
+    <file>images/move-to-inputs.png</file>
+    <file>images/move-to.png</file>
+    <file>images/new-arc-center-two-points-inputs.png</file>
+    <file>images/new-arc-center-two-points.png</file>
+    <file>images/new-arc-three-points-inputs.png</file>
+    <file>images/new-arc-three-points.png</file>
+    <file>images/new-block-inputs.png</file>
+    <file>images/new-block.png</file>
     <file>images/new-box-coordinates.png</file>
+    <file>images/new-box-point-inputs.png</file>
+    <file>images/new-box-point.png</file>
+    <file>images/new-box-two-points-inputs.png</file>
+    <file>images/new-box-two-points.png</file>
+    <file>images/new-circle-center-radius.png</file>
+    <file>images/new-circle-three-points-inputs.png</file>
+    <file>images/new-circle-three-points.png</file>
+    <file>images/new-compound-inputs.png</file>
+    <file>images/new-compound.png</file>
+    <file>images/new-compsolid-inputs.png</file>
+    <file>images/new-compsolid.png</file>
+    <file>images/new-cylinder-coordinates.png</file>
+    <file>images/new-cylinder-edge-inputs.png</file>
+    <file>images/new-cylinder-edge.png</file>
+    <file>images/new-cylinder-point-axis-inputs.png</file>
+    <file>images/new-cylinder-point-axis.png</file>
+    <file>images/new-cylinder-two-points-inputs.png</file>
+    <file>images/new-cylinder-two-points.png</file>
+    <file>images/new-disk-center-radius.png</file>
+    <file>images/new-disk-three-points-inputs.png</file>
+    <file>images/new-disk-three-points.png</file>
+    <file>images/new-edge-from-face-inputs.png</file>
+    <file>images/new-edge-from-face.png</file>
+    <file>images/new-edge-offset-on-face-inputs.png</file>
     <file>images/new-edge-offset-on-face.png</file>
+    <file>images/new-edge-points-inputs.png</file>
     <file>images/new-edge-points.png</file>
+    <file>images/new-edge-silhouette-inputs.png</file>
     <file>images/new-edge-silhouette.png</file>
+    <file>images/new-face-edges-inputs.png</file>
     <file>images/new-face-edges.png</file>
+    <file>images/new-face-on-a-face-inputs.png</file>
+    <file>images/new-face-on-a-face.png</file>
+    <file>images/new-face-points-inputs.png</file>
+    <file>images/new-face-points.png</file>
+    <file>images/new-face-tangent-inputs.png</file>
+    <file>images/new-face-tangent.png</file>
+    <file>images/new-filling-edges-inputs.png</file>
     <file>images/new-filling-edges.png</file>
+    <file>images/new-filling-wires-inputs.png</file>
+    <file>images/new-filling-wires.png</file>
+    <file>images/new-path-inputs.png</file>
     <file>images/new-path.png</file>
+    <file>images/new-plane-on-a-face-inputs.png</file>
+    <file>images/new-plane-on-a-face.png</file>
+    <file>images/new-plane-point-normal-inputs.png</file>
+    <file>images/new-plane-point-normal.png</file>
+    <file>images/new-plane-three-points-inputs.png</file>
+    <file>images/new-plane-three-points.png</file>
     <file>images/new-point-coordinates.png</file>
+    <file>images/new-point-on-edge-inputs.png</file>
+    <file>images/new-point-on-edge.png</file>
+    <file>images/new-point-on-face-inputs.png</file>
+    <file>images/new-point-on-face.png</file>
+    <file>images/new-rectangle-dimensions.png</file>
+    <file>images/new-rectangle-two-points-inputs.png</file>
+    <file>images/new-rectangle-two-points.png</file>
+    <file>images/new-shell-inputs.png</file>
+    <file>images/new-shell.png</file>
+    <file>images/new-solid-inputs.png</file>
+    <file>images/new-solid.png</file>
+    <file>images/new-sphere-coordinates.png</file>
+    <file>images/new-sphere-point-inputs.png</file>
+    <file>images/new-sphere-point.png</file>
     <file>images/new-text.png</file>
+    <file>images/new-torus-coordinates.png</file>
+    <file>images/new-torus-point-axis-inputs.png</file>
+    <file>images/new-torus-point-axis.png</file>
+    <file>images/new-vector-coordinates.png</file>
+    <file>images/new-vector-two-points-inputs.png</file>
+    <file>images/new-vector-two-points.png</file>
+    <file>images/new-wire-edges-inputs.png</file>
+    <file>images/new-wire-edges.png</file>
+    <file>images/new-wire-points-inputs.png</file>
     <file>images/new-wire-points.png</file>
+    <file>images/normal-at-a-point-inputs.png</file>
+    <file>images/normal-at-a-point.png</file>
+    <file>images/normal-at-the-center-inputs.png</file>
+    <file>images/normal-at-the-center.png</file>
+    <file>images/projection-on-an-edge-inputs.png</file>
+    <file>images/projection-on-an-edge.png</file>
+    <file>images/radius-inputs.png</file>
+    <file>images/radius.png</file>
+    <file>images/remove-sub-shapes-inputs.png</file>
+    <file>images/remove-sub-shapes.png</file>
+    <file>images/restore-inputs.png</file>
+    <file>images/restore.png</file>
+    <file>images/revolution-axis-inputs.png</file>
     <file>images/revolution-axis.png</file>
+    <file>images/revolution-point-direction-inputs.png</file>
+    <file>images/revolution-point-direction.png</file>
+    <file>images/rotation-axis-inputs.png</file>
     <file>images/rotation-axis.png</file>
+    <file>images/rotation-point-direction-inputs.png</file>
+    <file>images/rotation-point-direction.png</file>
+    <file>images/ruled-surface-angle-inputs.png</file>
+    <file>images/ruled-surface-angle.png</file>
+    <file>images/ruled-surface-normal-inputs.png</file>
     <file>images/ruled-surface-normal.png</file>
+    <file>images/ruled-surface-tangent-inputs.png</file>
     <file>images/ruled-surface-tangent.png</file>
+    <file>images/scale-along-an-axis-inputs.png</file>
+    <file>images/scale-along-an-axis.png</file>
+    <file>images/scale-factor-inputs.png</file>
     <file>images/scale-factor.png</file>
+    <file>images/scale-x-y-z-inputs.png</file>
+    <file>images/scale-x-y-z.png</file>
+    <file>images/sewing-inputs.png</file>
+    <file>images/sewing.png</file>
+    <file>images/split-between-their-parts-inputs.png</file>
     <file>images/split-between-their-parts.png</file>
+    <file>images/split-with-tools-inputs.png</file>
     <file>images/split-with-tools.png</file>
+    <file>images/tangent-at-a-point-inputs.png</file>
+    <file>images/tangent-at-a-point.png</file>
+    <file>images/tangent-at-a-position-inputs.png</file>
+    <file>images/tangent-at-a-position.png</file>
+    <file>images/taper-faces-inputs.png</file>
     <file>images/taper-faces.png</file>
+    <file>images/thread-inputs.png</file>
     <file>images/thread.png</file>
+    <file>images/translation-components-inputs.png</file>
     <file>images/translation-components.png</file>
+    <file>images/translation-position-inputs.png</file>
+    <file>images/translation-position.png</file>
+    <file>images/translation-two-points-inputs.png</file>
+    <file>images/translation-two-points.png</file>
+    <file>images/translation-vector-inputs.png</file>
+    <file>images/translation-vector.png</file>
+    <file>images/transparency-inputs.png</file>
+    <file>images/transparency.png</file>
+    <file>images/triangulate-mefisto-inputs.png</file>
+    <file>images/triangulate-mefisto.png</file>
+    <file>images/triangulate-opencascade-inputs.png</file>
+    <file>images/triangulate-opencascade.png</file>
+    <file>images/triangulate-uniform-inputs.png</file>
+    <file>images/triangulate-uniform.png</file>
+    <file>images/unfold-inputs.png</file>
     <file>images/unfold.png</file>
   </qresource>
 </RCC>
