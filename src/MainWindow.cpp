@@ -14412,6 +14412,7 @@ void MainWindow::restoreLayout() {
     restoreGeometry(s->value("window/geometry").toByteArray());
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
     if (mySketchDock && !mySketching) mySketchDock->hide();  // (saved while sketching: only while sketching)
+    setupToolbarTabs();  // (the toolbars of the tab shown)
     // (Restoring a dock gives it its content's minimum width: the tree can be narrow.)
     myDock->setMinimumWidth(120);
     // A layout saved before the Cameras panel existed: above the tree.
@@ -15519,6 +15520,7 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (qobject_cast<QToolBar*>(watched)) toolbarTabsEvent(watched, event);  // (a toolbar dragged onto a tab)
     DLOG_SLOW("MainWindow::eventFilter");
     if (myAgentWorking && agentInputBlocked(watched, event)) return true;  // an agent at work
     if (event->type() == QEvent::Wheel) myLastWheelMs = QDateTime::currentMSecsSinceEpoch();  // (camera history)
