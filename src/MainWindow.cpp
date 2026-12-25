@@ -18880,7 +18880,7 @@ void MainWindow::setSketchTool(SketchTool tool) {
         return;
     }
     if (tool == SketchTool::Project) {
-        setSubShapeTypes({TopAbs_EDGE, TopAbs_FACE});  // (a face: where it meets the sketch's plane)
+        setSubShapeTypes({TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE});  // (a face: where it meets the sketch's plane)
         myViewer->context()->SetPixelTolerance(int(gSnapPixels * myViewer->devicePixelRatioF()));
     } else if (mySketchTool == SketchTool::Project) {
         setSubShapeTypes({});
@@ -21330,14 +21330,17 @@ void MainWindow::projectIntoSketch(const QPoint& pixel) {
             picked = brep->Shape();
     dlog::write("sketch", QString("project at %1,%2: %3").arg(pixel.x()).arg(pixel.y())
                               .arg(picked.IsNull() ? QString("nothing") : QString("shape type %1").arg(int(picked.ShapeType()))));
-    if (picked.IsNull() || (picked.ShapeType() != TopAbs_EDGE && picked.ShapeType() != TopAbs_FACE)) {
-        showError("Project: click an edge or a face of another object.");
+    if (picked.IsNull() || (picked.ShapeType() != TopAbs_EDGE && picked.ShapeType() != TopAbs_FACE &&
+                            picked.ShapeType() != TopAbs_VERTEX)) {
+        showError("Project: click a point, an edge or a face of another object.");
         return;
     }
     QString why;
     const sketch::Sketch before = mySketch;
     const Part* owner = partOf(itemOf(ctx->DetectedInteractive()));
-    if (picked.ShapeType() == TopAbs_FACE) {  // a face: its intersection with the sketch's plane
+    if (picked.ShapeType() == TopAbs_VERTEX) {  // a point: a point of the sketch, anchored
+        projectVertexIntoSketch(TopoDS::Vertex(picked), owner);
+    } else if (picked.ShapeType() == TopAbs_FACE) {  // a face: its intersection with the sketch's plane
         TopoDS_Shape section;
         try {
             BRepAlgoAPI_Section cut(picked, gp_Pln(mySketch.plane));
@@ -21377,6 +21380,14 @@ bool MainWindow::projectSelectionIntoSketch() {
     QString why;
     for (Part* p : parts) {
         const TopTools_IndexedMapOfShape& edges = subShapeMap(p, TopAbs_EDGE);
+        if (edges.Extent() == 0) {  // a point (O, any point): a point of the sketch, anchored where it projects
+            const TopTools_IndexedMapOfShape& vertices = subShapeMap(p, TopAbs_VERTEX);
+            for (int i = 1; i <= vertices.Extent(); ++i) {
+                projectVertexIntoSketch(TopoDS::Vertex(vertices(i)), p);
+                ++made;
+            }
+            continue;
+        }
         for (int i = 1; i <= edges.Extent(); ++i) {
             if (BRep_Tool::Degenerated(TopoDS::Edge(edges(i)))) continue;
             if (projectEdgeIntoSketch(TopoDS::Edge(edges(i)), p, why)) ++made;
@@ -21401,6 +21412,22 @@ bool MainWindow::projectSelectionIntoSketch() {
 }
 
 /// An edge of another object becomes a fixed curve of the sketch (its exact projection), anchored; false with `why`.
+void MainWindow::projectVertexIntoSketch(const TopoDS_Vertex& vertex, const Part* owner) {
+    const QJsonObject ref = shapeRef(owner, vertex);
+    if (!ref.isEmpty() && !mySketchSnapRefs.contains(ref)) mySketchSnapRefs.append(ref);  // (journaled, a parent)
+    sketch::Element e;
+    e.type = sketch::Element::Type::Point;
+    e.a = sketch::toPlane(mySketch, BRep_Tool::Pnt(vertex));
+    if (!ref.isEmpty()) e.source = QJsonObject{{"uid", ref["uid"]}, {"type", ref["type"]}, {"index", ref["index"]}};
+    mySketch.elements.push_back(e);
+    sketch::Constraint c;
+    c.type = sketch::Constraint::Type::Anchor;
+    c.first = sketch::Ref{int(mySketch.elements.size()) - 1, sketch::Ref::Part::Start};
+    c.target = e.a;
+    if (!ref.isEmpty()) c.source = QJsonObject{{"uid", ref["uid"]}, {"type", ref["type"]}, {"index", ref["index"]}};
+    mySketch.constraints.push_back(c);
+}
+
 bool MainWindow::projectEdgeIntoSketch(const TopoDS_Edge& edge, const Part* owner, QString& why) {
     {  // the projected edge: journaled with the sketch, its object a parent of it
         const QJsonObject ref = shapeRef(owner, edge);

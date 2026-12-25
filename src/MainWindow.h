@@ -1469,6 +1469,7 @@ private:
     QDockWidget* mySketchDock = nullptr;
     QWidget* myTreePage = nullptr;
     bool projectSelectionIntoSketch();
+    void projectVertexIntoSketch(const TopoDS_Vertex& vertex, const Part* owner);  // a point, anchored
     bool projectEdgeIntoSketch(const TopoDS_Edge& edge, const Part* owner, QString& why);
     // While sketching, Ctrl+Z undoes the last change, the sketch's or the study's (an eye, a deletion...): their order
     // ('S' a step of the sketch, 'T' one of the study).
