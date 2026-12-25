@@ -6613,6 +6613,11 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
 
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
+    // OK while the panel says an error: the error in the popup (now it counts), the panel kept open.
+    if (accept && myOpPanel && myOpPanel->statusIsError() && !myOpPanel->statusText().isEmpty()) {
+        showError(myOpPanel->statusText());
+        return;
+    }
     if (accept && mySourcePreview && myOpPanel) {  // nothing done yet: its sources only
         showError(myOpPanel->statusText().isEmpty() ? QString("Nothing done yet.") : myOpPanel->statusText());
         return;
@@ -10956,7 +10961,8 @@ void MainWindow::startOp(Op op) {
     myTransformDelta = gp_Trsf();
     myTransformed.clear();
     connect(p, &OpPanel::helpRequested, this, [this](int tab) { showOperationHelp(tab); });
-    connect(p, &OpPanel::errorShown, this, [this](const QString& text) { showOperationError(text); });
+    // (An error while the inputs are being given is often temporary, "the contour is not closed" until the last
+    // edge: said in the status only. OK with an error: the error popup, finishOperation.)
     connect(p, &OpPanel::selectRequested, this, [this](const QString& name) { selectByName(name); });
     connect(p, &OpPanel::lookChanged, this, [this](const QString& name) {
         if (name == "showOriginal") {
