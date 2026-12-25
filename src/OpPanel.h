@@ -130,6 +130,8 @@ public:
     bool fillField(int index, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
     /// The active field takes these shapes, as if they were clicked.
     bool fillActive(const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
+    /// Del: the active field emptied when it holds one shape (a Single field: no list to pick an item in).
+    bool clearActiveSingle();
     /// The field of the current tab (or the first common one), for manual fields.
     QString activeField() const;
     void finish();

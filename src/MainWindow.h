@@ -1342,6 +1342,7 @@ private:
     bool myKeepMenuSelection = false;
     bool myTreeIconPress = false;  // a press on a tree icon column: the mouse is ignored until released  // a context menu action made the selection: not restored
     bool isLocked(const Part* part) const;  // itself or a folder above it
+    bool isOriginPart(const Part* part) const;  // O, OX, OY, OZ, OXY, OYZ, OZX of the Origin folder: locked for good
     QStringList lockedAmong(const std::vector<Part*>& parts) const;
     QStringList lockedTouched() const;
     bool refuseLocked();

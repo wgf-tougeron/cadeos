@@ -21,6 +21,15 @@
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <AIS_PointCloud.hxx>
 #include <AIS_ViewCube.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <AIS_Shape.hxx>
+#include <AIS_TextLabel.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <Graphic3d_AspectLine3d.hxx>
 #include <Graphic3d_ArrayOfTriangles.hxx>
 #include <Graphic3d_ArrayOfSegments.hxx>
@@ -213,8 +222,7 @@ void Viewer::createView(const Handle(Aspect_DisplayConnection)& display) {
     Quantity_Color::ColorFromHex("#698fff", bottom);
     myView->SetBgGradientColors(top, bottom,
                                 Aspect_GradientFillMethod_Vertical, false);
-    // Small orientation trihedron in the lower-left corner.
-    myView->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_BLACK, 0.1, V3d_ZBUFFER);
+    // (The axes in the lower-left corner: setCornerAxes, clickable objects of the scene.)
 
 
     setStandardView(V3d_XnegYnegZpos);
@@ -812,6 +820,56 @@ void Viewer::setViewCube(bool on, int size) {
 }
 
 
+bool Viewer::alwaysHovered(const Handle(AIS_InteractiveObject)& object) const {
+    return !object.IsNull() && (object == theViewCube || theCornerNames.count(object.get()));
+}
+
+void Viewer::setCornerAxes(bool on) {
+    for (const auto& o : theCornerObjects) myContext->Remove(o, Standard_False);
+    theCornerObjects.clear();
+    theCornerNames.clear();
+    if (!on) {
+        myView->Redraw();
+        return;
+    }
+    // In the trihedron persistence's units (turning with the view, the same size, in the lower left corner): thick
+    // lines (shaded shapes are not drawn with that persistence here), O a round point.
+    const double length = 80, square = 40;
+    const Handle(Graphic3d_TransformPers) corner =
+        new Graphic3d_TransformPers(Graphic3d_TMF_TriedronPers, Aspect_TOTP_LEFT_LOWER, Graphic3d_Vec2i(70, 70));
+    auto add = [&](const TopoDS_Shape& shape, const Quantity_Color& color, double width, const QString& name) {
+        Handle(AIS_Shape) prs = new AIS_Shape(shape);
+        prs->SetColor(color);
+        prs->SetWidth(width);
+        prs->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_BALL, color, 2.5));
+        prs->SetTransformPersistence(corner);
+        prs->SetZLayer(Graphic3d_ZLayerId_Topmost);
+        prs->SetInfiniteState(Standard_True);  // (not in Fit all)
+        theCornerObjects.push_back(prs);
+        theCornerNames[prs.get()] = name;
+        myContext->Display(prs, AIS_WireFrame, 0, Standard_False);
+    };
+    const std::tuple<const char*, gp_Dir, Quantity_Color> axes[] = {
+        {"OX", gp::DX(), Quantity_Color(0.90, 0.15, 0.15, Quantity_TOC_RGB)},
+        {"OY", gp::DY(), Quantity_Color(0.15, 0.70, 0.20, Quantity_TOC_RGB)},
+        {"OZ", gp::DZ(), Quantity_Color(0.05, 0.12, 0.55, Quantity_TOC_RGB)}};
+    for (const auto& [name, dir, color] : axes)
+        add(BRepBuilderAPI_MakeEdge(gp::Origin(), gp::Origin().Translated(gp_Vec(dir) * length)).Edge(), color, 3.0, name);
+    // The base planes: squares with a corner at O, each in its plane.
+    const std::tuple<const char*, gp_Dir, gp_Dir, Quantity_Color> planes[] = {
+        {"OXY", gp::DX(), gp::DY(), Quantity_Color(0.45, 0.50, 0.85, Quantity_TOC_RGB)},
+        {"OYZ", gp::DY(), gp::DZ(), Quantity_Color(0.85, 0.45, 0.45, Quantity_TOC_RGB)},
+        {"OZX", gp::DZ(), gp::DX(), Quantity_Color(0.45, 0.75, 0.45, Quantity_TOC_RGB)}};
+    for (const auto& [name, u, v, color] : planes) {
+        const gp_Pnt o = gp::Origin();
+        BRepBuilderAPI_MakePolygon outline(o, o.Translated(gp_Vec(u) * square), o.Translated(gp_Vec(u) * square + gp_Vec(v) * square),
+                                           o.Translated(gp_Vec(v) * square), true);
+        add(outline.Wire(), color, 1.5, name);
+    }
+    add(BRepBuilderAPI_MakeVertex(gp::Origin()).Vertex(), Quantity_Color(0.30, 0.30, 0.33, Quantity_TOC_RGB), 1, "O");
+    myView->Redraw();
+}
+
 bool Viewer::clickedViewCube() {
     if (theViewCube.IsNull() || !myContext->HasDetected()) return false;
     const Handle(AIS_ViewCubeOwner) owner = Handle(AIS_ViewCubeOwner)::DownCast(myContext->DetectedOwner());
@@ -862,7 +920,8 @@ QImage Viewer::image(bool trihedron, ImageBackground background, bool cube) cons
     Quantity_Color top, bottom;
     gradient.Colors(top, bottom);
     const Aspect_GradientFillMethod method = gradient.BgGradientFillMethod();
-    if (!trihedron) myView->TriedronErase();
+    if (!trihedron)
+        for (const auto& o : theCornerObjects) myContext->Erase(o, Standard_False);
     auto plain = [this](const Quantity_Color& c) {
         myView->SetBgGradientColors(c, c, Aspect_GradientFillMethod_None, false);
         myView->SetBackgroundColor(c);
@@ -891,7 +950,9 @@ QImage Viewer::image(bool trihedron, ImageBackground background, bool cube) cons
         result = image();
     }
     myView->SetBgGradientColors(top, bottom, method, false);
-    if (!trihedron) myView->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_BLACK, 0.1, V3d_ZBUFFER);
+    if (!trihedron)
+        for (const auto& o : theCornerObjects)
+            myContext->Display(o, o->DisplayMode(), theCornerNames.count(o.get()) ? 0 : -1, Standard_False);
     myView->Redraw();
     return result;
 }
@@ -1343,8 +1404,7 @@ void Viewer::mousePressEvent(QMouseEvent* e) {
                 if (myContext->HasDetected())
                     myDraggedDimension = Handle(PrsDim_Dimension)::DownCast(myContext->DetectedInteractive());
                 // A press on the orientation cube is a click on it, never a box or a rotation (issue 207).
-                myPressOnCube = !theViewCube.IsNull() && myContext->HasDetected() &&
-                                myContext->DetectedInteractive() == theViewCube;
+                myPressOnCube = myContext->HasDetected() && alwaysHovered(myContext->DetectedInteractive());
                 // That detection must not show a pre-selection when hover is off.
                 if (!myHoverEnabled && !myPressOnCube) myContext->ClearDetected(Standard_False);
             }
@@ -1466,10 +1526,10 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
             if (myHoverEnabled) {
                 myContext->MoveTo(p.x(), p.y(), myView, Standard_True);
                 noteHovered();
-            } else if (!theViewCube.IsNull()) {
-                const bool wasCube = myContext->HasDetected() && myContext->DetectedInteractive() == theViewCube;
+            } else {
+                const bool wasCube = myContext->HasDetected() && alwaysHovered(myContext->DetectedInteractive());
                 myContext->MoveTo(p.x(), p.y(), myView, Standard_False);
-                const bool onCube = myContext->HasDetected() && myContext->DetectedInteractive() == theViewCube;
+                const bool onCube = myContext->HasDetected() && alwaysHovered(myContext->DetectedInteractive());
                 if (!onCube) myContext->ClearDetected(Standard_False);
                 if (onCube || wasCube) myContext->UpdateCurrentViewer();
             }
@@ -1570,7 +1630,10 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
             myPressOnCube = false;
             myMode = Mode::None;  // (left pending, the next move started a selection box)
             myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
-            clickedViewCube();
+            const auto corner = myContext->HasDetected() ? theCornerNames.find(myContext->DetectedInteractive().get())
+                                                         : theCornerNames.end();
+            if (corner != theCornerNames.end()) emit originClicked(corner->second, e->modifiers() & Qt::ShiftModifier);
+            else clickedViewCube();
             if (!myHoverEnabled) myContext->ClearDetected(Standard_True);
             return;
         }

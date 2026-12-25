@@ -1,8 +1,11 @@
 // Qt widget hosting the OpenCascade 3D view, with Salome-like navigation.
 #pragma once
 
+#include <map>
+
 class QTimer;
 
+#include <map>
 #include <array>
 #include <functional>
 #include <gp_Lin.hxx>
@@ -278,7 +281,11 @@ public:
     // OpenGL renders straight into the native window: Qt must not paint this widget.
     QPaintEngine* paintEngine() const override { return nullptr; }
 
+public:
+    void setCornerAxes(bool on);  // the clickable axes in the lower left corner (the scene's, all views)
 signals:
+    /// A corner axes' element clicked: that origin object ("O", "OX"... "OZX"); add: with Shift.
+    void originClicked(const QString& name, bool add);
     /// The user's rotation center was set, reset, or the picking was abandoned.
     void rotationCenterChanged();
     /// Right click (no drag) at that screen position, after selecting what is there.
@@ -393,6 +400,11 @@ private:
     std::vector<std::array<double, 3>> myCutLooks;  // each cut's hatching (kind, spacing, angle)
     Handle(AIS_InteractiveContext) myContext;
     static inline Handle(AIS_InteractiveObject) theViewCube;  // shared by the views (one scene)
+    /// The corner axes (lower left): O's sphere, the X / Y / Z arrows, the XY / YZ / ZX squares, shortcuts to the
+    /// origin's objects (their names); always pre-selected under the cursor, like the cube.
+    static inline std::vector<Handle(AIS_InteractiveObject)> theCornerObjects;
+    static inline std::map<const AIS_InteractiveObject*, QString> theCornerNames;
+    bool alwaysHovered(const Handle(AIS_InteractiveObject)& object) const;
     bool clickedViewCube();
     bool myPressOnCube = false;  // the left button pressed on the orientation cube       // the detected owner is the cube's: the view turned, true
     void dropViewCubeSelection();  // the cube never stays selected (region selections)

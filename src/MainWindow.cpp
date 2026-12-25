@@ -4090,7 +4090,13 @@ void MainWindow::deleteSelection() {
     // Inputs selected in a list of the operation panel: Del removes them from it.
     // During an operation Del deletes nothing else (the selection is the operation's inputs).
     if (myPanel) {
-        if (myOpPanel && myOpPanel->removeHighlighted() && myOpPanel->activeMirrors()) syncPanelField(true);
+        if (myOpPanel && myOpPanel->removeHighlighted()) {
+            if (myOpPanel->activeMirrors()) syncPanelField(true);
+        } else if (myOpPanel && myOpPanel->clearActiveSingle()) {  // a field of one shape: emptied
+            syncPanelField(true);
+            updateInputMarker();
+            updateOp();
+        }
         return;
     }
     finishOperation();  // the panel may refer to the objects being deleted
@@ -7970,6 +7976,7 @@ void MainWindow::applyViewCube() {
     if (myViews.empty()) return;
     const auto s = openSettings();
     myViews.front()->setViewCube(s->value("view/viewCube", true).toBool(), s->value("view/viewCubeSize", 90).toInt());
+    myViews.front()->setCornerAxes(true);  // (shortcuts to the origin's objects)
 }
 
 /// The defaults (issue 220, the user's settings): every preference not set yet takes them (a new installation, or a
@@ -8285,10 +8292,26 @@ bool MainWindow::lookAtPickEvent(QEvent* event) {
     return true;
 }
 
+/// The origin's own objects (O, OX, OY, OZ, OXY, OYZ, OZX in the top-level Origin folder): locked for good.
+bool MainWindow::isOriginPart(const Part* part) const {
+    static const QStringList names{"O", "OX", "OY", "OZ", "OXY", "OYZ", "OZX"};
+    if (!part || !names.contains(part->name)) return false;
+    QTreeWidgetItem* it = itemFor(part);
+    return it && it->parent() && !it->parent()->parent() && it->parent()->text(kColName) == "Origin";
+}
+
 /// Lock / Unlock (issue 148): the selected objects, a folder's content too.
 void MainWindow::setSelectionLocked(bool locked) {
     DLOG_SLOW("MainWindow::setSelectionLocked");
-    for (Part* p : selectedObjects()) p->locked = locked;
+    bool origin = false;
+    for (Part* p : selectedObjects()) {
+        if (!locked && isOriginPart(p)) {
+            origin = true;
+            continue;
+        }
+        p->locked = locked;
+    }
+    if (origin) showError("The origin's objects (O, its axes and planes) stay locked.");
     updateVisibility();
     setModified(true);
 }
@@ -15522,9 +15545,17 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
             for (Part* p : f.parts) setPartVisible(p, !all);
         else if (column == kColSel)
             for (Part* p : f.parts) p->selectable = !all;
-        else if (column == kColLock)
-            for (Part* p : f.parts) p->locked = !all;
-        else
+        else if (column == kColLock) {
+            bool origin = false;
+            for (Part* p : f.parts) {
+                if (all && isOriginPart(p)) {
+                    origin = true;
+                    continue;
+                }
+                p->locked = !all;
+            }
+            if (origin) showError("The origin's objects (O, its axes and planes) stay locked.");
+        } else
             return;
         updateVisibility();
         mySyncing = true;
@@ -15539,7 +15570,13 @@ void MainWindow::toggleTreeColumn(QTreeWidgetItem* item, int column) {
     }
     if (column == kColLock) {  // padlock: locked or not (display stays free)
         if (isCollection(item)) item->setData(kColName, kRoleCollLocked, !item->data(kColName, kRoleCollLocked).toBool());
-        else if (Part* p = partOf(item)) p->locked = !p->locked;
+        else if (Part* p = partOf(item)) {
+            if (p->locked && isOriginPart(p)) {
+                showError("The origin's objects (O, its axes and planes) stay locked.");
+                return;
+            }
+            p->locked = !p->locked;
+        }
         updateVisibility();
         setModified(true);
         return;
@@ -17578,6 +17615,25 @@ void MainWindow::connectViewer(Viewer* view) {
     });
     connect(view, &Viewer::rotationCenterChanged, this, [this] { updateCenterActions(); });
     // A click in the void closes the look operations (color, transparency, precision) like Esc.
+    connect(view, &Viewer::originClicked, this, [this](const QString& name, bool add) {
+        // The corner axes: a shortcut to the origin's object of that name.
+        Part* found = nullptr;
+        for (const auto& up : myParts)
+            if (up->name == name && isOriginPart(up.get())) found = up.get();
+        if (!found) {
+            showError("The origin's " + name + " is not in the tree any more.");
+            return;
+        }
+        if (myOpPanel) {  // an operation open: into its active field
+            if (!myOpPanel->fillActive({{found->shape, found->name}})) statusBar()->showMessage("The active field does not take " + name + ".", 5000);
+            updateOp();
+            return;
+        }
+        Channel c = add ? captureSelection() : Channel();
+        if (std::find(c.parts.begin(), c.parts.end(), found->id) == c.parts.end()) c.parts.push_back(found->id);
+        restoreSelection(c);
+        noteChange();
+    });
     connect(view, &Viewer::voidClicked, this, [this] {
         if (!myPanel || myAgentStart || (myOp != Op::ChangeColor && myOp != Op::Transparency && myOp != Op::Deflection)) return;
         QTimer::singleShot(0, this, [this] {

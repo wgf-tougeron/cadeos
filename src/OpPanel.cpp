@@ -1319,6 +1319,12 @@ void OpPanel::removeSelectedItems(Field* f) {
     emitAllChanged();
 }
 
+bool OpPanel::clearActiveSingle() {
+    if (!myActive || myActive->spec.kind != FieldKind::Single || myActive->shapes.empty()) return false;
+    QString ignored;
+    return setFieldShapes(myActive->spec.name, {}, &ignored);
+}
+
 bool OpPanel::removeHighlighted() {
     bool any = false;
     for (Field* f : visibleFields())
