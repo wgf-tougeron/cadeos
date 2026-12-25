@@ -2092,7 +2092,8 @@ void MainWindow::createActions() {
     QAction* inContactAct = editMenu->addAction(icons::selectInContact(), "Select all in contact", this,
                                                 &MainWindow::selectInContact);
     // Circle selection (Blender-like brush, see Viewer::setCircleSelection).
-    QAction* circleAct = editMenu->addAction(icons::circleSelection(), "Circle selection");
+    // (Out of the interface, 2026-12-25: too slow or buggy in production. Its action exists, in no menu or bar.)
+    QAction* circleAct = new QAction(icons::circleSelection(), "Circle selection", this);
     circleAct->setCheckable(true);
     circleAct->setShortcut(Qt::Key_O);
     connect(circleAct, &QAction::toggled, this, [this](bool on) {
@@ -2105,7 +2106,6 @@ void MainWindow::createActions() {
     selectActs.push_back(emptySelectionAct);
     selectActs.push_back(inContactAct);
     selectActs.push_back(nullptr);
-    selectActs.push_back(circleAct);
 
     editMenu->addSeparator();
     editMenu->addAction("&Keyboard shortcuts...", this, &MainWindow::showShortcuts);
@@ -2146,9 +2146,7 @@ void MainWindow::createActions() {
     for (DisplayMode m : {DisplayMode::Wireframe, DisplayMode::Shaded, DisplayMode::ShadedWithEdges})
         displayBar->addAction(myDisplayActions[m]);
     displayBar->addSeparator();
-    displayBar->addAction(myConnectionsAct);
-    displayBar->addAction(myOrientationAct);
-    displayBar->addAction(myFrontAct);
+    displayBar->addAction(myFrontAct);  // (connections and orientation: with Measure)
     displayBar->addSeparator();
     displayBar->addAction(myChangeColorAct);
     displayBar->addAction(myRandomColorsAct);
@@ -2198,6 +2196,9 @@ void MainWindow::createActions() {
     measureBar->setObjectName("MeasureToolbar");
     measureBar->setIconSize(iconSize);
     for (QAction* a : measureActs) measureBar->addAction(a);
+    measureBar->addSeparator();
+    measureBar->addAction(myConnectionsAct);
+    measureBar->addAction(myOrientationAct);
     QToolBar* meshBar = addToolBar("Mesh");
     meshBar->setObjectName("MeshToolbar");
     meshBar->setIconSize(iconSize);
@@ -2225,16 +2226,21 @@ void MainWindow::createActions() {
     parametricBar->addAction(myUpdateAllAct);
 
     // The toolbars into tabs under the menu bar (ToolTabs), no longer QMainWindow's.
-    setupToolTabs({fileBar, viewBar, displayBar, selectBar, newBar, primitivesBar, generateBar, transformBar, modifyBar,
-                   measureBar, meshBar, booleanBar, sheetBar, assemblyBar, parametricBar});
+    // Always shown, icons only, on the tabs' row: selection, pre-selection, display.
+    for (QToolBar* bar : {selectBar, viewBar, displayBar}) bar->setProperty("pinned", true);
+    setupToolTabs({fileBar, newBar, primitivesBar, generateBar, transformBar, modifyBar, measureBar, meshBar, booleanBar,
+                   sheetBar, assemblyBar, parametricBar},
+                  {selectBar, viewBar, displayBar});
 
 }
 
-void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars) {
+void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars, const std::vector<QToolBar*>& pinned) {
     myMenuBar = menuBar();
     for (QToolBar* bar : bars) removeToolBar(bar);
+    for (QToolBar* bar : pinned) removeToolBar(bar);
     myToolTabs = new ToolTabs;
     myToolTabs->setGroups(bars);
+    myToolTabs->setPinned(pinned);
     // The menu widget: the menu bar, the tabs under it.
     auto* top = new QWidget;
     auto* column = new QVBoxLayout(top);
@@ -2253,7 +2259,7 @@ void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars) {
         tabs.push_back(t);
     }
     if (tabs.empty())
-        tabs = {{"Home", {"FileToolbar", "ViewToolbar", "DisplayToolbar", "SelectionToolbar"}},
+        tabs = {{"Home", {"FileToolbar"}},
                 {"Create", {"NewToolbar", "PrimitivesToolbar", "GenerateToolbar"}},
                 {"Modify", {"ModifyToolbar", "TransformToolbar", "BooleanToolbar"}},
                 {"Analyze", {"MeasureToolbar", "MeshToolbar"}},
@@ -2473,7 +2479,7 @@ void MainWindow::applyToolbarLabels() {
     font.setItalic(s->value("toolbar/labelItalic", false).toBool());
     // The main window's toolbars (not the 3D views' own bars).
     for (QToolBar* bar : allToolbars()) {
-        bar->setToolButtonStyle(style);
+        bar->setToolButtonStyle(bar->property("pinned").toBool() ? Qt::ToolButtonIconOnly : style);  // (always shown: icons)
         bar->setFont(font);
         for (QAction* a : bar->actions()) {
             if (a->isSeparator() || a->text().isEmpty()) continue;

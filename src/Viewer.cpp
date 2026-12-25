@@ -21,6 +21,9 @@
 #include <Graphic3d_ArrayOfPoints.hxx>
 #include <AIS_PointCloud.hxx>
 #include <AIS_ViewCube.hxx>
+#include <Geom_Axis2Placement.hxx>
+#include <AIS_TrihedronOwner.hxx>
+#include <AIS_Trihedron.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <AIS_Shape.hxx>
@@ -832,41 +835,58 @@ void Viewer::setCornerAxes(bool on) {
         myView->Redraw();
         return;
     }
-    // In the trihedron persistence's units (turning with the view, the same size, in the lower left corner): thick
-    // lines (shaded shapes are not drawn with that persistence here), O a round point.
-    const double length = 80, square = 40;
+    // The trihedron as it was (OpenCascade's: shaded axes with arrows, a ball at the origin, X / Y / Z), in the lower
+    // left corner, its origin and axes clickable; the base planes as black squares (a corner at O) in wireframe.
     const Handle(Graphic3d_TransformPers) corner =
         new Graphic3d_TransformPers(Graphic3d_TMF_TriedronPers, Aspect_TOTP_LEFT_LOWER, Graphic3d_Vec2i(70, 70));
-    auto add = [&](const TopoDS_Shape& shape, const Quantity_Color& color, double width, const QString& name) {
-        Handle(AIS_Shape) prs = new AIS_Shape(shape);
-        prs->SetColor(color);
-        prs->SetWidth(width);
-        prs->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_BALL, color, 2.5));
-        prs->SetTransformPersistence(corner);
-        prs->SetZLayer(Graphic3d_ZLayerId_Topmost);
-        prs->SetInfiniteState(Standard_True);  // (not in Fit all)
-        theCornerObjects.push_back(prs);
-        theCornerNames[prs.get()] = name;
-        myContext->Display(prs, AIS_WireFrame, 0, Standard_False);
+    const double size = 90;
+    Handle(AIS_Trihedron) trihedron = new AIS_Trihedron(new Geom_Axis2Placement(gp::XOY()));
+    trihedron->SetDatumDisplayMode(Prs3d_DM_Shaded);
+    trihedron->SetDrawArrows(Standard_True);
+    // (Each setting on its own: OpenCascade refuses some before the trihedron is drawn.)
+    auto attempt = [](const std::function<void()>& f) {
+        try {
+            f();
+        } catch (const Standard_Failure&) {
+        }
     };
-    const std::tuple<const char*, gp_Dir, Quantity_Color> axes[] = {
-        {"OX", gp::DX(), Quantity_Color(0.90, 0.15, 0.15, Quantity_TOC_RGB)},
-        {"OY", gp::DY(), Quantity_Color(0.15, 0.70, 0.20, Quantity_TOC_RGB)},
-        {"OZ", gp::DZ(), Quantity_Color(0.05, 0.12, 0.55, Quantity_TOC_RGB)}};
-    for (const auto& [name, dir, color] : axes)
-        add(BRepBuilderAPI_MakeEdge(gp::Origin(), gp::Origin().Translated(gp_Vec(dir) * length)).Edge(), color, 3.0, name);
-    // The base planes: squares with a corner at O, each in its plane.
-    const std::tuple<const char*, gp_Dir, gp_Dir, Quantity_Color> planes[] = {
-        {"OXY", gp::DX(), gp::DY(), Quantity_Color(0.45, 0.50, 0.85, Quantity_TOC_RGB)},
-        {"OYZ", gp::DY(), gp::DZ(), Quantity_Color(0.85, 0.45, 0.45, Quantity_TOC_RGB)},
-        {"OZX", gp::DZ(), gp::DX(), Quantity_Color(0.45, 0.75, 0.45, Quantity_TOC_RGB)}};
-    for (const auto& [name, u, v, color] : planes) {
+    trihedron->SetTransformPersistence(corner);
+    trihedron->SetZLayer(Graphic3d_ZLayerId_Topmost);
+    trihedron->SetInfiniteState(Standard_True);  // (not in Fit all)
+    myContext->Display(trihedron, 0, AIS_TrihedronSelectionMode_Axes, Standard_False);  // (its only display mode)
+    myContext->Activate(trihedron, AIS_TrihedronSelectionMode_Origin);
+    // (Settings that update its selection: only once displayed.)
+    attempt([&] { trihedron->SetSize(size); });
+    attempt([&] { trihedron->SetDatumPartColor(Prs3d_DatumParts_Origin, Quantity_Color(0.45, 0.45, 0.48, Quantity_TOC_RGB)); });
+    attempt([&] { trihedron->SetTextColor(Quantity_NOC_BLACK); });
+    const std::pair<Prs3d_DatumParts, Prs3d_DatumParts> parts[] = {{Prs3d_DatumParts_XAxis, Prs3d_DatumParts_XArrow},
+                                                                   {Prs3d_DatumParts_YAxis, Prs3d_DatumParts_YArrow},
+                                                                   {Prs3d_DatumParts_ZAxis, Prs3d_DatumParts_ZArrow}};
+    const Quantity_Color colors[] = {Quantity_NOC_RED, Quantity_NOC_GREEN, Quantity_NOC_BLUE1};
+    for (int k = 0; k < 3; ++k) {
+        attempt([&] { trihedron->SetDatumPartColor(parts[k].first, colors[k]); });
+        attempt([&] { trihedron->SetDatumPartColor(parts[k].second, colors[k]); });
+    }
+    myContext->Redisplay(trihedron, Standard_False);
+    theCornerObjects.push_back(trihedron);
+    theCornerNames[trihedron.get()] = "";  // (its part: the owner's datum part)
+    const double square = size * 0.45;
+    const std::tuple<const char*, gp_Dir, gp_Dir> planes[] = {
+        {"OXY", gp::DX(), gp::DY()}, {"OYZ", gp::DY(), gp::DZ()}, {"OZX", gp::DZ(), gp::DX()}};
+    for (const auto& [name, u, v] : planes) {
         const gp_Pnt o = gp::Origin();
         BRepBuilderAPI_MakePolygon outline(o, o.Translated(gp_Vec(u) * square), o.Translated(gp_Vec(u) * square + gp_Vec(v) * square),
                                            o.Translated(gp_Vec(v) * square), true);
-        add(outline.Wire(), color, 1.5, name);
+        Handle(AIS_Shape) prs = new AIS_Shape(outline.Wire());
+        prs->SetColor(Quantity_NOC_BLACK);
+        prs->SetWidth(1.0);
+        prs->SetTransformPersistence(corner);
+        prs->SetZLayer(Graphic3d_ZLayerId_Topmost);
+        prs->SetInfiniteState(Standard_True);
+        theCornerObjects.push_back(prs);
+        theCornerNames[prs.get()] = name;
+        myContext->Display(prs, AIS_WireFrame, 0, Standard_False);
     }
-    add(BRepBuilderAPI_MakeVertex(gp::Origin()).Vertex(), Quantity_Color(0.30, 0.30, 0.33, Quantity_TOC_RGB), 1, "O");
     myView->Redraw();
 }
 
@@ -1632,7 +1652,19 @@ void Viewer::mouseReleaseEvent(QMouseEvent* e) {
             myContext->MoveTo(myPressPos.x(), myPressPos.y(), myView, Standard_False);
             const auto corner = myContext->HasDetected() ? theCornerNames.find(myContext->DetectedInteractive().get())
                                                          : theCornerNames.end();
-            if (corner != theCornerNames.end()) emit originClicked(corner->second, e->modifiers() & Qt::ShiftModifier);
+            QString name = corner != theCornerNames.end() ? corner->second : QString();
+            if (corner != theCornerNames.end() && name.isEmpty())  // the trihedron: which of its parts
+                if (const auto owner = Handle(AIS_TrihedronOwner)::DownCast(myContext->DetectedOwner()); !owner.IsNull())
+                    switch (owner->DatumPart()) {
+                        case Prs3d_DatumParts_Origin: name = "O"; break;
+                        case Prs3d_DatumParts_XAxis: case Prs3d_DatumParts_XArrow: name = "OX"; break;
+                        case Prs3d_DatumParts_YAxis: case Prs3d_DatumParts_YArrow: name = "OY"; break;
+                        case Prs3d_DatumParts_ZAxis: case Prs3d_DatumParts_ZArrow: name = "OZ"; break;
+                        default: break;
+                    }
+            if (corner != theCornerNames.end() && !name.isEmpty()) emit originClicked(name, e->modifiers() & Qt::ShiftModifier);
+            else if (corner != theCornerNames.end()) {
+            }
             else clickedViewCube();
             if (!myHoverEnabled) myContext->ClearDetected(Standard_True);
             return;

@@ -27,6 +27,9 @@ public:
     /// The groups (taken from the main window: reparented here) and the tabs (unknown groups: into the first tab).
     void setGroups(const std::vector<QToolBar*>& groups);
     void setTabs(const std::vector<Tab>& tabs, int current);
+    /// Groups always shown (icons only) on the tabs' row, on its right; the row shared half and half when narrow,
+    /// each part scrolled with the wheel (no scroll bar).
+    void setPinned(const std::vector<QToolBar*>& groups);
     const std::vector<Tab>& tabs() const { return myTabs; }
     int currentTab() const;
     QSize sizeHint() const override;
@@ -56,7 +59,12 @@ private:
     void layoutGroups();   // the current tab's groups placed in rows
     int rowsHeight(int width, bool place) const;
     int dropIndex(const QPoint& at) const;  // where a group dropped at that point goes in the current tab
+    void placeRow();  // the tab bar and the pinned groups on the row
     QTabBar* myBar = nullptr;
+    QWidget* myRow = nullptr;
+    class QScrollArea* myTabScroll = nullptr;
+    class QScrollArea* myPinnedScroll = nullptr;
+    QWidget* myPinned = nullptr;
     QWidget* myArea = nullptr;  // the groups' place
     std::vector<Tab> myTabs;
     std::map<QString, QWidget*> myFrames;  // group name -> its frame (grip + toolbar)

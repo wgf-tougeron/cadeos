@@ -1519,7 +1519,7 @@ private:
     // Toolbar tabs (ToolTabs): the main toolbars in tabs, under the menu bar.
     class ToolTabs* myToolTabs = nullptr;
     class QMenuBar* myMenuBar = nullptr;  // (the menu widget is a box holding it and the tabs)
-    void setupToolTabs(const std::vector<QToolBar*>& bars);
+    void setupToolTabs(const std::vector<QToolBar*>& bars, const std::vector<QToolBar*>& pinned);
     void saveToolTabs();
     std::vector<QToolBar*> allToolbars() const;  // the window's and the tabs' toolbars
     std::map<SketchTool, QAction*> mySketchToolActs;

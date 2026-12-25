@@ -9,6 +9,8 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTabBar>
 #include <QToolBar>
 #include <QWheelEvent>
@@ -64,13 +66,40 @@ ToolTabs::ToolTabs(QWidget* parent) : QWidget(parent) {
     myBar->setContextMenuPolicy(Qt::CustomContextMenu);
     myBar->setAcceptDrops(true);
     myBar->installEventFilter(this);
-    layout->addWidget(myBar);
+    myBar->setUsesScrollButtons(false);  // (the wheel scrolls its row when it is too long)
+    // The tabs' row: the tab bar, then the pinned groups on the right (each part scrolled when narrow).
+    myRow = new QWidget;
+    myTabScroll = new QScrollArea(myRow);
+    myPinnedScroll = new QScrollArea(myRow);
+    for (QScrollArea* area : {myTabScroll, myPinnedScroll}) {
+        area->setFrameShape(QFrame::NoFrame);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        area->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        area->setWidgetResizable(false);
+        area->viewport()->installEventFilter(this);
+    }
+    myTabScroll->setWidget(myBar);
+    myPinned = new QWidget;
+    auto* pinnedRow = new QHBoxLayout(myPinned);
+    pinnedRow->setContentsMargins(0, 0, 0, 0);
+    pinnedRow->setSpacing(4);
+    myPinnedScroll->setWidget(myPinned);
+    layout->addWidget(myRow);
     myArea = new QWidget;
     myArea->setAcceptDrops(true);
     layout->addWidget(myArea, 1);
     myDropMark = new QWidget(myArea);
     myDropMark->setStyleSheet("background: #2f6fd6");
     myDropMark->hide();
+    // Tabs reordered by dragging them along the bar.
+    myBar->setMovable(true);
+    connect(myBar, &QTabBar::tabMoved, this, [this](int from, int to) {
+        if (myRebuilding || from < 0 || to < 0 || from >= int(myTabs.size()) || to >= int(myTabs.size())) return;
+        const Tab moved = myTabs[size_t(from)];
+        myTabs.erase(myTabs.begin() + from);
+        myTabs.insert(myTabs.begin() + to, moved);
+        emit changed();
+    });
     connect(myBar, &QTabBar::currentChanged, this, [this] {
         if (myRebuilding) return;
         layoutGroups();
@@ -107,6 +136,40 @@ void ToolTabs::setGroups(const std::vector<QToolBar*>& groups) {
         myFrames[name] = frame;
         myGroups[name] = bar;
     }
+}
+
+void ToolTabs::setPinned(const std::vector<QToolBar*>& groups) {
+    auto* row = static_cast<QHBoxLayout*>(myPinned->layout());
+    for (QToolBar* bar : groups) {
+        bar->setParent(myPinned);
+        bar->setMovable(false);
+        bar->setFloatable(false);
+        bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        bar->show();
+        row->addWidget(bar);
+    }
+    myPinned->adjustSize();
+    placeRow();
+}
+
+void ToolTabs::placeRow() {
+    // The tab bar as wide as it wants, the pinned groups too; not enough room: half each (at least what the other
+    // leaves), each scrolled with the wheel.
+    myBar->adjustSize();
+    myPinned->adjustSize();
+    const int w = width() > 0 ? width() : 1000;
+    const int tabsWant = myBar->sizeHint().width(), pinnedWant = myPinned->sizeHint().width();
+    int tabsWidth = tabsWant, pinnedWidth = pinnedWant;
+    if (tabsWant + pinnedWant > w) {
+        tabsWidth = std::max(std::min(tabsWant, w / 2), w - pinnedWant);
+        pinnedWidth = w - tabsWidth;
+    }
+    const int h = std::max(myBar->sizeHint().height(), myPinned->sizeHint().height());
+    myRow->setFixedHeight(h);
+    myTabScroll->setGeometry(0, 0, tabsWidth, h);
+    myPinnedScroll->setGeometry(w - pinnedWidth, 0, pinnedWidth, h);
+    myBar->resize(std::max(tabsWant, tabsWidth), myBar->sizeHint().height());
+    myPinned->resize(pinnedWant, myPinned->sizeHint().height());
 }
 
 void ToolTabs::setTabs(const std::vector<Tab>& tabs, int current) {
@@ -148,6 +211,7 @@ void ToolTabs::rebuild() {
     for (const Tab& t : myTabs) myBar->addTab(iconOf(t), t.name);
     myBar->setCurrentIndex(std::clamp(current, 0, int(myTabs.size()) - 1));
     myRebuilding = false;
+    placeRow();
 }
 
 int ToolTabs::rowsHeight(int width, bool place) const {
@@ -181,7 +245,8 @@ void ToolTabs::layoutGroups() {
 }
 
 int ToolTabs::heightForWidth(int width) const {
-    return myBar->sizeHint().height() + rowsHeight(width, false);
+    const int row = std::max(myBar->sizeHint().height(), myPinned ? myPinned->sizeHint().height() : 0);
+    return row + rowsHeight(width, false);
 }
 
 QSize ToolTabs::sizeHint() const {
@@ -195,6 +260,7 @@ QSize ToolTabs::minimumSizeHint() const {
 
 void ToolTabs::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
+    placeRow();
     rowsHeight(myArea->width(), true);
     if (height() != heightForWidth(width())) updateGeometry();
 }
@@ -263,6 +329,12 @@ int ToolTabs::dropIndex(const QPoint& at) const {
 }
 
 bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == myPinnedScroll->viewport() && event->type() == QEvent::Wheel) {  // the pinned groups scrolled
+        QScrollBar* bar = myPinnedScroll->horizontalScrollBar();
+        const QPoint d = static_cast<QWheelEvent*>(event)->angleDelta();
+        bar->setValue(bar->value() - (d.y() != 0 ? d.y() : d.x()) / 2);
+        return true;
+    }
     if (watched == myBar) {
         if (event->type() == QEvent::Wheel) {  // the wheel goes from one tab to the next
             const int step = static_cast<QWheelEvent*>(event)->angleDelta().y() > 0 ? -1 : 1;
