@@ -261,7 +261,7 @@ TopoDS_Shape blend(const TopoDS_Shape& edge1, const TopoDS_Shape& face1, const T
 /// `pulls` (on the face) moves by its vector, its control points moving as little as they can (and not those of
 /// its border with `keepBorder`); the face keeps its contours (on the new surface). A new face.
 TopoDS_Shape deformFace(const TopoDS_Shape& face, const std::vector<std::pair<gp_Pnt, gp_Vec>>& pulls, bool keepBorder,
-                        int detail, QString* error);
+                        int detail, double radius = 0, QString* error = nullptr);  // radius: of influence (0: none)
 /// The outward normal of a face at the point of it nearest to `p` (null vector if none).
 gp_Vec faceNormalAt(const TopoDS_Shape& face, const gp_Pnt& p);
 /// A face extended beyond one of its sides (the one of `edge`) by `length`, its surface going on tangent (G1) or

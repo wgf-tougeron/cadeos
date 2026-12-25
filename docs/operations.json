@@ -1802,7 +1802,7 @@
   }
  },
  "Deform face": {
-  "about": "A face pulled freely: points on it moved (along the normal and / or by a vector, in the table), the surface following smoothly (its control points moved as little as they can). Keep its border: the border stays. Detail: more control points (a finer shape).",
+  "about": "A face pulled freely: points on it moved (along the normal and / or by a vector, in the table), the surface following smoothly (its control points moved as little as they can). Keep its border: the border stays. Detail: more control points (a finer shape). Radius: how far each pulled point carries the face (a smooth falloff, nothing beyond it), relative to the face's size or absolute; 0: the smallest bump that does it.",
   "tabs": {
    "": {
     "text": "A face pulled freely: points on it moved (along the normal and / or by a vector, in the table), the surface following smoothly (its control points moved as little as they can). Keep its border: the border stays. Detail: more control points (a finer shape).",

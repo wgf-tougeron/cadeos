@@ -9858,8 +9858,8 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, single("edge", "Edge", "click a straight edge of a plate's face", TopAbs_EDGE));
             p->addNumber(-1, "length", "Length", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
             p->addNumber(-1, "angle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
-            p->addNumber(-1, "radius", "Inner bend radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addOption(-1, "down", "Bend the other way");
+            p->addNumber(-1, "radius", "Radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
+            p->addOption(-1, "down", "Reverse");
             break;
         case Op::Hole: {  // in place: holes drilled into a planar face (simple, counterbore, countersink)
             p->addField(-1, single("face", "Face", "click the planar face to drill", TopAbs_FACE));
@@ -9873,7 +9873,7 @@ void MainWindow::startOp(Op op) {
             p->addNumber(countersink, "csDiameter", "Head diameter", prim::baseSize() / 5, -1e12, 1e12, 6, prim::baseSize() / 50);
             p->addNumber(countersink, "csAngle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
             p->addNumber(-1, "diameter", "Diameter", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "depth", "Depth (0: through)", 0, -1e12, 1e12, 6, prim::baseSize() / 20);
+            p->addNumber(-1, "depth", "Depth", 0, -1e12, 1e12, 6, prim::baseSize() / 20);
             break;
         }
         case Op::Text:  // a text's letters (faces or outlines) on a plane
@@ -9883,7 +9883,7 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "size", "Size", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
             p->addField(-1, single("at", "Position", "origin", TopAbs_VERTEX));
             p->addField(-1, single("plane", "Plane", "XY", TopAbs_FACE));
-            p->addOption(-1, "filled", "Filled (faces)", true);
+            p->addOption(-1, "filled", "Filled", true);
             p->setPrimary({"text"});
             break;
         case Op::Taper:  // in place: faces tapered about a neutral plane (a draft for molds)
@@ -9895,24 +9895,24 @@ void MainWindow::startOp(Op op) {
         case Op::Thread:  // in place: a real thread cut into a shaft or a hole
             p->addField(-1, single("face", "Face", "click a cylindrical face (a shaft or a hole)", TopAbs_FACE));
             p->addNumber(-1, "pitch", "Pitch", prim::baseSize() / 20, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "depth", "Depth (0: ISO)", 0, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "length", "Length (0: the whole face)", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
+            p->addNumber(-1, "depth", "Depth", 0, -1e12, 1e12, 6, prim::baseSize() / 100);
+            p->addNumber(-1, "length", "Length", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
             p->addOption(-1, "leftHanded", "Left-handed");
             break;
         case Op::Hollow:  // in place: a solid hollowed out, faces left open
             p->addField(-1, single("solid", "Solid", "click the solid", TopAbs_SOLID));
             p->addField(-1, F{"open", "Open faces", "optional: click the faces to leave open", K::Set, {TopAbs_FACE}, TopAbs_FACE});
             p->addNumber(-1, "thickness", "Thickness", prim::baseSize() / 20, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addOption(-1, "outward", "Walls outside the solid");
+            p->addOption(-1, "outward", "Outward");
             break;
         case Op::Bend:  // in place: the plate bent along a line lying on its face
             p->addField(-1, single("plate", "Plate", "click the plate", TopAbs_SOLID));
             p->addField(-1, single("line", "Line", "click a straight line on the plate's face (a sketch's...)", TopAbs_EDGE));
             p->addNumber(-1, "angle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
-            p->addNumber(-1, "radius", "Inner bend radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
+            p->addNumber(-1, "radius", "Radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
             p->addNumber(-1, "k", "K-factor", 0.5, -1e12, 1e12, 6, 0.05);
-            p->addOption(-1, "down", "Bend the other way");
-            p->addOption(-1, "otherSide", "Bend the other side");
+            p->addOption(-1, "down", "Reverse");
+            p->addOption(-1, "otherSide", "Other side");
             break;
         case Op::Unfold:  // a new object: the plate laid flat
             p->addField(-1, single("base", "Fixed face", "click the planar face that stays in place", TopAbs_FACE));
@@ -9923,7 +9923,7 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, F{"first", "First", "click a face, an edge or a vertex of a part (it stays)", K::Single, {}, TopAbs_FACE});
             p->addField(-1, F{"second", "Second", "click one of another part (it moves)", K::Single, {}, TopAbs_FACE});
             p->addChoice(-1, "kind", "Mate", {"Coincident", "Parallel", "Perpendicular", "Concentric", "Distance", "Angle", "Fix"});
-            p->addNumber(-1, "value", "Distance / angle (\u00b0)", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
+            p->addNumber(-1, "value", "Value", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
             p->addOption(-1, "flip", "Flip (aligned / the other side)");
             break;
         }
@@ -9935,7 +9935,7 @@ void MainWindow::startOp(Op op) {
             break;
         case Op::FitSurface:  // a surface fitted to points: vertices, point clouds, imported meshes
             p->addField(-1, {"points", "Points", "click the points, point clouds or imported meshes", K::Set, {}, userMode, true, false});
-            p->addInteger(-1, "grid", "Grid (each way)", 20);
+            p->addInteger(-1, "grid", "Grid", 10);  // (20 diverged on the user's points)
             p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-3, 0, 1e9, 6, prim::baseSize() * 1e-3);
             break;
         case Op::Deform: {  // a face pulled at points (its control points moved as little as they can)
@@ -9943,6 +9943,7 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, {"points", "Pulled points", "click points on the face (G: made on the fly)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
             p->addOption(-1, "keepBorder", "Keep its border", true);
             p->addInteger(-1, "detail", "Detail", 4);
+            p->addNumberAndOption(-1, "radius", "Radius", 0, 0.05, "radiusRelative", "Relative", true);
             myPulls.clear();
             myPullTableKey.clear();
             myPullTable = new QTableWidget(0, 5);
@@ -9998,12 +9999,12 @@ void MainWindow::startOp(Op op) {
         }
         case Op::Explode:  // copies of the parts moved away from the assembly's center (a folder of them)
             p->addField(-1, {"shapes", "Shapes", "click the parts (a folder: its parts)", K::Set, {}, userMode, true, false});
-            p->addNumber(-1, "factor", "Spread (1: in place)", 2, -1e12, 1e12, 6, 0.25);
+            p->addNumber(-1, "factor", "Spread", 2, -1e12, 1e12, 6, 0.25);
             p->addField(-1, single("along", "Along", "every direction", TopAbs_EDGE));
             break;
         case Op::MassProps:  // mass, center of mass, principal moments of inertia (the axes drawn while open)
             p->addField(-1, {"shapes", "Shapes", "click the objects (together: one body)", K::Set, {}, userMode, true, false});
-            p->addNumber(-1, "density", "Density (mass per volume)", 1, -1e12, 1e12, 6, 0.1);
+            p->addNumber(-1, "density", "Density", 1, -1e12, 1e12, 6, 0.1);
             break;
         case Op::Interference:  // the parts that overlap, two by two: their common volumes, drawn while open
             p->addField(-1, {"shapes", "Shapes", "click the parts (a folder: its parts)", K::Set, {}, userMode, true, false});
@@ -12049,7 +12050,13 @@ void MainWindow::updateOpNow() {
                 const Pull& q = myPulls[i];
                 pulls.push_back({at, build::faceNormalAt(face, at) * q.normal + gp_Vec(q.dx, q.dy, q.dz)});
             }
-            shape = build::deformFace(face, pulls, p->option("keepBorder"), int(std::lround(p->number("detail"))), &error);
+            double radius = p->number("radius");
+            if (radius > 0 && p->option("radiusRelative")) {  // of the face's size (its box's diagonal)
+                Bnd_Box box;
+                BRepBndLib::Add(face, box);
+                radius *= box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+            }
+            shape = build::deformFace(face, pulls, p->option("keepBorder"), int(std::lround(p->number("detail"))), radius, &error);
             break;
         }
         case Op::Blend: {

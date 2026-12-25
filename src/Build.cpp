@@ -1438,7 +1438,7 @@ gp_Vec faceNormalAt(const TopoDS_Shape& faceShape, const gp_Pnt& p) {
 }
 
 TopoDS_Shape deformFace(const TopoDS_Shape& faceShape, const std::vector<std::pair<gp_Pnt, gp_Vec>>& pulls, bool keepBorder,
-                        int detail, QString* error) {
+                        int detail, double radius, QString* error) {
     if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Click the face to deform.");
     if (pulls.empty()) return fail(error, "Give the points to pull (on the face).");
     try {
@@ -1483,12 +1483,26 @@ TopoDS_Shape deformFace(const TopoDS_Shape& faceShape, const std::vector<std::pa
                 s->SetPole(i, j, pole);
             }
         }
-        // The smallest moves of the control points making every pulled point move by its vector:
-        // delta = W^T (W W^T)^-1 D, coordinate by coordinate.
+        // How each pulled point carries the control points: without a radius, as little as they can (the basis'
+        // weights: a local bump); with one, by a smooth falloff of their distance to it ((1 - (d / r)^2)^2, nothing
+        // beyond r: a bump as wide as the radius). delta_b = sum_a y_a f_ab, the y_a such that each pulled point
+        // moves by its vector: sum_b w_cb sum_a y_a f_ab = D_c.
+        std::vector<std::vector<double>> f = w;
+        if (radius > 0)
+            for (int a2 = 0; a2 < k; ++a2) {
+                double reach = 0;
+                for (int b = 0; b < m; ++b) {
+                    const auto [i, j] = free[size_t(b)];
+                    const double x = s->Pole(i, j).Distance(pulls[size_t(a2)].first) / radius;
+                    f[size_t(a2)][size_t(b)] = x >= 1 ? 0.0 : (1 - x * x) * (1 - x * x);
+                    reach += std::abs(w[size_t(a2)][size_t(b)]) * f[size_t(a2)][size_t(b)];
+                }
+                if (reach < 1e-9) return fail(error, QString("Point %1: no control point within the radius (a larger radius, or more Detail).").arg(a2 + 1));
+            }
         std::vector<std::vector<double>> g(size_t(k), std::vector<double>(size_t(k), 0));
-        for (int a = 0; a < k; ++a)
-            for (int c = 0; c < k; ++c)
-                for (int b = 0; b < m; ++b) g[size_t(a)][size_t(c)] += w[size_t(a)][size_t(b)] * w[size_t(c)][size_t(b)];
+        for (int c2 = 0; c2 < k; ++c2)
+            for (int a2 = 0; a2 < k; ++a2)
+                for (int b = 0; b < m; ++b) g[size_t(c2)][size_t(a2)] += w[size_t(c2)][size_t(b)] * f[size_t(a2)][size_t(b)];
         for (int a = 0; a < k; ++a) g[size_t(a)][size_t(a)] += 1e-12;
         std::vector<gp_XYZ> y(static_cast<size_t>(k));
         for (int a = 0; a < k; ++a) y[size_t(a)] = pulls[size_t(a)].second.XYZ();
@@ -1503,16 +1517,16 @@ TopoDS_Shape deformFace(const TopoDS_Shape& faceShape, const std::vector<std::pa
             if (std::abs(d) < 1e-15) return fail(error, "Two pulled points pull the same control points the same way (too close?).");
             for (int r = 0; r < k; ++r) {
                 if (r == col) continue;
-                const double f = g[size_t(r)][size_t(col)] / d;
-                if (f == 0) continue;
-                for (int c = col; c < k; ++c) g[size_t(r)][size_t(c)] -= f * g[size_t(col)][size_t(c)];
-                y[size_t(r)] -= y[size_t(col)] * f;
+                const double fr = g[size_t(r)][size_t(col)] / d;
+                if (fr == 0) continue;
+                for (int c2 = col; c2 < k; ++c2) g[size_t(r)][size_t(c2)] -= fr * g[size_t(col)][size_t(c2)];
+                y[size_t(r)] -= y[size_t(col)] * fr;
             }
         }
         for (int a = 0; a < k; ++a) y[size_t(a)] /= g[size_t(a)][size_t(a)];
         for (int b = 0; b < m; ++b) {
             gp_XYZ delta(0, 0, 0);
-            for (int a = 0; a < k; ++a) delta += y[size_t(a)] * w[size_t(a)][size_t(b)];
+            for (int a = 0; a < k; ++a) delta += y[size_t(a)] * f[size_t(a)][size_t(b)];
             const auto [i, j] = free[size_t(b)];
             s->SetPole(i, j, gp_Pnt(s->Pole(i, j).XYZ() + delta));
         }
