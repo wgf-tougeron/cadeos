@@ -153,6 +153,13 @@ void MainWindow::showOperationHelp(int current) {
         layout->addWidget(label);
     }
     // One page per tab (one without tabs): what it is for, its fields and values, the example's image, Try it.
+    // A field's / value's description: its tab's, else the operation's, else the common one ("_common").
+    const QJsonObject common = operationHelp()["_common"].toObject();
+    auto describedAs = [&](const QJsonObject& entry, const char* kind, const QString& name) {
+        for (const QJsonObject& from : {entry, help, common})
+            if (const QString text = from[kind].toObject()[name].toString(); !text.isEmpty()) return text;
+        return QString();
+    };
     auto page = [&](const QString& tab, int index) {
         const QJsonObject entry = help["tabs"].toObject()[tab].toObject();
         auto* content = new QWidget;
@@ -164,14 +171,14 @@ void MainWindow::showOperationHelp(int current) {
         for (const QJsonValue& f : described["fields"].toArray()) {
             const QJsonObject o = f.toObject();
             if (o["tab"].toInt() != -1 && o["tab"].toInt() != index) continue;
-            const QString more = entry["fields"].toObject()[o["name"].toString()].toString();
+            const QString more = describedAs(entry, "fields", o["name"].toString());
             rows += QString("<tr><td><b>%1</b></td><td>%2%3</td></tr>").arg(o["label"].toString().toHtmlEscaped(),
                      o["hint"].toString().toHtmlEscaped(), more.isEmpty() ? QString() : "<br>" + more);
         }
         for (const QJsonValue& f : described["values"].toArray()) {
             const QJsonObject o = f.toObject();
             if (o["tab"].toInt() != -1 && o["tab"].toInt() != index) continue;
-            const QString more = entry["values"].toObject()[o["name"].toString()].toString();
+            const QString more = describedAs(entry, "values", o["name"].toString());
             if (more.isEmpty() && o["tab"].toInt() == -1) continue;  // (the common options: only when explained)
             rows += QString("<tr><td><b>%1</b></td><td>%2</td></tr>").arg(o["label"].toString().toHtmlEscaped(), more);
         }

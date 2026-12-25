@@ -10356,6 +10356,16 @@ void MainWindow::startOp(Op op) {
             auto param = [&](int tab, size_t i) {
                 p->addNumber(tab, QString("p%1").arg(i), defs[i].label, defs[i].defaultValue, defs[i].minValue, 1e9, 4, b / 10);
             };
+            if (myPrimKind == PrimKind::Vector) {  // its start and components, or two points
+                const int typed = p->addTab("Coordinates");
+                coordinates(typed, "Start");
+                for (size_t i = 0; i < 3; ++i) param(typed, i);
+                const int two = p->addTab("Two points");
+                point(two, "from", "Start", true);
+                point(two, "to", "End", false);
+                p->setPrimary({"p0", "p1", "p2"});
+                break;
+            }
             if (myPrimKind == PrimKind::Box) {
                 const int typed = p->addTab("Coordinates");
                 coordinates(typed, "Corner");
@@ -12578,6 +12588,19 @@ void MainWindow::updateOpNow() {
             else if (!p->shape("axis").IsNull()) {
                 gp_Pnt start;
                 if (!edgeVector(p->shape("axis"), start, d)) error = "The axis must be a straight edge.";
+            }
+            if (custom->kind == PrimKind::Vector && tabName == "Two points") {  // from a point to another
+                if (p->shape("to").IsNull()) {
+                    custom.reset();
+                    need = "Click the end point.";
+                    break;
+                }
+                const gp_Pnt a = p->shape("from").IsNull() ? gp::Origin() : pointOf(p->shape("from"));
+                const gp_Pnt c = pointOf(p->shape("to"));
+                at = a;
+                custom->params[0] = c.X() - a.X();
+                custom->params[1] = c.Y() - a.Y();
+                custom->params[2] = c.Z() - a.Z();
             }
             if (custom->kind == PrimKind::Box && tabName == "Two points") {  // two opposite corners
                 if (p->shape("corner2").IsNull()) {

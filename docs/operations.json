@@ -15,14 +15,31 @@
       }
      }
     ],
-    "caption": "A 2 x 1 x 0.6 box from the origin."
+    "caption": "A 2 x 1 x 0.6 box from the origin.",
+    "values": {
+     "x": "The corner's X (the corner with the smallest coordinates).",
+     "y": "The corner's Y.",
+     "z": "The corner's Z."
+    }
    },
    "Point": {
-    "text": "From a point clicked (its base corner) and its three sizes."
+    "text": "From a point clicked (its base corner) and its three sizes.",
+    "fields": {
+     "at": "A point: the corner."
+    }
    },
    "Two points": {
-    "text": "Between two opposite corners, clicked or made on the fly (G): handy to fit a box exactly between existing points."
+    "text": "Between two opposite corners, clicked or made on the fly (G): handy to fit a box exactly between existing points.",
+    "fields": {
+     "corner1": "A corner.",
+     "corner2": "The opposite corner (the sizes follow)."
+    }
    }
+  },
+  "values": {
+   "p0": "Size along X (DX).",
+   "p1": "Size along Y (DY).",
+   "p2": "Size along Z (DZ)."
   }
  },
  "Extrusion": {
@@ -88,7 +105,12 @@
       }
      }
     ],
-    "caption": "A square face pushed up by 0.8: a block."
+    "caption": "A square face pushed up by 0.8: a block.",
+    "values": {
+     "dx": "The extrusion vector: X component.",
+     "dy": "Y component.",
+     "dz": "Z component."
+    }
    },
    "Vector": {
     "text": "Along an edge (its direction); Distance 0 takes the edge's own length.",
@@ -179,10 +201,20 @@
       }
      }
     ],
-    "caption": "The square pushed along a slanted edge: a leaning block."
+    "caption": "The square pushed along a slanted edge: a leaning block.",
+    "fields": {
+     "vector": "A straight edge giving the direction."
+    },
+    "values": {
+     "distance": "How far along it (0: the edge's own length)."
+    }
    },
    "Two points": {
-    "text": "From one point to another: the vector between them."
+    "text": "From one point to another: the vector between them.",
+    "fields": {
+     "from": "The start of the vector.",
+     "to": "Its end."
+    }
    },
    "Normal": {
     "text": "Each face along its own normal, by a distance: for faces that are not flat or not facing the same way, a skin of constant thickness.",
@@ -243,7 +275,10 @@
        "normalDistance": 0.4
       }
      }
-    ]
+    ],
+    "values": {
+     "normalDistance": "How far each face goes along its own normal."
+    }
    },
    "Along path": {
     "text": "Along a path (edges or a wire): the profile follows it (a sweep). Keep orientation: the profile keeps its direction instead of turning with the path.",
@@ -340,8 +375,21 @@
       }
      }
     ],
-    "caption": "A small square swept along a curve through three points."
+    "caption": "A small square swept along a curve through three points.",
+    "fields": {
+     "path": "The path: edges, in order (joined end to end).",
+     "guide": "Optional: a curve the section follows (it turns to stay in contact)."
+    },
+    "values": {
+     "keepOrientation": "The section keeps its orientation (it does not turn with the path).",
+     "scaleToGuide": "The section scaled so that it touches the guide all along."
+    }
    }
+  },
+  "values": {
+   "scale": "The section's size at the end (1: straight sides; below 1 narrowing, above 1 widening).",
+   "turn": "The section turned about the extrusion's axis by that angle at the end.",
+   "continuousTurn": "Turned smoothly all along (a twisted surface); unchecked: straight lines from the start to the turned end."
   }
  },
  "Revolution": {
@@ -436,11 +484,31 @@
       }
      }
     ],
-    "caption": "A rectangle beside a vertical axis turned by 270 degrees: three quarters of a ring."
+    "caption": "A rectangle beside a vertical axis turned by 270 degrees: three quarters of a ring.",
+    "fields": {
+     "axis": "A straight edge: the axis (its direction from its first to its last vertex)."
+    },
+    "values": {
+     "axisAngle": "The angle turned, in degrees (360: a whole turn; negative: the other way)."
+    }
    },
    "Point + direction": {
-    "text": "Around the line through a point along a direction (DX, DY, DZ): no edge needed."
+    "text": "Around the line through a point along a direction (DX, DY, DZ): no edge needed.",
+    "fields": {
+     "point": "A point on the axis."
+    },
+    "values": {
+     "dirX": "The axis' direction: X component.",
+     "dirY": "Y component.",
+     "dirZ": "Z component.",
+     "dirAngle": "The angle turned, in degrees."
+    }
    }
+  },
+  "values": {
+   "pitch": "Not 0: a helical revolution, climbing that much along the axis per turn.",
+   "scale": "The section's size at the end of the turn (1: unchanged; it changes evenly along the turn).",
+   "turn": "The section turned about itself by that angle along the revolution."
   }
  },
  "Fillet": {
@@ -476,11 +544,21 @@
       }
      }
     ],
-    "caption": "Three edges of a box rounded with a radius of 0.2."
+    "caption": "Three edges of a box rounded with a radius of 0.2.",
+    "values": {
+     "radius": "The radius for all the edges."
+    }
    },
    "Variable radius": {
     "text": "Each contour with its own law: positions along it (0 to 1) and their radii, in its table (the radius goes smoothly from one to the next). For 2D corners: one radius per point."
    }
+  },
+  "fields": {
+   "shape": "The object to round (click it first; edges selected before the operation give it).",
+   "edges": "Its edges to round (or, for a flat face / a planar wire, its corners: points). Edges tangent to them are rounded too."
+  },
+  "values": {
+   "scale": "Internal scale given to OpenCascade (it works better with sizes near 100); change it only if a fillet fails."
   }
  },
  "Split": {
@@ -555,7 +633,10 @@
       }
      }
     ],
-    "caption": "A box cut in two by a slanted face."
+    "caption": "A box cut in two by a slanted face.",
+    "fields": {
+     "tools": "The cutting shapes (faces, solids, planes...); the shapes are cut where they meet them, nothing removed."
+    }
    },
    "Between their parts": {
     "text": "Shapes cut by each other where they overlap: two solids give their common part and the rest of each, sharing their faces.",
@@ -721,11 +802,25 @@
       }
      }
     ],
-    "caption": "A smooth surface through three curves."
+    "caption": "A smooth surface through three curves.",
+    "fields": {
+     "edges": "The profiles: edges, in order."
+    }
    },
    "Wires": {
-    "text": "Profiles given as wires (closed ones make a solid-like skin: a tube, a bottle...)."
+    "text": "Profiles given as wires (closed ones make a solid-like skin: a tube, a bottle...).",
+    "fields": {
+     "wires": "The profiles: wires, in order (closed wires give a closed surface)."
+    }
    }
+  },
+  "fields": {
+   "guides": "Optional: curves the surface must follow from profile to profile (crossing every profile).",
+   "startTangent": "Optional: a face along the first profile; the surface leaves it tangentially (two profiles only, for now).",
+   "endTangent": "Optional: a face along the last profile; the surface arrives tangentially."
+  },
+  "values": {
+   "broken": "A surface between each pair of profiles (a crease at each profile); unchecked: one smooth surface through all of them."
   }
  },
  "Translation": {
@@ -758,16 +853,40 @@
       }
      }
     ],
-    "caption": "A copy of a box moved by (1.5, 0, 0.5)."
+    "caption": "A copy of a box moved by (1.5, 0, 0.5).",
+    "values": {
+     "dx": "The move: X component.",
+     "dy": "Y component.",
+     "dz": "Z component."
+    }
    },
    "Vector": {
-    "text": "Along an edge, its length or a distance."
+    "text": "Along an edge, its length or a distance.",
+    "fields": {
+     "vector": "A straight edge giving the direction."
+    },
+    "values": {
+     "distance": "How far along it (0: the edge's own length)."
+    }
    },
    "Two points": {
-    "text": "From one point to another."
+    "text": "From one point to another.",
+    "fields": {
+     "from": "From this point...",
+     "to": "...to this one."
+    }
    },
    "Position": {
-    "text": "A reference point (default: the shapes' center) brought to given coordinates, or onto a target point."
+    "text": "A reference point (default: the shapes' center) brought to given coordinates, or onto a target point.",
+    "fields": {
+     "reference": "The point that goes to the position (default: the shapes' geometric center).",
+     "target": "Optional: a point where the reference goes (it fills X, Y, Z)."
+    },
+    "values": {
+     "x": "Where the reference goes: X.",
+     "y": "Y.",
+     "z": "Z."
+    }
    }
   }
  },
@@ -846,13 +965,22 @@
       }
      }
     ],
-    "caption": "A box and its mirror image through a plane beside it."
+    "caption": "A box and its mirror image through a plane beside it.",
+    "fields": {
+     "plane": "A planar face: the mirror."
+    }
    },
    "Axis": {
-    "text": "Around a straight edge (a half turn)."
+    "text": "Around a straight edge (a half turn).",
+    "fields": {
+     "axis": "A straight edge: turned half a turn about it."
+    }
    },
    "Point": {
-    "text": "Through a point (every point sent to the other side)."
+    "text": "Through a point (every point sent to the other side).",
+    "fields": {
+     "point": "A point: everything sent through it to the other side."
+    }
    }
   }
  },
@@ -893,6 +1021,13 @@
    "Distance and angle": {
     "text": "A distance on the reference face and the bevel's angle."
    }
+  },
+  "fields": {
+   "shape": "The object (click it first; edges selected before the operation give it).",
+   "edges": "Its edges to chamfer (or corners of a flat face: points)."
+  },
+  "values": {
+   "scale": "Internal scale given to OpenCascade; change it only if a chamfer fails."
   }
  },
  "Rotation": {
@@ -954,10 +1089,25 @@
       }
      }
     ],
-    "caption": "Copies of a box turned by 60 degrees about a vertical edge, three times."
+    "caption": "Copies of a box turned by 60 degrees about a vertical edge, three times.",
+    "fields": {
+     "axis": "A straight edge: the axis (its direction from its first to its last vertex)."
+    },
+    "values": {
+     "axisAngle": "The angle, in degrees (positive: counterclockwise looking against the axis)."
+    }
    },
    "Point + direction": {
-    "text": "Around the line through a point along a direction (empty point: the shapes' center; V: the viewing direction)."
+    "text": "Around the line through a point along a direction (empty point: the shapes' center; V: the viewing direction).",
+    "fields": {
+     "point": "A point on the axis (default: the shapes' geometric center)."
+    },
+    "values": {
+     "dirX": "The axis' direction: X component.",
+     "dirY": "Y component.",
+     "dirZ": "Z component.",
+     "dirAngle": "The angle, in degrees."
+    }
    }
   }
  },
@@ -989,14 +1139,31 @@
        "copy": true
       }
      }
-    ]
+    ],
+    "values": {
+     "factor": "The same factor in every direction (2: twice as big)."
+    }
    },
    "X, Y, Z": {
-    "text": "A factor per axis (a stretch: circles become ellipses)."
+    "text": "A factor per axis (a stretch: circles become ellipses).",
+    "values": {
+     "fx": "Factor along X.",
+     "fy": "Factor along Y.",
+     "fz": "Factor along Z."
+    }
    },
    "Along an axis": {
-    "text": "Stretched along one direction only, from the plane through the center normal to the axis."
+    "text": "Stretched along one direction only, from the plane through the center normal to the axis.",
+    "fields": {
+     "axis": "A straight edge: the direction stretched."
+    },
+    "values": {
+     "axisFactor": "The factor along that direction (across it: unchanged)."
+    }
    }
+  },
+  "fields": {
+   "center": "The point that stays in place (default: the shapes' geometric center)."
   }
  },
  "New face": {
@@ -1090,16 +1257,31 @@
       }
      }
     ],
-    "caption": "Four edges that are not in one plane: a face stretched over them."
+    "caption": "Four edges that are not in one plane: a face stretched over them.",
+    "fields": {
+     "edges": "Edges forming a closed contour (a planar one gives a plane; otherwise a surface is stretched over it). Inner contours make holes."
+    }
    },
    "Points": {
-    "text": "A flat polygon through points, in order."
+    "text": "A flat polygon through points, in order.",
+    "fields": {
+     "points": "Three points or more, in order around the face (a polygon)."
+    }
    },
    "Tangent": {
-    "text": "A closed contour of edges (any number), tangent along each edge to a face it lies on (chosen in the table: the shown faces the edge lies on)."
+    "text": "A closed contour of edges (any number), tangent along each edge to a face it lies on (chosen in the table: the shown faces the edge lies on).",
+    "fields": {
+     "contour": "The edges of the closed contour (any number), in order around it.",
+     "supports": "(Filled by the table: the faces the edges are tangent to.)",
+     "tangentPick": "(The table's pick: the next face clicked.)"
+    }
    },
    "On a face": {
-    "text": "A piece of a face's surface, bounded by new contours (edges or wires; not exactly on it: projected)."
+    "text": "A piece of a face's surface, bounded by new contours (edges or wires; not exactly on it: projected).",
+    "fields": {
+     "surfaceFace": "The face whose surface is used.",
+     "boundary": "The contour(s): closed, the first one outside, the others holes."
+    }
    }
   }
  },
@@ -1154,10 +1336,22 @@
       }
      }
     ],
-    "caption": "A smooth curve through four points."
+    "caption": "A smooth curve through four points.",
+    "fields": {
+     "points": "Two points: a straight segment; more: a smooth curve (interpolation) through all of them, in order."
+    }
    },
    "From face": {
-    "text": "An iso-line of a face (U or V constant, at a position from 0 to 1, or through a point), trimmed to the face or not."
+    "text": "An iso-line of a face (U or V constant, at a position from 0 to 1, or through a point), trimmed to the face or not.",
+    "fields": {
+     "faces": "The faces (one edge each).",
+     "through": "Optional: a point; the iso-line passes there (its U or V taken from the point)."
+    },
+    "values": {
+     "iso": "Which parameter stays constant: U (the curve runs along V) or V (along U).",
+     "position": "Where, from 0 to 1 of the face's U (or V) bounds.",
+     "trim": "Only the parts inside the face (holes left out); unchecked: the whole iso-curve of the surface."
+    }
    },
    "Offset on face": {
     "text": "A curve on a face at a constant distance from an edge on it, measured on the surface (bands, fillet borders, parallel cuts).",
@@ -1186,7 +1380,15 @@
       }
      }
     ],
-    "caption": "A circle 0.3 below a cylinder's top, measured on its wall."
+    "caption": "A circle 0.3 below a cylinder's top, measured on its wall.",
+    "fields": {
+     "offsetEdge": "The edge to offset (it must lie on the face).",
+     "offsetFace": "The face it lies on; the new edge lies on it too."
+    },
+    "values": {
+     "offsetDistance": "The distance, measured on the surface.",
+     "offsetFlip": "Offset to the other side of the edge."
+    }
    },
    "Silhouette": {
     "text": "The parting lines of faces for a direction: where the surface turns parallel to it.",
@@ -1208,7 +1410,16 @@
       }
      }
     ],
-    "caption": "A sphere's silhouette for Z: its equator."
+    "caption": "A sphere's silhouette for Z: its equator.",
+    "fields": {
+     "silhouetteShapes": "The faces (or objects: all their faces) whose outline is wanted."
+    },
+    "values": {
+     "silX": "The direction looked along: X component.",
+     "silY": "Y component.",
+     "silZ": "Z component.",
+     "silGrid": "How finely each face is sampled to find the outline (more: closer, slower)."
+    }
    }
   }
  },
@@ -1216,7 +1427,10 @@
   "about": "A wire: edges joined end to end, one object.",
   "tabs": {
    "Edges": {
-    "text": "Edges (or wires) in any order, joined where their ends meet (within the tolerance); pieces apart: several wires in a folder."
+    "text": "Edges (or wires) in any order, joined where their ends meet (within the tolerance); pieces apart: several wires in a folder.",
+    "fields": {
+     "edges": "The edges (any order)."
+    }
    },
    "Points": {
     "text": "A polyline through points, in order; Closed: back to the first one.",
@@ -1268,7 +1482,13 @@
        "closed": true
       }
      }
-    ]
+    ],
+    "fields": {
+     "points": "The points, in order."
+    },
+    "values": {
+     "closed": "Back from the last point to the first one."
+    }
    }
   }
  },
@@ -1355,6 +1575,9 @@
     ],
     "caption": "A hole: a cylinder cut out of a box."
    }
+  },
+  "fields": {
+   "tools": "The shapes removed from the others."
   }
  },
  "Common": {
@@ -1411,13 +1634,28 @@
        "z": 0.8
       }
      }
-    ]
+    ],
+    "values": {
+     "x": "X coordinate.",
+     "y": "Y coordinate.",
+     "z": "Z coordinate."
+    }
    },
    "On edge": {
-    "text": "At a position along connected edges (0: the start, 1: the end)."
+    "text": "At a position along connected edges (0: the start, 1: the end).",
+    "fields": {
+     "edges": "The edges, in order (they must join end to end)."
+    },
+    "values": {
+     "position": "Where along the edges: 0 at the start of the first one, 1 at the end of the last one, 0.5 half way."
+    }
    },
    "On face": {
-    "text": "At relative U, V (0 to 1) of a face's parameters."
+    "text": "At relative U, V (0 to 1) of a face's parameters.",
+    "values": {
+     "u": "U, from 0 to 1 across the face's U bounds.",
+     "v": "V, from 0 to 1 across the face's V bounds."
+    }
    }
   }
  },
@@ -1427,16 +1665,31 @@
    "": {
     "text": "One object: sewn in place (or a copy); several: sewn together into a new object. Non-manifold: an edge may join more than two faces."
    }
+  },
+  "values": {
+   "nonManifold": "Edges may join more than two faces (otherwise only pairs are joined)."
   }
  },
  "Merge": {
   "about": "Several made one.",
   "tabs": {
    "Edges": {
-    "text": "Edges joined end to end made one edge (the vertices between them gone). Edges of one object: merged in place (its faces made again around); a wire or edges of several objects: a new edge."
+    "text": "Edges joined end to end made one edge (the vertices between them gone). Edges of one object: merged in place (its faces made again around); a wire or edges of several objects: a new edge.",
+    "fields": {
+     "edges": "Edges (or a wire) lying on one curve: made one edge."
+    },
+    "values": {
+     "copyEdges": "A new object; unchecked: merged in place in their object."
+    }
    },
    "Faces": {
-    "text": "Neighbouring faces on one surface (coplanar, the same cylinder...) made one face; Merge edges too: edges on one curve one edge. Faces of one object: in place; of several objects: sewn together into a new object."
+    "text": "Neighbouring faces on one surface (coplanar, the same cylinder...) made one face; Merge edges too: edges on one curve one edge. Faces of one object: in place; of several objects: sewn together into a new object.",
+    "fields": {
+     "faces": "Faces on one surface (or objects: all theirs): made one face."
+    },
+    "values": {
+     "mergeEdges": "Edges lying on one curve are merged too."
+    }
    }
   }
  },
@@ -1444,14 +1697,29 @@
   "about": "A plane: shown as a square face, used as an infinite plane by the operations taking it (only its point and normal count).",
   "tabs": {
    "Point + normal": {
-    "text": "Through a point (the origin by default), normal to a direction."
+    "text": "Through a point (the origin by default), normal to a direction.",
+    "fields": {
+     "point": "A point of the plane (default: the origin).",
+     "normal": "A straight edge: its normal."
+    }
    },
    "On a face": {
-    "text": "The plane of planar faces (one each)."
+    "text": "The plane of planar faces (one each).",
+    "fields": {
+     "faces": "Planar faces: a plane through each."
+    }
    },
    "Three points": {
-    "text": "Through three points."
+    "text": "Through three points.",
+    "fields": {
+     "point1": "A first point.",
+     "point2": "A second one.",
+     "point3": "A third one (not on the line of the first two)."
+    }
    }
+  },
+  "values": {
+   "size": "The square's size (a plane is shown as a square; it acts as infinite in operations)."
   }
  },
  "Projection": {
@@ -1461,7 +1729,10 @@
     "text": "Points: their closest points on it; edges and wires: projected along the face's normal."
    },
    "On an edge": {
-    "text": "Points: their closest points on the edge."
+    "text": "Points: their closest points on the edge.",
+    "fields": {
+     "edge": "The edge the vertices are projected onto (the closest point of it)."
+    }
    }
   }
  },
@@ -1471,6 +1742,9 @@
    "": {
     "text": "Click the sub-shapes (faces, edges...) to take out."
    }
+  },
+  "fields": {
+   "subShapes": "The sub-shapes to take out."
   }
  },
  "Duplicate": {
@@ -1487,6 +1761,12 @@
    "": {
     "text": "The face or edge, its bounds from 0 to 1 (beyond: extended)."
    }
+  },
+  "values": {
+   "uMin": "Where the restored edge (or face) starts along U, relative: 0 the original's start, negative: beyond it.",
+   "uMax": "Where it ends along U (1: the original's end, more: beyond).",
+   "vMin": "Faces: where it starts along V.",
+   "vMax": "Faces: where it ends along V."
   }
  },
  "Curvature": {
@@ -1549,13 +1829,27 @@
       }
      }
     ],
-    "caption": "The curvature comb of a spline."
+    "caption": "The curvature comb of a spline.",
+    "values": {
+     "teeth": "How many teeth along each edge.",
+     "combScale": "How long the teeth are (1: the longest a fifth of the size).",
+     "isoU": "Faces: combs on that many U iso-lines too.",
+     "isoV": "Faces: combs on that many V iso-lines too."
+    }
    },
    "Normals": {
-    "text": "On the faces: a grid of outward normals (which way the faces face)."
+    "text": "On the faces: a grid of outward normals (which way the faces face).",
+    "values": {
+     "normalCount": "How many normals per face, each way.",
+     "normalLength": "Their length, relative to the size."
+    }
    },
    "Color map": {
-    "text": "The faces colored by their curvature: mean, Gaussian, the largest, or the smallest radius; blue (low) to red (high), the scale in the panel."
+    "text": "The faces colored by their curvature: mean, Gaussian, the largest, or the smallest radius; blue (low) to red (high), the scale in the panel.",
+    "values": {
+     "measure": "Mean, Gaussian, largest curvature, or the smallest radius.",
+     "colormap": "The colors: Cool to warm (blue, white, red), Rainbow, Viridis."
+    }
    }
   }
  },
@@ -1600,6 +1894,14 @@
     ],
     "caption": "A filleted box: sharp edges in orange, the fillet's sides tangent but with a curvature jump (yellow)."
    }
+  },
+  "values": {
+   "samples": "Points checked along each edge.",
+   "gapTolerance": "G0: the faces count as joined below this gap.",
+   "angleTolerance": "G1: tangent below this angle between the faces.",
+   "curvatureTolerance": "G2: curvature-continuous below this jump (percent).",
+   "measure": "What the colors show: the angle, the curvature jump or the gap.",
+   "colormap": "The colors: Cool to warm, Rainbow, Viridis."
   }
  },
  "Draft analysis": {
@@ -1626,6 +1928,15 @@
     ],
     "caption": "A sphere pulled along Z: its top half leaves the mold, its bottom half is undercut."
    }
+  },
+  "fields": {
+   "direction": "Optional: an edge giving the pull direction (otherwise DX, DY, DZ)."
+  },
+  "values": {
+   "dirX": "The pull direction: X component.",
+   "dirY": "Y component.",
+   "dirZ": "Z component.",
+   "minDraft": "The draft wanted, in degrees: green above it, yellow below, red: undercut."
   }
  },
  "Ruled surface": {
@@ -1690,8 +2001,19 @@
     "caption": "The wall of a cylinder continued by 0.5 above its top circle."
    },
    "Angle": {
-    "text": "At an angle from the face's tangent plane (0: tangent, 90: normal)."
+    "text": "At an angle from the face's tangent plane (0: tangent, 90: normal).",
+    "values": {
+     "angle": "The angle from the face's tangent plane, in degrees (0: tangent, 90: along the normal)."
+    }
    }
+  },
+  "fields": {
+   "edges": "Edges lying on the face."
+  },
+  "values": {
+   "length": "The band's width.",
+   "flip": "On the other side.",
+   "bothSides": "As wide on both sides."
   }
  },
  "Blend": {
@@ -1808,6 +2130,17 @@
     ],
     "caption": "A curvature-continuous blend between two faces apart."
    }
+  },
+  "fields": {
+   "edge1": "An edge of the first face (the blend starts there).",
+   "face1": "The first face.",
+   "edge2": "An edge of the second face (it ends there).",
+   "face2": "The second face."
+  },
+  "values": {
+   "continuity": "G2: curvature-continuous with both faces; G1: tangent only.",
+   "tension1": "How far the blend goes on along the first face before turning (1: normal).",
+   "tension2": "The same at the second face."
   }
  },
  "Deform face": {
@@ -1882,6 +2215,16 @@
     ],
     "caption": "A square pulled up at its center, its border kept."
    }
+  },
+  "fields": {
+   "face": "The face to deform.",
+   "points": "Points on the face to pull (G: make one on the fly); their moves in the table (along the normal, or DX, DY, DZ)."
+  },
+  "values": {
+   "keepBorder": "The face's border does not move.",
+   "detail": "More control points: a finer bump.",
+   "radius": "How far each pulled point carries the face (0: the smallest bump that does it).",
+   "radiusRelative": "The radius as a part of the face's size; unchecked: in length units."
   }
  },
  "Fit surface": {
@@ -2128,6 +2471,13 @@
     ],
     "caption": "A surface fitted to 25 points of a wave."
    }
+  },
+  "fields": {
+   "points": "The points (vertices, point clouds, imported meshes; compounds of them too)."
+  },
+  "values": {
+   "grid": "The surface's grid of control points, each way (more: closer to the points, but may wave; 10 is a good start).",
+   "tolerance": "The deviation aimed at."
   }
  },
  "New path": {
@@ -2216,6 +2566,14 @@
     ],
     "caption": "A box's top face made longer by 0.8 beyond one of its sides."
    }
+  },
+  "fields": {
+   "face": "The face.",
+   "edge": "An edge of the side to extend."
+  },
+  "values": {
+   "length": "How much longer.",
+   "continuity": "The same surface (a cylinder stays a cylinder; a B-spline goes on by its own shape), or going on with its curvature (G2) or tangent (G1)."
   }
  },
  "Mate": {
@@ -2275,6 +2633,15 @@
     ],
     "caption": "A small box laid on a big one's top, flush with its side (the second mate still open: 1 degree of freedom left once OK)."
    }
+  },
+  "fields": {
+   "first": "A face, an edge or a vertex of the first part (it stays).",
+   "second": "One of another part (it moves)."
+  },
+  "values": {
+   "kind": "The mate (see above).",
+   "value": "The distance or the angle (degrees) for Distance and Angle.",
+   "flip": "Planes aligned instead of facing each other; a distance on the other side."
   }
  },
  "Flange": {
@@ -2309,6 +2676,15 @@
     ],
     "caption": "A 90-degree flange 0.5 long, inner radius 0.1, along a plate's edge."
    }
+  },
+  "fields": {
+   "edge": "A straight edge on a plate's big face."
+  },
+  "values": {
+   "length": "The flange's length after the bend.",
+   "angle": "The bend's angle, in degrees.",
+   "radius": "The bend's inner radius.",
+   "down": "Bent the other way (towards the face behind)."
   }
  },
  "Unfold": {
@@ -2354,6 +2730,12 @@
     ],
     "caption": "A plate with a flange (yellow) and its flat pattern (magenta), 2 + 0.236 + 0.5 long."
    }
+  },
+  "fields": {
+   "base": "A planar face of the plate: it stays where it is."
+  },
+  "values": {
+   "k": "K-factor: where the neutral fiber lies in the thickness (0.5: in the middle)."
   }
  },
  "Bend": {
@@ -2416,6 +2798,17 @@
     ],
     "caption": "A plate bent up by 90 degrees along a line across its middle."
    }
+  },
+  "fields": {
+   "plate": "The plate.",
+   "line": "A straight line on one of its faces (a sketch's line, an edge...)."
+  },
+  "values": {
+   "angle": "The bend's angle, in degrees.",
+   "radius": "Its inner radius.",
+   "k": "K-factor (the flat length it takes: (radius + K x thickness) x angle).",
+   "down": "Bent the other way.",
+   "otherSide": "The part on the line's other side turns."
   }
  },
  "Hollow": {
@@ -2451,6 +2844,14 @@
     ],
     "caption": "A box hollowed out with walls 0.1 thick, its top left open."
    }
+  },
+  "fields": {
+   "solid": "The solid.",
+   "open": "Optional: the faces left open (none: a closed hollow inside)."
+  },
+  "values": {
+   "thickness": "The walls' thickness.",
+   "outward": "Walls outside the solid (the solid becomes the empty space)."
   }
  },
  "Interferences": {
@@ -2492,6 +2893,9 @@
     ],
     "caption": "A pin going into a box: the volume they share in red."
    }
+  },
+  "fields": {
+   "shapes": "The parts (a folder: its parts); every two are checked."
   }
  },
  "Thread": {
@@ -2523,6 +2927,17 @@
     ],
     "caption": "A shaft 1 across threaded with a pitch of 0.2 (ISO depth)."
    }
+  },
+  "fields": {
+   "face": "A cylindrical face: a shaft (outside) or a hole (inside)."
+  },
+  "values": {
+   "pitch": "The distance between threads (one turn).",
+   "depth": "How deep (0: ISO metric, 0.6134 x pitch).",
+   "angle": "The thread's angle, in degrees (60 metric, 55 Whitworth).",
+   "width": "0: a sharp V; otherwise the groove's width at the surface (flat bottom).",
+   "length": "0: the whole face; otherwise that length from its lower end.",
+   "leftHanded": "Left-handed (turning the other way)."
   }
  },
  "Taper faces": {
@@ -2564,6 +2979,15 @@
     ],
     "caption": "A box's four sides tapered by 5 degrees from its bottom."
    }
+  },
+  "fields": {
+   "shape": "The object (click it first).",
+   "neutral": "A planar face where the faces keep their place (choose it first).",
+   "faces": "The faces to taper (parallel to the pull direction).",
+   "pull": "Optional: a straight edge, the pull direction (default: Z)."
+  },
+  "values": {
+   "angle": "The draft angle, in degrees."
   }
  },
  "New text": {
@@ -2584,6 +3008,16 @@
     ],
     "caption": "\"Cadeos\" in Liberation Sans Bold, 0.5 high, on the XY plane."
    }
+  },
+  "fields": {
+   "at": "Optional: where it starts (default: the origin; on the plane).",
+   "plane": "Optional: a planar face to write on (default: XY)."
+  },
+  "values": {
+   "text": "The text.",
+   "font": "One of Cadeos's fonts.",
+   "size": "The letters' height.",
+   "filled": "Faces; unchecked: their outlines."
   }
  },
  "Holes": {
@@ -2685,7 +3119,11 @@
       "open": true
      }
     ],
-    "caption": "Two counterbored holes."
+    "caption": "Two counterbored holes.",
+    "values": {
+     "cbDiameter": "The head's diameter (wider than the hole).",
+     "cbDepth": "The head's depth."
+    }
    },
    "Countersink": {
     "text": "The head's diameter and the cone's angle (90 degrees for metric flat-head screws), then the hole's.",
@@ -2735,8 +3173,20 @@
       "open": true
      }
     ],
-    "caption": "Two countersunk holes."
+    "caption": "Two countersunk holes.",
+    "values": {
+     "csDiameter": "The cone's diameter at the surface.",
+     "csAngle": "The cone's angle, in degrees (90 for metric flat-head screws)."
+    }
    }
+  },
+  "fields": {
+   "face": "The planar face to drill.",
+   "points": "Vertices where the holes go (projected on the face)."
+  },
+  "values": {
+   "diameter": "The hole's diameter.",
+   "depth": "Its depth (0: through everything)."
   }
  },
  "Mass properties": {
@@ -2769,6 +3219,12 @@
     ],
     "caption": "A steel block 2 x 1 x 0.5 m: 7850 kg, its principal axes."
    }
+  },
+  "fields": {
+   "shapes": "The objects, taken together as one body."
+  },
+  "values": {
+   "density": "Mass per volume (or per area for faces, per length for edges)."
   }
  },
  "Exploded view": {
@@ -2840,6 +3296,508 @@
      }
     ],
     "caption": "A base, two pins and a lid spread out (2.5 times their distance to the center)."
+   }
+  },
+  "fields": {
+   "shapes": "The parts (a folder: its parts).",
+   "along": "Optional: a straight edge; the parts move along it only."
+  },
+  "values": {
+   "factor": "How far: each part's distance to the center times this (1: in place)."
+  }
+ },
+ "_common": {
+  "fields": {
+   "shapes": "The shapes the operation works on: whole objects (click them in the tree or the view) or sub-shapes (faces, edges, vertices, with the selection buttons). A folder stands for its objects.",
+   "face": "A face of an object: click it with the face selection on."
+  },
+  "values": {
+   "copy": "Make a copy: the objects clicked stay as they are and the result is a new object. Unchecked, they are changed in place (an in-place change can be undone with Ctrl+Z).",
+   "hideSources": "Hide the shapes used once the result is shown (in the active view only; their eyes do not change), so that the result is seen alone.",
+   "hideParents": "On OK, hide the objects the result was made from (in the active view), so that only the result stays in sight.",
+   "deleteSources": "On OK, delete the shapes the result was made from.",
+   "deleteTools": "On OK, delete the tools (whole objects deleted, sub-shapes removed from their objects).",
+   "hideTools": "Hide the tools while the operation is open and after it.",
+   "tolerance": "How far apart two pieces may be and still be taken as touching (in the model's length unit).",
+   "bothSides": "As much on the other side too: the result starts from the shape moved (or turned) back by the same amount.",
+   "repetitions": "How many results: 1 = the shapes moved once; n = n copies, each one step further."
+  }
+ },
+ "New shell": {
+  "about": "A shell: faces sewn together along the edges they share. Faces that do not touch give several shells (a folder).",
+  "fields": {
+   "faces": "The faces (or objects: their faces)."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the faces; touching edges (within the tolerance) are joined."
+   }
+  }
+ },
+ "New solid": {
+  "about": "A solid from faces closing a volume (sewn into a closed shell first).",
+  "fields": {
+   "faces": "The faces (or shells) that close the volume."
+  },
+  "tabs": {
+   "": {
+    "text": "Click faces enclosing a volume, without gaps."
+   }
+  }
+ },
+ "New compound": {
+  "about": "A compound: any shapes kept together as one object, untouched (nothing joined).",
+  "tabs": {
+   "": {
+    "text": "Click the shapes to put together."
+   }
+  }
+ },
+ "New compsolid": {
+  "about": "A compsolid: solids that touch, made to share the faces where they meet (split where they partly coincide). Solids not touching: several compsolids (a folder); a lone solid stays a solid.",
+  "fields": {
+   "solids": "The solids (or objects: their solids)."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the solids."
+   }
+  }
+ },
+ "New block": {
+  "about": "A block (a hexahedron) between two quadrangular faces: their corners joined by straight edges, the side faces ruled.",
+  "fields": {
+   "bottom": "A face with four edges: the block's bottom.",
+   "top": "The facing face with four edges: its top (its corners matched to the bottom's automatically)."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the bottom face, then the top face."
+   }
+  }
+ },
+ "Remove sub-shapes": {
+  "about": "Removes sub-shapes from their objects, with what depends on them (a removed vertex takes its edges and faces; a removed edge, its faces; a solid touched is opened into its remaining faces).",
+  "fields": {
+   "subShapes": "The sub-shapes to remove (faces, edges, vertices, solids)."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the sub-shapes to remove."
+   }
+  }
+ },
+ "Add sub-shapes": {
+  "about": "Adds shapes to an object: faces sewn into its shells (a face closing a hole closes it), edges joined into its wires.",
+  "fields": {
+   "object": "The object the shapes are added to.",
+   "added": "The shapes to add."
+  },
+  "values": {
+   "removeOriginals": "The shapes added leave where they were (a whole object is deleted, a sub-shape removed from its object)."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the object, then the shapes to add."
+   }
+  }
+ },
+ "Normal": {
+  "about": "A unit vector object normal to a face (pointing out of it, its orientation taken into account).",
+  "tabs": {
+   "At the center": {
+    "text": "At the face's parametric center."
+   },
+   "At a point": {
+    "text": "Under a point (the point projected on the face).",
+    "fields": {
+     "point": "The point; the normal is taken where it projects onto the face."
+    }
+   }
+  }
+ },
+ "Tangent": {
+  "about": "A unit vector object tangent to an edge (along its direction).",
+  "fields": {
+   "edge": "The edge."
+  },
+  "tabs": {
+   "At a position": {
+    "values": {
+     "position": "Where along the edge: 0 at its start, 1 at its end."
+    },
+    "text": "At a fraction of the edge's length."
+   },
+   "At a point": {
+    "fields": {
+     "point": "The point; the tangent is taken where it projects onto the edge."
+    },
+    "text": "Where a point projects onto the edge."
+   }
+  }
+ },
+ "Closest points": {
+  "about": "The two points, one on each shape, that are closest to each other; their distance is shown. On OK: two point objects.",
+  "fields": {
+   "shape1": "The first shape.",
+   "shape2": "The second shape."
+  },
+  "tabs": {
+   "": {
+    "text": "Click two shapes."
+   }
+  }
+ },
+ "Distance": {
+  "about": "A dimension kept in the tree: the distance between two points (or only its X, Y or Z part), drawn in the view with its value.",
+  "fields": {
+   "from": "The first point.",
+   "to": "The second point."
+  },
+  "values": {
+   "what": "Distance: the straight distance; DX, DY, DZ: only along X, Y or Z."
+  },
+  "tabs": {
+   "": {
+    "text": "Click two points; drag the value in the view to move it."
+   }
+  }
+ },
+ "Angle": {
+  "about": "A dimension kept in the tree: the angle between two straight edges, drawn with its value.",
+  "fields": {
+   "edge1": "The first straight edge.",
+   "edge2": "The second one."
+  },
+  "tabs": {
+   "": {
+    "text": "Click two straight edges."
+   }
+  }
+ },
+ "Radius": {
+  "about": "A dimension kept in the tree: the radius of an arc or a circle, drawn with its value.",
+  "fields": {
+   "arc": "The arc or circle."
+  },
+  "tabs": {
+   "": {
+    "text": "Click an arc or a circle."
+   }
+  }
+ },
+ "New circle": {
+  "about": "A circle (an edge), or a disk (a face) with Filled.",
+  "values": {
+   "filled": "A disk (a face) instead of the circle (an edge)."
+  },
+  "tabs": {
+   "Center + radius": {
+    "fields": {
+     "center": "The center (default: the origin).",
+     "axis": "A straight edge: the circle's normal (default: Z)."
+    },
+    "values": {
+     "radius": "The radius."
+    },
+    "text": "A circle around a center, in the plane normal to an axis."
+   },
+   "Three points": {
+    "text": "The circle through three points.",
+    "fields": {
+     "p1": "A first point on the circle.",
+     "p2": "A second one.",
+     "p3": "A third one."
+    }
+   }
+  }
+ },
+ "New arc": {
+  "about": "An arc of circle (an edge).",
+  "tabs": {
+   "Three points": {
+    "fields": {
+     "start": "Where it starts.",
+     "middle": "A point it passes through.",
+     "end": "Where it ends."
+    },
+    "text": "The arc from a start point to an end point through a third one."
+   },
+   "Center + two points": {
+    "fields": {
+     "center": "The center.",
+     "from": "The start point (it gives the radius).",
+     "to": "A point giving the direction it ends at (counterclockwise from the start)."
+    },
+    "text": "An arc around a center, from a start point, counterclockwise to the direction of a third point."
+   }
+  }
+ },
+ "New disk": {
+  "about": "A disk (a flat round face).",
+  "tabs": {
+   "Center + radius": {
+    "fields": {
+     "center": "The center (default: the origin).",
+     "axis": "A straight edge: the normal (default: Z)."
+    },
+    "values": {
+     "radius": "The radius."
+    },
+    "text": "A disk around a center, in the plane normal to an axis."
+   },
+   "Three points": {
+    "fields": {
+     "p1": "A first point on its rim.",
+     "p2": "A second one.",
+     "p3": "A third one."
+    },
+    "text": "The disk whose rim passes through three points."
+   }
+  }
+ },
+ "New rectangle": {
+  "about": "A rectangle: a face (Filled) or its outline (a wire).",
+  "values": {
+   "filled": "A face; unchecked: its outline (a wire)."
+  },
+  "tabs": {
+   "Dimensions": {
+    "fields": {
+     "at": "Its corner (or center), default: the origin."
+    },
+    "values": {
+     "plane": "The plane it lies in.",
+     "width": "Along the plane's first axis (X for XY).",
+     "height": "Along its second axis (Y for XY).",
+     "centered": "The point is its center instead of its corner."
+    },
+    "text": "A width and a height in one of the main planes, from a corner (or centered on a point)."
+   },
+   "Two points": {
+    "fields": {
+     "corner1": "A corner.",
+     "corner2": "The opposite corner (the rectangle is in the plane of the view's main axes through them)."
+    },
+    "text": "Two opposite corners."
+   }
+  }
+ },
+ "Change color": {
+  "about": "The color and material of objects or sub-shapes (faces, edges...), seen live while choosing. Cancel gives the old ones back.",
+  "values": {
+   "color": "The color.",
+   "reflection": "How shiny: 0 matte, 1 like a mirror.",
+   "ambient": "How light the faces turned away from the light stay.",
+   "diffuse": "How much lighter the faces facing the light get."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the objects or sub-shapes, choose the color."
+   }
+  }
+ },
+ "Transparency": {
+  "about": "How transparent objects (or faces, solids) are, live.",
+  "values": {
+   "value": "0: opaque, 100: invisible (percent)."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the objects, set the transparency."
+   }
+  }
+ },
+ "Display precision": {
+  "about": "How finely objects (or faces) are drawn: a higher level, a smoother drawing (more triangles); the geometry is not changed.",
+  "values": {
+   "value": "The level: each step makes the drawing about 3 times finer (3: the default)."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the objects, set the level."
+   }
+  }
+ },
+ "Move to": {
+  "about": "Moves shapes so that a reference point goes to a position.",
+  "fields": {
+   "reference": "The point that goes to the position (default: the shapes' geometric center).",
+   "target": "Optional: a point to go to (it fills X, Y, Z)."
+  },
+  "values": {
+   "x": "Where the reference goes: X.",
+   "y": "Y.",
+   "z": "Z."
+  },
+  "tabs": {
+   "": {
+    "text": "Click the shapes, then give the position."
+   }
+  }
+ },
+ "Triangulate": {
+  "about": "A mesh of the objects, shown in place of their drawing (the Mesh column of the tree shows / hides it); exported as it is to STL / VTK.",
+  "tabs": {
+   "OpenCascade": {
+    "text": "OpenCascade's mesher: triangles fitted to the curvature.",
+    "values": {
+     "OpenCascade/level": "Detail level: higher, finer.",
+     "OpenCascade/deviation": "Largest distance allowed between the triangles and the surface.",
+     "OpenCascade/angle": "Largest angle between neighboring triangles, in degrees.",
+     "OpenCascade/relative": "The deviation relative to each edge's size."
+    }
+   },
+   "Uniform": {
+    "text": "Triangles of about the same size everywhere.",
+    "values": {
+     "Uniform/level": "Detail level (sets the size).",
+     "Uniform/cellSize": "The triangles' size."
+    }
+   },
+   "Mefisto": {
+    "text": "The Mefisto mesher (a fallback).",
+    "values": {
+     "Mefisto/level": "Detail level (sets the size).",
+     "Mefisto/cellSize": "The triangles' size."
+    }
+   }
+  }
+ },
+ "Cutting plane": {
+  "about": "A plane kept in the tree that cuts the views where it is shown: what is on its side is hidden, the cut faces hatched or filled.",
+  "fields": {
+   "plane": "A planar face giving the plane.",
+   "point": "Optional: a point it passes through (default: the face's center)."
+  },
+  "values": {
+   "shift": "Moved along its normal by that much.",
+   "angleU": "Turned about its first in-plane axis, in degrees.",
+   "angleV": "Turned about its second in-plane axis.",
+   "reversed": "The other side is hidden.",
+   "fill": "The cut faces filled.",
+   "hatch": "How they are hatched: lines, crossed lines, or plain.",
+   "spacing": "The distance between hatch lines (on the screen).",
+   "hatchAngle": "The hatch lines' angle, in degrees."
+  },
+  "tabs": {
+   "": {
+    "text": "Click a planar face; then move and turn the plane."
+   }
+  }
+ },
+ "New vector": {
+  "about": "A vector: an arrow from a start point, given by its components or by two points.",
+  "values": {
+   "p0": "The vector's X component (DX).",
+   "p1": "Its Y component (DY).",
+   "p2": "Its Z component (DZ)."
+  },
+  "tabs": {
+   "Coordinates": {
+    "text": "Its start and its components.",
+    "values": {
+     "x": "The start's X.",
+     "y": "The start's Y.",
+     "z": "The start's Z."
+    }
+   },
+   "Two points": {
+    "text": "From a point to another.",
+    "fields": {
+     "from": "The start (default: the origin).",
+     "to": "The end."
+    }
+   }
+  }
+ },
+ "New cylinder": {
+  "about": "A cylinder (or a cone, with another top radius) from its base center along an axis.",
+  "values": {
+   "p0": "The base's radius.",
+   "p1": "The height.",
+   "topRadius": "The top's radius: the base's unless changed (a different one makes a cone)."
+  },
+  "tabs": {
+   "Coordinates": {
+    "values": {
+     "x": "The base center's X.",
+     "y": "Its Y.",
+     "z": "Its Z.",
+     "dirX": "The axis: X component.",
+     "dirY": "Y component.",
+     "dirZ": "Z component."
+    },
+    "text": "The base center and the axis typed."
+   },
+   "Point + axis": {
+    "fields": {
+     "at": "The base center.",
+     "axis": "A straight edge: the axis."
+    },
+    "text": "The base center and the axis clicked (O and Z by default)."
+   },
+   "Two points": {
+    "fields": {
+     "from": "The base center.",
+     "to": "The top center (the height follows)."
+    },
+    "text": "The base center and the top center: the axis and the height follow."
+   },
+   "Edge": {
+    "fields": {
+     "edge": "A straight edge from the base center to the top center."
+    },
+    "text": "A straight edge from the base center to the top center."
+   }
+  }
+ },
+ "New sphere": {
+  "about": "A sphere from its center and radius.",
+  "values": {
+   "p0": "The radius."
+  },
+  "tabs": {
+   "Coordinates": {
+    "values": {
+     "x": "The center's X.",
+     "y": "Its Y.",
+     "z": "Its Z."
+    },
+    "text": "The center typed."
+   },
+   "Point": {
+    "fields": {
+     "at": "The center."
+    },
+    "text": "The center clicked (O by default)."
+   }
+  }
+ },
+ "New torus": {
+  "about": "A torus (a ring) from its center and axis.",
+  "values": {
+   "p0": "The major radius: from the axis to the middle of the ring.",
+   "p1": "The minor radius: the ring's own radius."
+  },
+  "tabs": {
+   "Coordinates": {
+    "values": {
+     "x": "The center's X.",
+     "y": "Its Y.",
+     "z": "Its Z.",
+     "dirX": "The axis: X component.",
+     "dirY": "Y component.",
+     "dirZ": "Z component."
+    },
+    "text": "The center and the axis typed."
+   },
+   "Point + axis": {
+    "fields": {
+     "at": "The center.",
+     "axis": "A straight edge: the axis."
+    },
+    "text": "The center and the axis clicked (O and Z by default)."
    }
   }
  }
