@@ -265,6 +265,8 @@ signals:
     void lookChanged(const QString& name);
     /// "?" clicked (the tab open then).
     void helpRequested(int tab);
+    /// An error just said in the status (a new one): shown in a popup too (errors must be seen).
+    void errorShown(const QString& text);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -327,6 +329,7 @@ private:
     std::vector<QWidget*> myPages;
     QLabel* myStatus = nullptr;
     QStringList myTabCarry;
+    QString myLastError;
     bool myStatusError = false;
     QLineEdit* myName = nullptr;
     QLineEdit* myFolder = nullptr;

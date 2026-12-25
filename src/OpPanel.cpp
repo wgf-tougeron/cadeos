@@ -1002,6 +1002,8 @@ bool OpPanel::setValues(const QJsonObject& values, QString* error) {
 }
 
 void OpPanel::setStatus(const QString& text, bool error) {
+    if (error && !text.isEmpty() && text != myLastError) emit errorShown(text);  // (once per error: a popup)
+    myLastError = error ? text : QString();
     myStatusError = error;
     myStatusResult = false;
     myStatus->setProperty("plain", QVariant());

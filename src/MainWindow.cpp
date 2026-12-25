@@ -4911,6 +4911,40 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
             }
         }
     }
+    // Fillet, Chamfer, Taper faces: the object first ("Shape"), then its edges / faces: what is selected gives both
+    // (edges / faces selected: their object and them; the object: it, its edges / faces to click).
+    if ((myOp == Op::Fillet || myOp == Op::Chamfer || myOp == Op::Taper) && myOpPanel) {
+        const auto picks = selectionInputs();
+        if (!picks.empty()) {
+            Part* owner = nullptr;
+            bool several = false;
+            std::vector<std::pair<TopoDS_Shape, QString>> subs;
+            for (const auto& [shape, name] : picks) {
+                int index = 0;
+                Part* whole = wholePartOf(shape);
+                Part* o = whole ? whole : subShapeOwner(shape, index);
+                if (!o) continue;
+                if (owner && o != owner) several = true;
+                owner = o;
+                if (!whole) subs.push_back({shape, name});
+            }
+            if (several) {
+                showError("The selection holds several objects: one at a time (its " +
+                          QString(myOp == Op::Taper ? "faces" : "edges") + ").");
+            } else if (owner) {
+                myOpPanel->setFieldShape("shape", owner->shape, owner->name);
+                const QString list = myOp == Op::Taper ? "faces" : "edges";
+                QString ignored;
+                if (!subs.empty()) myOpPanel->setFieldShapes(list, subs, &ignored);
+                myOpPanel->activateField(myOp == Op::Taper ? "neutral" : list);
+            }
+            mySyncingPanel = false;
+            syncPanelField(true);
+            updateOp();
+            updateInputMarker();
+            return;
+        }
+    }
     // An input may already be selected (several, in order, for a list of inputs).
     const OperationPanel::Pick initial = panel->takeSelection();
     if (initial != OperationPanel::Pick::None) panel->initialSelectionTaken();  // the main field stays active
@@ -9799,6 +9833,7 @@ void MainWindow::startOp(Op op) {
             break;
         case Op::Fillet: {  // in place; a radius for all, or along each contour
             // (points too: a planar face's corners, a planar wire's junctions, rounded in 2D)
+            p->addField(-1, F{"shape", "Shape", "click the object", K::Single, {}, TopAbs_SHAPE, false, false, true});  // the object first
             {
                 OpPanel::FieldSpec edges{"edges", "Edges", "click the edges (or points) to round", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true};
                 edges.explodeInto = cornersOrEdges;  // (a flat object: its corners, 2D; otherwise its edges)
@@ -9819,6 +9854,7 @@ void MainWindow::startOp(Op op) {
             break;
         }
         case Op::Chamfer: {  // in place; a table per contour: one distance, two, or distance and angle
+            p->addField(-1, F{"shape", "Shape", "click the object", K::Single, {}, TopAbs_SHAPE, false, false, true});  // the object first
             {
                 OpPanel::FieldSpec edges{"edges", "Edges", "click the edges (or points) to chamfer", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true};
                 edges.explodeInto = cornersOrEdges;  // (a flat object: its corners, 2D; otherwise its edges)
@@ -9887,8 +9923,13 @@ void MainWindow::startOp(Op op) {
             p->setPrimary({"text"});
             break;
         case Op::Taper:  // in place: faces tapered about a neutral plane (a draft for molds)
-            p->addField(-1, F{"faces", "Faces", "click the faces to taper", K::Set, {TopAbs_FACE}, TopAbs_FACE});
-            p->addField(-1, single("neutral", "Neutral plane", "click a planar face (where the faces keep their place)", TopAbs_FACE));
+            p->addField(-1, F{"shape", "Shape", "click the object", K::Single, {}, TopAbs_SHAPE, false, false, true});
+            {
+                F neutral = single("neutral", "Neutral plane", "click a planar face", TopAbs_FACE);
+                neutral.primary = true;
+                p->addField(-1, neutral);
+            }
+            p->addField(-1, F{"faces", "Faces", "click the faces to taper", K::Set, {TopAbs_FACE}, TopAbs_FACE, false, false, true});
             p->addField(-1, single("pull", "Pull direction", "Z", TopAbs_EDGE));
             p->addNumber(-1, "angle", "Angle (\u00b0)", 3, -1e12, 1e12, 6, 0.5);
             break;
@@ -10662,6 +10703,7 @@ void MainWindow::startOp(Op op) {
     myTransformDelta = gp_Trsf();
     myTransformed.clear();
     connect(p, &OpPanel::helpRequested, this, [this](int tab) { showOperationHelp(tab); });
+    connect(p, &OpPanel::errorShown, this, [this](const QString& text) { showOperationError(text); });
     connect(p, &OpPanel::lookChanged, this, [this](const QString& name) {
         if (name == "showOriginal") {
             updateInputMarker();
@@ -11791,25 +11833,32 @@ void MainWindow::updateOpNow() {
         case Op::Taper: {
             myInPlace.clear();
             const auto faces = p->shapes("faces");
-            if (faces.empty()) {
-                need = "Click the faces to taper.";
+            const TopoDS_Shape neutral = p->shape("neutral");
+            if (p->shape("shape").IsNull()) {
+                need = "Click the object.";
                 break;
             }
-            const TopoDS_Shape neutral = p->shape("neutral");
             if (neutral.IsNull()) {
                 need = "Click the neutral plane (a planar face).";
                 break;
             }
-            int index = 0;
-            Part* owner = subShapeOwner(faces.front(), index);
-            for (const TopoDS_Shape& f : faces) {
-                int i = 0;
-                if (subShapeOwner(f, i) != owner) owner = nullptr;
-            }
-            if (!owner) {
-                error = "The faces must all belong to one object.";
+            if (faces.empty()) {
+                need = "Click the faces to taper.";
                 break;
             }
+            Part* owner = wholePartOf(p->shape("shape"));
+            if (!owner) {
+                need = "Click the object.";
+                break;
+            }
+            for (const TopoDS_Shape& f : faces) {
+                int i = 0;
+                if (subShapeOwner(f, i) != owner) {
+                    error = "The faces must be " + owner->name + "'s.";
+                    break;
+                }
+            }
+            if (!error.isEmpty()) break;
             gp_Dir pull = gp::DZ();
             if (const TopoDS_Shape axis = p->shape("pull"); !axis.IsNull() && axis.ShapeType() == TopAbs_EDGE) {
                 BRepAdaptor_Curve c(TopoDS::Edge(axis));
@@ -12789,16 +12838,19 @@ void MainWindow::updateOpNow() {
                 rebuildChamferSides({}, {});
                 break;
             }
-            int index = 0;
-            Part* owner = subShapeOwner(edges.front(), index);
-            for (const TopoDS_Shape& e : edges) {
-                int i = 0;
-                if (subShapeOwner(e, i) != owner) owner = nullptr;
-            }
+            Part* owner = wholePartOf(p->shape("shape"));
             if (!owner) {
-                error = "The edges must all belong to one object.";
+                need = "Click the object.";
                 break;
             }
+            for (const TopoDS_Shape& e : edges) {
+                int i = 0;
+                if (subShapeOwner(e, i) != owner) {
+                    error = "The edges must be " + owner->name + "'s.";
+                    break;
+                }
+            }
+            if (!error.isEmpty()) break;
             const bool points = std::all_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; });
             if (!points && std::any_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; })) {
                 error = "Edges or points, not both.";
@@ -12880,16 +12932,19 @@ void MainWindow::updateOpNow() {
                 break;
             }
             // The edges of one object.
-            int index = 0;
-            Part* owner = subShapeOwner(edges.front(), index);
-            for (const TopoDS_Shape& e : edges) {
-                int i = 0;
-                if (subShapeOwner(e, i) != owner) owner = nullptr;
-            }
+            Part* owner = wholePartOf(p->shape("shape"));
             if (!owner) {
-                error = "The edges must all belong to one object.";
+                need = "Click the object.";
                 break;
             }
+            for (const TopoDS_Shape& e : edges) {
+                int i = 0;
+                if (subShapeOwner(e, i) != owner) {
+                    error = "The edges must be " + owner->name + "'s.";
+                    break;
+                }
+            }
+            if (!error.isEmpty()) break;
             const bool points = std::all_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; });
             if (!points && std::any_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; })) {
                 error = "Edges or points, not both.";
@@ -20456,6 +20511,24 @@ void MainWindow::markDescendantsStale(const std::set<qint64>& changedUids) {
 
 /// A refusal or an error: in a window, non-modal (it may come from a click: the mouse is never held by it), one at a
 /// time (a new one replaces its text). While an agent works: the status bar (the agent gets its own answer).
+void MainWindow::showOperationError(const QString& text) {
+    // An operation's error (its panel's status): in the error popup too, without taking the focus (a value being
+    // typed keeps it).
+    if (myAgentStart || myDescribing || unseenOperation()) return;
+    dlog::write("error", text);
+    if (!myErrorBox) {
+        myErrorBox = new QMessageBox(QMessageBox::Warning, "Cadeos", text, QMessageBox::Ok, this);
+        myErrorBox->setWindowModality(Qt::NonModal);
+    }
+    myErrorBox->setText(text);
+    myErrorBox->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    QTimer::singleShot(0, myErrorBox, [box = myErrorBox] {
+        box->show();
+        box->raise();
+        box->setAttribute(Qt::WA_ShowWithoutActivating, false);  // (showError's own: activated as before)
+    });
+}
+
 void MainWindow::showError(const QString& text) {
     dlog::write("error", text);
     if (unseenOperation()) {
