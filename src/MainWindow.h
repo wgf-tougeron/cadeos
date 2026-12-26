@@ -1280,10 +1280,10 @@ private:
     /// Toolbar labels (preferences "toolbar/..."): none / under / beside the icons, their
     /// font, and each button's own text.
     void applyToolbarLabels();
-    void editToolbarLabels(QWidget* parent);
+    void editToolbarLabels(QWidget* parent, const QString& focusId = QString());  // focusId: that button's line
     QString toolbarActionId(QAction* action) const;
     void applyShortcuts();
-    void showShortcuts();
+    void showShortcuts(const QString& focusId = QString());  // focusId: that command's line
     void refreshTooltips();
     QTimer* myNavTimer = nullptr;
     QElapsedTimer myNavClock;
@@ -1544,6 +1544,8 @@ private:
     class ToolTabs* myToolTabs = nullptr;
     class QMenuBar* myMenuBar = nullptr;  // (the menu widget is a box holding it and the tabs)
     void setupToolTabs(const std::vector<QToolBar*>& bars, const std::vector<QToolBar*>& pinned);
+    void loadToolTabs();
+    std::vector<QToolBar*> myCatalogBars;  // the palette's categories (hidden toolbars)
     void saveToolTabs();
     std::vector<QToolBar*> allToolbars() const;  // the window's and the tabs' toolbars
     std::map<SketchTool, QAction*> mySketchToolActs;

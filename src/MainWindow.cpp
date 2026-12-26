@@ -1388,6 +1388,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     connect(myNavTimer, &QTimer::timeout, this, &MainWindow::navigationTick);
     buildShortcutRegistry();
     applyShortcuts();
+    loadToolTabs();  // (the buttons' ids: from the registry)
     if (!mySketchBar) createSketchBar();  // now (hidden): its buttons get their labels like the others'
     applyToolbarLabels();
 
@@ -2108,7 +2109,7 @@ void MainWindow::createActions() {
     selectActs.push_back(nullptr);
 
     editMenu->addSeparator();
-    editMenu->addAction("&Keyboard shortcuts...", this, &MainWindow::showShortcuts);
+    editMenu->addAction("&Keyboard shortcuts...", this, [this] { showShortcuts(); });
     editMenu->addAction("&Preferences...", this, [this] { showPreferences(); });
 
     // --- Help ---
@@ -2236,10 +2237,14 @@ void MainWindow::createActions() {
 
 void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars, const std::vector<QToolBar*>& pinned) {
     myMenuBar = menuBar();
-    for (QToolBar* bar : bars) removeToolBar(bar);
+    // The former toolbars are the palette's categories now (kept hidden: their actions, their labels).
+    for (QToolBar* bar : bars) {
+        removeToolBar(bar);
+        bar->hide();
+    }
+    myCatalogBars = bars;
     for (QToolBar* bar : pinned) removeToolBar(bar);
     myToolTabs = new ToolTabs;
-    myToolTabs->setGroups(bars);
     myToolTabs->setPinned(pinned);
     // The menu widget: the menu bar, the tabs under it.
     auto* top = new QWidget;
@@ -2249,24 +2254,6 @@ void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars, const std::ve
     column->addWidget(myMenuBar);
     column->addWidget(myToolTabs);
     setMenuWidget(top);
-    // The tabs saved, or a first organization.
-    const auto settings = openSettings();
-    std::vector<ToolTabs::Tab> tabs;
-    for (const QJsonValue& v : QJsonDocument::fromJson(settings->value("toolTabs/tabs").toByteArray()).array()) {
-        ToolTabs::Tab t;
-        t.name = v.toObject()["name"].toString();
-        for (const QJsonValue& g : v.toObject()["groups"].toArray()) t.groups << g.toString();
-        tabs.push_back(t);
-    }
-    if (tabs.empty())
-        tabs = {{"Home", {"FileToolbar"}},
-                {"Create", {"NewToolbar", "PrimitivesToolbar", "GenerateToolbar"}},
-                {"Modify", {"ModifyToolbar", "TransformToolbar", "BooleanToolbar"}},
-                {"Analyze", {"MeasureToolbar", "MeshToolbar"}},
-                {"Sheet metal", {"SheetMetalToolbar"}},
-                {"Assembly", {"AssemblyToolbar"}},
-                {"Parametric", {"ParametricToolbar"}}};
-    myToolTabs->setTabs(tabs, settings->value("toolTabs/current", 0).toInt());
     connect(myToolTabs, &ToolTabs::changed, this, &MainWindow::saveToolTabs);
     connect(myToolTabs, &ToolTabs::newTabAsked, this, [this] {
         bool ok = false;
@@ -2279,6 +2266,71 @@ void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars, const std::ve
                                                    myToolTabs->tabs()[size_t(index)].name, &ok);
         if (ok) myToolTabs->renameTab(index, name);
     });
+    connect(myToolTabs, &ToolTabs::labelAsked, this, [this](const QString& id) { editToolbarLabels(this, id); });
+    connect(myToolTabs, &ToolTabs::shortcutAsked, this, [this](const QString& id) { showShortcuts(id); });
+}
+
+/// The palette and the tabs' buttons (once the shortcut registry gives the buttons their ids).
+void MainWindow::loadToolTabs() {
+    if (!myToolTabs) return;
+    std::vector<ToolTabs::Category> catalog;
+    for (QToolBar* bar : myCatalogBars) {
+        ToolTabs::Category c{bar->windowTitle(), {}};
+        for (QAction* a : bar->actions()) c.actions.push_back(a->isSeparator() ? nullptr : a);
+        catalog.push_back(c);
+    }
+    myToolTabs->setCatalog(catalog, [this](QAction* a) { return toolbarActionId(a); });
+    // A former group: its buttons, its separators.
+    auto groupItems = [this](const QString& group) {
+        QStringList items;
+        for (QToolBar* bar : myCatalogBars)
+            if (bar->objectName() == group)
+                for (QAction* a : bar->actions()) {
+                    if (a->isSeparator()) {
+                        if (!items.isEmpty() && items.back() != ToolTabs::kSeparator) items << ToolTabs::kSeparator;
+                    } else {
+                        items << toolbarActionId(a);
+                    }
+                }
+        return items;
+    };
+    auto fromGroups = [&](const QStringList& groups) {
+        QStringList items;
+        for (const QString& g : groups) {
+            const QStringList more = groupItems(g);
+            if (more.isEmpty()) continue;
+            if (!items.isEmpty()) items << ToolTabs::kSeparator;
+            items << more;
+        }
+        return items;
+    };
+    const auto settings = openSettings();
+    std::vector<ToolTabs::Tab> tabs;
+    for (const QJsonValue& v : QJsonDocument::fromJson(settings->value("toolTabs/tabs").toByteArray()).array()) {
+        const QJsonObject o = v.toObject();
+        ToolTabs::Tab t;
+        t.name = o["name"].toString();
+        if (o.contains("items")) {
+            for (const QJsonValue& i : o["items"].toArray()) t.items << i.toString();
+        } else {  // (saved with groups: their buttons now)
+            QStringList groups;
+            for (const QJsonValue& g : o["groups"].toArray()) groups << g.toString();
+            t.items = fromGroups(groups);
+        }
+        tabs.push_back(t);
+    }
+    if (tabs.empty()) {
+        const std::vector<std::pair<QString, QStringList>> first = {
+            {"Home", {"FileToolbar"}},
+            {"Create", {"NewToolbar", "PrimitivesToolbar", "GenerateToolbar"}},
+            {"Modify", {"ModifyToolbar", "TransformToolbar", "BooleanToolbar"}},
+            {"Analyze", {"MeasureToolbar", "MeshToolbar"}},
+            {"Sheet metal", {"SheetMetalToolbar"}},
+            {"Assembly", {"AssemblyToolbar"}},
+            {"Parametric", {"ParametricToolbar"}}};
+        for (const auto& [name, groups] : first) tabs.push_back({name, fromGroups(groups)});
+    }
+    myToolTabs->setTabs(tabs, settings->value("toolTabs/current", 0).toInt());
 }
 
 std::vector<QToolBar*> MainWindow::allToolbars() const {
@@ -2293,7 +2345,7 @@ void MainWindow::saveToolTabs() {
     if (!myToolTabs) return;
     QJsonArray tabs;
     for (const ToolTabs::Tab& t : myToolTabs->tabs())
-        tabs.append(QJsonObject{{"name", t.name}, {"groups", QJsonArray::fromStringList(t.groups)}});
+        tabs.append(QJsonObject{{"name", t.name}, {"items", QJsonArray::fromStringList(t.items)}});
     const auto settings = openSettings();
     settings->setValue("toolTabs/tabs", QJsonDocument(tabs).toJson(QJsonDocument::Compact));
     settings->setValue("toolTabs/current", myToolTabs->currentTab());
@@ -2495,10 +2547,11 @@ void MainWindow::applyToolbarLabels() {
             a->setIconText(own.isEmpty() ? name : own);
         }
     }
+    if (myToolTabs) myToolTabs->setButtonLook(style, font, myIconSize);
 }
 
 /// Each toolbar button's label (empty: its name).
-void MainWindow::editToolbarLabels(QWidget* parent) {
+void MainWindow::editToolbarLabels(QWidget* parent, const QString& focusId) {
     DLOG_SLOW("MainWindow::editToolbarLabels");
     QDialog dialog(parent);
     dialog.setWindowTitle("Toolbar labels");
@@ -2527,6 +2580,13 @@ void MainWindow::editToolbarLabels(QWidget* parent) {
             auto* label = new QTableWidgetItem(s->value("toolbarLabels/" + id, fallback).toString());
             table->setItem(row, 1, label);
         }
+    if (!focusId.isEmpty())  // that button's line, ready to type
+        for (size_t row = 0; row < ids.size(); ++row)
+            if (ids[row] == focusId) {
+                table->setCurrentCell(int(row), 1);
+                table->scrollToItem(table->item(int(row), 1));
+                QTimer::singleShot(0, table, [table, row] { table->editItem(table->item(int(row), 1)); });
+            }
     layout->addWidget(table);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -2577,7 +2637,7 @@ void MainWindow::refreshTooltips() {
 
 /// Edit > Keyboard shortcuts: one row per menu entry and key, grouped by menu;
 /// conflicts are shown in red and must be solved before OK.
-void MainWindow::showShortcuts() {
+void MainWindow::showShortcuts(const QString& focusId) {
     DLOG_SLOW("MainWindow::showShortcuts");
     QDialog dialog(this);
     dialog.setWindowTitle("Keyboard shortcuts");
@@ -2698,6 +2758,13 @@ void MainWindow::showShortcuts() {
         edits.push_back(edit);
         rows.push_back(row);
     }
+    if (!focusId.isEmpty())  // that command's line, its key field ready
+        for (size_t i = 0; i < myShortcuts.size(); ++i)
+            if (myShortcuts[i].id == focusId) {
+                tree->setCurrentItem(rows[i]);
+                tree->scrollToItem(rows[i]);
+                QTimer::singleShot(0, edits[i], [edit = edits[i]] { edit->setFocus(); });
+            }
     auto applyFilter = [&] {
         const QString text = filter->text();
         // The key pressed: its first chord only (one key combination).
@@ -15179,6 +15246,7 @@ void MainWindow::setIconSize(int pixels) {
     DLOG_SLOW("MainWindow::setIconSize");
     myIconSize = std::clamp(pixels, 1, 512);
     for (QToolBar* bar : findChildren<QToolBar*>()) bar->setIconSize(QSize(myIconSize, myIconSize));
+    if (myToolTabs) applyToolbarLabels();  // (the tabs' buttons: their icon size)
     scheduleLayoutSave();
 }
 
@@ -15547,7 +15615,7 @@ void MainWindow::showPreferences(const QString& openTab) {
     });
     form->addRow("Length unit", unit);
     auto* shortcutsButton = new QPushButton("Keyboard shortcuts...");
-    connect(shortcutsButton, &QPushButton::clicked, this, &MainWindow::showShortcuts);
+    connect(shortcutsButton, &QPushButton::clicked, this, [this] { showShortcuts(); });
     form->addRow("Keys", shortcutsButton);
     auto* pixel = new QCheckBox("Crisp (takes effect at the next start)");
     pixel->setChecked(openSettings()->value("ui/pixelIcons", true).toBool());

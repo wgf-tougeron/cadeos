@@ -1,10 +1,15 @@
 #include "ToolTabs.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QContextMenuEvent>
+#include <QDialog>
 #include <QDrag>
 #include <QDragEnterEvent>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -13,41 +18,80 @@
 #include <QScrollBar>
 #include <QTabBar>
 #include <QToolBar>
+#include <QToolButton>
 #include <QWheelEvent>
+
+#include <cmath>
 
 namespace {
 
-const char* kMime = "application/x-cadeos-group";
+const char* kButtonMime = "application/x-cadeos-button";  // from the palette: an id (a copy)
+const char* kMoveMime = "application/x-cadeos-button-move";  // from the bar: "tab index" (moved)
 
-/// A group's grip: a column of dots; dragged, the group goes with it.
-class Grip : public QWidget {
+bool ours(const QMimeData* data) {
+    return data->hasFormat(kButtonMime) || data->hasFormat(kMoveMime);
+}
+
+/// A separator on the bar: a thin vertical line.
+class SeparatorMark : public QWidget {
 public:
-    Grip(const QString& group, QWidget* parent) : QWidget(parent), myGroup(group) {
+    explicit SeparatorMark(QWidget* parent) : QWidget(parent) {
         setFixedWidth(9);
         setCursor(Qt::OpenHandCursor);
-        setToolTip("Drag: move this group (to another tab: hold it over the tab)");
     }
+    QSize sizeHint() const override { return QSize(9, 24); }
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(Qt::NoPen);
-        p.setBrush(palette().color(QPalette::Mid));
-        for (int y = height() / 2 - 12; y <= height() / 2 + 12; y += 6) p.drawEllipse(QPointF(4.5, y), 1.4, 1.4);
+        p.setPen(QPen(palette().color(QPalette::Dark), 1));
+        p.drawLine(4, 4, 4, height() - 5);
     }
-    void mousePressEvent(QMouseEvent* e) override { myPress = e->position().toPoint(); }
-    void mouseMoveEvent(QMouseEvent* e) override {
-        if (!(e->buttons() & Qt::LeftButton) || (e->position().toPoint() - myPress).manhattanLength() < 6) return;
-        auto* drag = new QDrag(this);
+};
+
+QIcon separatorIcon(int size) {
+    QPixmap pix(size, size);
+    pix.fill(Qt::transparent);
+    QPainter p(&pix);
+    p.setPen(QPen(QColor(0x1E, 0x24, 0x30), 2));
+    p.drawLine(size / 2, 2, size / 2, size - 3);
+    return QIcon(pix);
+}
+
+/// The palette's list of one category: its buttons with their labels, dragged onto the bar.
+class PaletteList : public QListWidget {
+public:
+    PaletteList(int iconSize, QWidget* parent) : QListWidget(parent) {
+        setViewMode(QListView::IconMode);
+        setMovement(QListView::Static);
+        setResizeMode(QListView::Adjust);
+        setWrapping(true);
+        setWordWrap(true);
+        setDragEnabled(true);
+        setDragDropMode(QAbstractItemView::DragOnly);
+        setSelectionMode(QAbstractItemView::SingleSelection);
+        setIconSize(QSize(iconSize, iconSize));
+        setGridSize(QSize(std::max(78, iconSize + 40), iconSize + 38));
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        viewport()->setAutoFillBackground(false);
+    }
+    void fit() {  // as tall as its rows
+        const int columns = std::max(1, viewport()->width() / gridSize().width());
+        const int rows = std::max(1, int(std::ceil(double(count()) / columns)));
+        setFixedHeight(rows * gridSize().height() + 6);
+    }
+protected:
+    QMimeData* mimeData(const QList<QListWidgetItem*>& items) const override {
         auto* data = new QMimeData;
-        data->setData(kMime, myGroup.toUtf8());
-        drag->setMimeData(data);
-        if (QWidget* frame = parentWidget()) drag->setPixmap(frame->grab().scaledToHeight(frame->height() * 3 / 4, Qt::SmoothTransformation));
-        drag->exec(Qt::MoveAction);
+        if (!items.isEmpty()) data->setData(kButtonMime, items.front()->data(Qt::UserRole).toString().toUtf8());
+        return data;
     }
-private:
-    QString myGroup;
-    QPoint myPress;
+    QStringList mimeTypes() const override { return {kButtonMime}; }
+    void resizeEvent(QResizeEvent* e) override {
+        QListWidget::resizeEvent(e);
+        fit();
+    }
 };
 
 }  // namespace
@@ -55,6 +99,7 @@ private:
 ToolTabs::ToolTabs(QWidget* parent) : QWidget(parent) {
     setObjectName("ToolTabs");
     setAcceptDrops(true);
+    myFont = QApplication::font();
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -102,40 +147,36 @@ ToolTabs::ToolTabs(QWidget* parent) : QWidget(parent) {
     });
     connect(myBar, &QTabBar::currentChanged, this, [this] {
         if (myRebuilding) return;
-        layoutGroups();
+        buildPieces();
         emit changed();
     });
     connect(myBar, &QTabBar::customContextMenuRequested, this, [this](const QPoint& at) {
         const int index = myBar->tabAt(at);
         QMenu menu;
+        menu.addAction("Edit buttons...", this, [this] { showPalette(); });
+        menu.addSeparator();
         menu.addAction("New tab", this, [this] { emit newTabAsked(); });
         if (index >= 0) {
             menu.addAction("Rename", this, [this, index] { emit renameAsked(index); });
-            QAction* remove = menu.addAction("Delete (its groups: to the tab before)", this, [this, index] { removeTab(index); });
+            QAction* remove = menu.addAction("Delete (its buttons too)", this, [this, index] { removeTab(index); });
             remove->setEnabled(myTabs.size() > 1);
         }
         menu.exec(myBar->mapToGlobal(at));
     });
 }
 
-void ToolTabs::setGroups(const std::vector<QToolBar*>& groups) {
-    for (QToolBar* bar : groups) {
-        const QString name = bar->objectName();
-        auto* frame = new QWidget(myArea);
-        auto* row = new QHBoxLayout(frame);
-        row->setContentsMargins(0, 1, 4, 1);
-        row->setSpacing(1);
-        row->addWidget(new Grip(name, frame));
-        bar->setParent(frame);
-        bar->setMovable(false);
-        bar->setFloatable(false);
-        bar->setOrientation(Qt::Horizontal);
-        bar->show();
-        row->addWidget(bar);
-        frame->hide();
-        myFrames[name] = frame;
-        myGroups[name] = bar;
-    }
+void ToolTabs::setCatalog(const std::vector<Category>& categories, std::function<QString(QAction*)> idOf) {
+    myCatalog = categories;
+    myIdOf = std::move(idOf);
+    myActions.clear();
+    for (const Category& c : myCatalog)
+        for (QAction* a : c.actions)
+            if (a && !a->isSeparator()) myActions.emplace(myIdOf(a), a);
+}
+
+QAction* ToolTabs::actionOf(const QString& id) const {
+    const auto it = myActions.find(id);
+    return it == myActions.end() ? nullptr : it->second;
 }
 
 void ToolTabs::setPinned(const std::vector<QToolBar*>& groups) {
@@ -150,6 +191,13 @@ void ToolTabs::setPinned(const std::vector<QToolBar*>& groups) {
     }
     myPinned->adjustSize();
     placeRow();
+}
+
+void ToolTabs::setButtonLook(Qt::ToolButtonStyle style, const QFont& font, int iconSize) {
+    myStyle = style;
+    myFont = font;
+    myIconSize = iconSize;
+    buildPieces();
 }
 
 void ToolTabs::placeRow() {
@@ -175,21 +223,15 @@ void ToolTabs::placeRow() {
 void ToolTabs::setTabs(const std::vector<Tab>& tabs, int current) {
     myTabs = tabs;
     if (myTabs.empty()) myTabs.push_back({"Main", {}});
-    // Every group in exactly one tab (unknown ones: the first tab; gone ones: dropped).
-    for (Tab& t : myTabs) {
+    for (Tab& t : myTabs) {  // buttons that no longer exist: dropped
         QStringList kept;
-        for (const QString& g : t.groups)
-            if (myGroups.count(g) && !kept.contains(g)) kept << g;
-        t.groups = kept;
-    }
-    for (const auto& [name, bar] : myGroups) {
-        bool there = false;
-        for (const Tab& t : myTabs) there = there || t.groups.contains(name);
-        if (!there) myTabs.front().groups << name;
+        for (const QString& id : t.items)
+            if (id == kSeparator || myActions.count(id)) kept << id;
+        t.items = kept;
     }
     rebuild();
     myBar->setCurrentIndex(std::clamp(current, 0, int(myTabs.size()) - 1));
-    layoutGroups();
+    buildPieces();
 }
 
 int ToolTabs::currentTab() const {
@@ -197,10 +239,8 @@ int ToolTabs::currentTab() const {
 }
 
 QIcon ToolTabs::iconOf(const Tab& tab) const {
-    for (const QString& g : tab.groups)
-        if (auto it = myGroups.find(g); it != myGroups.end())
-            for (QAction* a : it->second->actions())
-                if (!a->isSeparator() && !a->icon().isNull()) return a->icon();
+    for (const QString& id : tab.items)
+        if (QAction* a = actionOf(id); a && !a->icon().isNull()) return a->icon();
     return QIcon();
 }
 
@@ -214,32 +254,78 @@ void ToolTabs::rebuild() {
     placeRow();
 }
 
-int ToolTabs::rowsHeight(int width, bool place) const {
+void ToolTabs::buildPieces() {
+    for (Piece& p : myPieces) p.widget->deleteLater();
+    myPieces.clear();
     const int tab = myBar->currentIndex();
-    if (tab < 0 || tab >= int(myTabs.size())) return 0;
+    if (tab >= 0 && tab < int(myTabs.size())) {
+        const QStringList& items = myTabs[size_t(tab)].items;
+        for (int i = 0; i < items.size(); ++i) {
+            Piece piece;
+            piece.first = piece.last = i;
+            if (items[i] == kSeparator) {
+                piece.separator = true;
+                piece.widget = new SeparatorMark(myArea);
+            } else {
+                auto* button = new QToolButton(myArea);
+                button->setDefaultAction(actionOf(items[i]));
+                button->setAutoRaise(true);
+                button->setToolButtonStyle(myStyle);
+                button->setIconSize(QSize(myIconSize, myIconSize));
+                button->setFont(myFont);
+                piece.widget = button;
+            }
+            piece.widget->setProperty("toolItem", i);
+            piece.widget->installEventFilter(this);
+            piece.widget->show();
+            myPieces.push_back(piece);
+        }
+    }
+    layoutPieces();
+}
+
+int ToolTabs::rowsHeight(int width, bool place) const {
+    // Runs of buttons between separators kept on one row when they fit; a run longer than a row wraps button by button.
+    width = std::max(width, 50);
     int x = 0, y = 0, rowHeight = 0;
-    for (const QString& g : myTabs[size_t(tab)].groups) {
-        QWidget* frame = frameOf(g);
-        if (!frame) continue;
-        const QSize s = frame->sizeHint();
-        if (x > 0 && x + s.width() > width) {  // the next row
+    int lastHeight = myIconSize + 8;
+    auto put = [&](const Piece& p) {
+        QSize s = p.widget->sizeHint();
+        if (p.separator) s.setHeight(lastHeight);  // (as tall as the button before it)
+        else lastHeight = s.height();
+        if (x > 0 && x + s.width() > width) {
             x = 0;
             y += rowHeight;
             rowHeight = 0;
         }
-        if (place) frame->setGeometry(x, y, s.width(), s.height());
+        if (place) p.widget->setGeometry(x, y, s.width(), s.height());
         x += s.width();
         rowHeight = std::max(rowHeight, s.height());
+    };
+    size_t i = 0;
+    while (i < myPieces.size()) {
+        if (myPieces[i].separator) {
+            if (x > 0) put(myPieces[i]);  // (never at the start of a row)
+            else if (place) myPieces[i].widget->setGeometry(-100, -100, 1, 1);
+            ++i;
+            continue;
+        }
+        size_t j = i;
+        int runWidth = 0;
+        while (j < myPieces.size() && !myPieces[j].separator) runWidth += myPieces[j++].widget->sizeHint().width();
+        if (x > 0 && x + runWidth > width && runWidth <= width) {  // the run on the next row, whole
+            x = 0;
+            y += rowHeight;
+            rowHeight = 0;
+        }
+        for (size_t k = i; k < j; ++k) put(myPieces[k]);
+        i = j;
     }
+    if (myPieces.empty()) rowHeight = myIconSize + 10;  // (an empty tab keeps its place: drop buttons there)
     return y + rowHeight;
 }
 
-void ToolTabs::layoutGroups() {
-    const int tab = myBar->currentIndex();
-    for (const auto& [name, frame] : myFrames) {
-        const bool shown = tab >= 0 && tab < int(myTabs.size()) && myTabs[size_t(tab)].groups.contains(name);
-        frame->setVisible(shown);
-    }
+void ToolTabs::layoutPieces() {
     rowsHeight(myArea->width() > 0 ? myArea->width() : width(), true);
     updateGeometry();
 }
@@ -265,11 +351,6 @@ void ToolTabs::resizeEvent(QResizeEvent* event) {
     if (height() != heightForWidth(width())) updateGeometry();
 }
 
-QWidget* ToolTabs::frameOf(const QString& group) const {
-    auto it = myFrames.find(group);
-    return it == myFrames.end() ? nullptr : it->second;
-}
-
 void ToolTabs::addTab(const QString& name) {
     myTabs.push_back({name, {}});
     rebuild();
@@ -286,46 +367,75 @@ void ToolTabs::renameTab(int index, const QString& name) {
 
 void ToolTabs::removeTab(int index) {
     if (index < 0 || index >= int(myTabs.size()) || myTabs.size() <= 1) return;
-    const QStringList groups = myTabs[size_t(index)].groups;
     myTabs.erase(myTabs.begin() + index);
-    myTabs[size_t(std::max(0, index - 1))].groups << groups;
     rebuild();
-    layoutGroups();
+    buildPieces();
     emit changed();
 }
 
-void ToolTabs::moveGroup(const QString& group, int tab, int position) {
-    if (!myGroups.count(group) || tab < 0 || tab >= int(myTabs.size())) return;
-    int from = -1, at = -1;
-    for (size_t i = 0; i < myTabs.size(); ++i)
-        if (const int k = int(myTabs[i].groups.indexOf(group)); k >= 0) from = int(i), at = k;
-    if (from >= 0) {
-        myTabs[size_t(from)].groups.removeAt(at);
-        if (from == tab && position > at) --position;
-    }
-    QStringList& list = myTabs[size_t(tab)].groups;
-    if (position < 0 || position > list.size()) position = int(list.size());
-    list.insert(position, group);
+void ToolTabs::insertItem(int tab, int position, const QString& id) {
+    if (tab < 0 || tab >= int(myTabs.size()) || (id != kSeparator && !actionOf(id))) return;
+    QStringList& items = myTabs[size_t(tab)].items;
+    if (position < 0 || position > items.size()) position = int(items.size());
+    items.insert(position, id);
     rebuild();
     myBar->setCurrentIndex(tab);
-    layoutGroups();
+    buildPieces();
     emit changed();
 }
 
-int ToolTabs::dropIndex(const QPoint& at) const {
-    // The first group of the current tab whose middle comes after the point (row by row).
-    const int tab = myBar->currentIndex();
-    if (tab < 0) return -1;
-    const QStringList& groups = myTabs[size_t(tab)].groups;
-    const QPoint p = myArea->mapFrom(this, at);
-    for (int i = 0; i < groups.size(); ++i) {
-        QWidget* f = frameOf(groups[i]);
-        if (!f || !f->isVisible()) continue;
-        const QRect r = f->geometry();
-        if (p.y() < r.top()) return i;
-        if (p.y() <= r.bottom() && p.x() < r.center().x()) return i;
+void ToolTabs::moveItem(int fromTab, int fromIndex, int toTab, int toIndex) {
+    if (fromTab < 0 || fromTab >= int(myTabs.size()) || toTab < 0 || toTab >= int(myTabs.size())) return;
+    QStringList& from = myTabs[size_t(fromTab)].items;
+    if (fromIndex < 0 || fromIndex >= from.size()) return;
+    const QString id = from.takeAt(fromIndex);
+    if (fromTab == toTab && toIndex > fromIndex) --toIndex;
+    QStringList& to = myTabs[size_t(toTab)].items;
+    if (toIndex < 0 || toIndex > to.size()) toIndex = int(to.size());
+    to.insert(toIndex, id);
+    rebuild();
+    myBar->setCurrentIndex(toTab);
+    buildPieces();
+    emit changed();
+}
+
+void ToolTabs::removeItem(int tab, int index) {
+    if (tab < 0 || tab >= int(myTabs.size()) || index < 0 || index >= myTabs[size_t(tab)].items.size()) return;
+    myTabs[size_t(tab)].items.removeAt(index);
+    rebuild();
+    buildPieces();
+    emit changed();
+}
+
+int ToolTabs::itemAt(const QPoint& p, bool* onItem) const {
+    // The first piece whose middle comes after the point (row by row).
+    if (onItem) *onItem = false;
+    for (const Piece& piece : myPieces) {
+        const QRect r = piece.widget->geometry();
+        if (r.x() < 0) continue;
+        if (onItem && r.contains(p)) *onItem = true;
+        if (p.y() < r.top()) return piece.first;
+        if (p.y() <= r.bottom() && p.x() < r.center().x()) return piece.first;
     }
-    return int(groups.size());
+    const int tab = myBar->currentIndex();
+    return tab >= 0 && tab < int(myTabs.size()) ? int(myTabs[size_t(tab)].items.size()) : 0;
+}
+
+void ToolTabs::startItemDrag(int index, QWidget* source) {
+    auto* drag = new QDrag(this);
+    auto* data = new QMimeData;
+    data->setData(kMoveMime, QString("%1 %2").arg(myBar->currentIndex()).arg(index).toUtf8());
+    drag->setMimeData(data);
+    drag->setPixmap(source->grab());
+    drag->setHotSpot(QPoint(source->width() / 2, source->height() / 2));
+    if (auto* button = qobject_cast<QToolButton*>(source)) button->setDown(false);
+    drag->exec(Qt::MoveAction);
+}
+
+void ToolTabs::contextMenuEvent(QContextMenuEvent* event) {
+    QMenu menu;
+    menu.addAction("Edit buttons...", this, [this] { showPalette(); });
+    menu.exec(event->globalPos());
 }
 
 bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
@@ -342,9 +452,9 @@ bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
             myBar->setCurrentIndex(next);
             return true;
         }
-        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {  // a group held over a tab
+        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {  // a button held over a tab
             auto* e = static_cast<QDragMoveEvent*>(event);
-            if (!e->mimeData()->hasFormat(kMime)) return false;
+            if (!ours(e->mimeData())) return false;
             const int index = myBar->tabAt(e->position().toPoint());
             if (index >= 0 && index != myBar->currentIndex()) myBar->setCurrentIndex(index);
             e->acceptProposedAction();
@@ -352,35 +462,90 @@ bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
         }
         if (event->type() == QEvent::Drop) {  // dropped on a tab: at its end
             auto* e = static_cast<QDropEvent*>(event);
-            if (!e->mimeData()->hasFormat(kMime)) return false;
+            if (!ours(e->mimeData())) return false;
             const int index = myBar->tabAt(e->position().toPoint());
-            moveGroup(QString::fromUtf8(e->mimeData()->data(kMime)), index >= 0 ? index : myBar->currentIndex(), -1);
-            e->acceptProposedAction();
+            const int tab = index >= 0 ? index : myBar->currentIndex();
+            if (e->mimeData()->hasFormat(kMoveMime)) {
+                const QStringList from = QString::fromUtf8(e->mimeData()->data(kMoveMime)).split(' ');
+                if (from.size() == 2) moveItem(from[0].toInt(), from[1].toInt(), tab, -1);
+                e->acceptProposedAction();
+            } else {  // (a copy: the palette keeps it)
+                insertItem(tab, -1, QString::fromUtf8(e->mimeData()->data(kButtonMime)));
+                e->setDropAction(Qt::CopyAction);
+                e->accept();
+            }
             return true;
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+    // A button or a separator of the bar: dragged (moved), right click (its menu).
+    auto* w = qobject_cast<QWidget*>(watched);
+    if (w && w->parentWidget() == myArea && w->property("toolItem").isValid()) {
+        const int index = w->property("toolItem").toInt();
+        switch (event->type()) {
+            case QEvent::MouseButtonPress: {
+                auto* e = static_cast<QMouseEvent*>(event);
+                if (e->button() == Qt::LeftButton) {
+                    myPressPos = e->globalPosition().toPoint();
+                    myPressed = w;
+                    myPressedItem = index;
+                }
+                break;
+            }
+            case QEvent::MouseMove: {
+                auto* e = static_cast<QMouseEvent*>(event);
+                if (myPressed == w && (e->buttons() & Qt::LeftButton) &&
+                    (e->globalPosition().toPoint() - myPressPos).manhattanLength() >= QApplication::startDragDistance()) {
+                    myPressed = nullptr;
+                    startItemDrag(myPressedItem, w);
+                    return true;
+                }
+                break;
+            }
+            case QEvent::MouseButtonRelease:
+                myPressed = nullptr;
+                break;
+            case QEvent::ContextMenu: {
+                auto* e = static_cast<QContextMenuEvent*>(event);
+                const int tab = myBar->currentIndex();
+                const QString id = tab >= 0 && index < myTabs[size_t(tab)].items.size() ? myTabs[size_t(tab)].items[index] : QString();
+                QMenu menu;
+                menu.addAction("Edit buttons...", this, [this] { showPalette(); });
+                menu.addAction("Remove", this, [this, tab, index] { removeItem(tab, index); });
+                if (id != kSeparator && !id.isEmpty()) {
+                    menu.addAction("Rename", this, [this, id] { emit labelAsked(id); });
+                    menu.addAction("Shortcut", this, [this, id] { emit shortcutAsked(id); });
+                }
+                menu.exec(e->globalPos());
+                return true;
+            }
+            default:
+                break;
         }
     }
     return QWidget::eventFilter(watched, event);
 }
 
 void ToolTabs::dragEnterEvent(QDragEnterEvent* event) {
-    if (event->mimeData()->hasFormat(kMime)) event->acceptProposedAction();
+    if (ours(event->mimeData())) event->acceptProposedAction();
 }
 
 void ToolTabs::dragMoveEvent(QDragMoveEvent* event) {
-    if (!event->mimeData()->hasFormat(kMime)) return;
+    if (!ours(event->mimeData())) return;
     event->acceptProposedAction();
-    // Where it would go: a blue bar before that group.
-    const int tab = myBar->currentIndex();
-    const int index = dropIndex(event->position().toPoint());
-    const QStringList& groups = myTabs[size_t(tab)].groups;
-    QRect mark;
-    if (index < groups.size()) {
-        if (QWidget* f = frameOf(groups[index])) mark = QRect(f->x() - 2, f->y(), 3, f->height());
-    } else if (!groups.isEmpty()) {
-        if (QWidget* f = frameOf(groups.back())) mark = QRect(f->geometry().right(), f->y(), 3, f->height());
-    } else {
-        mark = QRect(0, 0, 3, 30);
+    // Where it would go: a blue bar before that piece.
+    const QPoint p = myArea->mapFrom(this, event->position().toPoint());
+    const int index = itemAt(p);
+    QRect mark(0, 0, 3, myIconSize + 8);
+    const Piece* before = nullptr;
+    const Piece* last = nullptr;
+    for (const Piece& piece : myPieces) {
+        if (piece.widget->x() < 0) continue;
+        if (!before && piece.first >= index) before = &piece;
+        last = &piece;
     }
+    if (before) mark = QRect(before->widget->x() - 2, before->widget->y(), 3, before->widget->height());
+    else if (last) mark = QRect(last->widget->geometry().right(), last->widget->y(), 3, last->widget->height());
     myDropMark->setGeometry(mark);
     myDropMark->raise();
     myDropMark->show();
@@ -392,7 +557,70 @@ void ToolTabs::dragLeaveEvent(QDragLeaveEvent*) {
 
 void ToolTabs::dropEvent(QDropEvent* event) {
     myDropMark->hide();
-    if (!event->mimeData()->hasFormat(kMime)) return;
-    moveGroup(QString::fromUtf8(event->mimeData()->data(kMime)), myBar->currentIndex(), dropIndex(event->position().toPoint()));
-    event->acceptProposedAction();
+    if (!ours(event->mimeData())) return;
+    const int index = itemAt(myArea->mapFrom(this, event->position().toPoint()));
+    const int tab = myBar->currentIndex();
+    if (event->mimeData()->hasFormat(kMoveMime)) {
+        const QStringList from = QString::fromUtf8(event->mimeData()->data(kMoveMime)).split(' ');
+        if (from.size() == 2) moveItem(from[0].toInt(), from[1].toInt(), tab, index);
+        event->acceptProposedAction();
+    } else {  // (a copy: the palette keeps it)
+        insertItem(tab, index, QString::fromUtf8(event->mimeData()->data(kButtonMime)));
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    }
+}
+
+void ToolTabs::showPalette() {
+    if (myPalette) {
+        myPalette->raise();
+        myPalette->activateWindow();
+        return;
+    }
+    auto* dialog = new QDialog(window());
+    myPalette = dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle("Buttons");
+    auto* layout = new QVBoxLayout(dialog);
+    layout->addWidget(new QLabel("Drag buttons onto the bar (onto a tab: it opens). On the bar: drag to move, right click to remove."));
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* content = new QWidget;
+    auto* column = new QVBoxLayout(content);
+    std::vector<Category> sections = myCatalog;
+    sections.insert(sections.begin(), Category{"Layout", {}});
+    for (const Category& c : sections) {
+        auto* title = new QLabel("<b>" + c.name.toHtmlEscaped() + "</b>");
+        column->addWidget(title);
+        auto* list = new PaletteList(myIconSize, content);
+        if (c.name == "Layout" && c.actions.empty()) {
+            auto* item = new QListWidgetItem(separatorIcon(myIconSize), "Separator");
+            item->setData(Qt::UserRole, QString(kSeparator));
+            list->addItem(item);
+        }
+        for (QAction* a : c.actions) {
+            if (!a || a->isSeparator()) continue;
+            QString label = a->iconText();
+            if (label.isEmpty()) label = a->text();
+            label.remove('&');
+            auto* item = new QListWidgetItem(a->icon(), label);
+            item->setData(Qt::UserRole, myIdOf(a));
+            QString tip = a->text();
+            tip.remove('&');
+            item->setToolTip(tip);
+            item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
+            list->addItem(item);
+        }
+        // A double click: at the end of the open tab.
+        connect(list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+            insertItem(myBar->currentIndex(), -1, item->data(Qt::UserRole).toString());
+        });
+        column->addWidget(list);
+    }
+    column->addStretch();
+    scroll->setWidget(content);
+    layout->addWidget(scroll, 1);
+    dialog->resize(720, 620);
+    dialog->show();
 }

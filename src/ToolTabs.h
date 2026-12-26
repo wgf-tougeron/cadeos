@@ -1,10 +1,13 @@
-// Toolbar tabs: the main toolbars ("groups") laid out in tabs (an icon and a label each, the wheel goes from one to
-// the next), wrapping onto more rows when the window is narrow. Groups are moved by drag and drop (their grip: within a
-// tab, or onto another tab, which opens when hovered); tabs made, renamed, deleted by a right click. Our own widget:
-// the toolbars are no longer QMainWindow's (nothing floats, nothing hides behind a "»").
+// Toolbar tabs: tabs (an icon and a label each, the wheel goes from one to the next) holding the buttons the user put
+// there, in any order, with separators, duplicates allowed (no fixed groups). Buttons come from a palette (Edit, a
+// right click on the bar: every button, by category, dragged onto the bar); on the bar they are moved by drag and drop
+// (onto another tab: it opens when hovered) and removed, renamed or given a shortcut by a right click. The runs of
+// buttons between separators wrap onto more rows when the window is narrow. Our own widget, not QMainWindow's toolbars.
 #pragma once
 
+#include <QFont>
 #include <QIcon>
+#include <QPointer>
 #include <QStringList>
 #include <QWidget>
 
@@ -12,6 +15,8 @@
 #include <map>
 #include <vector>
 
+class QAction;
+class QDialog;
 class QTabBar;
 class QToolBar;
 class QVBoxLayout;
@@ -19,33 +24,42 @@ class QVBoxLayout;
 class ToolTabs : public QWidget {
     Q_OBJECT
 public:
+    static constexpr const char* kSeparator = "|";
     struct Tab {
         QString name;
-        QStringList groups;  // the toolbars' object names, in order
+        QStringList items;  // action ids, kSeparator for a separator
+    };
+    struct Category {  // a part of the palette
+        QString name;
+        std::vector<QAction*> actions;
     };
     explicit ToolTabs(QWidget* parent = nullptr);
-    /// The groups (taken from the main window: reparented here) and the tabs (unknown groups: into the first tab).
-    void setGroups(const std::vector<QToolBar*>& groups);
+    /// Every button there can be, by category, and each one's id (saved in the tabs).
+    void setCatalog(const std::vector<Category>& categories, std::function<QString(QAction*)> idOf);
     void setTabs(const std::vector<Tab>& tabs, int current);
     /// Groups always shown (icons only) on the tabs' row, on its right; the row shared half and half when narrow,
     /// each part scrolled with the wheel (no scroll bar).
     void setPinned(const std::vector<QToolBar*>& groups);
+    /// How the buttons look (the preferences: labels under / beside / none, their font, the icon size).
+    void setButtonLook(Qt::ToolButtonStyle style, const QFont& font, int iconSize);
     const std::vector<Tab>& tabs() const { return myTabs; }
     int currentTab() const;
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth(int width) const override;
-    /// A tab's icon: its first group's first button's.
-    QIcon iconOf(const Tab& tab) const;
+    QIcon iconOf(const Tab& tab) const;  // its first button's
     void addTab(const QString& name);
     void renameTab(int index, const QString& name);
     void removeTab(int index);
-    void moveGroup(const QString& group, int tab, int position);  // position -1: at the end
+    void showPalette();  // the window of every button
+    QAction* actionOf(const QString& id) const;
 signals:
-    void changed();  // the tabs or their groups (to save)
+    void changed();  // the tabs or their buttons (to save)
     void renameAsked(int index);
     void newTabAsked();
+    void labelAsked(const QString& id);     // Rename on a button: its line in the labels' table
+    void shortcutAsked(const QString& id);  // Shortcut on a button: its line in the shortcuts' table
 protected:
     void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -53,22 +67,41 @@ protected:
     void dragMoveEvent(QDragMoveEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     void dragLeaveEvent(QDragLeaveEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
 private:
-    QWidget* frameOf(const QString& group) const;
-    void rebuild();        // the tab bar and the current tab's groups
-    void layoutGroups();   // the current tab's groups placed in rows
+    struct Piece {  // a widget of the current tab: a run of buttons (a toolbar) or a separator
+        QWidget* widget = nullptr;
+        int first = 0, last = -1;  // the items it shows (a separator: first == last, its index)
+        bool separator = false;
+    };
+    void rebuild();        // the tab bar
+    void buildPieces();    // the current tab's runs and separators
+    void layoutPieces();
     int rowsHeight(int width, bool place) const;
-    int dropIndex(const QPoint& at) const;  // where a group dropped at that point goes in the current tab
-    void placeRow();  // the tab bar and the pinned groups on the row
+    int itemAt(const QPoint& areaPos, bool* onItem = nullptr) const;  // where something dropped there goes
+    void insertItem(int tab, int position, const QString& id);
+    void moveItem(int fromTab, int fromIndex, int toTab, int toIndex);
+    void removeItem(int tab, int index);
+    void placeRow();
+    void startItemDrag(int index, QWidget* source);
     QTabBar* myBar = nullptr;
     QWidget* myRow = nullptr;
     class QScrollArea* myTabScroll = nullptr;
     class QScrollArea* myPinnedScroll = nullptr;
     QWidget* myPinned = nullptr;
-    QWidget* myArea = nullptr;  // the groups' place
+    QWidget* myArea = nullptr;  // the buttons' place
     std::vector<Tab> myTabs;
-    std::map<QString, QWidget*> myFrames;  // group name -> its frame (grip + toolbar)
-    std::map<QString, QToolBar*> myGroups;
+    std::vector<Category> myCatalog;
+    std::function<QString(QAction*)> myIdOf;
+    std::map<QString, QAction*> myActions;  // id -> action
+    std::vector<Piece> myPieces;
     QWidget* myDropMark = nullptr;
     bool myRebuilding = false;
+    Qt::ToolButtonStyle myStyle = Qt::ToolButtonIconOnly;
+    QFont myFont;
+    int myIconSize = 24;
+    QPoint myPressPos;
+    QPointer<QWidget> myPressed;  // a button pressed (a drag may start from it)
+    int myPressedItem = -1;
+    QPointer<QDialog> myPalette;
 };
