@@ -391,7 +391,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, Taper, Text, Hole, MassProps, Explode };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, AssemblyDrag, Taper, Text, Hole, MassProps, Explode };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -671,7 +671,20 @@ private:
     // Commands standing for options of the panel: Above all (onTop) in the preview's row, Hide parents under OK.
     QPointer<QToolButton> myPreviewAboveAll;
     QPointer<QCheckBox> myHideParentsBox, myDeleteParentsBox;
-    QPointer<QDialog> myUpdateReport;  // Update: the objects not made, why (a row selects them)
+    QPointer<QDialog> myUpdateReport;
+    // Drag assembly (MainWindowAssembly.cpp): parts dragged, the whole assembly solved at each move, shown in place.
+    std::map<int, gp_Trsf> myDragStart;  // part id -> its placement when the operation started
+    std::map<int, gp_Trsf> myDragNow;    // part id -> its placement now (shown by display locations)
+    int myDragPart = 0;                  // the part being dragged (0: none)
+    gp_Pnt myDragAnchor;                 // where it was grabbed, on the plane facing the camera
+    gp_Dir myDragNormal;
+    gp_Trsf myDragFrom;                  // its placement when grabbed
+    QString myDragReport;                // what the solver said last
+    bool myClosingDrag = false;
+    bool handleAssemblyDrag(QObject* watched, QEvent* event);
+    bool solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report);
+    void showDragPlacements();
+    void finishAssemblyDrag(bool accept);  // Update: the objects not made, why (a row selects them)
     qint64 myRemakeBadSource = 0;       // Update: the source that failed (shapeOfRef)
     void syncPanelProxies();
     // Stop (issue 116): long computations interrupted by the status bar's Stop button or Esc.

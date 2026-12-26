@@ -10,6 +10,11 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 
 #include <QStatusBar>
+#include <QMouseEvent>
+#include <QScopedValueRollback>
+#include <AIS_InteractiveContext.hxx>
+#include <V3d_View.hxx>
+#include "OpPanel.h"
 
 TopoDS_Shape MainWindow::mateSubShape(const QJsonObject& ref, Part** owner) const {
     Part* part = partByUid(ref["uid"].toInteger());
@@ -107,4 +112,213 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
         setModified(true);
     }
     return true;
+}
+
+
+// ---------------------------------------------------------------------------
+// Drag assembly: a part dragged, the whole assembly solved at each move, shown in place
+// ---------------------------------------------------------------------------
+
+/// The mates solved from these placements (part id -> placement; the others: their own), the dragged part staying
+/// where it is put as much as the mates let it (the others following); `placements` gets the result. False: they
+/// do not hold (`placements` unchanged).
+bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report) {
+    std::vector<QJsonObject> mates;
+    for (const auto& up : myParts)
+        if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty()) mates.push_back(up->mate);
+    std::vector<Part*> parts;
+    auto indexOf = [&](Part* p) {
+        const auto it = std::find(parts.begin(), parts.end(), p);
+        if (it != parts.end()) return int(it - parts.begin());
+        parts.push_back(p);
+        return int(parts.size()) - 1;
+    };
+    std::vector<assembly::Mate> solved;
+    Bnd_Box box;
+    for (const QJsonObject& m : mates) {
+        assembly::Mate mate;
+        if (!assembly::kindFromId(m["kind"].toString(), mate.kind)) continue;
+        Part* a = nullptr;
+        const TopoDS_Shape subA = mateSubShape(m["a"].toObject(), &a);
+        if (!a) continue;
+        mate.a = indexOf(a);
+        mate.ga = assembly::geomOf(subA.Moved(TopLoc_Location(a->placement.Inverted())));
+        BRepBndLib::Add(a->shape, box);
+        if (mate.kind != assembly::Kind::Fix) {
+            Part* b = nullptr;
+            const TopoDS_Shape subB = mateSubShape(m["b"].toObject(), &b);
+            if (!b) continue;
+            mate.b = indexOf(b);
+            mate.gb = assembly::geomOf(subB.Moved(TopLoc_Location(b->placement.Inverted())));
+            BRepBndLib::Add(b->shape, box);
+        }
+        mate.value = m["value"].toDouble();
+        mate.flip = m["flip"].toBool();
+        solved.push_back(mate);
+    }
+    const auto draggedIt = std::find(parts.begin(), parts.end(), dragged);
+    if (draggedIt == parts.end()) {  // in no mate: it goes where it is put
+        if (report) *report = dragged->name + " has no mate: it moves freely.";
+        return true;
+    }
+    std::vector<gp_Trsf> start;
+    std::vector<bool> fixed;
+    std::vector<double> weights;
+    for (Part* p : parts) {
+        const auto it = placements.find(p->id);
+        start.push_back(it != placements.end() ? it->second : p->placement);
+        fixed.push_back(isLocked(p));
+        weights.push_back(p == dragged ? 1e-6 : 1.0);  // (the dragged one stays where it is put)
+    }
+    const bool anyFixed = std::any_of(fixed.begin(), fixed.end(), [](bool f) { return f; }) ||
+                          std::any_of(solved.begin(), solved.end(), [](const assembly::Mate& m) { return m.kind == assembly::Kind::Fix; });
+    if (!anyFixed && !solved.empty() && solved.front().a >= 0 && parts[size_t(solved.front().a)] != dragged)
+        fixed[size_t(solved.front().a)] = true;  // (the ground: the first mate's first part)
+    const double size = box.IsVoid() ? prim::baseSize() : std::sqrt(box.SquareExtent());
+    const assembly::Result r = assembly::solve(start, fixed, weights, solved, size);
+    if (report)
+        *report = r.ok ? QString("The mates hold: %1 degree%2 of freedom left.").arg(r.freedom).arg(r.freedom == 1 ? "" : "s")
+                       : r.message;
+    if (!r.ok) return false;
+    for (size_t i = 0; i < parts.size(); ++i) placements[parts[i]->id] = r.moves[i] * start[i];
+    return true;
+}
+
+/// The parts drawn where they are now (display locations: nothing computed again), in every view.
+void MainWindow::showDragPlacements() {
+    const auto& ctx = myViewer->context();
+    for (const auto& [id, now] : myDragNow) {
+        Part* p = nullptr;
+        for (const auto& up : myParts)
+            if (up->id == id) p = up.get();
+        if (!p) continue;
+        const gp_Trsf delta = now * p->placement.Inverted();
+        const bool still = delta.TranslationPart().Modulus() < 1e-12 && delta.GetRotation().IsEqual(gp_Quaternion());
+        for (const Handle(AIS_Shape)& obj : allPresentations(p)) {
+            if (obj.IsNull()) continue;
+            if (still) ctx->ResetLocation(obj);
+            else ctx->SetLocation(obj, TopLoc_Location(delta));
+        }
+    }
+    for (Viewer* v : myViews) v->view()->Redraw();
+}
+
+bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
+    if (watched != myViewer) return false;
+    const auto pixelOf = [this](QMouseEvent* m) {
+        const double r = myViewer->devicePixelRatioF();
+        return QPoint(int(m->position().x() * r), int(m->position().y() * r));
+    };
+    auto onPlane = [this](const QPoint& pixel, gp_Pnt& at) {
+        gp_Pnt o;
+        gp_Dir d;
+        if (!cursorRay(pixel, o, d)) return false;
+        const double den = gp_Vec(d).Dot(gp_Vec(myDragNormal));
+        if (std::abs(den) < 1e-12) return false;
+        const double t = gp_Vec(o, myDragAnchor).Dot(gp_Vec(myDragNormal)) / den;
+        at = o.Translated(gp_Vec(d) * t);
+        return true;
+    };
+    switch (event->type()) {
+        case QEvent::MouseButtonPress: {
+            auto* m = static_cast<QMouseEvent*>(event);
+            if (m->button() != Qt::LeftButton) return false;  // (the view turns and pans as usual)
+            const auto& ctx = myViewer->context();
+            ctx->MoveTo(int(m->position().x() * myViewer->devicePixelRatioF()), int(m->position().y() * myViewer->devicePixelRatioF()),
+                        myViewer->view(), Standard_False);
+            Part* p = ctx->HasDetected() ? partOf(itemOf(ctx->DetectedInteractive())) : nullptr;
+            if (!p || p->kind == PrimKind::Mate || isOriginPart(p)) return true;
+            bool fix = isLocked(p);
+            for (const auto& up : myParts)
+                if (up->kind == PrimKind::Mate && !up->ghost && up->mate["kind"].toString() == assembly::kindId(assembly::Kind::Fix) &&
+                    up->mate["a"].toObject()["uid"].toInteger() == p->uid)
+                    fix = true;
+            if (fix) {
+                myDragReport = p->name + " is fixed (Fix mate or locked): it does not move.";
+                myOpPanel->setResult(myDragReport);
+                return true;
+            }
+            myDragPart = p->id;
+            myDragFrom = myDragNow.count(p->id) ? myDragNow[p->id] : p->placement;
+            Bnd_Box b;
+            BRepBndLib::Add(p->shape.Moved(TopLoc_Location(myDragFrom * p->placement.Inverted())), b);
+            Standard_Real x0, y0, z0, x1, y1, z1;
+            b.Get(x0, y0, z0, x1, y1, z1);
+            Standard_Real vx, vy, vz;
+            myViewer->view()->Proj(vx, vy, vz);
+            myDragNormal = gp_Dir(vx, vy, vz);
+            myDragAnchor = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+            gp_Pnt at;
+            if (onPlane(pixelOf(m), at)) myDragAnchor = at;
+            return true;
+        }
+        case QEvent::MouseMove: {
+            auto* m = static_cast<QMouseEvent*>(event);
+            if (!myDragPart || !(m->buttons() & Qt::LeftButton)) return false;
+            Part* p = nullptr;
+            for (const auto& up : myParts)
+                if (up->id == myDragPart) p = up.get();
+            gp_Pnt at;
+            if (!p || !onPlane(pixelOf(m), at)) return true;
+            gp_Trsf move;
+            move.SetTranslation(gp_Vec(myDragAnchor, at));
+            std::map<int, gp_Trsf> placements = myDragNow;
+            placements[p->id] = move * myDragFrom;
+            QString report;
+            if (solveMatesFor(p, placements, &report)) {
+                for (const auto& [id, t] : placements)
+                    if (!myDragStart.count(id))
+                        for (const auto& up : myParts)
+                            if (up->id == id) myDragStart[id] = up->placement;
+                myDragNow = placements;
+                showDragPlacements();
+            }
+            myDragReport = report;
+            myOpPanel->setResult(report);
+            return true;
+        }
+        case QEvent::MouseButtonRelease:
+            if (static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton || !myDragPart) return false;
+            myDragPart = 0;
+            return true;
+        default:
+            return false;
+    }
+}
+
+/// OK: the parts keep the placements they were dragged to (one step); Cancel / Esc: all back where they were.
+void MainWindow::finishAssemblyDrag(bool accept) {
+    const std::map<int, gp_Trsf> moves = accept ? myDragNow : std::map<int, gp_Trsf>();
+    const auto& ctx = myViewer->context();
+    for (const auto& [id, now] : myDragNow)
+        for (const auto& up : myParts)
+            if (up->id == id)
+                for (const Handle(AIS_Shape)& obj : allPresentations(up.get()))
+                    if (!obj.IsNull()) ctx->ResetLocation(obj);
+    myDragNow.clear();
+    myDragStart.clear();
+    myDragPart = 0;
+    myDragReport.clear();
+    {
+        const QScopedValueRollback closing(myClosingDrag, true);
+        finishOperation(false);  // (the panel closed)
+    }
+    bool moved = false;
+    for (const auto& [id, after] : moves)
+        for (const auto& up : myParts) {
+            Part* p = up.get();
+            if (p->id != id) continue;
+            if (after.TranslationPart().IsEqual(p->placement.TranslationPart(), 1e-12) && after.GetRotation().IsEqual(p->placement.GetRotation()))
+                continue;
+            refreshGeometry(p, [p, after] {
+                p->placement = after;
+                p->updatePlacedShape();
+            });
+            moved = true;
+        }
+    if (moved) {
+        updateVisibility();
+        setModified(true);
+    }
+    for (Viewer* v : myViews) v->view()->Redraw();
 }

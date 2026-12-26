@@ -2014,6 +2014,8 @@ void MainWindow::createActions() {
     }
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Interferences)), "Interferences", this, [this] { startOp(Op::Interference); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Explode)), "Exploded view", this, [this] { startOp(Op::Explode); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pick(), "Drag assembly", this,
+                                                   [this] { startOp(Op::AssemblyDrag); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
         QString report;
         solveMates(&report);
@@ -6730,7 +6732,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -6746,6 +6748,10 @@ void MainWindow::finishOperation(bool accept) {
     // OK while the panel says an error: the error in the popup (now it counts), the panel kept open.
     if (accept && myOpPanel && myOpPanel->statusIsError() && !myOpPanel->statusText().isEmpty()) {
         showError(myOpPanel->statusText());
+        return;
+    }
+    if (myOp == Op::AssemblyDrag && myOpPanel && !myClosingDrag) {  // OK: the parts stay where they were dragged; Esc: back
+        finishAssemblyDrag(accept);
         return;
     }
     if (accept && mySourcePreview && myOpPanel) {  // nothing done yet: its sources only
@@ -10436,6 +10442,11 @@ void MainWindow::startOp(Op op) {
         case Op::MateFix:
             p->addField(-1, F{"first", "Part", "click the part that never moves", K::Single, {}, TopAbs_FACE});
             break;
+        case Op::AssemblyDrag:  // parts dragged with the mouse, the assembly following (nothing to fill)
+            myDragStart.clear();
+            myDragNow.clear();
+            myDragPart = 0;
+            break;
         case Op::Extend:  // a face extended beyond one of its sides, tangent or with its curvature
             p->addField(-1, single("face", "Face", "click the face to extend", TopAbs_FACE));
             p->addField(-1, single("edge", "Side", "click the edge of the side to extend", TopAbs_EDGE));
@@ -11078,7 +11089,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Draft || op == Op::Interference;  // (an analysis: nothing made)
+        op == Op::Draft || op == Op::Interference || op == Op::AssemblyDrag;  // (an analysis, parts moved: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -13133,6 +13144,9 @@ void MainWindow::updateOpNow() {
         }
         case Op::LibraryImport:
             computeLibraryImport(shape, kind, baseName, need, error);
+            break;
+        case Op::AssemblyDrag:  // nothing computed here: the parts move with the mouse
+            analysisNote = myDragReport.isEmpty() ? QString("Drag a part with the left button (Esc: everything back).") : myDragReport;
             break;
         case Op::Curve: {
             kind = PrimKind::Edge;
@@ -16305,6 +16319,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     if (myGrabbing && handleGrabEvent(watched, event)) return true;  // consumed
+    if (myOp == Op::AssemblyDrag && myOpPanel && handleAssemblyDrag(watched, event)) return true;
     // Operations with a mouse mode, outside it: the axis keys too (axisKey: by tab).
     if (!myGrabbing && myOpPanel &&
         (myOp == Op::Rotation || myOp == Op::Revolution || myOp == Op::Translation || myOp == Op::Extrusion ||

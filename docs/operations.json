@@ -8511,5 +8511,15 @@
    "first": "The part (or any of its faces, edges, vertices)."
   },
   "values": {}
+ },
+ "Drag assembly": {
+  "about": "Parts moved with the mouse, the whole assembly following: press the left button on a part and drag it. It follows the cursor on the plane facing you, as far as its mates let it; the other parts move with it as their mates ask (they turn only when the mates make them turn). A part with no mate moves freely; a fixed part (Fix mate, locked) does not move. The parts move in place, in their own colors. OK: they stay where they are (one step to undo); Esc: everything back where it was.",
+  "tabs": {
+   "": {
+    "text": "Drag the parts with the left button; the view turns and pans as usual."
+   }
+  },
+  "fields": {},
+  "values": {}
  }
 }
