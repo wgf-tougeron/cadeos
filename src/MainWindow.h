@@ -837,15 +837,21 @@ private:
     class QTableWidget* myTangentTable = nullptr;  // Tangent face: per edge, the face it is tangent to
     /// Tangent face: the faces each edge lies on (shown objects), by edge (its TShape), and the one chosen (-1: none).
     struct TangentChoice {
-        std::vector<std::pair<TopoDS_Shape, QString>> faces;
+        std::vector<std::pair<TopoDS_Shape, QString>> faces;  // (a face, or an edge to leave along)
         int chosen = -1;
+        double strength = 1;
     };
+    std::vector<const void*> myTangentRowKeys;  // the table's rows: their edges
+    QString myTangentRowsWritten;  // what the table last wrote (else: given from outside, read again)
+    std::vector<TopoDS_Shape> myTangentSupportsWritten;
+    TopoDS_Shape myTangentGlow;  // the edge whose tangency is being picked (fluorescent yellow)
     std::map<const void*, TangentChoice> myTangentChoices;
     int myTangentPickRow = -1;  // New face, Tangent: the row whose face is being picked
     QString myTangentPickError;  // New face, Tangent: a face picked that does not hold its edge (said until the next pick)
     /// Per contour edge, its tangent face (null: none): the table's choices (the user), else the supports field's
     /// (agents, Update); also written into the supports field (journal, Update).
-    std::vector<TopoDS_Shape> tangentSupports(const std::vector<TopoDS_Shape>& edges, QString* error = nullptr);
+    std::vector<TopoDS_Shape> tangentSupports(const std::vector<TopoDS_Shape>& edges, QString* error = nullptr,
+                                              std::vector<double>* strengths = nullptr);
     void updateTangentTable(const std::vector<TopoDS_Shape>& edges, const QStringList& names);
     bool myGrabIso = false;  // New edge from a face: the mouse mode moves the iso-line (issue 225)
     void updateIsoGrab(const QPoint& pixel);

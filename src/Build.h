@@ -293,7 +293,7 @@ TopoDS_Shape boundary(const TopoDS_Shape& shape, QString* error);
 /// (`supports`, one per edge in the same order; null: none, the face only goes through the edge).
 /// `warning`: where the face could not be made tangent (the contour leaving the tangent plane at a corner...).
 TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edges, const std::vector<TopoDS_Shape>& supports, QString* error,
-                            QString* warning = nullptr);
+                            QString* warning = nullptr, const std::vector<double>& strengths = {});  // strengths: 0..1
 /// The edge lies on the face (one of its edges, or on its surface at a few points, within `tolerance`).
 bool liesOn(const TopoDS_Edge& edge, const TopoDS_Face& face, double tolerance);
 /// Edges joined end to end (a chain, in any order and direction) made one B-spline edge (issue 204): the vertices

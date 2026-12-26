@@ -4175,6 +4175,17 @@ void MainWindow::deleteSelection() {
     // Inputs selected in a list of the operation panel: Del removes them from it.
     // During an operation Del deletes nothing else (the selection is the operation's inputs).
     if (myPanel) {
+        if (myOp == Op::Face && myOpPanel && myTangentPickRow >= 0) {  // a row's Tangent to field: emptied
+            if (myTangentPickRow < int(myTangentRowKeys.size()))
+                if (auto it = myTangentChoices.find(myTangentRowKeys[size_t(myTangentPickRow)]); it != myTangentChoices.end())
+                    it->second.chosen = -1;
+            myTangentPickRow = -1;
+            myTangentGlow.Nullify();
+            myTangentPickError.clear();
+            updateInputMarker();
+            updateOp();
+            return;
+        }
         if (myOpPanel && myOpPanel->removeHighlighted()) {
             if (myOpPanel->activeMirrors()) syncPanelField(true);
         } else if (myOpPanel && myOpPanel->clearActiveSingle()) {  // a field of one shape: emptied
@@ -7106,10 +7117,16 @@ void MainWindow::updateInputMarker() {
         if (!secondary.IsNull()) mySecondaryMarker = marker(secondary, Quantity_Color(Quantity_NOC_RED));
     }
     // Inputs selected in the panel's lists, on top of the white ones.
-    const TopoDS_Shape picked = myPanel ? myPanel->highlightedShape() : TopoDS_Shape();
-    if (!picked.IsNull()) {  // wider, and drawn after the other markers and highlights of its layer (not above all)
-        myHighlightMarker = marker(picked, previewColor());
-        myHighlightMarker->SetWidth(5.0);
+    TopoDS_Shape picked = myPanel ? myPanel->highlightedShape() : TopoDS_Shape();
+    if (!myTangentGlow.IsNull() && myOp == Op::Face) picked = myTangentGlow;  // (its tangency being picked)
+    if (!picked.IsNull()) {
+        // Fluorescent yellow (not the white inputs, the magenta preview, the cyan pre-selection, the red tools nor a
+        // channel's color), wider than the white wireframe, above everything (the preview too): never lost.
+        const Quantity_Color fluo(0.85, 1.0, 0.0, Quantity_TOC_sRGB);
+        myHighlightMarker = marker(picked, fluo);
+        myHighlightMarker->SetWidth(6.0);
+        myHighlightMarker->Attributes()->SetPointAspect(pointAspect(fluo, int(gPointSize) + 4));
+        ctx->SetZLayer(myHighlightMarker, Graphic3d_ZLayerId_Topmost);
         ctx->SetDisplayPriority(myHighlightMarker, 10);  // (the highest)
         ctx->Redisplay(myHighlightMarker, Standard_False);
     }
@@ -7125,6 +7142,8 @@ void MainWindow::applyPanelSelectionMode() {
     const QScopedValueRollback applying(myApplyingPanelMode, true);
     if (expected == OperationPanel::kUserSelectionMode)
         setSubShapeTypes(mySubShapeTypesBefore);
+    else if (myOp == Op::Face && myOpPanel && myOpPanel->activeField() == "tangentPick")
+        setSubShapeTypes({TopAbs_FACE, TopAbs_EDGE});  // (a row's tangency: a face, or an edge to leave along)
     else if ((myOp == Op::Fillet || myOp == Op::Chamfer) && expected == TopAbs_EDGE)
         setSubShapeTypes({TopAbs_EDGE, TopAbs_VERTEX});  // (their points too: 2D fillets / chamfers)
     else
@@ -9953,24 +9972,32 @@ void MainWindow::startOp(Op op) {
             // table (none by default; the hidden "supports" field holds the choices: journal, Update, agents).
             const int tangent = p->addTab("Tangent");
             p->addField(tangent, {"contour", "Edges", "click the edges (a closed contour)", K::List, {TopAbs_EDGE}, TopAbs_EDGE});
-            OpPanel::FieldSpec supports{"supports", "Tangent to", "optional", K::Set, {TopAbs_FACE}, TopAbs_FACE};
+            OpPanel::FieldSpec supports{"supports", "Tangent to", "optional", K::Set, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE};
             supports.secondary = true;
             supports.hidden = true;
             p->addField(tangent, supports);
-            OpPanel::FieldSpec tangentPick = single("tangentPick", "Face", "", TopAbs_FACE);
+            OpPanel::FieldSpec tangentPick{"tangentPick", "Tangent to", "", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE};
             tangentPick.secondary = true;
-            tangentPick.hidden = true;  // (a row's pick: the next face clicked)
+            tangentPick.hidden = true;  // (a row's pick: the next face or edge clicked)
             p->addField(tangent, tangentPick);
+            // Per contour edge, "support index:strength" (-1: none): the table's rows (journal, Update, agents).
+            p->addText(tangent, "tangentRows", "Rows", "");
+            p->hideValue("tangentRows");
             p->addField(p->addTab("Points"), pointsList);
             p->setTabCarry({"edges", "contour"});  // (Edges <-> Tangent: the same edges kept)
             myTangentChoices.clear();
+            myTangentRowsWritten.clear();
+            myTangentSupportsWritten.clear();
+            myTangentRowKeys.clear();
+            myTangentGlow.Nullify();
             myTangentPickRow = -1;
             myTangentPickError.clear();
             myTangentTable = new QTableWidget(0, 3);
             myTangentTable->setObjectName("tangentTo");
-            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to", ""});
-            myTangentTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-            myTangentTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to", "Strength"});
+            myTangentTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+            myTangentTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+            myTangentTable->setSelectionMode(QAbstractItemView::NoSelection);
             myTangentTable->verticalHeader()->hide();
             myTangentTable->setMinimumHeight(myTangentTable->verticalHeader()->defaultSectionSize() * 5);
             p->addRow(tangent, QString(), myTangentTable);
@@ -11633,10 +11660,11 @@ void MainWindow::updateOpNow() {
                 for (const OpPanel::FieldInputs& f : p->visibleInputs())
                     if (f.name == "contour") names = f.names;
                 QString pickError;
-                const std::vector<TopoDS_Shape> perEdge = tangentSupports(edges, &pickError);
+                std::vector<double> strengths;
+                const std::vector<TopoDS_Shape> perEdge = tangentSupports(edges, &pickError, &strengths);
                 if (edges.size() < 2) need = "Click the edges of a closed contour.";
                 else {
-                    shape = build::tangentFilling(edges, perEdge, &error, &myOpWarning);
+                    shape = build::tangentFilling(edges, perEdge, &error, &myOpWarning, strengths);
                     if (!pickError.isEmpty()) myOpWarning = pickError;  // (the face made without it)
                 }
                 updateTangentTable(edges, names);
@@ -22210,14 +22238,24 @@ bool SceneTree::edit(const QModelIndex& index, EditTrigger trigger, QEvent* even
     return QTreeWidget::edit(index, trigger, event);
 }
 
-std::vector<TopoDS_Shape> MainWindow::tangentSupports(const std::vector<TopoDS_Shape>& edges, QString* error) {
+std::vector<TopoDS_Shape> MainWindow::tangentSupports(const std::vector<TopoDS_Shape>& edges, QString* error,
+                                                      std::vector<double>* strengths) {
     std::vector<TopoDS_Shape> result(edges.size());
+    if (strengths) strengths->assign(edges.size(), 1.0);
     OpPanel* p = myOpPanel;
     if (!p || edges.empty()) return result;
     const std::vector<TopoDS_Shape> given = p->shapes("supports");
     QStringList givenNames;
     for (const OpPanel::FieldInputs& f : p->visibleInputs())
         if (f.name == "supports") givenNames = f.names;
+    // The rows given (journal, Update, agents): "support index:strength" per contour edge (-1: none); the table's own
+    // (not given: the supports alone were) are not read: the faces given go then to the edges they hold.
+    std::vector<std::pair<int, double>> givenRows;
+    const QString rowsText = p->text("tangentRows") == myTangentRowsWritten ? QString() : p->text("tangentRows");
+    for (const QString& row : rowsText.split(',', Qt::SkipEmptyParts)) {
+        const QStringList parts = row.split(':');
+        givenRows.push_back({parts.value(0).trimmed().toInt(), parts.size() > 1 ? parts[1].trimmed().toDouble() : 1.0});
+    }
     Bnd_Box all;
     for (const TopoDS_Shape& e : edges) BRepBndLib::Add(e, all);
     const double tol = std::max(1e-7, 1e-5 * (all.IsVoid() ? 1.0 : std::sqrt(all.SquareExtent())));
@@ -22225,13 +22263,19 @@ std::vector<TopoDS_Shape> MainWindow::tangentSupports(const std::vector<TopoDS_S
         TopExp_Explorer ex(edges[i], TopAbs_EDGE);
         return ex.More() ? TopoDS::Edge(ex.Current()) : TopoDS_Edge();
     };
-    // A face just picked for a row: that edge's tangent face (refused if the edge is not on it).
+    // Rows or supports given from outside (Edit, Try it, Update, agents: not what the table wrote): read again.
+    if (p->text("tangentRows") != myTangentRowsWritten || given.size() != myTangentSupportsWritten.size() ||
+        !std::equal(given.begin(), given.end(), myTangentSupportsWritten.begin(),
+                    [](const TopoDS_Shape& a, const TopoDS_Shape& b) { return a.IsSame(b); }))
+        myTangentChoices.clear();
+    // A face or an edge just picked for a row: that edge's tangency (a face must hold the edge).
     if (const TopoDS_Shape picked = p->shape("tangentPick"); !picked.IsNull()) {
         QString pickedName;
         for (const OpPanel::FieldInputs& f : p->visibleInputs())
             if (f.name == "tangentPick" && !f.names.isEmpty()) pickedName = f.names.front();
         const int row = myTangentPickRow;
         myTangentPickRow = -1;
+        myTangentGlow.Nullify();
         {
             QSignalBlocker block(p);
             QString ignored;
@@ -22239,15 +22283,24 @@ std::vector<TopoDS_Shape> MainWindow::tangentSupports(const std::vector<TopoDS_S
         }
         if (row >= 0 && row < int(edges.size())) {
             const TopoDS_Edge edge = edgeOf(size_t(row));
-            if (!edge.IsNull() && picked.ShapeType() == TopAbs_FACE && build::liesOn(edge, TopoDS::Face(picked), 1e2 * tol)) {
+            const bool face = picked.ShapeType() == TopAbs_FACE;
+            const bool ok = !edge.IsNull() && (face ? build::liesOn(edge, TopoDS::Face(picked), 1e2 * tol)
+                                                    : picked.ShapeType() == TopAbs_EDGE && !picked.IsSame(edge));
+            if (ok) {
                 TangentChoice& c = myTangentChoices[edge.TShape().get()];
                 c.faces = {{picked, pickedName}};
                 c.chosen = 0;
             } else {
-                myTangentPickError = QString("%1 does not hold edge %2: no tangency there.")
-                                         .arg(pickedName.isEmpty() ? "That face" : pickedName).arg(row + 1);
+                myTangentPickError = face ? QString("%1 does not hold edge %2: no tangency there.")
+                                                .arg(pickedName.isEmpty() ? "That face" : pickedName).arg(row + 1)
+                                          : QString("Edge %1 cannot leave along itself.").arg(row + 1);
             }
         }
+    }
+    // The row's pick left (another field made active): no glow any more.
+    if (myTangentPickRow >= 0 && p->activeField() != "tangentPick") {
+        myTangentPickRow = -1;
+        myTangentGlow.Nullify();
     }
     if (error) *error = myTangentPickError;  // (said until the next pick)
     for (size_t i = 0; i < edges.size(); ++i) {
@@ -22256,27 +22309,44 @@ std::vector<TopoDS_Shape> MainWindow::tangentSupports(const std::vector<TopoDS_S
         const void* key = edge.TShape().get();
         auto found = myTangentChoices.find(key);
         if (found == myTangentChoices.end()) {
-            // None by default; the faces given (agents, Update, Edit) are taken where the edge lies on one.
+            // None by default; the rows given (Edit, Update, agents), else the faces given the edge lies on.
             TangentChoice choice;
-            for (size_t k = 0; k < given.size() && choice.chosen < 0; ++k)
-                if (given[k].ShapeType() == TopAbs_FACE && build::liesOn(edge, TopoDS::Face(given[k]), 1e2 * tol)) {
-                    choice.faces.push_back({given[k], k < size_t(givenNames.size()) ? givenNames[int(k)] : QString()});
+            if (i < givenRows.size()) {
+                const auto [k, w] = givenRows[i];
+                if (k >= 0 && k < int(given.size())) {
+                    choice.faces.push_back({given[size_t(k)], k < givenNames.size() ? givenNames[k] : QString()});
                     choice.chosen = 0;
                 }
+                choice.strength = std::clamp(w, 0.01, 100.0);
+            } else {
+                for (size_t k = 0; k < given.size() && choice.chosen < 0; ++k)
+                    if (given[k].ShapeType() == TopAbs_FACE && build::liesOn(edge, TopoDS::Face(given[k]), 1e2 * tol)) {
+                        choice.faces.push_back({given[k], k < size_t(givenNames.size()) ? givenNames[int(k)] : QString()});
+                        choice.chosen = 0;
+                    }
+            }
             found = myTangentChoices.emplace(key, std::move(choice)).first;
         }
         const TangentChoice& c = found->second;
         if (c.chosen >= 0 && c.chosen < int(c.faces.size())) result[i] = c.faces[size_t(c.chosen)].first;
+        if (strengths) (*strengths)[i] = c.strength;
     }
-    // The choices into the hidden field (journal, Update): only when they differ.
+    // The choices into the hidden fields (journal, Update): only when they differ.
     std::vector<std::pair<TopoDS_Shape, QString>> chosen;
+    QStringList rows;
     for (size_t i = 0; i < edges.size(); ++i) {
-        if (result[i].IsNull()) continue;
-        bool there = false;
-        for (const auto& [f, n] : chosen) there = there || f.IsSame(result[i]);
-        if (there) continue;
-        const TangentChoice& c = myTangentChoices[edgeOf(i).TShape().get()];
-        chosen.push_back({result[i], c.faces[size_t(c.chosen)].second});
+        const TopoDS_Edge edge = edgeOf(i);
+        const TangentChoice* c = edge.IsNull() ? nullptr : &myTangentChoices[edge.TShape().get()];
+        int index = -1;
+        if (!result[i].IsNull()) {
+            for (size_t k = 0; k < chosen.size() && index < 0; ++k)
+                if (chosen[k].first.IsSame(result[i])) index = int(k);
+            if (index < 0) {
+                index = int(chosen.size());
+                chosen.push_back({result[i], c->faces[size_t(c->chosen)].second});
+            }
+        }
+        rows << QString("%1:%2").arg(index).arg(c ? c->strength : 1.0);
     }
     bool same = chosen.size() == given.size();
     for (size_t k = 0; same && k < chosen.size(); ++k) same = chosen[k].first.IsSame(given[k]);
@@ -22285,64 +22355,119 @@ std::vector<TopoDS_Shape> MainWindow::tangentSupports(const std::vector<TopoDS_S
         QString ignored;
         p->setFieldShapes("supports", chosen, &ignored);
     }
+    if (p->text("tangentRows") != rows.join(',')) p->setText("tangentRows", rows.join(','));
+    myTangentRowsWritten = rows.join(',');
+    myTangentSupportsWritten.clear();
+    for (const auto& [f, n] : chosen) myTangentSupportsWritten.push_back(f);
     return result;
 }
 
+namespace {
+/// A press on a widget: a callback (the table's Tangent to fields: clicked, they pick).
+class PressFilter : public QObject {
+public:
+    PressFilter(QObject* parent, std::function<void()> f) : QObject(parent), myF(std::move(f)) {}
+    bool eventFilter(QObject*, QEvent* e) override {
+        if (e->type() == QEvent::MouseButtonPress) myF();
+        return false;
+    }
+private:
+    std::function<void()> myF;
+};
+}  // namespace
+
 void MainWindow::updateTangentTable(const std::vector<TopoDS_Shape>& edges, const QStringList& names) {
+    Q_UNUSED(names);  // (the rows say 1, 2...: short)
     if (!myTangentTable) return;
     QSignalBlocker block(myTangentTable);
-    myTangentTable->setRowCount(int(edges.size()));
-    for (int i = 0; i < int(edges.size()); ++i) {
-        auto* name = new QTableWidgetItem(i < names.size() ? names[i] : QString("Edge %1").arg(i + 1));
-        name->setFlags(Qt::ItemIsEnabled);
-        myTangentTable->setItem(i, 0, name);
+    const int count = int(edges.size());
+    myTangentRowKeys.assign(size_t(count), nullptr);
+    if (myTangentTable->rowCount() != count) myTangentTable->setRowCount(count);
+    auto rowChoice = [this](int row) -> TangentChoice* {
+        if (row < 0 || row >= int(myTangentRowKeys.size())) return nullptr;
+        auto it = myTangentChoices.find(myTangentRowKeys[size_t(row)]);
+        return it == myTangentChoices.end() ? nullptr : &it->second;
+    };
+    auto later = [this] {
+        QTimer::singleShot(0, this, [this] {
+            if (myOp == Op::Face && myOpPanel) {
+                updateInputMarker();
+                updateOp();
+            }
+        });
+    };
+    for (int i = 0; i < count; ++i) {
         TopExp_Explorer ex(edges[size_t(i)], TopAbs_EDGE);
         const void* key = ex.More() ? ex.Current().TShape().get() : nullptr;
-        auto found = myTangentChoices.find(key);
-        QString face = QString::fromUtf8("\u2014");  // (none: through the edge only)
-        const bool has = found != myTangentChoices.end() && found->second.chosen >= 0;
-        if (has) {
-            face = found->second.faces[size_t(found->second.chosen)].second;
-            if (face.isEmpty()) face = "Face";
+        myTangentRowKeys[size_t(i)] = key;
+        if (!myTangentTable->item(i, 0)) {
+            auto* number = new QTableWidgetItem(QString::number(i + 1));
+            number->setFlags(Qt::ItemIsEnabled);
+            number->setTextAlignment(Qt::AlignCenter);
+            myTangentTable->setItem(i, 0, number);
         }
-        if (i == myTangentPickRow) face = "click a face...";
-        auto* faceItem = new QTableWidgetItem(face);
-        faceItem->setFlags(Qt::ItemIsEnabled);
-        myTangentTable->setItem(i, 1, faceItem);
-        // Pick (the next face clicked is this edge's), or none again.
-        auto* buttons = new QWidget;
-        auto* row = new QHBoxLayout(buttons);
-        row->setContentsMargins(0, 0, 0, 0);
-        row->setSpacing(2);
-        auto* pick = new QToolButton;
-        pick->setIcon(icons::pick());
-        pick->setToolTip("Pick the face");
-        auto* none = new QToolButton;
-        none->setText(QString::fromUtf8("\u2715"));
-        none->setToolTip("No tangency");
-        none->setEnabled(has);
-        row->addWidget(pick);
-        row->addWidget(none);
-        connect(pick, &QToolButton::clicked, this, [this, i] {
-            if (!myOpPanel) return;
-            myTangentPickRow = i;
-            myTangentPickError.clear();
-            myOpPanel->activateField("tangentPick");  // the next face clicked
-            statusBar()->showMessage(QString("Edge %1: click the face it is tangent to.").arg(i + 1), 5000);
-            QTimer::singleShot(0, this, [this] {
-                if (myOp == Op::Face && myOpPanel) updateOp();
+        // Tangent to: a pick field (a face, or an edge to leave along); clicked: the next one clicked is this row's.
+        auto* cell = myTangentTable->cellWidget(i, 1);
+        if (!cell) {
+            cell = new QWidget;
+            auto* row = new QHBoxLayout(cell);
+            row->setContentsMargins(0, 0, 0, 0);
+            row->setSpacing(2);
+            auto* pick = new QToolButton;
+            pick->setIcon(icons::pick());
+            pick->setToolTip("Pick a face or an edge (Del: none)");
+            auto* line = new QLineEdit;
+            line->setReadOnly(true);
+            line->setObjectName("tangentTo");
+            row->addWidget(pick);
+            row->addWidget(line, 1);
+            auto start = [this, i, later] {
+                if (!myOpPanel || i >= int(myTangentRowKeys.size())) return;
+                myTangentPickRow = i;
+                myTangentPickError.clear();
+                // (the row's edge glows while its tangency is picked)
+                myTangentGlow.Nullify();
+                const auto edges2 = myOpPanel->shapes("contour");
+                if (i < int(edges2.size())) myTangentGlow = edges2[size_t(i)];
+                myOpPanel->activateField("tangentPick");  // the next face or edge clicked
+                applyPanelSelectionMode();
+                later();
+            };
+            connect(pick, &QToolButton::clicked, this, start);
+            line->installEventFilter(new PressFilter(line, start));
+            myTangentTable->setCellWidget(i, 1, cell);
+        }
+        // Strength: how far the tangency pulls (1: natural; more: fuller; less: flatter).
+        auto* strength = qobject_cast<QDoubleSpinBox*>(myTangentTable->cellWidget(i, 2));
+        if (!strength) {
+            strength = new QDoubleSpinBox;
+            strength->setRange(0.01, 100);
+            strength->setDecimals(2);
+            strength->setSingleStep(0.1);
+            strength->setValue(1);
+            strength->setFrame(false);
+            connect(strength, &QDoubleSpinBox::valueChanged, this, [rowChoice, i, later](double value) {
+                if (TangentChoice* c = rowChoice(i)) {
+                    c->strength = value;
+                    later();
+                }
             });
-        });
-        connect(none, &QToolButton::clicked, this, [this, key] {
-            auto it = myTangentChoices.find(key);
-            if (it == myTangentChoices.end()) return;
-            it->second.chosen = -1;
-            myTangentPickError.clear();
-            QTimer::singleShot(0, this, [this] {
-                if (myOp == Op::Face && myOpPanel) updateOp();
-            });
-        });
-        myTangentTable->setCellWidget(i, 2, buttons);
+            myTangentTable->setCellWidget(i, 2, strength);
+        }
+        const TangentChoice* c = rowChoice(i);
+        const bool has = c && c->chosen >= 0 && c->chosen < int(c->faces.size());
+        auto* line = cell->findChild<QLineEdit*>("tangentTo");
+        const bool picking = i == myTangentPickRow;
+        QString text = has ? c->faces[size_t(c->chosen)].second : QString();
+        if (has && text.isEmpty()) text = c->faces[size_t(c->chosen)].first.ShapeType() == TopAbs_EDGE ? "Edge" : "Face";
+        if (line->text() != text) line->setText(text);
+        line->setPlaceholderText(picking ? "click a face or an edge" : QString::fromUtf8("\u2014"));
+        line->setStyleSheet(picking ? "QLineEdit { background: #f4ff80; }" : QString());  // (as its glowing edge)
+        {
+            QSignalBlocker b2(strength);
+            strength->setValue(c ? c->strength : 1.0);
+        }
+        strength->setEnabled(has);
     }
 }
 

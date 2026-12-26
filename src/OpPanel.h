@@ -101,6 +101,8 @@ public:
     /// A line of free text (a text to write...); text(name) reads it.
     void addText(int tab, const QString& name, const QString& label, const QString& value);
     QString text(const QString& name) const;
+    void setText(const QString& name, const QString& value);  // (no signal)
+    void hideValue(const QString& name);  // a value kept out of sight (filled by the code: journal, Update)
     void addOption(int tab, const QString& name, const QString& text, bool checked = false);
     /// A number with an option on the same row, right of it (e.g. Turning + Continuous rotation).
     void addNumberAndOption(int tab, const QString& name, const QString& label, double value, double step,

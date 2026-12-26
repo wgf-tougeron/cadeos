@@ -2030,11 +2030,13 @@
     "caption": "A face through four points."
    },
    "Tangent": {
-    "text": "A closed contour of edges (any number), tangent along each edge to a face it lies on (chosen in the table: the shown faces the edge lies on).",
+    "text": "A closed contour of edges (any number), the new face leaving each edge chosen in the table tangent to a face (the face must hold the edge) or along an edge, as far as its strength says.",
     "fields": {
      "contour": "The edges of the closed contour (any number), in order around it.",
-     "supports": "(Filled by the table: the faces the edges are tangent to.)",
-     "tangentPick": "(The table's pick: the next face clicked.)"
+     "tangentTo": "Per contour edge (Edge: its number, glowing yellow while its field picks): Tangent to, a face holding the edge (the new face goes on from it, in its tangent plane) or an edge (the new face leaves along it), none (—, Del) by default; Strength, how far that tangency pulls: 1 natural, more fuller, less flatter.",
+     "supports": "(Filled by the table: the faces and edges the contour is tangent to.)",
+     "tangentPick": "(The table's pick: the next face or edge clicked.)",
+     "tangentRows": "(Filled by the table: per contour edge, the index of its support and its strength.)"
     },
     "example": [
      {
@@ -2042,8 +2044,8 @@
       "primitive": "box",
       "values": {
        "dx": 2,
-       "dy": 1,
-       "dz": 0.6
+       "dy": 2,
+       "dz": 1
       }
      },
      {
@@ -2055,12 +2057,21 @@
         "$1:edge_10",
         "$1:edge_6",
         "$1:edge_12"
+       ],
+       "supports": [
+        "$1:face_1",
+        "$1:face_3",
+        "$1:face_2",
+        "$1:face_4"
        ]
       },
-      "open": true
+      "open": true,
+      "values": {
+       "tangentRows": "0:1,1:1,2:0.3,3:2"
+      }
      }
     ],
-    "caption": "A face filling the top contour of a box (no tangency picked)."
+    "caption": "A cushion on a box, tangent to its four sides: strength 1 on two of them, 0.3 (flatter) and 2 (fuller) on the others."
    },
    "On a face": {
     "text": "A piece of a face's surface, bounded by new contours (edges or wires; not exactly on it: projected).",

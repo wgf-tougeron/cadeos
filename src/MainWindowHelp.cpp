@@ -252,10 +252,13 @@ void MainWindow::makeDocImages(const QString& dir) {
     QDir().mkpath(dir);
     const QJsonObject help = operationHelp();
     int made = 0, failed = 0;
+    // CADEOS_DOC_ONLY="Op" or "Op/Tab": only those images made again (the others kept).
+    const QString only = qEnvironmentVariable("CADEOS_DOC_ONLY");
     for (auto op = help.begin(); op != help.end(); ++op) {
         const QJsonObject tabs = op.value().toObject()["tabs"].toObject();
         for (auto tab = tabs.begin(); tab != tabs.end(); ++tab) {
             if (tab.value().toObject()["example"].toArray().isEmpty()) continue;
+            if (!only.isEmpty() && only != op.key() && only != op.key() + "/" + tab.key()) continue;
             myModified = false;
             newStudy();
             setViewSize(myViewer, QSize(900, 560));  // (every image the same size and shape)

@@ -26,6 +26,7 @@
 #include <TopoDS_Wire.hxx>
 #include <map>
 #include <functional>
+#include <Approx_ParametrizationType.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <GC_MakeCircle.hxx>
@@ -2096,14 +2097,16 @@ bool liesOn(const TopoDS_Edge& edge, const TopoDS_Face& face, double tolerance) 
 }
 
 TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const std::vector<TopoDS_Shape>& supports, QString* error,
-                            QString* warning) {
+                            QString* warning, const std::vector<double>& strengths) {
     std::vector<TopoDS_Edge> edges;
     std::vector<TopoDS_Shape> support;
+    std::vector<double> strength;
     for (size_t i = 0; i < edgeShapes.size(); ++i)
         for (TopExp_Explorer e(edgeShapes[i], TopAbs_EDGE); e.More(); e.Next())
             if (!BRep_Tool::Degenerated(TopoDS::Edge(e.Current()))) {
                 edges.push_back(TopoDS::Edge(e.Current()));
                 support.push_back(i < supports.size() ? supports[i] : TopoDS_Shape());
+                strength.push_back(i < strengths.size() ? std::clamp(strengths[i], 0.01, 100.0) : 1.0);
             }
     if (edges.empty()) return fail(error, "Give edges forming a closed contour.");
     try {
@@ -2118,9 +2121,24 @@ TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const s
         if (wires.IsNull() || wires->Length() != 1 || !BRep_Tool::IsClosed(wires->Value(1)))
             return fail(error, "The edges do not form one closed contour.");
         // Its sides: a curve each (oriented along the contour) and its tangent face (null: none).
-        struct Side {
+        // A side's pieces (its given edges): each with its tangency: a face (the new face leaves it along its tangent
+        // plane) or an edge (the new face leaves along it), and the strength (how far the tangency pulls).
+        struct Piece {
             Handle(Geom_BSplineCurve) curve;
             TopoDS_Face face;
+            TopoDS_Edge along;
+            double alongSign = 1;  // (the edge's way, towards its end at the contour and on)
+            double strength = 1;
+            bool tangent() const { return !face.IsNull() || !along.IsNull(); }
+            bool sameAs(const Piece& o) const {
+                return face.IsNull() == o.face.IsNull() && along.IsNull() == o.along.IsNull() &&
+                       (face.IsNull() || face.IsSame(o.face)) && (along.IsNull() || along.IsSame(o.along)) &&
+                       std::abs(strength - o.strength) < 1e-12;
+            }
+        };
+        struct Side {
+            Handle(Geom_BSplineCurve) curve;
+            std::vector<Piece> pieces;
         };
         std::vector<Side> sides;
         for (BRepTools_WireExplorer w(TopoDS::Wire(wires->Value(1))); w.More(); w.Next()) {
@@ -2143,33 +2161,54 @@ TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const s
             if (curve.IsNull()) return fail(error, "An edge has no 3D curve.");
             Handle(Geom_BSplineCurve) piece = GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(curve, f, l));
             if (e.Orientation() == TopAbs_REVERSED) piece->Reverse();
-            Side side{piece, TopoDS_Face()};
-            if (index >= 0 && nearest < 1e3 * tol && !support[size_t(index)].IsNull() &&
-                support[size_t(index)].ShapeType() == TopAbs_FACE)
-                side.face = TopoDS::Face(support[size_t(index)]);
-            sides.push_back(side);
-        }
-        // More than 4: neighbours with the same tangent face (or none) joined into one side.
-        auto sameFace = [](const Side& a, const Side& b) {
-            return a.face.IsNull() ? b.face.IsNull() : (!b.face.IsNull() && a.face.IsSame(b.face));
-        };
-        bool joined = true;
-        while (sides.size() > 4 && joined) {
-            joined = false;
-            for (size_t k = 0; k < sides.size() && sides.size() > 4; ++k) {
-                const size_t next = (k + 1) % sides.size();
-                if (!sameFace(sides[k], sides[next])) continue;
-                GeomConvert_CompCurveToBSplineCurve chain(sides[k].curve);
-                if (!chain.Add(sides[next].curve, 1e3 * tol)) continue;
-                sides[k].curve = chain.BSplineCurve();
-                sides.erase(sides.begin() + long(next));
-                if (next < k) --k;  // (the first one went into the last)
-                joined = true;
+            Piece pc{piece};
+            if (index >= 0 && nearest < 1e3 * tol && !support[size_t(index)].IsNull()) {
+                const TopoDS_Shape& to = support[size_t(index)];
+                if (to.ShapeType() == TopAbs_FACE) pc.face = TopoDS::Face(to);
+                else if (to.ShapeType() == TopAbs_EDGE) {
+                    pc.along = TopoDS::Edge(to);
+                    double af, al;
+                    Handle(Geom_Curve) ac = BRep_Tool::Curve(pc.along, af, al);
+                    if (ac.IsNull()) pc.along.Nullify();
+                    else {  // which end is at the contour: the new face goes on the edge's way past it (no fold back)
+                        GeomAPI_ProjectPointOnCurve d0(ac->Value(af), piece), d1(ac->Value(al), piece);
+                        const double e0 = d0.NbPoints() ? d0.LowerDistance() : 1e300, e1 = d1.NbPoints() ? d1.LowerDistance() : 1e300;
+                        pc.alongSign = e0 <= e1 ? -1 : 1;
+                    }
+                }
+                if (pc.tangent()) pc.strength = strength[size_t(index)];
             }
+            sides.push_back(Side{piece, {pc}});
         }
-        if (sides.size() > 4)
-            return fail(error, QString("%1 sides with different tangent faces: 4 at most (one face along several "
-                                       "edges in a row counts once).").arg(sides.size()));
+        // More than 4: neighbours joined into one side (each piece keeps its own tangency), the same tangency first,
+        // then the smoothest junction (no limit on the edges, nor on their tangent faces).
+        auto endTangent = [](const Handle(Geom_BSplineCurve)& c, bool atEnd) {
+            gp_Pnt p;
+            gp_Vec d;
+            c->D1(atEnd ? c->LastParameter() : c->FirstParameter(), p, d);
+            return d;
+        };
+        while (sides.size() > 4) {
+            size_t best = sides.size();
+            double bestScore = 1e300;
+            for (size_t k = 0; k < sides.size(); ++k) {
+                const size_t next = (k + 1) % sides.size();
+                const gp_Vec d1 = endTangent(sides[k].curve, true), d2 = endTangent(sides[next].curve, false);
+                double score = d1.Magnitude() > 1e-15 && d2.Magnitude() > 1e-15 ? d1.Angle(d2) : M_PI;
+                if (sides[k].pieces.size() == 1 && sides[next].pieces.size() == 1 && sides[k].pieces[0].sameAs(sides[next].pieces[0]))
+                    score -= 10;  // (one tangency along both: one side)
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = k;
+                }
+            }
+            const size_t next = (best + 1) % sides.size();
+            GeomConvert_CompCurveToBSplineCurve chain(sides[best].curve);
+            if (!chain.Add(sides[next].curve, 1e3 * tol)) return fail(error, "The contour's edges do not join.");
+            sides[best].curve = chain.BSplineCurve();
+            sides[best].pieces.insert(sides[best].pieces.end(), sides[next].pieces.begin(), sides[next].pieces.end());
+            sides.erase(sides.begin() + long(next));
+        }
         // Fewer than 4: the longest side cut in two, until there are 4 (with 3, OpenCascade loses the tangency).
         while (sides.size() < 4) {
             size_t longest = 0;
@@ -2188,41 +2227,197 @@ TopoDS_Shape tangentFilling(const std::vector<TopoDS_Shape>& edgeShapes, const s
             Handle(Geom_BSplineCurve) b = Handle(Geom_BSplineCurve)::DownCast(c->Copy());
             a->Segment(c->FirstParameter(), t);
             b->Segment(t, c->LastParameter());
-            const TopoDS_Face face = sides[longest].face;
-            sides[longest] = Side{a, face};
-            sides.insert(sides.begin() + long(longest) + 1, Side{b, face});
+            const std::vector<Piece> pieces = sides[longest].pieces;  // (found by distance: both halves keep them all)
+            sides[longest] = Side{a, pieces};
+            sides.insert(sides.begin() + long(longest) + 1, Side{b, pieces});
         }
-        std::vector<Handle(GeomFill_Boundary)> bounds;
-        for (const Side& side : sides) {
-            if (side.face.IsNull()) {
-                bounds.push_back(new GeomFill_SimpleBound(new GeomAdaptor_Curve(side.curve), tol, 1e-3));
-                continue;
+        // A bicubic Hermite Coons patch on the four sides (bottom, right, top, left: the contour's order), its
+        // cross derivative along a tangent side imposed: in the side face's tangent plane, square to the edge,
+        // going on from the face, as long as the strength times the patch's width (1: a natural shape; more: fuller;
+        // less: flatter). Untangent sides: an ordinary Coons patch's. (OpenCascade's GeomFill_ConstrainedFilling
+        // projects a flat Coons patch's derivative onto the tangent plane: square to it, as on a cylinder's rim
+        // under a dome, nothing was left: no tangency at all, whatever the strength.)
+        if (sides.size() != 4) return fail(error, "The contour must give four sides.");
+        auto at = [&](int k, double t) {  // side k at t (0..1 along the contour)
+            const Handle(Geom_BSplineCurve)& c = sides[size_t(k)].curve;
+            return c->Value(c->FirstParameter() + (c->LastParameter() - c->FirstParameter()) * t);
+        };
+        // The patch's boundary curves: B(u) = bottom, T(u) = top (reversed), L(v) = left (reversed), R(v) = right.
+        auto B = [&](double u) { return at(0, u); };
+        auto R = [&](double v) { return at(1, v); };
+        auto T = [&](double u) { return at(2, 1 - u); };
+        auto L = [&](double v) { return at(3, 1 - v); };
+        // The way the new face leaves side k at t (a unit vector square to the edge: in the tangent face's plane,
+        // away from it; or along the tangent edge), and that piece's strength; false: no tangency there.
+        auto away = [&](int k, double t, gp_Vec& w, double& pull) {
+            const Side& side = sides[size_t(k)];
+            const Handle(Geom_BSplineCurve)& c = side.curve;
+            const double u = c->FirstParameter() + (c->LastParameter() - c->FirstParameter()) * t;
+            gp_Pnt p;
+            gp_Vec tangent;
+            c->D1(u, p, tangent);
+            if (tangent.Magnitude() < 1e-15) return false;
+            const Piece* piece = &side.pieces.front();
+            if (side.pieces.size() > 1) {  // the piece there: the nearest
+                double nearest = 1e300;
+                for (const Piece& pc : side.pieces) {
+                    GeomAPI_ProjectPointOnCurve on(p, pc.curve);
+                    if (on.NbPoints() && on.LowerDistance() < nearest) {
+                        nearest = on.LowerDistance();
+                        piece = &pc;
+                    }
+                }
             }
-            const Handle(Geom_Surface) surface = BRep_Tool::Surface(side.face);
-            Handle(Geom2d_Curve) pcurve = GeomProjLib::Curve2d(side.curve, side.curve->FirstParameter(), side.curve->LastParameter(), surface);
-            if (pcurve.IsNull()) return fail(error, "An edge cannot be put on its tangent face.");
-            Handle(Geom2dAdaptor_Curve) c2d = new Geom2dAdaptor_Curve(pcurve, side.curve->FirstParameter(), side.curve->LastParameter());
-            Handle(GeomAdaptor_Surface) s = new GeomAdaptor_Surface(surface);
-            bounds.push_back(new GeomFill_BoundWithSurf(Adaptor3d_CurveOnSurface(c2d, s), tol, 1e-3));
+            if (!piece->tangent()) return false;
+            pull = piece->strength;
+            const gp_Vec unit = tangent.Normalized();
+            if (!piece->along.IsNull()) {
+                double af, al;
+                Handle(Geom_Curve) ac = BRep_Tool::Curve(piece->along, af, al);
+                GeomAPI_ProjectPointOnCurve on(p, ac, af, al);
+                if (on.NbPoints() == 0) return false;
+                gp_Pnt q;
+                gp_Vec d;
+                ac->D1(on.LowerDistanceParameter(), q, d);
+                w = (d - unit * d.Dot(unit)) * piece->alongSign;
+                if (w.Magnitude() < 1e-12) return false;
+                w.Normalize();
+                return true;
+            }
+            BRepAdaptor_Surface s(piece->face);
+            GeomAPI_ProjectPointOnSurf on(p, BRep_Tool::Surface(piece->face));
+            if (on.NbPoints() == 0) return false;
+            double fu = 0, fv = 0;
+            on.LowerDistanceParameters(fu, fv);
+            BRepLProp_SLProps props(s, fu, fv, 1, 1e-9);
+            if (!props.IsNormalDefined()) return false;
+            w = gp_Vec(props.Normal()).Crossed(tangent);
+            if (w.Magnitude() < 1e-15) return false;
+            w.Normalize();
+            // Away from the face: a small step that way must leave it.
+            gp_Pnt q;
+            gp_Vec du, dv;
+            s.D1(fu, fv, q, du, dv);
+            const double a11 = du.Dot(du), a12 = du.Dot(dv), a22 = dv.Dot(dv), det = a11 * a22 - a12 * a12;
+            if (std::abs(det) > 1e-18) {
+                const double b1 = w.Dot(du), b2 = w.Dot(dv);
+                const double x = (b1 * a22 - b2 * a12) / det, y = (a11 * b2 - a12 * b1) / det, len = std::sqrt(x * x + y * y);
+                BRepTopAdaptor_FClass2d inside(piece->face, 1e-7);
+                const double e = 1e-3 * std::max(s.LastUParameter() - s.FirstUParameter(), 1e-9);
+                if (len > 1e-18 && inside.Perform(gp_Pnt2d(fu + x / len * e, fv + y / len * e)) == TopAbs_IN) w.Reverse();
+            }
+            return true;
+        };
+        const double width = 0.5 * (B(0.5).Distance(T(0.5)) + L(0.5).Distance(R(0.5)));
+        // The curves' derivatives (t: 0..1 along the patch's u / v).
+        auto dSide = [&](int k, double t) {
+            const Handle(Geom_BSplineCurve)& c = sides[size_t(k)].curve;
+            const double span = c->LastParameter() - c->FirstParameter();
+            gp_Pnt p;
+            gp_Vec d;
+            c->D1(c->FirstParameter() + span * t, p, d);
+            return d * span;
+        };
+        auto dB = [&](double u) { return dSide(0, u); };
+        auto dR = [&](double v) { return dSide(1, v); };
+        auto dT = [&](double u) { return -dSide(2, 1 - u); };
+        auto dL = [&](double v) { return -dSide(3, 1 - v); };
+        // A cross derivative along a side: at its ends the neighbours' tangents (the corners must agree), in between
+        // brought into the side face's tangent plane and pushed by the imposed direction times the strength (a bump
+        // 16 t^2 (1 - t)^2: 1 in the middle, 0 with no slope at the ends); no face: the ordinary Coons derivative.
+        auto cross = [&](int k, double t, double sideT, const gp_Vec& atStart, const gp_Vec& atEnd, const gp_Vec& plain,
+                         bool outward) {
+            const gp_Vec ends = atStart * (1 - t) + atEnd * t;
+            const double bump = 16 * t * t * (1 - t) * (1 - t);
+            gp_Vec w;
+            double pull = 1;
+            if (!away(k, sideT, w, pull)) return ends + (plain - ends) * bump;
+            gp_Vec tangent = dSide(k, sideT);
+            if (tangent.Magnitude() > 1e-15) tangent.Normalize();
+            const gp_Vec inPlane = tangent * ends.Dot(tangent) + w * ends.Dot(w);  // (the tangency kept everywhere)
+            return inPlane + (outward ? -w : w) * (pull * width * bump);
+        };
+        const gp_Vec dL0 = dL(0), dR0 = dR(0), dL1 = dL(1), dR1 = dR(1), dB0 = dB(0), dT0 = dT(0), dB1 = dB(1), dT1 = dT(1);
+        auto Sv0 = [&](double u) { return cross(0, u, u, dL0, dR0, gp_Vec(B(u), T(u)), false); };
+        auto Sv1 = [&](double u) { return cross(2, u, 1 - u, dL1, dR1, gp_Vec(B(u), T(u)), true); };
+        auto Su0 = [&](double v) { return cross(3, v, 1 - v, dB0, dT0, gp_Vec(L(v), R(v)), false); };
+        auto Su1 = [&](double v) { return cross(1, v, v, dB1, dT1, gp_Vec(L(v), R(v)), true); };
+        auto h0 = [](double t) { return 2 * t * t * t - 3 * t * t + 1; };
+        auto h1 = [](double t) { return -2 * t * t * t + 3 * t * t; };
+        auto g0 = [](double t) { return t * t * t - 2 * t * t + t; };
+        auto g1 = [](double t) { return t * t * t - t * t; };
+        const gp_XYZ P00 = B(0).XYZ(), P10 = B(1).XYZ(), P01 = T(0).XYZ(), P11 = T(1).XYZ();
+        // At the corners: dS/du from the bottom / top curves, dS/dv from the left / right ones (no twist).
+        const gp_XYZ Su00 = dB(0).XYZ(), Su10 = dB(1).XYZ(), Su01 = dT(0).XYZ(), Su11 = dT(1).XYZ();
+        const gp_XYZ Sv00 = dL(0).XYZ(), Sv01 = dL(1).XYZ(), Sv10 = dR(0).XYZ(), Sv11 = dR(1).XYZ();
+        // The twists d2S/du dv at the corners, Gregory's way: each side's own cross field slope at the corner, mixed
+        // by the distances to the two sides (on a side: exactly its own), so that the patch's cross derivative along
+        // each side is the imposed one even where the sides' fields disagree at a corner (one mean twist lost the
+        // tangency, more so with a small strength).
+        const double h = 1e-4;
+        auto slope = [h](const std::function<gp_Vec(double)>& f, double t) {
+            return t < 0.5 ? (f(t + h) - f(t)) / h : (f(t) - f(t - h)) / h;
+        };
+        const std::function<gp_Vec(double)> fSu0 = Su0, fSu1 = Su1, fSv0 = Sv0, fSv1 = Sv1;
+        // (E_h: along the side v = corner's v, from Su; E_v: along the side u = corner's u, from Sv.)
+        const gp_XYZ Eh00 = slope(fSu0, 0).XYZ(), Ev00 = slope(fSv0, 0).XYZ(), Eh01 = slope(fSu0, 1).XYZ(), Ev01 = slope(fSv1, 0).XYZ(),
+                     Eh10 = slope(fSu1, 0).XYZ(), Ev10 = slope(fSv0, 1).XYZ(), Eh11 = slope(fSu1, 1).XYZ(), Ev11 = slope(fSv1, 1).XYZ();
+        auto gregory = [](double a, double b, const gp_XYZ& eh, const gp_XYZ& ev) {  // a, b: distances in u, v
+            return a + b < 1e-12 ? (eh + ev) / 2 : (eh * a + ev * b) / (a + b);
+        };
+        const int n = 49;
+        // The sides and their cross fields at the grid's parameters, once.
+        std::vector<gp_XYZ> cB(n), cT(n), cL(n), cR(n), cSu0(n), cSu1(n), cSv0(n), cSv1(n);
+        for (int i = 0; i < n; ++i) {
+            const double t = double(i) / (n - 1);
+            cB[size_t(i)] = B(t).XYZ();
+            cT[size_t(i)] = T(t).XYZ();
+            cL[size_t(i)] = L(t).XYZ();
+            cR[size_t(i)] = R(t).XYZ();
+            cSu0[size_t(i)] = Su0(t).XYZ();
+            cSu1[size_t(i)] = Su1(t).XYZ();
+            cSv0[size_t(i)] = Sv0(t).XYZ();
+            cSv1[size_t(i)] = Sv1(t).XYZ();
         }
-        GeomFill_ConstrainedFilling filling(8, 2);
-        if (bounds.size() == 3) filling.Init(bounds[0], bounds[1], bounds[2]);
-        else filling.Init(bounds[0], bounds[1], bounds[2], bounds[3]);
-        const Handle(Geom_BSplineSurface) surface = filling.Surface();
+        TColgp_Array2OfPnt grid(1, n, 1, n);
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+                const double u = double(i) / (n - 1), v = double(j) / (n - 1);
+                const double hu[4] = {h0(u), h1(u), g0(u), g1(u)}, hv[4] = {h0(v), h1(v), g0(v), g1(v)};
+                const size_t I = size_t(i), J = size_t(j);
+                const gp_XYZ Lu = cL[J] * hu[0] + cR[J] * hu[1] + cSu0[J] * hu[2] + cSu1[J] * hu[3];
+                const gp_XYZ Lv = cB[I] * hv[0] + cT[I] * hv[1] + cSv0[I] * hv[2] + cSv1[I] * hv[3];
+                // The tensor part: corners, their cross derivatives, no twist.
+                const gp_XYZ W00 = gregory(u, v, Eh00, Ev00), W01 = gregory(u, 1 - v, Eh01, Ev01),
+                             W10 = gregory(1 - u, v, Eh10, Ev10), W11 = gregory(1 - u, 1 - v, Eh11, Ev11);
+                const gp_XYZ M[4][4] = {{P00, P01, Sv00, Sv01}, {P10, P11, Sv10, Sv11}, {Su00, Su01, W00, W01},
+                                        {Su10, Su11, W10, W11}};
+                gp_XYZ Luv;
+                for (int a2 = 0; a2 < 4; ++a2)
+                    for (int b2 = 0; b2 < 4; ++b2) Luv += M[a2][b2] * (hu[a2] * hv[b2]);
+                grid(i + 1, j + 1) = gp_Pnt(Lu + Lv - Luv);
+            }
+        GeomAPI_PointsToBSplineSurface fit;
+        // Through every point, at the patch's own uniform parameters (chord lengths made it wave where the face
+        // rises slowly: a small strength).
+        fit.Interpolate(grid, Approx_IsoParametric);
+        if (!fit.IsDone()) return fail(error, "The face cannot be made.");
+        const Handle(Geom_BSplineSurface) surface = fit.Surface();
         if (surface.IsNull()) return fail(error, "The face cannot be made.");
         BRepBuilderAPI_MakeFace face(surface, tol);
         if (!face.IsDone()) return fail(error, "The face cannot be made.");
-        // Tangent indeed? The angle between the normals at the middle of each tangent side.
+        // Tangent indeed? The angle between the normals at the middle of each piece tangent to a face.
         double worst = 0;
-        for (const Side& side : sides) {
-            if (side.face.IsNull()) continue;
-            const gp_Pnt p = side.curve->Value((side.curve->FirstParameter() + side.curve->LastParameter()) / 2);
-            GeomAPI_ProjectPointOnSurf onNew(p, surface), onOld(p, BRep_Tool::Surface(side.face));
+        for (const Side& side : sides)
+          for (const Piece& piece : side.pieces) {
+            if (piece.face.IsNull()) continue;
+            const gp_Pnt p = piece.curve->Value((piece.curve->FirstParameter() + piece.curve->LastParameter()) / 2);
+            GeomAPI_ProjectPointOnSurf onNew(p, surface), onOld(p, BRep_Tool::Surface(piece.face));
             if (onNew.NbPoints() == 0 || onOld.NbPoints() == 0) continue;
             double u = 0, v = 0, a = 0, b = 0;
             onNew.LowerDistanceParameters(u, v);
             onOld.LowerDistanceParameters(a, b);
-            GeomLProp_SLProps n1(surface, u, v, 1, 1e-9), n2(BRep_Tool::Surface(side.face), a, b, 1, 1e-9);
+            GeomLProp_SLProps n1(surface, u, v, 1, 1e-9), n2(BRep_Tool::Surface(piece.face), a, b, 1, 1e-9);
             if (!n1.IsNormalDefined() || !n2.IsNormalDefined()) continue;
             const double angle = n1.Normal().Angle(n2.Normal());
             worst = std::max(worst, std::min(angle, M_PI - angle));

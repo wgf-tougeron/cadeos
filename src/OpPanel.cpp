@@ -403,6 +403,21 @@ void OpPanel::addText(int tab, const QString& name, const QString& label, const 
     myValues.push_back({name, tab, line, 0, label});
 }
 
+void OpPanel::setText(const QString& name, const QString& value) {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* line = qobject_cast<QLineEdit*>(v.widget)) {
+                QSignalBlocker block(line);
+                line->setText(value);
+            }
+}
+
+void OpPanel::hideValue(const QString& name) {
+    for (const Value& v : myValues)
+        if (v.name == name && v.widget->parentWidget())
+            if (auto* form = qobject_cast<QFormLayout*>(v.widget->parentWidget()->layout())) form->setRowVisible(v.widget, false);
+}
+
 QString OpPanel::text(const QString& name) const {
     for (const Value& v : myValues)
         if (v.name == name)
