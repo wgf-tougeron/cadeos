@@ -77,6 +77,8 @@ public:
     void setUidOf(std::function<qint64(QTreeWidgetItem*)> uidOf) { myUidOf = std::move(uidOf); }
     /// A double click in the void (no item under it).
     void setVoidDoubleClicked(std::function<void()> f) { myVoidDoubleClicked = std::move(f); }
+    /// Files dropped from elsewhere (the library, a file manager): given with the folder they fell in (null: root).
+    void setUrlDrop(std::function<void(const QStringList&, QTreeWidgetItem*)> f) { myUrlDrop = std::move(f); }
     bool drawingNamesOnly() const { return myNamesOnly; }  // (the shifted pass: the names column alone)
     void setNameScroll(int pixels);
     int maxNameScroll() const;  // how far the longest shown name needs (its rows unfolded)
@@ -85,6 +87,7 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     bool edit(const QModelIndex& index, EditTrigger trigger, QEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* e) override;
     void dragMoveEvent(QDragMoveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
     void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
@@ -101,6 +104,7 @@ protected:
     void leaveEvent(QEvent* event) override;
 
 private:
+    std::function<void(const QStringList&, QTreeWidgetItem*)> myUrlDrop;
     QTreeWidgetItem* dropParent(QDropEvent* e) const;
     DropRule myRule;
     QTreeWidgetItem* myMenuItem = nullptr;
@@ -948,6 +952,16 @@ private:
     QTableWidget* myParametersTable = nullptr;
     bool myFillingParameters = false;
     void createParametersPanel(QDockWidget::DockWidgetFeatures features);
+    // The library (MainWindowLibrary.cpp): shapes kept for every study, in folders on disk.
+    QDockWidget* myLibraryDock = nullptr;
+    QTreeWidget* myLibraryTree = nullptr;
+    void createLibraryPanel(QDockWidget::DockWidgetFeatures features);
+    QStringList libraryFolders() const;  // its places (the default one when none)
+    QString selectedLibraryFolder() const;
+    void refreshLibrary();
+    void saveToLibrary(const QString& folder);
+    bool writeLibraryItem(const Part& p, const QString& name, const QString& path, QString* error) const;
+    std::unique_ptr<Part> readLibraryItem(const QString& path, QString* error) const;
     /// The values again (each after those it uses; a loop: an error), then the table.
     void recomputeParameters();
     bool parameterValue(const QString& name, double& value) const;

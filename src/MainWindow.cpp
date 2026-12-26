@@ -1797,6 +1797,7 @@ void MainWindow::createActions() {
     viewMenu->addAction(myInfoDock->toggleViewAction());
     viewMenu->addAction(myParametersDock->toggleViewAction());
     viewMenu->addAction(myJournalDock->toggleViewAction());
+    viewMenu->addAction(myLibraryDock->toggleViewAction());
     viewMenu->addAction(myCamerasDock->toggleViewAction());
 
     // --- New: every shape made from others or from scratch, from the lesser dimensions to the greater,
@@ -2751,6 +2752,28 @@ void MainWindow::createSidePanel() {
     });
     myTree->setExpandsOnDoubleClick(false);  // a double click sets the target folder, never folds / unfolds it
     static_cast<SceneTree*>(myTree)->setHovered([this](QTreeWidgetItem* item) { treeHovered(item); });
+    // Files dropped on the tree (the library, a file manager): imported, into the folder they fell in.
+    static_cast<SceneTree*>(myTree)->setUrlDrop([this](const QStringList& files, QTreeWidgetItem* parent) {
+        const qint64 parentUid = parent && isCollection(parent) ? itemUid(parent) : 0;
+        QTimer::singleShot(0, this, [this, files, parentUid] {
+            QSet<QTreeWidgetItem*> old;
+            std::function<void(QTreeWidgetItem*)> note = [&](QTreeWidgetItem* it) {
+                old.insert(it);
+                for (int i = 0; i < it->childCount(); ++i) note(it->child(i));
+            };
+            for (int i = 0; i < myTree->topLevelItemCount(); ++i) note(myTree->topLevelItem(i));
+            importFiles(files);
+            QTreeWidgetItem* folder = nullptr;  // (found again: the import may change the tree)
+            std::vector<QTreeWidgetItem*> made;   // the new items whose parent is not new
+            std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+                if (parentUid && itemUid(it) == parentUid && isCollection(it)) folder = it;
+                if (!old.contains(it) && (!it->parent() || old.contains(it->parent()))) made.push_back(it);
+                for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+            };
+            for (int i = 0; i < myTree->topLevelItemCount(); ++i) walk(myTree->topLevelItem(i));
+            if (folder && !made.empty()) agentMoveItems(made, folder);
+        });
+    });
     static_cast<SceneTree*>(myTree)->setVoidDoubleClicked([this] {
         if (myActiveCollection) setActiveCollection(nullptr);
     });
@@ -3379,6 +3402,8 @@ void MainWindow::createSidePanel() {
     });
     createJournalDock();  // a third tab: every operation, with its inputs and values
     tabifyDockWidget(myInfoDock, myJournalDock);
+    createLibraryPanel(features);  // a fourth: the shapes kept for every study
+    tabifyDockWidget(myInfoDock, myLibraryDock);
     myOperationDock->raise();
 
     refreshProperties();
@@ -9743,7 +9768,16 @@ QTreeWidgetItem* SceneTree::dropParent(QDropEvent* e) const {
     }
 }
 
+void SceneTree::dragEnterEvent(QDragEnterEvent* e) {
+    if (e->source() != this && e->mimeData()->hasUrls() && myUrlDrop) return e->acceptProposedAction();
+    QTreeWidget::dragEnterEvent(e);
+}
+
 void SceneTree::dragMoveEvent(QDragMoveEvent* e) {
+    if (e->source() != this && e->mimeData()->hasUrls() && myUrlDrop) {
+        QTreeWidget::dragMoveEvent(e);  // (the drop indicator)
+        return e->acceptProposedAction();
+    }
     QTreeWidget::dragMoveEvent(e);  // updates the drop indicator
     if (e->isAccepted() && !myRule(selectedItems(), dropParent(e))) e->ignore();
 }
@@ -9777,6 +9811,17 @@ void SceneTree::startDrag(Qt::DropActions) {
 }
 
 void SceneTree::dropEvent(QDropEvent* e) {
+    if (e->source() != this && e->mimeData()->hasUrls() && myUrlDrop) {
+        QStringList files;
+        for (const QUrl& url : e->mimeData()->urls())
+            if (url.isLocalFile()) files << url.toLocalFile();
+        QTreeWidgetItem* parent = dropParent(e);
+        e->acceptProposedAction();
+        setDropIndicatorShown(false);
+        setDropIndicatorShown(true);
+        if (!files.isEmpty()) myUrlDrop(files, parent);
+        return;
+    }
     if (!myRule(selectedItems(), dropParent(e))) {
         e->ignore();
         return;
@@ -16333,6 +16378,18 @@ void MainWindow::importFiles(const QStringList& files, QStringList* failedOut) {
         if (images.contains(suffix)) {  // a face showing it
             if (QImage(file).isNull()) failed << QFileInfo(file).fileName() + ": cannot be read";
             else importImage(file);
+            continue;
+        }
+        if (suffix == "cdlib") {  // a shape of the library: a plain shape with its colors
+            std::unique_ptr<Part> part = readLibraryItem(file, &error);
+            if (!part) {
+                failed << QFileInfo(file).fileName() + ": " + error;
+                continue;
+            }
+            const Quantity_Color color = part->color;
+            addPart(std::move(part));
+            myParts.back()->color = color;  // (addPart sets the default)
+            recolor(myParts.back().get());
             continue;
         }
         if (suffix == "csv" || suffix == "xyz" || suffix == "txt") {  // a point cloud

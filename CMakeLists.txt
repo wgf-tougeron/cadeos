@@ -48,7 +48,7 @@ add_executable(cadeos
   src/OpPanel.cpp src/OpPanel.h
   src/NumberEdit.cpp src/NumberEdit.h src/Palette.h src/Log.cpp src/Log.h src/Splash.cpp src/Splash.h
   src/OperationPanel.h
-  src/MainWindowJournal.cpp src/MainWindowParametric.cpp src/Expression.cpp src/Expression.h src/MainWindowParameters.cpp src/LineageGutter.cpp src/LineageGutter.h
+  src/MainWindowJournal.cpp src/MainWindowParametric.cpp src/Expression.cpp src/Expression.h src/MainWindowParameters.cpp src/MainWindowLibrary.cpp src/LineageGutter.cpp src/LineageGutter.h
   src/MainWindowAgent.cpp src/AgentServer.cpp src/AgentServer.h
   src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/ToolTabs.cpp src/ToolTabs.h
   docs/docs.qrc
