@@ -391,7 +391,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, Taper, Text, Hole, MassProps, Explode };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, Taper, Text, Hole, MassProps, Explode };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -486,6 +486,15 @@ private:
     QAction* myEditAct = nullptr;
     QAction* myUpdateAllAct = nullptr;
     /// An operation nobody watches being filled (Update, an agent's): no preview, marks or mouse mode.
+    /// A mate's own operation (Coincident... Fix): its kind (assembly::Kind order); Op::Mate (older): -1.
+    static int mateKindOf(Op op) {
+        const Op ops[] = {Op::MateCoincident, Op::MateParallel, Op::MatePerpendicular, Op::MateConcentric,
+                          Op::MateDistance, Op::MateAngle, Op::MateFix};
+        for (int k = 0; k < 7; ++k)
+            if (ops[k] == op) return k;
+        return -1;
+    }
+    static bool isMateOp(Op op) { return op == Op::Mate || mateKindOf(op) >= 0; }
     bool unseenOperation() const { return myQuietRemake || myAgentActing || myAgentWorking; }
     bool parametricMode() const { return true; }  // every operation keeps its recipe (Edit, Update)
     /// Parametric down (or a parametric object edited): the Operation panel framed in red.

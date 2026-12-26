@@ -1999,16 +1999,16 @@ void MainWindow::createActions() {
     // --- Assembly: mates between parts, solved (the parts moved) ---
     QMenu* assemblyMenu = menuBar()->addMenu("Assembl&y");
     std::vector<QAction*> assemblyActs;
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Mate)), "Mate", this, [this] { startOp(Op::Mate); }));
-    {  // one button per kind of mate: Mate with that kind chosen
+    {  // one operation per kind of mate
         const char* kinds[] = {"Coincident", "Parallel", "Perpendicular", "Concentric", "Distance", "Angle", "Fix"};
         using PI = pixelicons::Icon;
         const PI kindIcons[] = {PI::ConstraintCoincident, PI::ConstraintParallel, PI::ConstraintPerpendicular, PI::MateConcentric,
                                 PI::ConstraintDistance, PI::ConstraintAngle, PI::ConstraintAnchor};
         for (int k = 0; k < 7; ++k)
             assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(kindIcons[k])), kinds[k], this, [this, k] {
-                myMateKind = k;
-                startOp(Op::Mate);
+                const Op ops[] = {Op::MateCoincident, Op::MateParallel, Op::MatePerpendicular, Op::MateConcentric,
+                                  Op::MateDistance, Op::MateAngle, Op::MateFix};
+                startOp(ops[k]);
             }));
         assemblyMenu->addSeparator();
     }
@@ -6730,7 +6730,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -9703,7 +9703,7 @@ void MainWindow::commitOpResult() {
     placeAtTarget(insertPart(std::move(part), targetCollection()));
     updateVisibility();
     setModified(true);
-    if (myOp == Op::Mate) {  // a new mate: the assembly solved with it (the parts moved), in the same step
+    if (isMateOp(myOp)) {  // a new mate: the assembly solved with it (the parts moved), in the same step
         QString report;
         solveMates(&report);
         statusBar()->showMessage(report, 8000);
@@ -10419,6 +10419,23 @@ void MainWindow::startOp(Op op) {
             p->addOption(-1, "flip", "Flip (aligned / the other side)");
             break;
         }
+        // A mate's own operation: only what that kind asks (the fields keep the names first, second, value, flip).
+        case Op::MateCoincident:
+        case Op::MateParallel:
+        case Op::MatePerpendicular:
+        case Op::MateConcentric:
+        case Op::MateDistance:
+        case Op::MateAngle:
+            p->addField(-1, F{"first", "First", "click a face, an edge or a vertex of a part (it stays)", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Second", "click one of another part (it moves)", K::Single, {}, TopAbs_FACE});
+            if (op == Op::MateDistance) p->addNumber(-1, "value", "Distance", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 10);
+            if (op == Op::MateAngle) p->addNumber(-1, "value", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
+            if (op != Op::MatePerpendicular) p->addOption(-1, "flip", op == Op::MateDistance ? "Other side" : "Flip");
+            p->setPrimary({"value"});
+            break;
+        case Op::MateFix:
+            p->addField(-1, F{"first", "Part", "click the part that never moves", K::Single, {}, TopAbs_FACE});
+            break;
         case Op::Extend:  // a face extended beyond one of its sides, tangent or with its curvature
             p->addField(-1, single("face", "Face", "click the face to extend", TopAbs_FACE));
             p->addField(-1, single("edge", "Side", "click the edge of the side to extend", TopAbs_EDGE));
@@ -11088,7 +11105,7 @@ void MainWindow::startOp(Op op) {
     // white wireframe is Show original's, apart); objects moving themselves (no copy): unchecked, drawn at their start too.
     // (the sources: the first field's shapes, whatever its name: Shapes, Edges of fillets / chamfers...)
     if (!p->mainFieldName().isEmpty() && op != Op::ChangeColor && op != Op::Transparency && op != Op::Deflection &&
-        op != Op::Triangulate && op != Op::CutPlane && !sketchPlane)
+        op != Op::Triangulate && op != Op::CutPlane && !sketchPlane && !isMateOp(op))
         // Unchecked by default: where the result lies over its sources, they are blind meanwhile (updateBlindSources).
         p->addOption(-1, "hideSources", "Hide sources", false);
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "hideTools", "Hide tools", false);  // after Hide sources
@@ -12509,10 +12526,17 @@ void MainWindow::updateOpNow() {
             baseName = "Unfolded";
             break;
         }
-        case Op::Mate: {
+        case Op::Mate:
+        case Op::MateCoincident:
+        case Op::MateParallel:
+        case Op::MatePerpendicular:
+        case Op::MateConcentric:
+        case Op::MateDistance:
+        case Op::MateAngle:
+        case Op::MateFix: {
             baseName = "Mate";
             const TopoDS_Shape first = p->shape("first"), second = p->shape("second");
-            const int mk = p->choice("kind");
+            const int mk = myOp == Op::Mate ? p->choice("kind") : mateKindOf(myOp);
             const bool fix = mk == 6;
             if (first.IsNull()) {
                 need = fix ? "Click the part to fix." : "Click a face, an edge or a vertex of the first part.";

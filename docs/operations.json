@@ -8409,5 +8409,107 @@
    "yDir": "A straight edge: where the entry's Y goes (OY if empty), made perpendicular to X."
   },
   "values": {}
+ },
+ "Coincident mate": {
+  "about": "Two planar faces face each other in one plane (Flip: aligned instead), two axes become one, two points meet, a point or an axis lies on a plane, a point on an axis. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "tabs": {
+   "": {
+    "text": "Click one of each part."
+   }
+  },
+  "fields": {
+   "first": "A face, an edge or a vertex of the part that stays.",
+   "second": "A face, an edge or a vertex of another part (it moves)."
+  },
+  "values": {
+   "flip": "Aligned instead of facing each other."
+  }
+ },
+ "Parallel mate": {
+  "about": "The two directions (planar faces, straight edges, axes) become parallel. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "tabs": {
+   "": {
+    "text": "Click one of each part."
+   }
+  },
+  "fields": {
+   "first": "A face, an edge or a vertex of the part that stays.",
+   "second": "A face, an edge or a vertex of another part (it moves)."
+  },
+  "values": {
+   "flip": "The other way round."
+  }
+ },
+ "Perpendicular mate": {
+  "about": "The two directions (planar faces, straight edges, axes) become perpendicular. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "tabs": {
+   "": {
+    "text": "Click one of each part."
+   }
+  },
+  "fields": {
+   "first": "A face, an edge or a vertex of the part that stays.",
+   "second": "A face, an edge or a vertex of another part (it moves)."
+  },
+  "values": {}
+ },
+ "Concentric mate": {
+  "about": "Two axes (cylinders, cones, circles, straight edges) become one. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "tabs": {
+   "": {
+    "text": "Click one of each part."
+   }
+  },
+  "fields": {
+   "first": "A face, an edge or a vertex of the part that stays.",
+   "second": "A face, an edge or a vertex of another part (it moves)."
+  },
+  "values": {
+   "flip": "The other way round."
+  }
+ },
+ "Distance mate": {
+  "about": "Two planes facing each other at that distance, a point or an axis at that distance from a plane, two parallel axes that far apart. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "tabs": {
+   "": {
+    "text": "Click one of each part."
+   }
+  },
+  "fields": {
+   "first": "A face, an edge or a vertex of the part that stays.",
+   "second": "A face, an edge or a vertex of another part (it moves)."
+  },
+  "values": {
+   "value": "The distance.",
+   "flip": "On the other side."
+  }
+ },
+ "Angle mate": {
+  "about": "The angle between the two directions. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "tabs": {
+   "": {
+    "text": "Click one of each part."
+   }
+  },
+  "fields": {
+   "first": "A face, an edge or a vertex of the part that stays.",
+   "second": "A face, an edge or a vertex of another part (it moves)."
+  },
+  "values": {
+   "value": "The angle, in degrees.",
+   "flip": "The other way round."
+  }
+ },
+ "Fix part": {
+  "about": "The part never moves when the mates are solved.",
+  "tabs": {
+   "": {
+    "text": "Click the part."
+   }
+  },
+  "fields": {
+   "first": "The part (or any of its faces, edges, vertices)."
+  },
+  "values": {}
  }
 }
