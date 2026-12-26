@@ -390,7 +390,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Taper, Text, Hole, MassProps, Explode };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Taper, Text, Hole, MassProps, Explode };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||

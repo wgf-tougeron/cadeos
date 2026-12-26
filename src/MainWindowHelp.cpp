@@ -276,6 +276,12 @@ void MainWindow::makeDocImages(const QString& dir) {
                 continue;
             }
             QApplication::processEvents();
+            // The result alone: the inputs' highlight off, the objects changed in place hidden (the preview is them).
+            myViewer->context()->ClearSelected(Standard_False);
+            for (const auto& [part, ignored] : myInPlace) setPartVisible(part, false);
+            if (!myInPlace.empty()) updateVisibility();
+            myViewer->view()->Redraw();
+            QApplication::processEvents();
             // No axes, no orientation cube, a transparent background (the user's choice for the doc).
             const QString slug = helpSlug(op.key(), tab.key());
             myViewer->image(false, Viewer::ImageBackground::Transparent, false).save(QDir(dir).filePath(slug + ".png"));

@@ -5563,6 +5563,117 @@ TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, do
     }
 }
 
+TopoDS_Shape gearTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, int teeth, double pressureDeg,
+                       double helixDeg, double length, QString* error, QString* note) {
+    auto failed = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return failed("Click a cylindrical face.");
+    const TopoDS_Face& face = TopoDS::Face(faceShape);
+    BRepAdaptor_Surface surface(face);
+    if (surface.GetType() != GeomAbs_Cylinder) return failed("The face must be cylindrical (a shaft or a hole).");
+    if (teeth < 6) return failed("A gear needs 6 teeth at least.");
+    if (pressureDeg <= 0 || pressureDeg >= 45) return failed("The pressure angle must be between 0 and 45 degrees.");
+    if (std::abs(helixDeg) >= 80) return failed("The helix angle must be under 80 degrees.");
+    const gp_Cylinder cylinder = surface.Cylinder();
+    const double R = cylinder.Radius();
+    const gp_Ax1 axis = cylinder.Axis();
+    // A shaft (outer teeth) or a hole (inner teeth), from the face's outward normal.
+    const double um = (surface.FirstUParameter() + surface.LastUParameter()) / 2,
+                 vm = (surface.FirstVParameter() + surface.LastVParameter()) / 2;
+    gp_Pnt mid;
+    gp_Vec du, dv;
+    surface.D1(um, vm, mid, du, dv);
+    gp_Vec normal = du.Crossed(dv);
+    if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+    const gp_Lin axisLine(axis);
+    const gp_Vec radial(ElCLib::Value(ElCLib::Parameter(axisLine, mid), axisLine), mid);
+    const bool shaft = normal.Dot(radial) > 0;
+    double z0 = 1e300, z1 = -1e300;
+    for (TopExp_Explorer ex(face, TopAbs_VERTEX); ex.More(); ex.Next()) {
+        const double z = gp_Vec(axis.Location(), BRep_Tool::Pnt(TopoDS::Vertex(ex.Current()))).Dot(gp_Vec(axis.Direction()));
+        z0 = std::min(z0, z), z1 = std::max(z1, z);
+    }
+    if (z1 - z0 < 1e-12) return failed("The face has no length along its axis.");
+    if (length <= 0 || length > z1 - z0) length = z1 - z0;
+    // The face's radius is the tip circle: outer teeth R = m (z + 2) / 2, inner teeth R = m (z - 2) / 2.
+    const int z = teeth;
+    if (!shaft && z < 8) return failed("An inner gear needs 8 teeth at least.");
+    const double m = shaft ? 2 * R / (z + 2) : 2 * R / (z - 2);
+    const double r = m * z / 2, alpha = pressureDeg * M_PI / 180, rb = r * std::cos(alpha);
+    const double inv = std::tan(alpha) - alpha, half = M_PI / (2 * z);
+    if (note) *note = QString("Module %1, pitch diameter %2").arg(m, 0, 'g', 5).arg(2 * r, 0, 'g', 6);
+    // Outer gear: tip r + m, root r - 1.25 m. Inner gear: its spaces are outer teeth reaching r + 1.25 m.
+    const double rTip = shaft ? r + m : r + 1.25 * m, rRoot = shaft ? r - 1.25 * m : r - 1.25 * m;
+    if (rRoot <= 0) return failed("Too few teeth for this size.");
+    if (M_PI / z + 2 * inv >= 2 * M_PI / z) return failed("Too many teeth for this pressure angle.");
+    const gp_Dir zDir = axis.Direction();
+    const gp_Dir xDir(radial);
+    const gp_Dir yDir = zDir.Crossed(xDir);
+    const gp_Pnt base = axis.Location().Translated(gp_Vec(zDir) * z0);
+    auto at = [&](double rho, double theta) {
+        return base.Translated(gp_Vec(xDir) * (rho * std::cos(theta)) + gp_Vec(yDir) * (rho * std::sin(theta)));
+    };
+    // A flank: the involute of the base circle, its polar angle from the tooth's middle phi(t).
+    auto phi = [&](double t) { return half + inv - (t - std::atan(t)); };
+    const double rho0 = std::max(rb, rRoot);
+    const double t0 = std::sqrt(std::max(0.0, (rho0 / rb) * (rho0 / rb) - 1)), t1 = std::sqrt((rTip / rb) * (rTip / rb) - 1);
+    if (phi(t1) <= 1e-9) return failed("The teeth come to a point (fewer teeth or a smaller pressure angle).");
+    try {
+        BRepBuilderAPI_MakeWire wire;
+        auto flank = [&](double center, double side) {  // side +1: the tooth's left flank (root to tip)
+            const int n = 12;
+            Handle(TColgp_HArray1OfPnt) pts = new TColgp_HArray1OfPnt(1, n);
+            for (int i = 0; i < n; ++i) {
+                const double t = t0 + (t1 - t0) * i / (n - 1);
+                pts->SetValue(i + 1, at(rb * std::sqrt(1 + t * t), center + side * phi(t)));
+            }
+            GeomAPI_Interpolate interp(pts, false, 1e-9);
+            interp.Perform();
+            return BRepBuilderAPI_MakeEdge(interp.Curve()).Edge();
+        };
+        auto arc = [&](double rho, double a, double b) {
+            return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(at(rho, a), at(rho, (a + b) / 2), at(rho, b)).Value()).Edge();
+        };
+        const double phiRoot = phi(t0), phiTip = phi(t1);
+        for (int k = 0; k < z; ++k) {
+            const double c = 2 * M_PI * k / z, next = 2 * M_PI * (k + 1) / z;
+            if (rRoot < rb) wire.Add(BRepBuilderAPI_MakeEdge(at(rRoot, c - phiRoot), at(rb, c - phiRoot)).Edge());
+            wire.Add(flank(c, -1));                          // right flank, root to tip
+            wire.Add(arc(rTip, c - phiTip, c + phiTip));
+            wire.Add(TopoDS::Edge(flank(c, +1).Reversed()));  // left flank: built root to tip, walked tip to root
+            if (rRoot < rb) wire.Add(BRepBuilderAPI_MakeEdge(at(rb, c + phiRoot), at(rRoot, c + phiRoot)).Edge());
+            wire.Add(arc(rRoot, c + phiRoot, next - phiRoot));
+        }
+        if (!wire.IsDone()) return failed("The gear's outline could not be made.");
+        BRepBuilderAPI_MakeFace profile(wire.Wire(), true);
+        if (!profile.IsDone()) return failed("The gear's section could not be made.");
+        // Straight teeth: a prism; helical: turned by length x tan(helix) / r over the length.
+        const double twistDeg = std::tan(helixDeg * M_PI / 180) * length / r * 180 / M_PI;
+        QString why;
+        TopoDS_Shape gear = std::abs(twistDeg) < 1e-9
+                                ? BRepPrimAPI_MakePrism(profile.Face(), gp_Vec(zDir) * length).Shape()
+                                : twistedExtrusion(profile.Face(), gp_Vec(zDir) * length, twistDeg, 1.0, &why, false);
+        if (gear.IsNull()) return failed(why.isEmpty() ? QString("The teeth could not be made.") : why);
+        const gp_Ax2 frame(base, zDir, xDir);
+        TopoDS_Shape gaps;
+        if (shaft) {  // what is around the teeth, out to beyond the face
+            const TopoDS_Shape around = BRepPrimAPI_MakeCylinder(frame, R * 1.05 + m, length).Shape();
+            gaps = BRepAlgoAPI_Cut(around, gear).Shape();
+        } else {      // the teeth's spaces beyond the hole
+            const TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(frame, R, length).Shape();
+            gaps = BRepAlgoAPI_Cut(gear, hole).Shape();
+        }
+        if (gaps.IsNull()) return failed("The spaces between the teeth could not be made.");
+        BRepAlgoAPI_Cut cut(shape, gaps);
+        if (!cut.IsDone()) return failed("The teeth could not be cut.");
+        return cut.Shape();
+    } catch (const Standard_Failure& e) {
+        return failed(QString("The gear failed: %1").arg(e.GetMessageString()));
+    }
+}
+
 TopoDS_Shape taperFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& faces, const gp_Dir& pull,
                         const TopoDS_Shape& neutralFace, double angleDeg, QString* error) {
     auto failed = [&](const QString& why) {

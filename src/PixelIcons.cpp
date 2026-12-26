@@ -1621,6 +1621,36 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
+        case Icon::Gear: {  // a gear of 8 teeth seen along its axis
+            static const char* const rows[kSize] = {
+                "........................",
+                "...........kk...........",
+                "..........kddk..........",
+                "..........kddk..........",
+                ".....kk...kddk...kk.....",
+                "....kddk.kddddk.kddk....",
+                "....kdddkddddddkdddk....",
+                ".....kddddddddddddk.....",
+                "......kddddddddddk......",
+                ".....kddddkkkkddddk.....",
+                "..kkkddddk....kddddkkk..",
+                ".kdddddddk....kdddddddk.",
+                ".kdddddddk....kdddddddk.",
+                "..kkkddddk....kddddkkk..",
+                ".....kddddkkkkddddk.....",
+                "......kddddddddddk......",
+                ".....kddddddddddddk.....",
+                "....kdddkddddddkdddk....",
+                "....kddk.kddddk.kddk....",
+                ".....kk...kddk...kk.....",
+                "..........kddk..........",
+                "..........kddk..........",
+                "...........kk...........",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::Taper: {
             static const char* const rows[kSize] = {
                 "........................",

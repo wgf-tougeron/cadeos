@@ -6129,6 +6129,47 @@
    "leftHanded": "Left-handed (turning the other way)."
   }
  },
+ "Gear teeth": {
+  "about": "Involute gear teeth cut into a cylindrical face: a shaft gets outer teeth, a hole inner teeth (found by itself). The face's radius is the tip circle, so the module follows from the number of teeth (shown under the values with the pitch diameter). Pressure angle 20 degrees by default; a helix angle makes helical teeth; over the whole face, or the length given from its lower end. The object is changed in place (or a copy is made).",
+  "tabs": {
+   "": {
+    "text": "Click the cylindrical face, give the number of teeth.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 0.6
+      }
+     },
+     {
+      "op": "Gear teeth",
+      "inputs": {
+       "face": [
+        "$1:face_1"
+       ]
+      },
+      "values": {
+       "teeth": 20,
+       "helix": 20
+      },
+      "open": true
+     }
+    ],
+    "caption": "A wheel 2 across with 20 helical teeth (helix angle 20 degrees)."
+   }
+  },
+  "fields": {
+   "face": "A cylindrical face: a shaft (outer teeth) or a hole (inner teeth). Its radius is the tip circle."
+  },
+  "values": {
+   "teeth": "The number of teeth.",
+   "pressure": "The pressure angle, in degrees (20 is the standard).",
+   "helix": "0: straight teeth; otherwise the helix angle of helical teeth, in degrees (its sign: the hand).",
+   "length": "0: the whole face; otherwise that length from its lower end."
+  }
+ },
  "Taper faces": {
   "about": "Faces tapered (a draft, for parts taken out of a mold): each face turns by the angle about the line where it meets the neutral plane, leaning away from the pull direction (Z unless an edge is given); its neighbors follow. The faces must be parallel to the pull direction before. The object is changed in place (or a copy is made). Draft analysis shows the result.",
   "tabs": {

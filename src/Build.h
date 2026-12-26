@@ -434,6 +434,12 @@ TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& 
 TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& face, double pitch, double depth, double length,
                     bool leftHanded, double angleDeg = 60, double width = 0, QString* error = nullptr);
 
+/// Gear teeth cut into a cylindrical face (a shaft: outer teeth, its radius the tip circle; a hole: inner teeth):
+/// involute teeth of that pressure angle, straight or helical, over the face's length (or less). `note`: module and
+/// pitch diameter.
+TopoDS_Shape gearTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& face, int teeth, double pressureDeg,
+                       double helixDeg, double length, QString* error = nullptr, QString* note = nullptr);
+
 /// Faces tapered (a draft for molds): each turned by the angle about its line on the neutral plane, so that it leans
 /// away from the pull direction (OpenCascade's draft angle).
 TopoDS_Shape taperFaces(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& faces, const gp_Dir& pull,
