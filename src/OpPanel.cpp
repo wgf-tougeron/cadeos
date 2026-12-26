@@ -171,7 +171,7 @@ int OpPanel::addTab(const QString& label) {
 }
 
 QFormLayout* OpPanel::valueForm(int tab, const QString& name) {
-    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "hideTools", "hideSources", "hideParents", "Preview"};
+    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "hideTools", "hideSources", "hideParents", "deleteParents", "Preview"};
     if (tab >= 0 || general.contains(name)) return form(tab);
     mySecondary->show();
     return static_cast<QFormLayout*>(mySecondary->layout());
@@ -436,8 +436,8 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
         if (name == "onTop" || name == "showOriginal") emit lookChanged(name);  // display only (issue 134)
         else emit changed();
     });
-    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "hideTools", "hideSources", "hideParents"};
-    if (name == "onTop" || name == "hideParents") {  // shown by commands of their own (Above all, under OK): no place here
+    static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "hideTools", "hideSources", "hideParents", "deleteParents"};
+    if (name == "onTop" || name == "hideParents" || name == "deleteParents") {  // shown by commands of their own (Above all, under OK): no place here
         box->setParent(this);
         box->hide();
     } else if (tab < 0 && general.contains(name)) {  // the general options side by side, two per row
@@ -681,7 +681,7 @@ struct OptionalPlaceholders {
 
 QJsonArray OpPanel::values() const {
     // How the preview is shown is not part of the operation.
-    static const QStringList ignored = {"preview", "onTop", "showOriginal", "hideParents"};
+    static const QStringList ignored = {"preview", "onTop", "showOriginal", "hideParents", "deleteParents"};
     const int tab = currentTab();
     QJsonArray values;
     for (const Value& v : myValues) {
@@ -1226,7 +1226,7 @@ TopoDS_Shape OpPanel::markedShape(bool main, bool withActive) const {
 void OpPanel::updateTabOrder() {
     static const OptionalPlaceholders optional;
     static const QStringList general = {"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools",
-                                        "hideTools", "hideSources", "hideParents"};
+                                        "hideTools", "hideSources", "hideParents", "deleteParents"};
     std::vector<QWidget*> primary, common, secondary;
     for (const auto& f : myFields) {
         QWidget* w = f->line ? static_cast<QWidget*>(f->line) : static_cast<QWidget*>(f->list);

@@ -9,11 +9,11 @@ namespace meshview {
 struct Mesh;
 }
 
-/// Meshes imported as they are (STL, VTK): "dead" objects, nothing but their triangles (and polylines), shown as
+/// Meshes imported as they are (STL, OBJ, VTK): "dead" objects, nothing but their triangles (and polylines), shown as
 /// their mesh. GUI-independent.
 namespace meshimport {
 
-/// A file read (STL ASCII / binary; VTK legacy polydata or unstructured grid, ASCII / binary: triangles, polygons
+/// A file read (STL ASCII / binary; OBJ; VTK legacy polydata or unstructured grid, ASCII / binary: triangles, polygons
 /// (fanned), triangle strips, lines): its triangles and lines in Cadeos's own compact form (saved with the object).
 /// Empty with `error` if it cannot be read.
 QByteArray read(const QString& path, QString* error, int* triangles = nullptr);

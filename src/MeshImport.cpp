@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QRegularExpression>
 #include <QStringList>
 #include <QTextStream>
 
@@ -217,6 +218,48 @@ bool readVtk(const QByteArray& bytes, Data& d, QString* error) {
     return true;
 }
 
+/// Wavefront OBJ: "v x y z" nodes, "f a b c ..." faces (fanned; "a/t/n" forms; negative = from the end),
+/// "l a b ..." polylines.
+bool readObj(const QByteArray& bytes, Data& d, QString* error) {
+    QTextStream in(bytes);
+    auto index = [&](const QString& word, int* out) {
+        bool ok = false;
+        int k = word.section('/', 0, 0).toInt(&ok);
+        if (!ok || k == 0) return false;
+        k = k > 0 ? k - 1 : int(d.nodes.size()) + k;
+        *out = k;
+        return true;
+    };
+    while (!in.atEnd()) {
+        const QString line = in.readLine().trimmed();
+        const QStringList w = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+        if (w.isEmpty()) continue;
+        if (w[0] == "v") {
+            if (w.size() < 4) return fail(error, "a vertex line without three coordinates");
+            d.nodes.push_back({w[1].toDouble(), w[2].toDouble(), w[3].toDouble()});
+        } else if (w[0] == "f" || w[0] == "l") {
+            std::vector<int> ids;
+            for (int i = 1; i < w.size(); ++i) {
+                int k = 0;
+                if (!index(w[i], &k)) return fail(error, "a face or line with a wrong vertex number");
+                ids.push_back(k);
+            }
+            if (w[0] == "f" && ids.size() >= 3)
+                for (size_t j = 1; j + 1 < ids.size(); ++j) d.triangles.push_back({ids[0], ids[j], ids[j + 1]});
+            else if (w[0] == "l" && ids.size() >= 2)
+                d.lines.push_back(ids);
+        }
+    }
+    for (const auto& t : d.triangles)
+        for (int k : t)
+            if (k < 0 || k >= int(d.nodes.size())) return fail(error, "a face refers to a vertex it does not have");
+    for (const auto& l : d.lines)
+        for (int k : l)
+            if (k < 0 || k >= int(d.nodes.size())) return fail(error, "a line refers to a vertex it does not have");
+    if (d.triangles.empty() && d.lines.empty()) return fail(error, "no face or line in it");
+    return true;
+}
+
 }  // namespace
 
 QByteArray read(const QString& path, QString* error, int* triangles) {
@@ -228,7 +271,9 @@ QByteArray read(const QString& path, QString* error, int* triangles) {
     const QByteArray bytes = f.readAll();
     Data d;
     const QString suffix = QFileInfo(path).suffix().toLower();
-    const bool ok = suffix == "vtk" ? readVtk(bytes, d, error) : readStl(bytes, d, error);
+    const bool ok = suffix == "vtk"   ? readVtk(bytes, d, error)
+                    : suffix == "obj" ? readObj(bytes, d, error)
+                                      : readStl(bytes, d, error);
     if (!ok) return QByteArray();
     if (triangles) *triangles = int(d.triangles.size());
     // Cadeos's form: "CDM1", counts, nodes (doubles), triangles (int32), polylines (count, indices), compressed.

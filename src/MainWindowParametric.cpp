@@ -6,6 +6,11 @@
 #include "Expression.h"
 #include "Log.h"
 #include <QTimer>
+#include <QDialog>
+#include <QHeaderView>
+#include <QLabel>
+#include <QPushButton>
+#include <QTableWidget>
 #include "MainWindow.h"
 
 #include <Geom_Curve.hxx>
@@ -579,13 +584,21 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     // time), drawn once at the end.
     pauseViews();
     QJsonArray changed;
-    QString failure;
+    struct Problem {
+        qint64 uid, source;  // the object, the source in question (0: none known)
+        QString why;
+    };
+    std::vector<Problem> problems;
     std::set<qint64> failed;  // what could not be made: its descendants wait, the others go on
     for (Part* p : order) {
-        if (std::any_of(p->parents.begin(), p->parents.end(), [&](qint64 u) { return failed.count(u) > 0; })) {
+        if (auto waiting = std::find_if(p->parents.begin(), p->parents.end(), [&](qint64 u) { return failed.count(u) > 0; });
+            waiting != p->parents.end()) {
             failed.insert(p->uid);  // (stays out of date: made again once its parent is)
+            const Part* parent = partByUid(*waiting);
+            problems.push_back({p->uid, *waiting, "waits for " + (parent ? parent->name : QString("its parent"))});
             continue;
         }
+        myRemakeBadSource = 0;
         TopoDS_Shape shape;
         QString error;
         Part primitive;  // (a primitive: its parameters too)
@@ -594,7 +607,7 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
             if (!remakeSketch(p, error)) {
                 p->remakeError = error;
                 refreshGeometry(p, [] {});
-                if (failure.isEmpty()) failure = p->name + ": " + error;
+                problems.push_back({p->uid, myRemakeBadSource, error});
                 failed.insert(p->uid);
                 continue;
             }
@@ -605,7 +618,7 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
         if (!remakeShape(p, shape, error, &primitive)) {
             p->remakeError = error;
             refreshGeometry(p, [] {});  // in red
-            if (failure.isEmpty()) failure = p->name + ": " + error;
+            problems.push_back({p->uid, 0, error});
             failed.insert(p->uid);
             continue;  // its descendants wait; the others are made
         }
@@ -636,8 +649,61 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
     resumeViews();  // (drawn once, now)
     setModified(true);
     endUndoGroup();
-    if (failure.isEmpty()) statusBar()->showMessage(QString("Updated: %1 object(s).").arg(changed.size()), 3000);
-    else showError(QString("Updated: %1 object(s); not made: %2 (first: %3).").arg(changed.size()).arg(failed.size()).arg(failure));
+    if (problems.empty()) {
+        statusBar()->showMessage(QString("Updated: %1 object(s).").arg(changed.size()), 3000);
+        return;
+    }
+    // The report: one row per object not made (why), a row clicked selects it (and the source in question).
+    if (myUpdateReport) myUpdateReport->close();
+    auto* dialog = new QDialog(this);
+    myUpdateReport = dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle("Update");
+    auto* layout = new QVBoxLayout(dialog);
+    layout->addWidget(new QLabel(QString("<b>%1 object(s) updated, %2 not made.</b>").arg(changed.size()).arg(problems.size())));
+    auto* table = new QTableWidget(int(problems.size()), 3);
+    table->setHorizontalHeaderLabels({"Object", "Problem", "Source"});
+    table->verticalHeader()->hide();
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    for (int r = 0; r < int(problems.size()); ++r) {
+        const Problem& pr = problems[size_t(r)];
+        const Part* obj = partByUid(pr.uid);
+        const Part* src = pr.source ? partByUid(pr.source) : nullptr;
+        auto* name = new QTableWidgetItem(obj ? obj->name : QString::number(pr.uid));
+        name->setData(Qt::UserRole, pr.uid);
+        name->setData(Qt::UserRole + 1, pr.source);
+        table->setItem(r, 0, name);
+        auto* why = new QTableWidgetItem(pr.why);
+        why->setToolTip(pr.why);
+        if (!pr.why.startsWith("waits for")) why->setForeground(QColor(200, 30, 30));
+        table->setItem(r, 1, why);
+        table->setItem(r, 2, new QTableWidgetItem(src ? src->name : QString()));
+    }
+    connect(table, &QTableWidget::itemSelectionChanged, this, [this, table] {
+        Channel c;
+        for (const QModelIndex& row : table->selectionModel()->selectedRows())
+            for (int column : {0}) {
+                const QTableWidgetItem* it = table->item(row.row(), column);
+                for (int role : {int(Qt::UserRole), int(Qt::UserRole) + 1})
+                    if (const Part* part = partByUid(it->data(role).toLongLong()))
+                        if (std::find(c.parts.begin(), c.parts.end(), part->id) == c.parts.end()) c.parts.push_back(part->id);
+            }
+        restoreSelection(c);
+        noteChange();
+    });
+    layout->addWidget(table);
+    auto* close = new QPushButton("Close");
+    connect(close, &QPushButton::clicked, dialog, &QDialog::close);
+    auto* row = new QHBoxLayout;
+    row->addStretch();
+    row->addWidget(close);
+    layout->addLayout(row);
+    dialog->resize(640, std::min(500, 120 + 30 * int(problems.size())));
+    dialog->show();
 }
 
 void MainWindow::dissociateSelection() {
@@ -855,6 +921,7 @@ TopoDS_Shape MainWindow::shapeOfRef(const QJsonObject& ref, QString& error) {
         error = "a source object is gone";
         return {};
     }
+    myRemakeBadSource = uid;  // (the last source read: the one in question when the remake fails)
     const int index = ref["index"].toInt(0);
     if (index <= 0) return owner->shape;
     const TopTools_IndexedMapOfShape& map = subShapeMap(owner, TopAbs_ShapeEnum(ref["type"].toInt()));
@@ -891,6 +958,12 @@ bool MainWindow::remakeSketch(Part* part, QString& error) {
         if (e.source.isEmpty()) continue;
         const TopoDS_Shape edge = shapeOfRef(e.source, error);
         if (edge.IsNull()) return false;
+        if (edge.ShapeType() == TopAbs_VERTEX && e.type == sketch::Element::Type::Point) {  // a projected point
+            e.a = sketch::toPlane(s, BRep_Tool::Pnt(TopoDS::Vertex(edge)));
+            for (sketch::Constraint& c : s.constraints)
+                if (c.first.element == int(i) && c.type == C::Anchor) c.target = e.a;
+            continue;
+        }
         if (edge.ShapeType() != TopAbs_EDGE) {
             error = "a projected source is no longer an edge";
             return false;

@@ -19,6 +19,7 @@
 #include <QMainWindow>
 #include <QDockWidget>
 #include <QTableWidget>
+#include <QDialog>
 #include <QPointer>
 #include <QSet>
 #include <array>
@@ -655,7 +656,9 @@ private:
     void updateOpNow();  // (updateOp's computation, which Stop can interrupt)
     // Commands standing for options of the panel: Above all (onTop) in the preview's row, Hide parents under OK.
     QPointer<QToolButton> myPreviewAboveAll;
-    QPointer<QCheckBox> myHideParentsBox;
+    QPointer<QCheckBox> myHideParentsBox, myDeleteParentsBox;
+    QPointer<QDialog> myUpdateReport;  // Update: the objects not made, why (a row selects them)
+    qint64 myRemakeBadSource = 0;       // Update: the source that failed (shapeOfRef)
     void syncPanelProxies();
     // Stop (issue 116): long computations interrupted by the status bar's Stop button or Esc.
     friend class StopProgress;
@@ -1166,7 +1169,7 @@ private:
     QTimer* myArrowTimer = nullptr;
     /// The meshes of an exported item (an object, a folder's objects), placed: an object's own
     /// mesh in memory as it is, the others meshed with `others` (export options, not kept).
-    void importPointCloud();  // File menu: a CSV of points (X Y or X Y Z) -> one object
+    bool importPointCloud(const QString& file, QString* error);  // Import: a CSV of points (X Y or X Y Z) -> one object
     bool meshedTriangles(QTreeWidgetItem* item, const meshview::Settings& others, meshexport::Triangles& out,
                          QStringList& failed);
     int activeViewId() const;

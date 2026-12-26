@@ -1474,12 +1474,6 @@ void MainWindow::createActions() {
     QAction* importAct = fileMenu->addAction(icons::importShape(), "&Import...", this,
                                              &MainWindow::importShapes);
     importAct->setShortcut(QKeySequence("Ctrl+I"));
-    fileMenu->addAction("Import point cloud (CSV)...", this, &MainWindow::importPointCloud);
-    fileMenu->addAction("Import image...", this, [this] {  // a face showing it (a drawing to work over)
-        const QString path = QFileDialog::getOpenFileName(this, "Import image", QString(),
-                                                          "Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)");
-        if (!path.isEmpty()) importImage(path);
-    });
     QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export...", this,
                                              &MainWindow::exportShapes);
     exportAct->setShortcut(QKeySequence("Ctrl+E"));
@@ -4940,6 +4934,18 @@ void MainWindow::openOperationPanel(OperationPanel* panel, TopAbs_ShapeEnum sele
                 });
                 auto* row = new QHBoxLayout;
                 row->addStretch();
+                if (auto* del = op->findChild<QCheckBox*>("deleteParents")) {  // Delete parents beside it
+                    auto* besideBox = new QCheckBox("Delete parents");
+                    besideBox->setObjectName("deleteParentsBelow");
+                    besideBox->setToolTip("Once done: the objects it was made from deleted");
+                    besideBox->setChecked(del->isChecked());
+                    besideBox->setEnabled(del->isEnabled());
+                    connect(besideBox, &QCheckBox::toggled, this, [this](bool on) {
+                        if (myOpPanel) myOpPanel->setOption("deleteParents", on, true);
+                    });
+                    row->addWidget(besideBox);
+                    myDeleteParentsBox = besideBox;
+                }
                 row->addWidget(below);
                 boxLayout->addLayout(row);
                 myHideParentsBox = below;
@@ -6846,6 +6852,31 @@ void MainWindow::finishOperation(bool accept) {
             if (source && !source->ghost && !changed.count(source->id)) setPartVisible(source, false);
         }
     }
+    // Delete parents: the same objects (whole, also when only sub-shapes of them were given) deleted;
+    // not one changed in place, not a locked one.
+    if (accept && !myRemakeEdited && !myQuietRemake && myOpPanel && myOpPanel->hasOption("deleteParents") &&
+        myOpPanel->option("deleteParents") && (!myOpPanel->hasOption("copy") || myOpPanel->option("copy"))) {
+        const QString field = myOpPanel->mainFieldName().isEmpty() ? QString("shapes") : myOpPanel->mainFieldName();
+        std::vector<TopoDS_Shape> parents;
+        std::set<int> seen;
+        for (const TopoDS_Shape& s : myOpPanel->shapes(field)) {
+            int index = 0;
+            Part* source = wholePartOf(s);
+            if (!source) source = subShapeOwner(s, index);
+            if (!source || source->ghost || changed.count(source->id) || isLocked(source) || !seen.insert(source->id).second)
+                continue;
+            parents.push_back(source->shape);
+        }
+        if (!parents.empty()) {
+            myInPlace.clear();
+            myInPlaceDeleted.clear();
+            removeSources(parents, nullptr);
+            for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
+            if (!myInPlace.empty() || !myInPlaceDeleted.empty()) applyInPlace();
+            myInPlace.clear();
+            myInPlaceDeleted.clear();
+        }
+    }
     if (myGrabbing) {
         myGrabbing = false;
         statusBar()->clearMessage();
@@ -6857,6 +6888,8 @@ void MainWindow::finishOperation(bool accept) {
     myPanelBox = nullptr;
     myPanel = nullptr;
     myOpPanel = nullptr;
+    myTangentPickRow = -1;  // (a row's glow gone with the panel)
+    myTangentGlow.Nullify();
     if (!myCutPreview.IsNull()) {  // (a cutting plane's: its object made, the preview goes)
         myViewer->context()->Remove(myCutPreview, Standard_False);
         myCutPreview.Nullify();
@@ -7118,7 +7151,7 @@ void MainWindow::updateInputMarker() {
     }
     // Inputs selected in the panel's lists, on top of the white ones.
     TopoDS_Shape picked = myPanel ? myPanel->highlightedShape() : TopoDS_Shape();
-    if (!myTangentGlow.IsNull() && myOp == Op::Face) picked = myTangentGlow;  // (its tangency being picked)
+    if (!myTangentGlow.IsNull() && myOp == Op::Face && myOpPanel) picked = myTangentGlow;  // (its tangency being picked)
     if (!picked.IsNull()) {
         // Fluorescent yellow (not the white inputs, the magenta preview, the cyan pre-selection, the red tools nor a
         // channel's color), wider than the white wireframe, above everything (the preview too): never lost.
@@ -10888,6 +10921,8 @@ void MainWindow::startOp(Op op) {
         p->addOption(-1, "hideParents", "Hide parents",
                      op == Op::Split || op == Op::ReverseEdges || op == Op::Restore || op == Op::Sew || op == Op::Fillet ||
                          op == Op::Chamfer || op == Op::Fuse || op == Op::Cut || op == Op::MergeEdges || gOptions.hideParents);
+    // Delete parents: the same objects deleted once the result is made (never by default).
+    if (p->hasOption("hideParents")) p->addOption(-1, "deleteParents", "Delete parents", false);
     // New wire / shell / compsolid / compound: their sources can go.
     if (op == Op::Wire || op == Op::Shell || op == Op::CompSolid || op == Op::Compound)
         p->addOption(-1, "deleteSources", "Delete the sources", gOptions.deleteSources);
@@ -11257,6 +11292,12 @@ void MainWindow::syncPanelProxies() {
             myHideParentsBox->setChecked(box->isChecked());
             myHideParentsBox->setEnabled(box->isEnabled());
         }
+    if (myDeleteParentsBox)
+        if (auto* box = myOpPanel->findChild<QCheckBox*>("deleteParents")) {
+            QSignalBlocker block(myDeleteParentsBox);
+            myDeleteParentsBox->setChecked(box->isChecked());
+            myDeleteParentsBox->setEnabled(box->isEnabled());
+        }
 }
 
 void MainWindow::updateOpNow() {
@@ -11339,6 +11380,7 @@ void MainWindow::updateOpNow() {
     myInPlaceDeleted.clear();
     // Hide parents: only when the sources stay (Make a copy checked, where there is one).
     if (p->hasOption("hideParents") && p->hasOption("copy")) p->setOptionEnabled("hideParents", p->option("copy"));
+    if (p->hasOption("deleteParents") && p->hasOption("copy")) p->setOptionEnabled("deleteParents", p->option("copy"));
     // Hide tools (issue 162) / Hide sources: their objects not drawn in the active view while the operation
     // is open (checked: hidden, nothing else). An object moving itself (translation... without copy) is the
     // preview: Hide sources unchecked, it is drawn at its start too.
@@ -16286,8 +16328,19 @@ void MainWindow::importFiles(const QStringList& files, QStringList* failedOut) {
         std::vector<shapeio::Item> items;
         bool assembly = false;
         QString error;
-        // A mesh (STL, VTK): a "dead" object, its triangles only (no geometry), always shown as its mesh.
-        if (const QString suffix = QFileInfo(file).suffix().toLower(); suffix == "stl" || suffix == "vtk") {
+        const QString suffix = QFileInfo(file).suffix().toLower();
+        static const QStringList images{"png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"};
+        if (images.contains(suffix)) {  // a face showing it
+            if (QImage(file).isNull()) failed << QFileInfo(file).fileName() + ": cannot be read";
+            else importImage(file);
+            continue;
+        }
+        if (suffix == "csv" || suffix == "xyz" || suffix == "txt") {  // a point cloud
+            if (!importPointCloud(file, &error)) failed << QFileInfo(file).fileName() + ": " + error;
+            continue;
+        }
+        // A mesh (STL, OBJ, VTK): a "dead" object, its triangles only (no geometry), always shown as its mesh.
+        if (suffix == "stl" || suffix == "obj" || suffix == "vtk") {
             int triangles = 0;
             const QByteArray mesh = meshimport::read(file, &error, &triangles);
             if (mesh.isEmpty()) {
@@ -17929,6 +17982,25 @@ void MainWindow::connectViewer(Viewer* view) {
             setSketchTool(SketchTool::None);                                                    // the tool left)
     });
     connect(view, &Viewer::voidClicked, this, [this] {
+        // A click in the void empties the active field of one shape (as Del), a tangent row's too.
+        if (myPanel && myOpPanel && !myAgentStart && myOp != Op::ChangeColor && myOp != Op::Transparency &&
+            myOp != Op::Deflection) {
+            if (myOp == Op::Face && myTangentPickRow >= 0) {
+                if (myTangentPickRow < int(myTangentRowKeys.size()))
+                    if (auto it = myTangentChoices.find(myTangentRowKeys[size_t(myTangentPickRow)]); it != myTangentChoices.end())
+                        it->second.chosen = -1;
+                myTangentPickRow = -1;
+                myTangentGlow.Nullify();
+                myTangentPickError.clear();
+                updateInputMarker();
+                updateOp();
+            } else if (myOpPanel->clearActiveSingle()) {
+                syncPanelField(true);
+                updateInputMarker();
+                updateOp();
+            }
+            return;
+        }
         if (!myPanel || myAgentStart || (myOp != Op::ChangeColor && myOp != Op::Transparency && myOp != Op::Deflection)) return;
         QTimer::singleShot(0, this, [this] {
             if (!myPanel || !(myOp == Op::ChangeColor || myOp == Op::Transparency || myOp == Op::Deflection)) return;
@@ -18868,7 +18940,7 @@ void MainWindow::enterSketch(const gp_Ax3& plane, Part* edited) {
         v->setHoverEnabled(false);
     }
     setSketchTool(SketchTool::None);  // no tool at first: the user picks one
-    faceSketchPlane();  // new or edited: the view turns to face it
+    if (!edited) faceSketchPlane();  // new: the view turns to face it (edited: the view as it is; Face the sketch for that)
     if (edited) updateVisibility();  // the object hidden while it is edited
     dlog::write("sketch", edited ? "edit " + edited->name : QString("start"));
     sketchChanged();
@@ -21987,43 +22059,25 @@ void MainWindow::refreshMeasureArrows(bool force) {
         for (Viewer* v : myViews) v->view()->Redraw();
 }
 
-/// A point cloud from a CSV file: the separator asked; lines whose fields are not all numbers
+/// A point cloud from a CSV file (Import): the separator found by itself (the one that gives 2 or 3 numbers
+/// on most lines: ";", tab, ",", spaces; a decimal comma taken); lines whose fields are not all numbers
 /// (headers, text) are skipped; two columns = X Y (Z 0), three = X Y Z (in the model's unit).
 /// One object: a compound of the points.
-void MainWindow::importPointCloud() {
+bool MainWindow::importPointCloud(const QString& file, QString* error) {
     DLOG_SLOW("MainWindow::importPointCloud");
-    finishOperation();
-    const auto settings = openSettings();
-    const QString file = QFileDialog::getOpenFileName(this, "Import point cloud",
-                                                      settings->value("import/lastDir").toString(),
-                                                      "CSV and text (*.csv *.txt *.xyz);;All files (*)");
-    if (file.isEmpty()) return;
-    settings->setValue("import/lastDir", QFileInfo(file).absolutePath());
-    bool ok = false;
-    const QStringList choices{"Comma ,", "Semicolon ;", "Tab", "Spaces", "Other..."};
-    const QString choice = QInputDialog::getItem(this, "Import point cloud", "Separator", choices,
-                                                 settings->value("import/csvSeparator", 0).toInt(), false, &ok);
-    if (!ok) return;
-    const int which = int(choices.indexOf(choice));
-    settings->setValue("import/csvSeparator", which);
-    QString separator = which == 0 ? "," : which == 1 ? ";" : which == 2 ? "\t" : QString();
-    if (which == 4) {
-        separator = QInputDialog::getText(this, "Import point cloud", "Separator", QLineEdit::Normal, "|", &ok);
-        if (!ok || separator.isEmpty()) return;
-    }
     QFile f(file);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QMessageBox::warning(this, "Import point cloud", "Cannot read " + file + ": " + f.errorString());
-        return;
+        *error = "cannot be read";
+        return false;
     }
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    std::vector<std::array<double, 3>> points;
-    int skipped = 0, twoColumns = 0, threeColumns = 0;
+    QStringList lines;
     while (!f.atEnd()) {
         const QString line = QString::fromUtf8(f.readLine()).trimmed();
-        if (line.isEmpty()) continue;
-        QStringList fields = separator.isEmpty() ? line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts)
-                                                 : line.split(separator);
+        if (!line.isEmpty()) lines << line;
+    }
+    auto numbers = [](const QString& line, const QString& separator) {
+        const QStringList fields = separator.isEmpty() ? line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts)
+                                                       : line.split(separator);
         std::vector<double> values;
         for (QString field : fields) {
             field = field.trimmed();
@@ -22031,12 +22085,25 @@ void MainWindow::importPointCloud() {
             if (separator != ",") field.replace(',', '.');  // a decimal comma
             bool number = false;
             const double v = QLocale::c().toDouble(field, &number);
-            if (!number) {
-                values.clear();
-                break;
-            }
+            if (!number) return std::vector<double>();
             values.push_back(v);
         }
+        return values;
+    };
+    QString separator;
+    int best = -1;
+    for (const QString candidate : {";", "\t", ",", ""}) {
+        int good = 0;
+        for (int i = 0; i < lines.size() && i < 200; ++i) {
+            const size_t n = numbers(lines[i], candidate).size();
+            good += n == 2 || n == 3;
+        }
+        if (good > best) best = good, separator = candidate;
+    }
+    std::vector<std::array<double, 3>> points;
+    int skipped = 0, twoColumns = 0, threeColumns = 0;
+    for (const QString& line : lines) {
+        const std::vector<double> values = numbers(line, separator);
         if (values.size() == 2) ++twoColumns;
         else if (values.size() == 3) ++threeColumns;
         else {
@@ -22045,27 +22112,25 @@ void MainWindow::importPointCloud() {
         }
         points.push_back({values[0], values[1], values.size() == 3 ? values[2] : 0.0});
     }
-    QApplication::restoreOverrideCursor();
     if (points.empty()) {
-        QMessageBox::warning(this, "Import point cloud", "No line of 2 or 3 numbers in " + QFileInfo(file).fileName() + ".");
-        return;
+        *error = "no line of 2 or 3 numbers";
+        return false;
     }
     TopoDS_Compound cloud;
     BRep_Builder builder;
     builder.MakeCompound(cloud);
     for (const auto& p : points) builder.Add(cloud, BRepBuilderAPI_MakeVertex(gp_Pnt(p[0], p[1], p[2])).Vertex());
-    const std::set<int> before = partIds();
     auto part = std::make_unique<Part>();
     part->kind = PrimKind::Imported;
     part->name = QFileInfo(file).completeBaseName();
     part->setShape(cloud);
     part->sourceFile = file;
     addPart(std::move(part));
-    journalAction({{"kind", "import"}, {"title", "Import point cloud"}, {"file", QFileInfo(file).fileName()}}, before);
     statusBar()->showMessage(QString("%1 points (%2)%3").arg(points.size())
                                  .arg(threeColumns >= twoColumns ? "X Y Z" : "X Y")
                                  .arg(skipped ? QString(", %1 lines skipped").arg(skipped) : QString()),
                              6000);
+    return true;
 }
 
 void MainWindow::setMeshesShown(const std::vector<Part*>& parts, bool shown) {
@@ -22442,6 +22507,7 @@ void MainWindow::updateTangentTable(const std::vector<TopoDS_Shape>& edges, cons
         if (!strength) {
             strength = new QDoubleSpinBox;
             strength->setRange(0.01, 100);
+            strength->setButtonSymbols(QAbstractSpinBox::NoButtons);  // (typed: + and - were in the way)
             strength->setDecimals(2);
             strength->setSingleStep(0.1);
             strength->setValue(1);
