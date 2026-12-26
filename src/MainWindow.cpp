@@ -2014,6 +2014,12 @@ void MainWindow::createActions() {
     }
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Interferences)), "Interferences", this, [this] { startOp(Op::Interference); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Explode)), "Exploded view", this, [this] { startOp(Op::Explode); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::ConstraintAngle)), "Rotation motor", this,
+                                                   [this] { startOp(Op::MotorRotation); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::ConstraintDistance)), "Translation motor", this,
+                                                   [this] { startOp(Op::MotorTranslation); }));
+    assemblyActs.push_back(assemblyMenu->addAction(style()->standardIcon(QStyle::SP_MediaPlay), "Play assembly", this,
+                                                   [this] { startOp(Op::AssemblyPlay); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::pick(), "Drag assembly", this,
                                                    [this] { startOp(Op::AssemblyDrag); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
@@ -6732,7 +6738,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -6750,7 +6756,7 @@ void MainWindow::finishOperation(bool accept) {
         showError(myOpPanel->statusText());
         return;
     }
-    if (myOp == Op::AssemblyDrag && myOpPanel && !myClosingDrag) {  // OK: the parts stay where they were dragged; Esc: back
+    if ((myOp == Op::AssemblyDrag || myOp == Op::AssemblyPlay) && myOpPanel && !myClosingDrag) {  // OK: the parts stay where they were dragged; Esc: back
         finishAssemblyDrag(accept);
         return;
     }
@@ -10447,6 +10453,72 @@ void MainWindow::startOp(Op op) {
             myDragNow.clear();
             myDragPart = 0;
             break;
+        case Op::MotorRotation:
+        case Op::MotorTranslation:  // a motion imposed on a part, a function of the time t (seconds)
+            p->addField(-1, F{"first", "Part", "click a face, an edge or a vertex of the part it moves", K::Single, {}, TopAbs_FACE});
+            if (op == Op::MotorRotation) {
+                p->addField(-1, F{"axis", "Axis", "click a straight edge, a circle or a cylinder", K::Single, {TopAbs_EDGE, TopAbs_FACE}, TopAbs_EDGE});
+                p->addText(-1, "law", "Angle(t) (\u00b0)", "36*t");
+            } else {
+                p->addField(-1, single("axis", "Direction", "click a straight edge", TopAbs_EDGE));
+                p->addText(-1, "law", "Distance(t)", QString::number(prim::baseSize() / 10) + "*t");
+            }
+            p->addOption(-1, "active", "Active", true);
+            break;
+        case Op::AssemblyPlay: {  // the motors along time: Time, Speed, Reset / Backward / Pause / Play
+            myDragNow.clear();
+            myDragStart.clear();
+            myPlayDirection = 0;
+            p->addNumber(-1, "time", "Time (s)", 0, -1e12, 1e12, 6, 0.1);
+            p->addNumber(-1, "speed", "Speed", 1, -1e12, 1e12, 6, 0.1);
+            p->setPrimary({"time"});
+            auto* row = new QWidget;
+            auto* h = new QHBoxLayout(row);
+            h->setContentsMargins(0, 0, 0, 0);
+            auto button = [&](QStyle::StandardPixmap icon, const QString& tip, int direction, bool reset) {
+                auto* b = new QToolButton;
+                b->setIcon(style()->standardIcon(icon));
+                b->setToolTip(tip);
+                b->setIconSize(QSize(22, 22));
+                connect(b, &QToolButton::clicked, this, [this, direction, reset] {
+                    if (!myOpPanel) return;
+                    if (reset) {
+                        myPlayDirection = 0;
+                        QString ignored;
+                        myOpPanel->setValues(QJsonObject{{"time", 0}}, &ignored);
+                        updateOp();
+                        return;
+                    }
+                    myPlayDirection = direction;
+                    myPlayClock.restart();
+                    if (!myPlayTimer) {
+                        myPlayTimer = new QTimer(this);
+                        myPlayTimer->setInterval(30);
+                        connect(myPlayTimer, &QTimer::timeout, this, [this] {
+                            if (myOp != Op::AssemblyPlay || !myOpPanel || myPlayDirection == 0) {
+                                myPlayTimer->stop();
+                                return;
+                            }
+                            const double dt = myPlayClock.restart() / 1000.0;
+                            const double t = myOpPanel->number("time") + myPlayDirection * myOpPanel->number("speed") * dt;
+                            QString ignored;
+                            myOpPanel->setValues(QJsonObject{{"time", QString::number(t, 'f', 3)}}, &ignored);
+                            updateOpNow();
+                        });
+                    }
+                    if (direction != 0) myPlayTimer->start();
+                    else myPlayTimer->stop();
+                });
+                h->addWidget(b);
+            };
+            button(QStyle::SP_MediaSkipBackward, "Reset (time 0)", 0, true);
+            button(QStyle::SP_MediaSeekBackward, "Backward", -1, false);
+            button(QStyle::SP_MediaPause, "Pause", 0, false);
+            button(QStyle::SP_MediaPlay, "Play", 1, false);
+            h->addStretch();
+            p->addWidget(-1, row);
+            break;
+        }
         case Op::Extend:  // a face extended beyond one of its sides, tangent or with its curvature
             p->addField(-1, single("face", "Face", "click the face to extend", TopAbs_FACE));
             p->addField(-1, single("edge", "Side", "click the edge of the side to extend", TopAbs_EDGE));
@@ -11089,7 +11161,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Draft || op == Op::Interference || op == Op::AssemblyDrag;  // (an analysis, parts moved: nothing made)
+        op == Op::Draft || op == Op::Interference || op == Op::AssemblyDrag || op == Op::AssemblyPlay;  // (an analysis, parts moved: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -13148,6 +13220,61 @@ void MainWindow::updateOpNow() {
         case Op::AssemblyDrag:  // nothing computed here: the parts move with the mouse
             analysisNote = myDragReport.isEmpty() ? QString("Drag a part with the left button (Esc: everything back).") : myDragReport;
             break;
+        case Op::AssemblyPlay: {  // the assembly at that time
+            QString report;
+            solveMatesAt(p->number("time"), &report);
+            analysisNote = report;
+            break;
+        }
+        case Op::MotorRotation:
+        case Op::MotorTranslation: {
+            baseName = "Motor";
+            const TopoDS_Shape first = p->shape("first"), axis = p->shape("axis");
+            if (first.IsNull()) {
+                need = "Click the part the motor moves.";
+                break;
+            }
+            if (axis.IsNull()) {
+                need = myOp == Op::MotorRotation ? "Click the axis." : "Click the direction (a straight edge).";
+                break;
+            }
+            int i1 = 0, i2 = 0;
+            Part* a = wholePartOf(first);
+            if (!a) a = subShapeOwner(first, i1);
+            Part* b = wholePartOf(axis);
+            if (!b) b = subShapeOwner(axis, i2);
+            if (!a || !b) {
+                error = "The part and the axis must be of objects.";
+                break;
+            }
+            if (assembly::geomOf(axis).type != assembly::Geom::Type::Axis) {
+                error = myOp == Op::MotorRotation ? "The axis must be a straight edge, a circle or a cylinder."
+                                                  : "The direction must be a straight edge.";
+                break;
+            }
+            double v = 0;
+            QString why;
+            if (!expr::evaluate(p->text("law"), [this](const QString& n, double& x) {
+                    if (n == "t") { x = 1; return true; }
+                    return parameterValue(n, x);
+                }, v, &why)) {
+                error = "The function of t: " + why;
+                break;
+            }
+            QJsonObject mate{{"kind", myOp == Op::MotorRotation ? "motorRotation" : "motorTranslation"},
+                             {"a", shapeRef(a, first)}, {"b", shapeRef(b, axis)}, {"law", p->text("law")},
+                             {"active", p->option("active")}};
+            custom = std::make_unique<Part>();
+            custom->kind = PrimKind::Mate;
+            custom->mate = mate;
+            TopoDS_Compound none;
+            BRep_Builder().MakeCompound(none);
+            custom->setShape(none);
+            custom->kind = PrimKind::Mate;
+            extra << (myOp == Op::MotorRotation ? "Rotation motor" : "Translation motor");
+            analysisNote = p->option("active") ? "Active: Assembly > Play assembly moves its part." : "Not active.";
+            break;
+        }
         case Op::Curve: {
             kind = PrimKind::Edge;
             baseName = "Curve";

@@ -391,7 +391,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, AssemblyDrag, Taper, Text, Hole, MassProps, Explode };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -494,7 +494,9 @@ private:
             if (ops[k] == op) return k;
         return -1;
     }
-    static bool isMateOp(Op op) { return op == Op::Mate || mateKindOf(op) >= 0; }
+    static bool isMateOp(Op op) {
+        return op == Op::Mate || mateKindOf(op) >= 0 || op == Op::MotorRotation || op == Op::MotorTranslation;
+    }
     bool unseenOperation() const { return myQuietRemake || myAgentActing || myAgentWorking; }
     bool parametricMode() const { return true; }  // every operation keeps its recipe (Edit, Update)
     /// Parametric down (or a parametric object edited): the Operation panel framed in red.
@@ -681,8 +683,14 @@ private:
     gp_Trsf myDragFrom;                  // its placement when grabbed
     QString myDragReport;                // what the solver said last
     bool myClosingDrag = false;
+    // Play assembly: the motors driven along time, the assembly solved at each instant.
+    class QTimer* myPlayTimer = nullptr;
+    int myPlayDirection = 0;  // 1 forward, -1 backward, 0 paused
+    QElapsedTimer myPlayClock;
+    bool solveMatesAt(double t, QString* report);
     bool handleAssemblyDrag(QObject* watched, QEvent* event);
-    bool solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report);
+    bool solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report,
+                       const std::set<int>* pinned = nullptr);  // pinned: parts held where `placements` puts them
     void showDragPlacements();
     void finishAssemblyDrag(bool accept);  // Update: the objects not made, why (a row selects them)
     qint64 myRemakeBadSource = 0;       // Update: the source that failed (shapeOfRef)

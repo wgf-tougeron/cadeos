@@ -15,6 +15,8 @@
 #include <AIS_InteractiveContext.hxx>
 #include <V3d_View.hxx>
 #include "OpPanel.h"
+#include "Expression.h"
+#include <set>
 
 TopoDS_Shape MainWindow::mateSubShape(const QJsonObject& ref, Part** owner) const {
     Part* part = partByUid(ref["uid"].toInteger());
@@ -122,7 +124,8 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
 /// The mates solved from these placements (part id -> placement; the others: their own), the dragged part staying
 /// where it is put as much as the mates let it (the others following); `placements` gets the result. False: they
 /// do not hold (`placements` unchanged).
-bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report) {
+bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report,
+                               const std::set<int>* pinned) {
     std::vector<QJsonObject> mates;
     for (const auto& up : myParts)
         if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty()) mates.push_back(up->mate);
@@ -157,7 +160,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         solved.push_back(mate);
     }
     const auto draggedIt = std::find(parts.begin(), parts.end(), dragged);
-    if (draggedIt == parts.end()) {  // in no mate: it goes where it is put
+    if (dragged && draggedIt == parts.end()) {  // in no mate: it goes where it is put
         if (report) *report = dragged->name + " has no mate: it moves freely.";
         return true;
     }
@@ -167,11 +170,12 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
     for (Part* p : parts) {
         const auto it = placements.find(p->id);
         start.push_back(it != placements.end() ? it->second : p->placement);
-        fixed.push_back(isLocked(p));
+        fixed.push_back(isLocked(p) || (pinned && pinned->count(p->id)));
         weights.push_back(p == dragged ? 1e-6 : 1.0);  // (the dragged one stays where it is put)
     }
     const bool anyFixed = std::any_of(fixed.begin(), fixed.end(), [](bool f) { return f; }) ||
                           std::any_of(solved.begin(), solved.end(), [](const assembly::Mate& m) { return m.kind == assembly::Kind::Fix; });
+    if (parts.empty()) return true;  // (no mate: the pinned parts go where they are put)
     if (!anyFixed && !solved.empty() && solved.front().a >= 0 && parts[size_t(solved.front().a)] != dragged)
         fixed[size_t(solved.front().a)] = true;  // (the ground: the first mate's first part)
     const double size = box.IsVoid() ? prim::baseSize() : std::sqrt(box.SquareExtent());
@@ -321,4 +325,66 @@ void MainWindow::finishAssemblyDrag(bool accept) {
         setModified(true);
     }
     for (Viewer* v : myViews) v->view()->Redraw();
+}
+
+
+/// Play assembly: every active motor's part where its law puts it at time t (from where it is: time 0), the other
+/// parts following their mates (from the previous instant: no jump to another solution).
+bool MainWindow::solveMatesAt(double t, QString* report) {
+    std::map<int, gp_Trsf> imposed;
+    QStringList problems;
+    int motors = 0;
+    for (const auto& up : myParts) {
+        if (up->kind != PrimKind::Mate || up->ghost) continue;
+        const QString kind = up->mate["kind"].toString();
+        if (kind != "motorRotation" && kind != "motorTranslation") continue;
+        if (!up->mate["active"].toBool(true)) continue;
+        Part* a = nullptr;
+        Part* b = nullptr;
+        mateSubShape(up->mate["a"].toObject(), &a);
+        const TopoDS_Shape axis = mateSubShape(up->mate["b"].toObject(), &b);
+        const assembly::Geom g = assembly::geomOf(axis);
+        if (!a || g.type != assembly::Geom::Type::Axis) {
+            problems << up->name + ": its part or its axis is gone";
+            continue;
+        }
+        double v = 0;
+        QString why;
+        if (!expr::evaluate(up->mate["law"].toString(), [this, t](const QString& n, double& x) {
+                if (n == "t") {
+                    x = t;
+                    return true;
+                }
+                return parameterValue(n, x);
+            }, v, &why)) {
+            problems << up->name + ": " + why;
+            continue;
+        }
+        gp_Trsf m;
+        if (kind == "motorRotation") m.SetRotation(gp_Ax1(g.p, g.d), v * M_PI / 180);
+        else m.SetTranslation(gp_Vec(g.d) * v);
+        const auto it = imposed.find(a->id);
+        imposed[a->id] = m * (it != imposed.end() ? it->second : a->placement);
+        ++motors;
+    }
+    if (motors == 0) {
+        if (report) *report = problems.isEmpty() ? QString("No active motor (Assembly > Rotation / Translation motor).") : problems.join("; ");
+        return false;
+    }
+    std::map<int, gp_Trsf> placements = myDragNow;
+    std::set<int> pinned;
+    for (const auto& [id, trsf] : imposed) {
+        placements[id] = trsf;
+        pinned.insert(id);
+    }
+    QString said;
+    const bool ok = solveMatesFor(nullptr, placements, &said, &pinned);
+    if (ok) {
+        myDragNow = placements;
+        showDragPlacements();
+    }
+    if (report)
+        *report = QString("t = %1 s: ").arg(t, 0, 'g', 6) + (ok ? said : "the mates do not hold here (" + said + ")") +
+                  (problems.isEmpty() ? QString() : " " + problems.join("; "));
+    return ok;
 }
