@@ -132,6 +132,7 @@
 #include <algorithm>
 #include <TopoDS_Solid.hxx>
 #include <GeomAPI_Interpolate.hxx>
+#include "Expression.h"
 #include <Geom_BSplineCurve.hxx>
 #include <TColgp_HArray1OfPnt.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
@@ -3788,6 +3789,57 @@ bool ellipseFrame(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDir
     return true;
 }
 }  // namespace
+
+TopoDS_Shape parametricCurve(const gp_Pnt& origin, const gp_Vec& xGiven, const gp_Vec& yGiven, const QString& fx,
+                             const QString& fy, const QString& fz, double t0, double t1, int points,
+                             const std::function<bool(const QString&, double&)>& parameters, QString* error) {
+    if (xGiven.Magnitude() < kTolerance || yGiven.Magnitude() < kTolerance)
+        return fail(error, "The directions must not be of length 0.");
+    const gp_Dir X(xGiven);
+    const gp_Vec yFlat = yGiven - gp_Vec(X) * yGiven.Dot(gp_Vec(X));  // Y made perpendicular to X
+    if (yFlat.Magnitude() < kTolerance) return fail(error, "The Y direction must not be along the X direction.");
+    const gp_Dir Y(yFlat);
+    if (std::abs(t1 - t0) < 1e-12) return fail(error, "t min and t max must differ.");
+    points = std::clamp(points, 4, 100000);
+    std::vector<gp_Pnt> pts;
+    for (int i = 0; i < points; ++i) {
+        const double t = t0 + (t1 - t0) * i / (points - 1);
+        const expr::Lookup lookup = [&](const QString& name, double& value) {
+            if (name == "t") {
+                value = t;
+                return true;
+            }
+            return parameters && parameters(name, value);
+        };
+        double c[3];
+        const QString formulas[3] = {fx.trimmed().isEmpty() ? QString("0") : fx, fy.trimmed().isEmpty() ? QString("0") : fy,
+                                     fz.trimmed().isEmpty() ? QString("0") : fz};
+        for (int k = 0; k < 3; ++k) {
+            QString why;
+            if (!expr::evaluate(formulas[k], lookup, c[k], &why) || !std::isfinite(c[k]))
+                return fail(error, QString("%1(t): %2 at t = %3.")
+                                       .arg(QString("xyz")[k])
+                                       .arg(why.isEmpty() ? QString("no value") : why)
+                                       .arg(t, 0, 'g', 6));
+        }
+        const gp_Pnt p = origin.Translated(gp_Vec(X) * c[0] + gp_Vec(Y) * c[1] + gp_Vec(X.Crossed(Y)) * c[2]);
+        if (pts.empty() || p.Distance(pts.back()) > 1e-9) pts.push_back(p);  // (a point where it stops: once)
+    }
+    if (pts.size() < 2) return fail(error, "The curve is a single point.");
+    try {
+        // Closed (the end on the start): a periodic curve, smooth there too.
+        const bool closed = pts.size() > 3 && pts.front().Distance(pts.back()) < 1e-7 * (1 + pts.front().Distance(pts[pts.size() / 2]));
+        if (closed) pts.pop_back();
+        Handle(TColgp_HArray1OfPnt) array = new TColgp_HArray1OfPnt(1, int(pts.size()));
+        for (size_t i = 0; i < pts.size(); ++i) array->SetValue(int(i) + 1, pts[i]);
+        GeomAPI_Interpolate interpolate(array, closed, 1e-9);
+        interpolate.Perform();
+        if (!interpolate.IsDone()) return fail(error, "The curve could not be made through its points.");
+        return BRepBuilderAPI_MakeEdge(interpolate.Curve()).Edge();
+    } catch (const Standard_Failure& e) {
+        return fail(error, QString("The curve failed: %1").arg(e.GetMessageString()));
+    }
+}
 
 TopoDS_Shape ellipse(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,
                      double minorRadius, QString* error) {

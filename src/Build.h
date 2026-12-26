@@ -16,6 +16,7 @@
 #include <gp_Dir.hxx>
 #include <gp_Vec.hxx>
 #include <QString>
+#include <functional>
 #include <vector>
 
 namespace build {
@@ -208,6 +209,13 @@ TopoDS_Shape circle3(const gp_Pnt& a, const gp_Pnt& b, const gp_Pnt& c, QString*
 /// Ellipse (edge) of a center, a normal, the direction of its major radius (in the plane: its
 /// projection) and its two radii (the larger one along xDirection); an arc of it from a start to an
 /// end angle (degrees, counterclockwise about the normal, 0 along xDirection).
+/// A curve from its formulas x(t), y(t), z(t) (empty: 0) in the frame origin / X / Y (Y made perpendicular to X,
+/// Z = X x Y), t from t0 to t1: a B-spline through that many points (periodic when it ends on its start). The formulas
+/// may use the study's parameters (`parameters`).
+TopoDS_Shape parametricCurve(const gp_Pnt& origin, const gp_Vec& x, const gp_Vec& y, const QString& fx, const QString& fy,
+                             const QString& fz, double t0, double t1, int points,
+                             const std::function<bool(const QString&, double&)>& parameters, QString* error = nullptr);
+
 TopoDS_Shape ellipse(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,
                      double minorRadius, QString* error);
 TopoDS_Shape ellipseArc(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,

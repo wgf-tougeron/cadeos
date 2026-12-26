@@ -7572,6 +7572,41 @@
    }
   }
  },
+ "New curve": {
+  "about": "A curve given by its formulas x(t), y(t), z(t), with t going from t min to t max, in a frame of its own: Origin (O by default), X direction (OX) and Y direction (OY, made perpendicular to X); Z is X x Y. The formulas take numbers, + - * / ^, parentheses, functions (sin, cos, sqrt... in radians), pi and e, and the study's parameters. The result is a smooth B-spline through that many points (closed and smooth at its ends when it comes back to its start). For a curve y = f(x): leave x(t) = t and write y.",
+  "tabs": {
+   "": {
+    "text": "Write the formulas, give the range of t.",
+    "example": [
+     {
+      "op": "New curve",
+      "values": {
+       "fx": "cos(t)",
+       "fy": "sin(t)",
+       "fz": "0.1*t",
+       "t0": 0,
+       "t1": "4*pi"
+      },
+      "open": true
+     }
+    ],
+    "caption": "A helix: x = cos(t), y = sin(t), z = 0.1 t, t from 0 to 4 pi (two turns)."
+   }
+  },
+  "fields": {
+   "origin": "Where the frame starts (O if empty).",
+   "xDir": "A straight edge: the frame's X direction (OX if empty).",
+   "yDir": "A straight edge: the frame's Y direction (OY if empty), made perpendicular to X."
+  },
+  "values": {
+   "fx": "x as a formula of t (empty: 0).",
+   "fy": "y as a formula of t (empty: 0).",
+   "fz": "z as a formula of t (empty: 0).",
+   "t0": "Where t starts.",
+   "t1": "Where t ends.",
+   "points": "How many points the curve goes through (more for a very wavy curve)."
+  }
+ },
  "New disk": {
   "about": "A disk (a flat round face).",
   "tabs": {

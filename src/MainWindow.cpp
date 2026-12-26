@@ -1845,6 +1845,7 @@ void MainWindow::createActions() {
     addNew(icons::circle(), "New circle", [this] { startOp(Op::Circle); });  // filled: the former Disk
     addNew(icons::ellipseArc(), "New ellipse arc", [this] { startOp(Op::EllipseArc); });
     addNew(icons::ellipse(), "New ellipse", [this] { startOp(Op::Ellipse); });
+    addNew(icons::pixel(int(pixelicons::Icon::Curve)), "New curve", [this] { startOp(Op::Curve); });  // x(t), y(t), z(t)
     addNew(icons::plane(), "Plane", [this] { startOp(Op::Plane); });
     addNew(icons::primitive(PrimKind::Face), "New face", [this] { startOp(Op::Face); });
     addNew(icons::primitive(PrimKind::Shell), "New shell", [this] { startOp(Op::Shell); });
@@ -6716,7 +6717,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
         {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
-        {Op::Ellipse, "New ellipse"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
+        {Op::Ellipse, "New ellipse"}, {Op::Curve, "New curve"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
         {Op::Helix, "Helical extrusion"}, {Op::CutPlane, "Cutting plane"}};
     return titles;
 }
@@ -10731,6 +10732,17 @@ void MainWindow::startOp(Op op) {
             p->addField(c, single("to", "Towards", "click a point giving the end direction", TopAbs_VERTEX));
             break;
         }
+        case Op::Curve:  // a curve from its formulas, in a frame of its own
+            p->addField(-1, single("origin", "Origin", "O", TopAbs_VERTEX));
+            p->addField(-1, single("xDir", "X direction", "X", TopAbs_EDGE));
+            p->addField(-1, single("yDir", "Y direction", "Y", TopAbs_EDGE));
+            p->addText(-1, "fx", "x(t)", "t");
+            p->addText(-1, "fy", "y(t)", "0");
+            p->addText(-1, "fz", "z(t)", "0");
+            p->addNumber(-1, "t0", "t min", 0, -1e12, 1e12, 6, 0.1);
+            p->addNumber(-1, "t1", "t max", 1, -1e12, 1e12, 6, 0.1);
+            p->addInteger(-1, "points", "Points", 200);
+            break;
         case Op::Ellipse:
         case Op::EllipseArc: {
             p->addField(-1, single("center", "Center", "origin", TopAbs_VERTEX));
@@ -13048,6 +13060,23 @@ void MainWindow::updateOpNow() {
             if (pts.size() < 3) need = "Click the three points.";
             else shape = tab == 0 ? build::arc3(pts[0], pts[1], pts[2], &error)
                                   : build::arcCenter(pts[0], pts[1], pts[2], &error);
+            break;
+        }
+        case Op::Curve: {
+            kind = PrimKind::Edge;
+            baseName = "Curve";
+            const gp_Pnt origin = p->shape("origin").IsNull() ? gp::Origin() : pointOf(p->shape("origin"));
+            gp_Vec x(1, 0, 0), y(0, 1, 0);
+            gp_Pnt start;
+            if (!p->shape("xDir").IsNull() && !edgeVector(p->shape("xDir"), start, x))
+                error = "The X direction must be a straight edge.";
+            if (!p->shape("yDir").IsNull() && !edgeVector(p->shape("yDir"), start, y))
+                error = "The Y direction must be a straight edge.";
+            if (error.isEmpty())
+                shape = build::parametricCurve(origin, x, y, p->text("fx"), p->text("fy"), p->text("fz"), p->number("t0"),
+                                               p->number("t1"), int(p->number("points")),
+                                               [this](const QString& name, double& value) { return parameterValue(name, value); },
+                                               &error);
             break;
         }
         case Op::Ellipse:
