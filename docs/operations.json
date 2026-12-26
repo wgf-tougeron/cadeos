@@ -8395,5 +8395,19 @@
     "caption": "A torus at a point, about OX."
    }
   }
+ },
+ "Import from library": {
+  "about": "An entry of the library added to the study: its only object without children, as a plain shape with its colors. Where it goes: Origin (O by default), X direction (OX) and Y direction (OY, made perpendicular to X). The entry's public parameters are in the table, with the entry's values: change one and the object is made again with it (by another Cadeos, without a window, on a copy of the entry; the entry itself never changes). An expression in the table may use this study's parameters (\"w\" in the Expression column is this study's w). Parameters used by nothing in the entry are grayed.",
+  "tabs": {
+   "": {
+    "text": "Double click an entry of the library, or drag it to the tree or the 3D view."
+   }
+  },
+  "fields": {
+   "origin": "Where the entry's origin goes (O if empty).",
+   "xDir": "A straight edge: where the entry's X goes (OX if empty).",
+   "yDir": "A straight edge: where the entry's Y goes (OY if empty), made perpendicular to X."
+  },
+  "values": {}
  }
 }

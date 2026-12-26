@@ -20,6 +20,7 @@
 #include <QDockWidget>
 #include <QTableWidget>
 #include <QDialog>
+#include <QTemporaryDir>
 #include <QPointer>
 #include <QSet>
 #include <array>
@@ -390,7 +391,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, Taper, Text, Hole, MassProps, Explode };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, Taper, Text, Hole, MassProps, Explode };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -954,16 +955,59 @@ private:
     bool myFillingParameters = false;
     bool myParametersRefreshQueued = false;
     void createParametersPanel(QDockWidget::DockWidgetFeatures features);
-    // The library (MainWindowLibrary.cpp): shapes kept for every study, in folders on disk.
+    // The library (MainWindowLibrary.cpp): entries = studies (*.cdos) in one folder of the disk and its sub-folders.
+    struct LibraryEntry {
+        struct Param {
+            QString name, expression;
+            double value = 0;
+            bool ok = false, used = false, isPublic = true;
+        };
+        qint64 stamp = 0;  // the file's time when read
+        QString error;     // why it cannot be imported
+        std::vector<std::unique_ptr<Part>> owned;
+        Part* leaf = nullptr;  // its only object without children
+        std::vector<Param> params;
+    };
+    struct LibraryBuild {
+        QString path;
+        QStringList sets;
+        QString key;
+    };
     QDockWidget* myLibraryDock = nullptr;
     QTreeWidget* myLibraryTree = nullptr;
+    class QFileSystemWatcher* myLibraryWatcher = nullptr;
+    bool myLibraryRefreshQueued = false, myLibraryFilling = false;
+    QString myLibraryNewFolder;
+    std::map<QString, std::shared_ptr<LibraryEntry>> myLibraryCache;
+    std::map<QString, std::shared_ptr<Part>> myLibraryResults;  // made again with parameters: key -> object
+    std::map<QString, QString> myLibraryFailures;               // key -> why not
+    class QProcess* myLibraryProcess = nullptr;
+    std::unique_ptr<QTemporaryDir> myLibraryTemp;
+    LibraryBuild myLibraryPending;
+    QTableWidget* myLibraryParams = nullptr;  // the import's parameters
+    QString myLibraryParamsEntry;
+    std::shared_ptr<Part> myImportLook;  // the imported object's looks
+    bool myHeadless = false;  // --library-build: no window, errors on the error output
     void createLibraryPanel(QDockWidget::DockWidgetFeatures features);
-    QStringList libraryFolders() const;  // its places (the default one when none)
+    QString libraryPlace() const;
     QString selectedLibraryFolder() const;
     void refreshLibrary();
+    void queueLibraryRefresh();
+    void newLibraryFolder(const QString& in);
     void saveToLibrary(const QString& folder);
+    bool writeLibraryEntry(const Part* leaf, const QString& path, QString* error);
+    std::shared_ptr<LibraryEntry> libraryEntry(const QString& path);
+    void fillLibraryParams(const LibraryEntry& entry, const QString& path);
+    void requestLibraryBuild(const QString& path, const QStringList& sets, const QString& key);
+    bool computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QString& baseName, QString& need, QString& error);
+    void applyLibraryLook(Part& part) const;
     bool writeLibraryItem(const Part& p, const QString& name, const QString& path, QString* error) const;
     std::unique_ptr<Part> readLibraryItem(const QString& path, QString* error) const;
+public:
+    bool isLibraryEntry(const QString& path) const;
+    void startLibraryImport(const QString& path, QTreeWidgetItem* folder = nullptr);
+    int buildLibraryEntry(const QString& path, const QStringList& sets, const QString& out);  // --library-build
+private:
     /// The values again (each after those it uses; a loop: an error), then the table.
     void recomputeParameters();
     bool parameterValue(const QString& name, double& value) const;

@@ -57,6 +57,14 @@ int main(int argc, char** argv) {
                                  "Development: every example of the operations' help made, its view saved into "
                                  "<dir> (docs/images), the resource list written next to it; then quits.", "dir");
     parser.addOption(docImages);
+    QCommandLineOption libraryBuild("library-build",
+                                    "Internal: an entry of the library (a copy) made again with --set name=value, its "
+                                    "object written to --out; no window.", "entry");
+    parser.addOption(libraryBuild);
+    QCommandLineOption librarySet("set", "Internal (--library-build): a parameter's value.", "name=value");
+    parser.addOption(librarySet);
+    QCommandLineOption libraryOut("out", "Internal (--library-build): where the object is written.", "file");
+    parser.addOption(libraryOut);
     parser.addVersionOption();
     parser.addPositionalArgument("study", "A study to open (*.cdos).", "[study]");
     parser.process(app);
@@ -72,6 +80,10 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (parser.isSet(libraryBuild)) {  // (another Cadeos asked for it: no window shown)
+        MainWindow w{QString()};
+        return w.buildLibraryEntry(parser.value(libraryBuild), parser.values(librarySet), parser.value(libraryOut));
+    }
     // The splash screen while the window is built, shown for at least 1.5 s.
     std::unique_ptr<QSplashScreen> splashScreen;
     if (!parser.isSet(noSplash)) {

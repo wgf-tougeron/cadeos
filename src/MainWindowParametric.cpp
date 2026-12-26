@@ -653,6 +653,7 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
         statusBar()->showMessage(QString("Updated: %1 object(s).").arg(changed.size()), 3000);
         return;
     }
+    if (myHeadless) return;  // (--library-build: the caller reads the object's error)
     // The report: one row per object not made (why), a row clicked selects it (and the source in question).
     if (myUpdateReport) myUpdateReport->close();
     auto* dialog = new QDialog(this);

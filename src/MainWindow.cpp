@@ -2824,6 +2824,18 @@ void MainWindow::createSidePanel() {
     // Files dropped on the tree (the library, a file manager): imported, into the folder they fell in.
     static_cast<SceneTree*>(myTree)->setUrlDrop([this](const QStringList& files, QTreeWidgetItem* parent) {
         const qint64 parentUid = parent && isCollection(parent) ? itemUid(parent) : 0;
+        if (files.size() == 1 && isLibraryEntry(files.front())) {  // an entry of the library: into that folder
+            QTimer::singleShot(0, this, [this, files, parentUid] {
+                QTreeWidgetItem* folder = nullptr;
+                std::function<void(QTreeWidgetItem*)> find = [&](QTreeWidgetItem* it) {
+                    if (parentUid && itemUid(it) == parentUid && isCollection(it)) folder = it;
+                    for (int i = 0; i < it->childCount(); ++i) find(it->child(i));
+                };
+                for (int i = 0; i < myTree->topLevelItemCount(); ++i) find(myTree->topLevelItem(i));
+                startLibraryImport(files.front(), folder);
+            });
+            return;
+        }
         QTimer::singleShot(0, this, [this, files, parentUid] {
             QSet<QTreeWidgetItem*> old;
             std::function<void(QTreeWidgetItem*)> note = [&](QTreeWidgetItem* it) {
@@ -4759,6 +4771,13 @@ void MainWindow::compoundToCollection() {
             part->name = QString("%1_%2").arg(compound->name).arg(++index);
             part->color = compound->color;
             part->display = compound->display;
+            // A parametric compound: each piece made again with it (its piece of the result), so that it goes out of
+            // date with it and Update makes it again.
+            if (compound->hasRemake() && compound->remake["piece"].toInt(-1) < 0) {
+                part->remake = compound->remake;
+                part->remake["piece"] = index - 1;
+                part->stale = compound->stale;
+            }
             insertPart(std::move(part), coll);
         }
         coll->setExpanded(true);
@@ -6717,7 +6736,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
         {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
-        {Op::Ellipse, "New ellipse"}, {Op::Curve, "New curve"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
+        {Op::Ellipse, "New ellipse"}, {Op::Curve, "New curve"}, {Op::LibraryImport, "Import from library"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
         {Op::Helix, "Helical extrusion"}, {Op::CutPlane, "Cutting plane"}};
     return titles;
 }
@@ -6982,6 +7001,8 @@ void MainWindow::finishOperation(bool accept) {
     myPanelBox = nullptr;
     myPanel = nullptr;
     myOpPanel = nullptr;
+    myLibraryParams = nullptr;  // (gone with the panel)
+    myImportLook.reset();
     myTangentPickRow = -1;  // (a row's glow gone with the panel)
     myTangentGlow.Nullify();
     if (!myCutPreview.IsNull()) {  // (a cutting plane's: its object made, the preview goes)
@@ -9674,6 +9695,7 @@ void MainWindow::commitOpResult() {
     part->nullifyPresentations();  // new, selectable presentations
     part->display = myOpResultDisplay;  // its own display, not the preview's
     part->deflection = 0;               // the default precision, not the preview's
+    if (myOp == Op::LibraryImport) applyLibraryLook(*part);  // (the entry's colors)
     const QString given = myOpPanel ? myOpPanel->resultName() : QString();
     part->name = !given.isEmpty()           ? given
                  : myOpBaseName.isEmpty() ? QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind])
@@ -10695,14 +10717,16 @@ void MainWindow::startOp(Op op) {
                 auto typedTop = std::make_shared<bool>(false);
                 if (radius && top) {
                     connect(top, &NumberEdit::edited, this, [typedTop] { *typedTop = true; });
-                    connect(radius, &NumberEdit::textChanged, this, [radius, top, typedTop] {
+                    connect(radius, &NumberEdit::textChanged, this, [this, radius, top, typedTop] {
                         if (*typedTop) return;
                         bool ok = false;
                         const double r = radius->value(&ok);
-                        if (ok) {
-                            QSignalBlocker block(top);
+                        if (!ok) return;
+                        {
+                            QSignalBlocker block(top);  // (not taken for a typed top radius)
                             top->setValue(r);
                         }
+                        if (myOpPanel) updateOp();  // computed again with it (the radius's own update read the previous one)
                     });
                 }
             }
@@ -10730,6 +10754,27 @@ void MainWindow::startOp(Op op) {
             p->addField(c, single("center", "Center", "click the center", TopAbs_VERTEX));
             p->addField(c, single("from", "Start", "click the start point", TopAbs_VERTEX));
             p->addField(c, single("to", "Towards", "click a point giving the end direction", TopAbs_VERTEX));
+            break;
+        }
+        case Op::LibraryImport: {  // an entry of the library: where it goes, its public parameters
+            p->addField(-1, single("origin", "Origin", "O", TopAbs_VERTEX));
+            p->addField(-1, single("xDir", "X direction", "X", TopAbs_EDGE));
+            p->addField(-1, single("yDir", "Y direction", "Y", TopAbs_EDGE));
+            p->addText(-1, "entry", "Entry", QString());
+            p->hideValue("entry");
+            p->addText(-1, "params", "Parameters", QString());  // (the values changed, for the journal)
+            p->hideValue("params");
+            myLibraryParamsEntry.clear();
+            myLibraryParams = new QTableWidget(0, 3);
+            myLibraryParams->setHorizontalHeaderLabels({"Parameter", "Expression", "Value"});
+            myLibraryParams->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+            myLibraryParams->verticalHeader()->hide();
+            myLibraryParams->setToolTip("An expression may use this study's parameters");
+            myLibraryParams->hide();
+            connect(myLibraryParams, &QTableWidget::cellChanged, this, [this] {
+                if (!myLibraryFilling) updateOp();
+            });
+            p->addWidget(-1, myLibraryParams);
             break;
         }
         case Op::Curve:  // a curve from its formulas, in a frame of its own
@@ -13062,6 +13107,9 @@ void MainWindow::updateOpNow() {
                                   : build::arcCenter(pts[0], pts[1], pts[2], &error);
             break;
         }
+        case Op::LibraryImport:
+            computeLibraryImport(shape, kind, baseName, need, error);
+            break;
         case Op::Curve: {
             kind = PrimKind::Edge;
             baseName = "Curve";
@@ -16483,6 +16531,10 @@ void MainWindow::dropEvent(QDropEvent* event) {
         QStringList shapes;
         for (const QString& f : files) {
             const QString suffix = QFileInfo(f).suffix().toLower();
+            if (isLibraryEntry(f)) {  // an entry of the library: imported (where, its parameters)
+                startLibraryImport(f);
+                return;
+            }
             if (suffix == "cdos" || suffix == "cadeos") {
                 if (maybeSave()) openStudyFile(f);
                 return;
@@ -16514,18 +16566,6 @@ void MainWindow::importFiles(const QStringList& files, QStringList* failedOut) {
         if (images.contains(suffix)) {  // a face showing it
             if (QImage(file).isNull()) failed << QFileInfo(file).fileName() + ": cannot be read";
             else importImage(file);
-            continue;
-        }
-        if (suffix == "cdlib") {  // a shape of the library: a plain shape with its colors
-            std::unique_ptr<Part> part = readLibraryItem(file, &error);
-            if (!part) {
-                failed << QFileInfo(file).fileName() + ": " + error;
-                continue;
-            }
-            const Quantity_Color color = part->color;
-            addPart(std::move(part));
-            myParts.back()->color = color;  // (addPart sets the default)
-            recolor(myParts.back().get());
             continue;
         }
         if (suffix == "csv" || suffix == "xyz" || suffix == "txt") {  // a point cloud
@@ -21188,6 +21228,10 @@ void MainWindow::showOperationError(const QString& text) {
 
 void MainWindow::showError(const QString& text) {
     dlog::write("error", text);
+    if (myHeadless) {  // (--library-build: no window)
+        std::fprintf(stderr, "library: %s\n", qPrintable(text));
+        return;
+    }
     if (unseenOperation()) {
         statusBar()->showMessage(text, 8000);
         return;
