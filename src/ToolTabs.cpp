@@ -10,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QSet>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -145,6 +146,7 @@ ToolTabs::ToolTabs(QWidget* parent) : QWidget(parent) {
         myTabs.insert(myTabs.begin() + to, moved);
         emit changed();
     });
+    connect(this, &ToolTabs::changed, this, &ToolTabs::markUnused);  // (the palette open: kept up to date)
     connect(myBar, &QTabBar::currentChanged, this, [this] {
         if (myRebuilding) return;
         buildPieces();
@@ -622,5 +624,23 @@ void ToolTabs::showPalette() {
     scroll->setWidget(content);
     layout->addWidget(scroll, 1);
     dialog->resize(720, 620);
+    markUnused();
     dialog->show();
+}
+
+void ToolTabs::markUnused() {
+    if (!myPalette) return;
+    QSet<QString> used;
+    for (const Tab& t : myTabs)
+        for (const QString& id : t.items) used.insert(id);
+    for (QListWidget* list : myPalette->findChildren<QListWidget*>())
+        for (int i = 0; i < list->count(); ++i) {
+            QListWidgetItem* item = list->item(i);
+            const QString id = item->data(Qt::UserRole).toString();
+            const bool unused = id != kSeparator && !used.contains(id);
+            item->setBackground(unused ? QBrush(QColor(128, 128, 128, 70)) : QBrush());
+            QString tip = item->toolTip();
+            tip.remove(" (on no tab)");
+            item->setToolTip(unused ? tip + " (on no tab)" : tip);
+        }
 }

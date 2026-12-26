@@ -84,6 +84,7 @@ private:
     void removeItem(int tab, int index);
     void placeRow();
     void startItemDrag(int index, QWidget* source);
+    void markUnused();  // the palette's buttons on no tab: on a light gray
     QTabBar* myBar = nullptr;
     QWidget* myRow = nullptr;
     class QScrollArea* myTabScroll = nullptr;

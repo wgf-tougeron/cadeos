@@ -192,17 +192,22 @@ void MainWindow::showOperationHelp(int current) {
         label->setTextFormat(Qt::RichText);
         v->addWidget(label);
         QPixmap inputs(":/docs/images/" + helpSlug(title, tab) + "-inputs.png");
-        if (!inputs.isNull()) {  // the inputs alone first (the result may hide them)
+        if (!inputs.isNull()) {  // the inputs alone first (the result may hide them), "Before:" above them
+            auto* c = new QLabel("<i>Before:</i>");
+            c->setAlignment(Qt::AlignCenter);
+            v->addWidget(c);
             auto* picture = new QLabel;
             picture->setPixmap(inputs.scaledToWidth(std::min(inputs.width(), 520), Qt::SmoothTransformation));
             picture->setAlignment(Qt::AlignCenter);
             v->addWidget(picture);
-            auto* c = new QLabel("<i>Before:</i>");
-            c->setAlignment(Qt::AlignCenter);
-            v->addWidget(c);
         }
         QPixmap image(":/docs/images/" + helpSlug(title, tab) + ".png");
         if (!image.isNull()) {
+            if (!inputs.isNull()) {
+                auto* c = new QLabel("<i>After:</i>");
+                c->setAlignment(Qt::AlignCenter);
+                v->addWidget(c);
+            }
             auto* picture = new QLabel;
             picture->setPixmap(image.scaledToWidth(std::min(image.width(), 520), Qt::SmoothTransformation));
             picture->setAlignment(Qt::AlignCenter);
