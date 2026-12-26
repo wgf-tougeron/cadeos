@@ -133,7 +133,14 @@ ToolTabs::ToolTabs(QWidget* parent) : QWidget(parent) {
     layout->addWidget(myRow);
     myArea = new QWidget;
     myArea->setAcceptDrops(true);
-    layout->addWidget(myArea, 1);
+    myAreaScroll = new QScrollArea;  // (one row always: no layout jumping from one row to two)
+    myAreaScroll->setFrameShape(QFrame::NoFrame);
+    myAreaScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    myAreaScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    myAreaScroll->setWidgetResizable(false);
+    myAreaScroll->setWidget(myArea);
+    myAreaScroll->viewport()->installEventFilter(this);
+    layout->addWidget(myAreaScroll, 1);
     myDropMark = new QWidget(myArea);
     myDropMark->setStyleSheet("background: #2f6fd6");
     myDropMark->hide();
@@ -287,20 +294,26 @@ void ToolTabs::buildPieces() {
 }
 
 int ToolTabs::rowsHeight(int width, bool place) const {
-    // Runs of buttons between separators kept on one row when they fit; a run longer than a row wraps button by button.
-    width = std::max(width, 50);
+    // One row (scrolled sideways when longer than the window), as tall in every tab: the height of a button with
+    // its label.
+    (void)width;
     int x = 0, y = 0, rowHeight = 0;
+    {
+        QToolButton probe;
+        probe.setToolButtonStyle(myStyle);
+        probe.setIconSize(QSize(myIconSize, myIconSize));
+        probe.setFont(myFont);
+        probe.setIcon(QIcon(QPixmap(myIconSize, myIconSize)));
+        probe.setText("Xy");
+        probe.setAutoRaise(true);
+        rowHeight = probe.sizeHint().height();
+    }
     int lastHeight = myIconSize + 8;
     auto put = [&](const Piece& p) {
         QSize s = p.widget->sizeHint();
-        if (p.separator) s.setHeight(lastHeight);  // (as tall as the button before it)
+        if (p.separator) s.setHeight(rowHeight);  // (as tall as the row)
         else lastHeight = s.height();
-        if (x > 0 && x + s.width() > width) {
-            x = 0;
-            y += rowHeight;
-            rowHeight = 0;
-        }
-        if (place) p.widget->setGeometry(x, y, s.width(), s.height());
+        if (place) p.widget->setGeometry(x, y + (rowHeight - s.height()) / 2, s.width(), s.height());
         x += s.width();
         rowHeight = std::max(rowHeight, s.height());
     };
@@ -312,23 +325,15 @@ int ToolTabs::rowsHeight(int width, bool place) const {
             ++i;
             continue;
         }
-        size_t j = i;
-        int runWidth = 0;
-        while (j < myPieces.size() && !myPieces[j].separator) runWidth += myPieces[j++].widget->sizeHint().width();
-        if (x > 0 && x + runWidth > width && runWidth <= width) {  // the run on the next row, whole
-            x = 0;
-            y += rowHeight;
-            rowHeight = 0;
-        }
-        for (size_t k = i; k < j; ++k) put(myPieces[k]);
-        i = j;
+        put(myPieces[i]);
+        ++i;
     }
-    if (myPieces.empty()) rowHeight = myIconSize + 10;  // (an empty tab keeps its place: drop buttons there)
+    if (place) myArea->resize(std::max(x + 40, myAreaScroll->viewport()->width()), rowHeight);  // (room to drop at the end)
     return y + rowHeight;
 }
 
 void ToolTabs::layoutPieces() {
-    rowsHeight(myArea->width() > 0 ? myArea->width() : width(), true);
+    rowsHeight(width(), true);
     updateGeometry();
 }
 
@@ -349,7 +354,7 @@ QSize ToolTabs::minimumSizeHint() const {
 void ToolTabs::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     placeRow();
-    rowsHeight(myArea->width(), true);
+    rowsHeight(width(), true);
     if (height() != heightForWidth(width())) updateGeometry();
 }
 
@@ -441,8 +446,10 @@ void ToolTabs::contextMenuEvent(QContextMenuEvent* event) {
 }
 
 bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == myPinnedScroll->viewport() && event->type() == QEvent::Wheel) {  // the pinned groups scrolled
-        QScrollBar* bar = myPinnedScroll->horizontalScrollBar();
+    if (event->type() == QEvent::Wheel && ((myPinnedScroll && watched == myPinnedScroll->viewport()) ||
+                                           (myAreaScroll && watched == myAreaScroll->viewport()))) {
+        // (the pinned groups, the tab's buttons: scrolled sideways)
+        QScrollBar* bar = static_cast<QScrollArea*>(static_cast<QWidget*>(watched)->parentWidget())->horizontalScrollBar();
         const QPoint d = static_cast<QWheelEvent*>(event)->angleDelta();
         bar->setValue(bar->value() - (d.y() != 0 ? d.y() : d.x()) / 2);
         return true;
@@ -535,6 +542,13 @@ void ToolTabs::dragEnterEvent(QDragEnterEvent* event) {
 void ToolTabs::dragMoveEvent(QDragMoveEvent* event) {
     if (!ours(event->mimeData())) return;
     event->acceptProposedAction();
+    // Near an end of the row: it scrolls (to drop beyond what is seen).
+    {
+        const QPoint v = myAreaScroll->viewport()->mapFrom(this, event->position().toPoint());
+        QScrollBar* bar = myAreaScroll->horizontalScrollBar();
+        if (v.x() < 30) bar->setValue(bar->value() - 20);
+        else if (v.x() > myAreaScroll->viewport()->width() - 30) bar->setValue(bar->value() + 20);
+    }
     // Where it would go: a blue bar before that piece.
     const QPoint p = myArea->mapFrom(this, event->position().toPoint());
     const int index = itemAt(p);

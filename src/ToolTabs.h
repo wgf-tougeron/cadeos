@@ -90,7 +90,8 @@ private:
     class QScrollArea* myTabScroll = nullptr;
     class QScrollArea* myPinnedScroll = nullptr;
     QWidget* myPinned = nullptr;
-    QWidget* myArea = nullptr;  // the buttons' place
+    QWidget* myArea = nullptr;  // the buttons' place: one row, scrolled sideways with the wheel (no scroll bar)
+    class QScrollArea* myAreaScroll = nullptr;
     std::vector<Tab> myTabs;
     std::vector<Category> myCatalog;
     std::function<QString(QAction*)> myIdOf;
