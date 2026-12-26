@@ -946,11 +946,13 @@ private:
         QString name, expression;
         double value = 0;
         QString error;
+        bool isPublic = true;  // shown when the study is a library entry being imported
     };
     std::vector<Parameter> myParameters;
     QDockWidget* myParametersDock = nullptr;
     QTableWidget* myParametersTable = nullptr;
     bool myFillingParameters = false;
+    bool myParametersRefreshQueued = false;
     void createParametersPanel(QDockWidget::DockWidgetFeatures features);
     // The library (MainWindowLibrary.cpp): shapes kept for every study, in folders on disk.
     QDockWidget* myLibraryDock = nullptr;

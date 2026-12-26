@@ -26,7 +26,7 @@
 #include <set>
 
 namespace {
-constexpr int kColParamName = 0, kColParamExpression = 1, kColParamValue = 2;
+constexpr int kColParamName = 0, kColParamExpression = 1, kColParamValue = 2, kColParamPublic = 3;
 }
 
 void MainWindow::createParametersPanel(QDockWidget::DockWidgetFeatures features) {
@@ -48,8 +48,9 @@ void MainWindow::createParametersPanel(QDockWidget::DockWidgetFeatures features)
     buttons->addStretch();
     buttons->addWidget(help);
     layout->addLayout(buttons);
-    myParametersTable = new QTableWidget(0, 3);
-    myParametersTable->setHorizontalHeaderLabels({"Name", "Expression", "Value"});
+    myParametersTable = new QTableWidget(0, 4);
+    myParametersTable->setHorizontalHeaderLabels({"Name", "Expression", "Value", "Public"});
+    myParametersTable->horizontalHeaderItem(kColParamPublic)->setToolTip("Shown when this study is a library entry being imported");
     myParametersTable->horizontalHeader()->setSectionResizeMode(kColParamExpression, QHeaderView::Stretch);
     myParametersTable->verticalHeader()->hide();
     myParametersTable->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -175,6 +176,16 @@ void MainWindow::refreshParametersTable() {
         QTableWidgetItem* value = cell(kColParamValue, p.error.isEmpty() ? QString::number(p.value, 'g', 12) : "error", false);
         value->setForeground(p.error.isEmpty() ? QBrush() : QBrush(QColor(0xd0, 0, 0)));
         value->setToolTip(p.error);
+        QTableWidgetItem* pub = cell(kColParamPublic, QString(), false);
+        pub->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        pub->setCheckState(p.isPublic ? Qt::Checked : Qt::Unchecked);
+        // Used by nothing (no object, no sketch, no other parameter): grayed.
+        const bool unused = parameterUsers(p.name).isEmpty();
+        for (int c : {kColParamName, kColParamExpression})
+            if (QTableWidgetItem* it = myParametersTable->item(r, c)) {
+                it->setForeground(unused ? QBrush(QColor(150, 150, 150)) : QBrush());
+                it->setToolTip(unused ? "Used by nothing" : QString());
+            }
     }
 }
 
@@ -202,6 +213,12 @@ void MainWindow::parameterCellChanged(int row, int column) {
     } else if (column == kColParamExpression) {
         if (text == p.expression) return;
         p.expression = text;
+    } else if (column == kColParamPublic) {
+        const bool on = myParametersTable->item(row, column)->checkState() == Qt::Checked;
+        if (on == p.isPublic) return;
+        p.isPublic = on;
+        setModified(true);
+        return;
     } else {
         return;
     }
@@ -265,14 +282,21 @@ void MainWindow::markParameterUsersStale(const QString& name) {
 
 QJsonArray MainWindow::parametersJson() const {
     QJsonArray list;
-    for (const Parameter& p : myParameters) list.append(QJsonObject{{"name", p.name}, {"expression", p.expression}});
+    for (const Parameter& p : myParameters) {
+        QJsonObject o{{"name", p.name}, {"expression", p.expression}};
+        if (!p.isPublic) o["public"] = false;
+        list.append(o);
+    }
     return list;
 }
 
 void MainWindow::readParameters(const QJsonArray& list) {
     myParameters.clear();
-    for (const QJsonValue& v : list)
-        myParameters.push_back({v.toObject()["name"].toString(), v.toObject()["expression"].toString()});
+    for (const QJsonValue& v : list) {
+        Parameter p{v.toObject()["name"].toString(), v.toObject()["expression"].toString()};
+        p.isPublic = v.toObject()["public"].toBool(true);
+        myParameters.push_back(p);
+    }
     recomputeParameters();
 }
 

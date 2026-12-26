@@ -14526,6 +14526,13 @@ void MainWindow::setModified(bool modified) {
     if (mySaveAct) mySaveAct->setEnabled(modified);
     setWindowModified(modified);
     if (modified) noteChange();  // a step for undo
+    if (modified && !myParameters.empty() && !myParametersRefreshQueued) {  // (which parameters are used: grayed or not)
+        myParametersRefreshQueued = true;
+        QTimer::singleShot(0, this, [this] {
+            myParametersRefreshQueued = false;
+            refreshParametersTable();
+        });
+    }
 }
 
 void MainWindow::updateTitle() {
