@@ -391,7 +391,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, MateGear, MateRack, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -489,8 +489,8 @@ private:
     /// A mate's own operation (Coincident... Fix): its kind (assembly::Kind order); Op::Mate (older): -1.
     static int mateKindOf(Op op) {
         const Op ops[] = {Op::MateCoincident, Op::MateParallel, Op::MatePerpendicular, Op::MateConcentric,
-                          Op::MateDistance, Op::MateAngle, Op::MateFix};
-        for (int k = 0; k < 7; ++k)
+                          Op::MateDistance, Op::MateAngle, Op::MateFix, Op::MateGear, Op::MateRack};
+        for (int k = 0; k < 9; ++k)
             if (ops[k] == op) return k;
         return -1;
     }
@@ -674,6 +674,8 @@ private:
     QPointer<QToolButton> myPreviewAboveAll;
     QPointer<QCheckBox> myHideParentsBox, myDeleteParentsBox;
     QPointer<QDialog> myUpdateReport;
+    QAction* myUndoButton = nullptr;  // the palette's Undo / Redo: grayed when nothing to undo / redo
+    QAction* myRedoButton = nullptr;
     // Drag assembly (MainWindowAssembly.cpp): parts dragged, the whole assembly solved at each move, shown in place.
     std::map<int, gp_Trsf> myDragStart;  // part id -> its placement when the operation started
     std::map<int, gp_Trsf> myDragNow;    // part id -> its placement now (shown by display locations)

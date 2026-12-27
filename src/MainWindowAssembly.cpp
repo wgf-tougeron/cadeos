@@ -179,7 +179,9 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
     if (!anyFixed && !solved.empty() && solved.front().a >= 0 && parts[size_t(solved.front().a)] != dragged)
         fixed[size_t(solved.front().a)] = true;  // (the ground: the first mate's first part)
     const double size = box.IsVoid() ? prim::baseSize() : std::sqrt(box.SquareExtent());
-    const assembly::Result r = assembly::solve(start, fixed, weights, solved, size);
+    std::vector<gp_Trsf> previous;  // where each part is shown now (gears and racks link the motions from there)
+    for (Part* p : parts) previous.push_back(myDragNow.count(p->id) ? myDragNow.at(p->id) : p->placement);
+    const assembly::Result r = assembly::solve(start, fixed, weights, solved, size, previous);
     if (report)
         *report = r.ok ? QString("The mates hold: %1 degree%2 of freedom left.").arg(r.freedom).arg(r.freedom == 1 ? "" : "s")
                        : r.message;

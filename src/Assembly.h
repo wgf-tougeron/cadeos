@@ -23,7 +23,10 @@ struct Geom {
 };
 Geom geomOf(const TopoDS_Shape& sub);
 
-enum class Kind { Coincident, Parallel, Perpendicular, Concentric, Distance, Angle, Fix };
+/// Gear: the second part turns about its axis by -value x what the first turns about its own (flip: the same way);
+/// Rack: the second part slides along its direction by value (a radius) x what the first turns. Both link motions,
+/// not positions: from the placements before (see solve's `previous`).
+enum class Kind { Coincident, Parallel, Perpendicular, Concentric, Distance, Angle, Fix, Gear, Rack };
 struct Mate {
     Kind kind = Kind::Coincident;
     int a = -1, b = -1;  // parts (indices); Fix: a only
@@ -42,8 +45,9 @@ struct Result {
 
 /// The parts moved so that every mate holds, each as little as it can; `weights`: how easily each part moves (a
 /// small weight: it stays); fixed parts do not move. `size`: the assembly's size (scales the rotations).
+/// `previous`: where the parts were just before (gears and racks link the motions from there; empty: `placements`).
 Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
-             const std::vector<Mate>& mates, double size);
+             const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous = {});
 
 /// A short name of a mate kind (and its id in files).
 QString kindName(Kind k);

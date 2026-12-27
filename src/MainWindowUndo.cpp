@@ -407,6 +407,14 @@ void MainWindow::updateUndoActions() {
     if (myRedoAct)
         myRedoAct->setText(myRedoSteps.empty() ? QString("&Redo")
                                                : QString("&Redo %1 (%2)").arg(myRedoSteps.back().label).arg(myRedoSteps.size()));
+    if (myUndoButton) {
+        myUndoButton->setEnabled(!myUndoSteps.empty() || myOpPanel);
+        myUndoButton->setToolTip(myUndoSteps.empty() ? QString("Undo") : QString("Undo %1").arg(myUndoBase.label));
+    }
+    if (myRedoButton) {
+        myRedoButton->setEnabled(!myRedoSteps.empty());
+        myRedoButton->setToolTip(myRedoSteps.empty() ? QString("Redo") : QString("Redo %1").arg(myRedoSteps.back().label));
+    }
 }
 
 /// A name for a change without one (not an operation): what differs between

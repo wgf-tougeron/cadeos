@@ -104,12 +104,22 @@ Geom placed(const Geom& g, const gp_Trsf& t) {
 }
 
 void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& placements, const std::vector<int>& slot,
-               const std::vector<double>& x, double size, std::vector<double>& f) {
+               const std::vector<double>& x, double size, std::vector<double>& f, const std::vector<gp_Trsf>& previous) {
     f.clear();
-    auto where = [&](int part, const Geom& g) {
+    auto placementOf = [&](int part) {
         gp_Trsf t = placements[size_t(part)];
         if (slot[size_t(part)] >= 0) t = moveOf(&x[size_t(slot[size_t(part)])], size) * t;
-        return placed(g, t);
+        return t;
+    };
+    auto where = [&](int part, const Geom& g) { return placed(g, placementOf(part)); };
+    // A part's motion since before: its turn about an axis (radians), its slide along a direction.
+    auto motion = [&](int part) {
+        const gp_Trsf before = part < int(previous.size()) ? previous[size_t(part)] : placements[size_t(part)];
+        return placementOf(part) * before.Inverted();
+    };
+    auto turn = [&](int part, const gp_Dir& axis) {
+        const gp_Quaternion q = motion(part).GetRotation();
+        return 2 * std::atan2(q.X() * axis.X() + q.Y() * axis.Y() + q.Z() * axis.Z(), q.W());
     };
     for (const Mate& m : mates) {
         if (m.kind == Kind::Fix || m.b < 0) continue;
@@ -184,6 +194,15 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
             }
             case Kind::Fix:
                 break;
+            case Kind::Gear:  // turns linked (external gears: the other way round; flip: the same way)
+                f.push_back((turn(m.b, B.d) + (m.flip ? -1 : 1) * m.value * turn(m.a, A.d)) * size);
+                break;
+            case Kind::Rack: {  // the rack's slide linked to the gear's turn
+                const gp_Trsf rackMotion = motion(m.b);
+                const double slide = rackMotion.TranslationPart().Dot(gp_XYZ(B.d.X(), B.d.Y(), B.d.Z()));
+                f.push_back(slide - (m.flip ? -1 : 1) * m.value * turn(m.a, A.d));
+                break;
+            }
         }
     }
     (void)size;
@@ -223,7 +242,7 @@ bool cholesky(std::vector<double>& a, std::vector<double>& b, size_t n) {
 }  // namespace
 
 Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
-             const std::vector<Mate>& mates, double size) {
+             const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous) {
     Result result;
     const size_t parts = placements.size();
     result.moves.assign(parts, gp_Trsf());
@@ -252,7 +271,7 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
             n += 6;
         }
     std::vector<double> x(size_t(n), 0.0), f, trial;
-    residuals(mates, placements, slot, x, size, f);
+    residuals(mates, placements, slot, x, size, f, previous);
     const size_t m = f.size();
     if (n == 0 || m == 0) {
         result.ok = largest(f) < 1e-7 * size;
@@ -265,12 +284,12 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
     std::vector<double> J(m * size_t(n));
     auto jacobian = [&]() {
         std::vector<double> f0, f1;
-        residuals(mates, placements, slot, x, size, f0);
+        residuals(mates, placements, slot, x, size, f0, previous);
         for (int k = 0; k < n; ++k) {
             const double h = 1e-7 * size;
             std::vector<double> xh = x;
             xh[size_t(k)] += h;
-            residuals(mates, placements, slot, xh, size, f1);
+            residuals(mates, placements, slot, xh, size, f1, previous);
             for (size_t i = 0; i < m; ++i) J[i * size_t(n) + size_t(k)] = (f1[i] - f0[i]) / h;
         }
     };
@@ -299,7 +318,7 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
         for (int k = 0; k < 20; ++k, t /= 2) {
             trial = x;
             for (int i = 0; i < n; ++i) trial[size_t(i)] += t * dx[size_t(i)];
-            residuals(mates, placements, slot, trial, size, f);
+            residuals(mates, placements, slot, trial, size, f, previous);
             if (largest(f) < error) break;
         }
         x = trial;
@@ -345,6 +364,8 @@ QString kindName(Kind k) {
         case Kind::Distance: return "Distance";
         case Kind::Angle: return "Angle";
         case Kind::Fix: return "Fix";
+        case Kind::Gear: return "Gear";
+        case Kind::Rack: return "Rack";
     }
     return {};
 }
@@ -354,7 +375,8 @@ QString kindId(Kind k) {
 }
 
 bool kindFromId(const QString& id, Kind& k) {
-    for (Kind c : {Kind::Coincident, Kind::Parallel, Kind::Perpendicular, Kind::Concentric, Kind::Distance, Kind::Angle, Kind::Fix})
+    for (Kind c : {Kind::Coincident, Kind::Parallel, Kind::Perpendicular, Kind::Concentric, Kind::Distance, Kind::Angle,
+                   Kind::Fix, Kind::Gear, Kind::Rack})
         if (kindId(c) == id) {
             k = c;
             return true;

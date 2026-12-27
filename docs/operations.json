@@ -8566,5 +8566,37 @@
    "time": "The time, in seconds.",
    "speed": "How fast time runs (2: twice as fast)."
   }
+ },
+ "Gear mate": {
+  "about": "Two gears: the second turns about its axis by Ratio times what the first turns, the other way round (Same way: an inner gear, a belt). Ratio: the first's teeth over the second's (or their radii). It links motions, not positions: the gears may start at any angle. Assembly > Play assembly with a motor (or Drag assembly) turns them.",
+  "tabs": {
+   "": {
+    "text": "Click each gear's axis (a cylinder, a circle or a straight edge), give the ratio."
+   }
+  },
+  "fields": {
+   "first": "The first gear's axis: a cylinder, a circle or a straight edge.",
+   "second": "The other gear's axis."
+  },
+  "values": {
+   "value": "How much the second turns for one turn of the first (teeth of the first / teeth of the second).",
+   "flip": "Turning the same way (an inner gear, a belt)."
+  }
+ },
+ "Rack mate": {
+  "about": "A gear and a rack: the rack slides along its edge by Radius times the gear's turn (in radians): a turn moves it by 2 pi x Radius. Radius: the gear's pitch radius. It links motions, not positions: the gears may start at any angle. Assembly > Play assembly with a motor (or Drag assembly) turns them.",
+  "tabs": {
+   "": {
+    "text": "Click the gear's axis, then a straight edge of the rack along its motion."
+   }
+  },
+  "fields": {
+   "first": "The gear's axis: a cylinder, a circle or a straight edge.",
+   "second": "A straight edge of the rack, along its motion."
+  },
+  "values": {
+   "value": "The gear's pitch radius.",
+   "flip": "The rack going the other way."
+  }
  }
 }

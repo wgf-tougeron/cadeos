@@ -1389,6 +1389,7 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     buildShortcutRegistry();
     applyShortcuts();
     loadToolTabs();  // (the buttons' ids: from the registry)
+    updateUndoActions();
     if (!mySketchBar) createSketchBar();  // now (hidden): its buttons get their labels like the others'
     applyToolbarLabels();
 
@@ -2014,6 +2015,10 @@ void MainWindow::createActions() {
     }
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Interferences)), "Interferences", this, [this] { startOp(Op::Interference); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Explode)), "Exploded view", this, [this] { startOp(Op::Explode); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Gear)), "Gear mate", this,
+                                                   [this] { startOp(Op::MateGear); }));
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Gear)), "Rack mate", this,
+                                                   [this] { startOp(Op::MateRack); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::ConstraintAngle)), "Rotation motor", this,
                                                    [this] { startOp(Op::MotorRotation); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::ConstraintDistance)), "Translation motor", this,
@@ -2136,6 +2141,15 @@ void MainWindow::createActions() {
     fileBar->addAction(newAct);
     fileBar->addAction(openAct);
     fileBar->addAction(saveAct);
+    fileBar->addSeparator();
+    // Undo / Redo buttons (the palette): grayed when there is nothing to undo / redo (the menu's own stay enabled:
+    // Ctrl+Z also resets an open operation).
+    myUndoButton = new QAction(icons::pixel(int(pixelicons::Icon::Undo)), "Undo", this);
+    connect(myUndoButton, &QAction::triggered, this, &MainWindow::undo);
+    myRedoButton = new QAction(icons::pixel(int(pixelicons::Icon::Redo)), "Redo", this);
+    connect(myRedoButton, &QAction::triggered, this, &MainWindow::redo);
+    fileBar->addAction(myUndoButton);
+    fileBar->addAction(myRedoButton);
     fileBar->addSeparator();
     fileBar->addAction(importAct);
     fileBar->addAction(exportAct);
@@ -6738,7 +6752,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -7014,6 +7028,7 @@ void MainWindow::finishOperation(bool accept) {
     myPanel = nullptr;
     myOpPanel = nullptr;
     myLibraryParams = nullptr;  // (gone with the panel)
+    QTimer::singleShot(0, this, [this] { updateUndoActions(); });  // (Undo button: no operation open any more)
     myImportLook.reset();
     myTangentPickRow = -1;  // (a row's glow gone with the panel)
     myTangentGlow.Nullify();
@@ -9961,6 +9976,7 @@ TopoDS_Shape oneOrCompound(const std::vector<TopoDS_Shape>& shapes) {
 
 void MainWindow::startOp(Op op) {
     DLOG_SLOW("MainWindow::startOp");
+    QTimer::singleShot(0, this, [this] { updateUndoActions(); });  // (Undo button: an operation open resets it)
     dlog::write("operation", QString("start %1").arg(int(op)));
     finishOperation(false);  // another operation starts: the one open is cancelled (starting never validates)
     // An operation that would change locked objects of the selection does not start.
@@ -10447,6 +10463,20 @@ void MainWindow::startOp(Op op) {
             break;
         case Op::MateFix:
             p->addField(-1, F{"first", "Part", "click the part that never moves", K::Single, {}, TopAbs_FACE});
+            break;
+        case Op::MateGear:  // two gears: the second turns by -ratio x the first's turn
+            p->addField(-1, F{"first", "Gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Other gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addNumber(-1, "value", "Ratio", 1, -1e12, 1e12, 6, 0.1);
+            p->addOption(-1, "flip", "Same way");
+            p->setPrimary({"value"});
+            break;
+        case Op::MateRack:  // a gear and a rack: the rack slides by radius x the gear's turn
+            p->addField(-1, F{"first", "Gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addField(-1, single("second", "Rack", "click a straight edge of the rack along its motion", TopAbs_EDGE));
+            p->addNumber(-1, "value", "Radius", prim::baseSize() / 2, -1e12, 1e12, 6, prim::baseSize() / 20);
+            p->addOption(-1, "flip", "Other way");
+            p->setPrimary({"value"});
             break;
         case Op::AssemblyDrag:  // parts dragged with the mouse, the assembly following (nothing to fill)
             myDragStart.clear();
@@ -12616,8 +12646,21 @@ void MainWindow::updateOpNow() {
         case Op::MateConcentric:
         case Op::MateDistance:
         case Op::MateAngle:
-        case Op::MateFix: {
-            baseName = "Mate";
+        case Op::MateFix:
+        case Op::MateGear:
+        case Op::MateRack: {
+            baseName = myOp == Op::MateGear ? "Gear" : myOp == Op::MateRack ? "Rack" : "Mate";
+            if ((myOp == Op::MateGear || myOp == Op::MateRack) && !p->shape("first").IsNull() &&
+                assembly::geomOf(p->shape("first")).type != assembly::Geom::Type::Axis) {
+                error = "The gear: its axis (a cylinder, a circle or a straight edge).";
+                break;
+            }
+            if ((myOp == Op::MateGear || myOp == Op::MateRack) && !p->shape("second").IsNull() &&
+                assembly::geomOf(p->shape("second")).type != assembly::Geom::Type::Axis) {
+                error = myOp == Op::MateGear ? "The other gear: its axis (a cylinder, a circle or a straight edge)."
+                                             : "The rack: a straight edge along its motion.";
+                break;
+            }
             const TopoDS_Shape first = p->shape("first"), second = p->shape("second");
             const int mk = myOp == Op::Mate ? p->choice("kind") : mateKindOf(myOp);
             const bool fix = mk == 6;

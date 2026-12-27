@@ -1681,6 +1681,38 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
+        case Icon::Undo:
+        case Icon::Redo: {  // a curved arrow back (Redo: the same, mirrored)
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                ".......k................",
+                "......kk................",
+                ".....kbkkkkkkkkkk.......",
+                "....kbbbbbbbbbbbbkk.....",
+                "...kbbbbbbbbbbbbbbbk....",
+                "....kbbbbbbbbbbbbbbbk...",
+                ".....kbkkkkkkkkkkkbbk...",
+                "......kk..........kbbk..",
+                ".......k...........kbk..",
+                "...................kbk..",
+                "...................kbk..",
+                "..................kbbk..",
+                ".................kbbk...",
+                "..........kkkkkkkbbk....",
+                "..........kbbbbbbbk.....",
+                "..........kkkkkkkk......",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            if (which == Icon::Redo) im = im.mirrored(true, false);
+            break;
+        }
         case Icon::Taper: {
             static const char* const rows[kSize] = {
                 "........................",
