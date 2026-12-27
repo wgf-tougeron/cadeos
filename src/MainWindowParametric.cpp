@@ -467,6 +467,7 @@ void MainWindow::editOperation(Part* part) {
         return;
     }
     myRemakeEdited = part->uid;  // OK: this object takes the result (no new object)
+    if (myOpPanel) myOpPanel->setResultName(part->name);  // (changed: the object renamed on OK)
     showParametricMode();
     updateOp();
     statusBar()->showMessage("Edit " + part->name + ": its sources and values; OK changes it (what is made from it becomes out of date).");
@@ -479,6 +480,12 @@ void MainWindow::editGhost(qint64 uid) {  // (a ghost is an object: Edit as any)
 /// OK on an object's parameters: its new shape and remake (its parents: the inputs now).
 void MainWindow::applyRemakeEdit(const OpRecord& record) {
     Part* part = partByUid(myRemakeEdited);
+    // Its name changed in the panel: renamed (as in the tree: checked and journaled there).
+    if (part && myOpPanel) {
+        const QString name = myOpPanel->resultName().trimmed();
+        if (!name.isEmpty() && name != part->name)
+            if (QTreeWidgetItem* it = itemFor(part)) it->setText(0, name);
+    }
     // Changed in place: its recipe takes the new sources and values (still in place: made from its state
     // before); its shape is made again by an Update, just after.
     if (part && part->remake["inPlace"].toBool()) {

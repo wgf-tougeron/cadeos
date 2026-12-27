@@ -402,8 +402,17 @@ bool MainWindow::solveMatesAt(double t, QString* report) {
 }
 
 
-/// The selected mates and motors: the faces, edges, vertices they hold, in fluorescent yellow wireframe above
-/// everything (hidden objects' too), in the active view.
+void MainWindow::scheduleMateMarker() {
+    if (myMateMarkerQueued) return;
+    myMateMarkerQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        myMateMarkerQueued = false;
+        updateMateMarker();
+    });
+}
+
+/// The selected mates and motors (and the one under the cursor in the tree): the faces, edges, vertices they hold,
+/// in fluorescent yellow wireframe (hidden objects' too; above everything when the mate is in front), active view.
 void MainWindow::updateMateMarker() {
     const auto& ctx = myViewer->context();
     if (!myMateMarker.IsNull()) {
@@ -413,9 +422,12 @@ void MainWindow::updateMateMarker() {
     TopoDS_Compound held;
     BRep_Builder builder;
     builder.MakeCompound(held);
-    bool any = false;
-    for (const Part* p : selectedParts()) {
+    bool any = false, front = false;
+    std::vector<Part*> mates = selectedParts();
+    if (Part* hovered = myHoveredMate ? partByUid(myHoveredMate) : nullptr) mates.push_back(hovered);
+    for (const Part* p : mates) {
         if (p->kind != PrimKind::Mate || p->mate.isEmpty()) continue;
+        front = front || p->front || p->lookIn(activeViewId()).front;  // (above all only when the mate is)
         for (const char* key : {"a", "b"}) {
             if (!p->mate.contains(key)) continue;
             const TopoDS_Shape s = mateSubShape(p->mate[key].toObject(), nullptr);
@@ -430,7 +442,7 @@ void MainWindow::updateMateMarker() {
         myMateMarker->SetColor(fluo);
         myMateMarker->SetWidth(4.0);
         ctx->Display(myMateMarker, AIS_WireFrame, -1, Standard_False);  // (not selectable)
-        ctx->SetZLayer(myMateMarker, Graphic3d_ZLayerId_Topmost);
+        ctx->SetZLayer(myMateMarker, front ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Top);
         myViewer->showOnlyHere(myMateMarker);
     }
     ctx->UpdateCurrentViewer();

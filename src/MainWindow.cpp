@@ -8999,6 +8999,7 @@ void MainWindow::setSubShapeSelectable(TopAbs_ShapeEnum type, bool selectable) {
 /// sub-shapes whose type is still selectable.
 void MainWindow::resyncSelection(bool redraw) {
     DLOG_SLOW("MainWindow::resyncSelection");
+    scheduleMateMarker();
     const auto& ctx = myViewer->context();
     std::vector<Handle(SelectMgr_EntityOwner)> kept;
     for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
@@ -11654,7 +11655,7 @@ void MainWindow::updateOpNow() {
                 if (planeOf(s)) anyPlane = true;
                 else if (!s.IsNull()) BRepBndLib::Add(s, others);
             }
-        if (anyPlane)
+        if (anyPlane && !isMateOp(myOp))  // (a mate holds the plane itself: its reference, its geometry)
             panel->setShapeFilter([planeOf, others](const TopoDS_Shape& s) -> TopoDS_Shape {
                 if (!planeOf(s) || s.ShapeType() != TopAbs_FACE) return s;
                 const TopoDS_Face face = TopoDS::Face(s);
@@ -14521,6 +14522,7 @@ void MainWindow::clearSelectionQuietly() {
 
 void MainWindow::clearSelectionNow() {
     DLOG_SLOW("MainWindow::clearSelectionNow");
+    scheduleMateMarker();
     myKeptSubShapes.clear();
     QTimer::singleShot(0, this, &MainWindow::updateOwnerHighlight);
     mySyncing = true;
@@ -17783,7 +17785,7 @@ void MainWindow::updateOrientationSelected() {
 }
 
 void MainWindow::onTreeSelectionChanged() {
-    updateMateMarker();  // (a mate selected: what it holds, in fluorescent wireframe)
+    scheduleMateMarker();  // (a mate selected: what it holds, in fluorescent wireframe)
     if (mySketching && mySketchTool == SketchTool::Project && !myLoading && !mySyncing)  // projected at once
         QTimer::singleShot(0, this, [this] {
             if (mySketching && mySketchTool == SketchTool::Project && projectSelectionIntoSketch())
@@ -18268,6 +18270,14 @@ void MainWindow::treeHovered(QTreeWidgetItem* item) {
         myTreeHoverMarker.Nullify();
     }
     const bool on = item && myHoverAct && myHoverAct->isChecked() && !mySketching;
+    {  // a mate under the cursor: what it holds, like when it is selected
+        const Part* hovered = on ? partOf(item) : nullptr;
+        const qint64 mate = hovered && hovered->kind == PrimKind::Mate ? hovered->uid : 0;
+        if (mate != myHoveredMate) {
+            myHoveredMate = mate;
+            scheduleMateMarker();
+        }
+    }
     tree->setHoverMark(on ? item : nullptr);
     if (!on) {
         if (had) ctx->UpdateCurrentViewer();
@@ -18775,6 +18785,7 @@ void MainWindow::setActiveView(Viewer* view) {
 
 void MainWindow::onViewerSelectionChanged() {
     DLOG_SLOW("MainWindow::onViewerSelectionChanged");
+    scheduleMateMarker();
     if (mySyncing) return;
     mySyncing = true;
     const auto& ctx = myViewer->context();

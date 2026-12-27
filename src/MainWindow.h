@@ -800,7 +800,10 @@ private:
     std::unique_ptr<Part> myOpResult;
     Handle(AIS_Shape) myHighlightMarker;  // inputs selected in the panel's lists (magenta)
     Handle(AIS_Shape) myMateMarker;       // what the selected mates hold (fluorescent wireframe, hidden ones too)
+    qint64 myHoveredMate = 0;             // the mate under the cursor in the tree (pre-selection on)
+    bool myMateMarkerQueued = false;
     void updateMateMarker();
+    void scheduleMateMarker();  // (once the selection has settled)
     QString myOpBaseName;  // name prefix of the result (empty: the kind's name)
 
     /// Removes the preview of the current operation's result, if any.
