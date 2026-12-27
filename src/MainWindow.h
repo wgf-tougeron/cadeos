@@ -391,7 +391,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, MateGear, MateRack, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, MateGear, MateRack, JointRigid, JointRevolute, JointSlider, JointCylindrical, JointPlanar, JointBall, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -489,8 +489,9 @@ private:
     /// A mate's own operation (Coincident... Fix): its kind (assembly::Kind order); Op::Mate (older): -1.
     static int mateKindOf(Op op) {
         const Op ops[] = {Op::MateCoincident, Op::MateParallel, Op::MatePerpendicular, Op::MateConcentric,
-                          Op::MateDistance, Op::MateAngle, Op::MateFix, Op::MateGear, Op::MateRack};
-        for (int k = 0; k < 9; ++k)
+                          Op::MateDistance, Op::MateAngle, Op::MateFix, Op::MateGear, Op::MateRack,
+                          Op::JointRigid, Op::JointRevolute, Op::JointSlider, Op::JointCylindrical, Op::JointPlanar, Op::JointBall};
+        for (int k = 0; k < 15; ++k)
             if (ops[k] == op) return k;
         return -1;
     }
@@ -805,6 +806,7 @@ private:
     qint64 myHoveredMate = 0;             // the mate under the cursor in the tree (pre-selection on)
     bool myMateMarkerQueued = false;
     void updateMateMarker();
+    QJsonArray jointReference(const Part* a, const Part* b) const;  // b's placement relative to a's
     void scheduleMateMarker();  // (once the selection has settled)
     QString myOpBaseName;  // name prefix of the result (empty: the kind's name)
 

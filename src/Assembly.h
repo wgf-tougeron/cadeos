@@ -26,13 +26,18 @@ Geom geomOf(const TopoDS_Shape& sub);
 /// Gear: the second part turns about its axis by -value x what the first turns about its own (flip: the same way);
 /// Rack: the second part slides along its direction by value (a radius) x what the first turns. Both link motions,
 /// not positions: from the placements before (see solve's `previous`).
-enum class Kind { Coincident, Parallel, Perpendicular, Concentric, Distance, Angle, Fix, Gear, Rack };
+/// Joints (the motions they leave): Rigid (none), Revolute (turning about the axis), Slider (sliding along the
+/// direction), Cylindrical (both), Planar (in the plane), Ball (turning about the point); Rigid, Revolute and
+/// Slider keep the parts' relative position from when the joint was made (`rel`, `value`).
+enum class Kind { Coincident, Parallel, Perpendicular, Concentric, Distance, Angle, Fix, Gear, Rack,
+                  Rigid, Revolute, Slider, Cylindrical, Planar, Ball };
 struct Mate {
     Kind kind = Kind::Coincident;
     int a = -1, b = -1;  // parts (indices); Fix: a only
     Geom ga, gb;
-    double value = 0;    // a distance, an angle (degrees)
+    double value = 0;    // a distance, an angle (degrees); Revolute: the offset along the axis when made
     bool flip = false;   // planes: aligned instead of facing each other; distances: the other side
+    gp_Trsf rel;         // Rigid, Slider: the second part's placement relative to the first's when made
 };
 
 struct Result {

@@ -194,6 +194,32 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
             }
             case Kind::Fix:
                 break;
+            case Kind::Rigid:
+            case Kind::Slider: {  // the relative position kept (Slider: but along its direction)
+                const gp_Trsf now = placementOf(m.a).Inverted() * placementOf(m.b);
+                const gp_Quaternion q = (now * m.rel.Inverted()).GetRotation();
+                const double s = q.W() < 0 ? -2 * size : 2 * size;
+                push3(gp_Vec(q.X() * s, q.Y() * s, q.Z() * s));
+                const gp_Vec d(now.TranslationPart() - m.rel.TranslationPart());  // (in the first part's coordinates)
+                push3(m.kind == Kind::Rigid ? d : d.Crossed(gp_Vec(m.ga.d)));
+                break;
+            }
+            case Kind::Revolute:  // one axis, the offset along it kept
+                push3(na.Crossed(nb));
+                push3(ab.Crossed(na));
+                f.push_back(ab.Dot(na) - m.value);
+                break;
+            case Kind::Cylindrical:  // one axis
+                push3(na.Crossed(nb));
+                push3(ab.Crossed(na));
+                break;
+            case Kind::Planar:  // one plane, facing each other
+                push3(na + nb);
+                f.push_back(ab.Dot(na));
+                break;
+            case Kind::Ball:  // one point
+                push3(ab);
+                break;
             case Kind::Gear:  // turns linked (external gears: the other way round; flip: the same way)
                 f.push_back((turn(m.b, B.d) + (m.flip ? -1 : 1) * m.value * turn(m.a, A.d)) * size);
                 break;
@@ -249,7 +275,9 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
     size = std::max(size, 1e-9);
     for (const Mate& m : mates) {
         if (m.kind == Kind::Fix && m.a >= 0) fixed[size_t(m.a)] = true;
-        if (m.kind != Kind::Fix && (m.ga.type == Geom::Type::None || m.gb.type == Geom::Type::None)) {
+        const bool needsA = m.kind != Kind::Fix && m.kind != Kind::Rigid;  // (a slider: its direction only)
+        const bool needsB = needsA && m.kind != Kind::Slider;
+        if ((needsA && m.ga.type == Geom::Type::None) || (needsB && m.gb.type == Geom::Type::None)) {
             result.message = "A mate refers to something it cannot use (a plane, an axis or a point is needed).";
             return result;
         }
@@ -475,6 +503,12 @@ QString kindName(Kind k) {
         case Kind::Fix: return "Fix";
         case Kind::Gear: return "Gear";
         case Kind::Rack: return "Rack";
+        case Kind::Rigid: return "Rigid";
+        case Kind::Revolute: return "Revolute";
+        case Kind::Slider: return "Slider";
+        case Kind::Cylindrical: return "Cylindrical";
+        case Kind::Planar: return "Planar";
+        case Kind::Ball: return "Ball";
     }
     return {};
 }
@@ -485,7 +519,8 @@ QString kindId(Kind k) {
 
 bool kindFromId(const QString& id, Kind& k) {
     for (Kind c : {Kind::Coincident, Kind::Parallel, Kind::Perpendicular, Kind::Concentric, Kind::Distance, Kind::Angle,
-                   Kind::Fix, Kind::Gear, Kind::Rack})
+                   Kind::Fix, Kind::Gear, Kind::Rack, Kind::Rigid, Kind::Revolute, Kind::Slider, Kind::Cylindrical,
+                   Kind::Planar, Kind::Ball})
         if (kindId(c) == id) {
             k = c;
             return true;

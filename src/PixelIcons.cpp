@@ -1863,6 +1863,186 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
+        case Icon::JointRigid: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "..kbbbbbbbbbkggggggggk..",
+                "..kbbbbbbbbbkggggggggk..",
+                "..kbbbbbbbkkkkgggggggk..",
+                "..kbbbbbbbkkkkgggggggk..",
+                "..kbbbbbbbbbkggggggggk..",
+                "..kbbbbbbbbbkggggggggk..",
+                "..kbbbbbbbkkkkgggggggk..",
+                "..kbbbbbbbkkkkgggggggk..",
+                "..kbbbbbbbbbkggggggggk..",
+                "..kbbbbbbbbbkggggggggk..",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::JointRevolute: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........kkkkkkkk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                ".....kk.kbbbbbbk.kk.....",
+                ".....kk.kbbbbbbk.kk.....",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                ".kggggggggggggggggggggk.",
+                ".kggggggggggggggggggggk.",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                ".....kk.kbbbbbbk.kk.....",
+                ".....kk.kbbbbbbk.kk.....",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kkkkkkkk........",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::JointSlider: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........kkkkkkkk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "...kkkkkkkkkkkkkkkkkk...",
+                "..kggggggggggggggggggk..",
+                ".kggggggggggggggggggggk.",
+                ".kggggggggggggggggggggk.",
+                "..kggggggggggggggggggk..",
+                "...kkkkkkkkkkkkkkkkkk...",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kkkkkkkk........",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::JointCylindrical: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........kkkkkkkk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                ".kggggggggggggggggggggk.",
+                ".kggggggggggggggggggggk.",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kbbbbbbk........",
+                "........kkkkkkkk........",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::JointPlanar: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "...kkkkkkkkbbkkkkkkkk...",
+                "...kbbbbbbbbbbbbbbbbk...",
+                "...kbbbbbbbbbbbbbbbbk...",
+                "...kbbbbbbbbbbbbbbbbk...",
+                "...kbbbbbbbbbbbbbbbbk...",
+                "...kkkkkkkkkkkkkkkkkk...",
+                "...kkkkkkkkkkkkkkkkkk...",
+                "...kggggggggggggggggk...",
+                "...kggggggggggggggggk...",
+                "...kggggggggggggggggk...",
+                "...kggggggggggggggggk...",
+                "...kkkkkkkkggkkkkkkkk...",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::JointBall: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "........kkkbbkkk........",
+                ".......kbbbbbbbbk.......",
+                ".....kkbbbkkkkbbbkk.....",
+                ".....kbbkk....kkbbk.....",
+                "....kbbk...kk...kbbk....",
+                "...kbbk..kkggkk..kbbk...",
+                "...kbbk.kggggggk.kbbk...",
+                "...kbk..kggggggk..kbk...",
+                "...kkk.kggggggggk.kkk...",
+                ".......kggggggggk.......",
+                "........kggggggk........",
+                "........kggggggk........",
+                ".........kkggkk.........",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "...........kk...........",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::Taper: {
             static const char* const rows[kSize] = {
                 "........................",

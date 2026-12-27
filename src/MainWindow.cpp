@@ -2000,38 +2000,43 @@ void MainWindow::createActions() {
     // --- Assembly: mates between parts, solved (the parts moved) ---
     QMenu* assemblyMenu = menuBar()->addMenu("Assembl&y");
     std::vector<QAction*> assemblyActs;
-    {  // one operation per kind of mate
-        const char* kinds[] = {"Coincident", "Parallel", "Perpendicular", "Concentric", "Distance", "Angle", "Fix"};
-        using PI = pixelicons::Icon;
-        const PI kindIcons[] = {PI::ConstraintCoincident, PI::ConstraintParallel, PI::ConstraintPerpendicular, PI::MateConcentric,
-                                PI::ConstraintDistance, PI::ConstraintAngle, PI::ConstraintAnchor};
-        for (int k = 0; k < 7; ++k)
-            assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(kindIcons[k])), kinds[k], this, [this, k] {
-                const Op ops[] = {Op::MateCoincident, Op::MateParallel, Op::MatePerpendicular, Op::MateConcentric,
-                                  Op::MateDistance, Op::MateAngle, Op::MateFix};
-                startOp(ops[k]);
-            }));
-        assemblyMenu->addSeparator();
+    using PI = pixelicons::Icon;
+    auto assemblyAct = [&](QMenu* menu, PI icon, const QString& title, Op op) {
+        assemblyActs.push_back(menu->addAction(icons::pixel(int(icon)), title, this, [this, op] { startOp(op); }));
+    };
+    // Joints first (the motion left between two parts), then what drives them, then the geometric mates (placing).
+    assemblyAct(assemblyMenu, PI::JointRigid, "Rigid", Op::JointRigid);
+    assemblyAct(assemblyMenu, PI::JointRevolute, "Revolute", Op::JointRevolute);
+    assemblyAct(assemblyMenu, PI::JointSlider, "Slider", Op::JointSlider);
+    assemblyAct(assemblyMenu, PI::JointCylindrical, "Cylindrical", Op::JointCylindrical);
+    assemblyAct(assemblyMenu, PI::JointPlanar, "Planar", Op::JointPlanar);
+    assemblyAct(assemblyMenu, PI::JointBall, "Ball", Op::JointBall);
+    assemblyMenu->addSeparator();
+    assemblyAct(assemblyMenu, PI::Gear, "Gear mate", Op::MateGear);
+    assemblyAct(assemblyMenu, PI::Gear, "Rack mate", Op::MateRack);
+    assemblyAct(assemblyMenu, PI::ConstraintAngle, "Rotation motor", Op::MotorRotation);
+    assemblyAct(assemblyMenu, PI::ConstraintDistance, "Translation motor", Op::MotorTranslation);
+    assemblyMenu->addSeparator();
+    {
+        QMenu* geometric = assemblyMenu->addMenu("Geometric");
+        assemblyAct(geometric, PI::ConstraintCoincident, "Coincident", Op::MateCoincident);
+        assemblyAct(geometric, PI::ConstraintParallel, "Parallel", Op::MateParallel);
+        assemblyAct(geometric, PI::ConstraintPerpendicular, "Perpendicular", Op::MatePerpendicular);
+        assemblyAct(geometric, PI::MateConcentric, "Concentric", Op::MateConcentric);
+        assemblyAct(geometric, PI::ConstraintDistance, "Distance", Op::MateDistance);
+        assemblyAct(geometric, PI::ConstraintAngle, "Angle", Op::MateAngle);
+        assemblyAct(geometric, PI::ConstraintAnchor, "Fix", Op::MateFix);
     }
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Interferences)), "Interferences", this, [this] { startOp(Op::Interference); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Explode)), "Exploded view", this, [this] { startOp(Op::Explode); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Gear)), "Gear mate", this,
-                                                   [this] { startOp(Op::MateGear); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::Gear)), "Rack mate", this,
-                                                   [this] { startOp(Op::MateRack); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::ConstraintAngle)), "Rotation motor", this,
-                                                   [this] { startOp(Op::MotorRotation); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::ConstraintDistance)), "Translation motor", this,
-                                                   [this] { startOp(Op::MotorTranslation); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::TimePlay)), "Play assembly", this,
-                                                   [this] { startOp(Op::AssemblyPlay); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::DragAssembly)), "Drag assembly", this,
-                                                   [this] { startOp(Op::AssemblyDrag); }));
+    assemblyMenu->addSeparator();
+    assemblyAct(assemblyMenu, PI::DragAssembly, "Drag assembly", Op::AssemblyDrag);
+    assemblyAct(assemblyMenu, PI::TimePlay, "Play assembly", Op::AssemblyPlay);
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
         QString report;
         solveMates(&report);
         statusBar()->showMessage(report, 8000);
     }));
+    assemblyAct(assemblyMenu, PI::Interferences, "Interferences", Op::Interference);
+    assemblyAct(assemblyMenu, PI::Explode, "Exploded view", Op::Explode);
 
     // --- Transform: translation / rotation of the selected objects ---
     QMenu* transformMenu = menuBar()->addMenu("&Transform");
@@ -6760,7 +6765,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -10495,6 +10500,28 @@ void MainWindow::startOp(Op op) {
         case Op::MateFix:
             p->addField(-1, F{"first", "Part", "click the part that never moves", K::Single, {}, TopAbs_FACE});
             break;
+        // Joints: two parts, what each gives (an axis, a direction, a plane, a point); the motion left between them.
+        case Op::JointRigid:
+            p->addField(-1, F{"first", "Part", "click a part (or any of its faces, edges, vertices)", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Other part", "click the other part", K::Single, {}, TopAbs_FACE});
+            break;
+        case Op::JointRevolute:
+        case Op::JointCylindrical:
+            p->addField(-1, F{"first", "Axis", "click an axis of a part: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Other axis", "click the other part's axis", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            break;
+        case Op::JointSlider:
+            p->addField(-1, single("first", "Direction", "click a straight edge of a part along the motion", TopAbs_EDGE));
+            p->addField(-1, F{"second", "Other part", "click the other part (or any of its faces, edges, vertices)", K::Single, {}, TopAbs_FACE});
+            break;
+        case Op::JointPlanar:
+            p->addField(-1, single("first", "Plane", "click a planar face of a part", TopAbs_FACE));
+            p->addField(-1, single("second", "Other plane", "click a planar face of the other part", TopAbs_FACE));
+            break;
+        case Op::JointBall:
+            p->addField(-1, F{"first", "Point", "click a vertex or a sphere of a part", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
+            p->addField(-1, F{"second", "Other point", "click the other part's vertex or sphere", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
+            break;
         case Op::MateGear:  // two gears: the second turns by -ratio x the first's turn
             p->addField(-1, F{"first", "Gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
             p->addField(-1, F{"second", "Other gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
@@ -12707,7 +12734,13 @@ void MainWindow::updateOpNow() {
         case Op::MateAngle:
         case Op::MateFix:
         case Op::MateGear:
-        case Op::MateRack: {
+        case Op::MateRack:
+        case Op::JointRigid:
+        case Op::JointRevolute:
+        case Op::JointSlider:
+        case Op::JointCylindrical:
+        case Op::JointPlanar:
+        case Op::JointBall: {
             if ((myOp == Op::MateGear || myOp == Op::MateRack) && !p->shape("first").IsNull() &&
                 assembly::geomOf(p->shape("first")).type != assembly::Geom::Type::Axis) {
                 error = "The gear: its axis (a cylinder, a circle or a straight edge).";
@@ -12748,6 +12781,21 @@ void MainWindow::updateOpNow() {
                     break;
                 }
                 mate["b"] = shapeRef(b, second);
+                // A joint keeping the relative position from now: the other part's placement relative to the first's
+                // (Rigid, Slider), the offset along the axis (Revolute).
+                if (myOp == Op::JointRigid || myOp == Op::JointSlider) mate["rel"] = jointReference(a, b);
+                if (myOp == Op::JointRevolute) {
+                    const assembly::Geom ga = assembly::geomOf(first), gb = assembly::geomOf(second);
+                    if (ga.type != assembly::Geom::Type::Axis || gb.type != assembly::Geom::Type::Axis) {
+                        error = "Both must be axes: a cylinder, a circle or a straight edge.";
+                        break;
+                    }
+                    mate["value"] = gp_Vec(ga.p, gb.p).Dot(gp_Vec(ga.d));
+                }
+                if (myOp == Op::JointSlider && assembly::geomOf(first).type != assembly::Geom::Type::Axis) {
+                    error = "The direction: a straight edge.";
+                    break;
+                }
             }
             // Tried with the other mates (nothing moved yet): does it hold, what freedom is left.
             QString report;

@@ -22,6 +22,27 @@
 #include "Expression.h"
 #include <set>
 
+namespace {
+/// A placement as 12 numbers (3 rows of 4) and back.
+QJsonArray trsfToJson(const gp_Trsf& t) {
+    QJsonArray a;
+    for (int r = 1; r <= 3; ++r)
+        for (int c = 1; c <= 4; ++c) a.append(t.Value(r, c));
+    return a;
+}
+gp_Trsf trsfFromJson(const QJsonArray& a) {
+    gp_Trsf t;
+    if (a.size() == 12)
+        t.SetValues(a[0].toDouble(), a[1].toDouble(), a[2].toDouble(), a[3].toDouble(), a[4].toDouble(), a[5].toDouble(),
+                    a[6].toDouble(), a[7].toDouble(), a[8].toDouble(), a[9].toDouble(), a[10].toDouble(), a[11].toDouble());
+    return t;
+}
+}  // namespace
+
+QJsonArray MainWindow::jointReference(const Part* a, const Part* b) const {
+    return trsfToJson(a->placement.Inverted() * b->placement);
+}
+
 TopoDS_Shape MainWindow::mateSubShape(const QJsonObject& ref, Part** owner) const {
     Part* part = partByUid(ref["uid"].toInteger());
     if (owner) *owner = part;
@@ -72,6 +93,7 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
         }
         mate.value = m["value"].toDouble();
         mate.flip = m["flip"].toBool();
+        mate.rel = trsfFromJson(m["rel"].toArray());
         solved.push_back(mate);
     }
     // The first part of each mate stays rather than the second (the one clicked first: the reference).
@@ -161,6 +183,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         }
         mate.value = m["value"].toDouble();
         mate.flip = m["flip"].toBool();
+        mate.rel = trsfFromJson(m["rel"].toArray());
         solved.push_back(mate);
     }
     const auto draggedIt = std::find(parts.begin(), parts.end(), dragged);
