@@ -15021,6 +15021,8 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     }
     scheduleJournal();
     flattenFolderFlags();  // older studies: what their folders hid, deactivated or locked
+    relinkFolderPieces();  // pieces of To folder made before they kept the compound's recipe
+    updateRemakeStyles();
     updateVisibility();
     refreshGhostTree();  // the ghosts' rows hidden (issue 240)
     myTree->clearSelection();

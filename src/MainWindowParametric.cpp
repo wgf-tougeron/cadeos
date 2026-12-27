@@ -742,6 +742,32 @@ void MainWindow::dissociateSelection() {
     statusBar()->showMessage(QString("Dissociated: %1 object(s), now ordinary.").arg(changed.size()), 3000);
 }
 
+/// Pieces made by To folder before they kept the compound's recipe: given it back (their piece), from the journal
+/// (the compound's own entry), and out of date (Update makes them with their parents as they are now).
+void MainWindow::relinkFolderPieces() {
+    for (int i = int(myJournal.size()) - 1; i >= 0; --i) {
+        const QJsonObject e = myJournal[i].toObject();
+        if (e["title"].toString() != "Compound to folder" || e["deleted"].toArray().isEmpty()) continue;
+        const qint64 compound = e["deleted"].toArray().first().toObject()["uid"].toInteger();
+        QJsonObject remake;
+        for (int j = i - 1; j >= 0 && remake.isEmpty(); --j) {
+            const QJsonObject before = myJournal[j].toObject();
+            const QJsonArray made = before["made"].toArray();
+            for (const QJsonValue& m : made)
+                if (m.toObject()["uid"].toInteger() == compound && made.size() == 1) remake = before["remake"].toObject();
+        }
+        if (remake.isEmpty() || remake.contains("piece")) continue;
+        const QJsonArray pieces = e["made"].toArray();
+        for (int k = 0; k < pieces.size(); ++k) {
+            Part* p = partByUid(pieces[k].toObject()["uid"].toInteger());
+            if (!p || p->hasRemake()) continue;
+            p->remake = remake;
+            p->remake["piece"] = k;
+            p->stale = true;
+        }
+    }
+}
+
 void MainWindow::makeSelectionParametric() {
     DLOG_SLOW("MainWindow::makeSelectionParametric");
     finishOperation(false);

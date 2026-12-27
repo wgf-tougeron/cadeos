@@ -532,6 +532,7 @@ private:
     /// Make parametric: the selected ordinary objects made by an operation take its remake (from the
     /// journal): they become parametric, children of what they were made from.
     void makeSelectionParametric();
+    void relinkFolderPieces();  // (on loading) pieces of To folder without a recipe: the compound's, out of date
     QAction* myMakeParametricAct = nullptr;
     QAction* myDissociateAct = nullptr;
     /// Update: its stale parametric ancestors made again (the oldest first), then itself; not its children
