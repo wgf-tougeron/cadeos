@@ -1034,44 +1034,44 @@ void OpPanel::setStatus(const QString& text, bool error) {
 /// A measured value (Closest points' distance, measures): in the text color, bold, selectable (issue 188).
 /// `copy`: the value its copy button (before the value, as in Info) puts in the clipboard.
 void OpPanel::setResult(const QString& text, const QString& copy) {
-    myStatusError = false;
-    myStatusResult = true;
-    myStatus->setProperty("plain", text);
-    myStatus->setStyleSheet("color: palette(text); font-weight: bold");
-    myStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
+    // A value (copy given, "name: value"): one line as in Info; a sentence: as it is.
     const int colon = text.indexOf(": ");
     if (copy.isEmpty() || colon < 0) {
-        myStatus->setTextFormat(Qt::PlainText);
-        myStatus->setText(text);
+        setResultLines({{QString(), text}});
         return;
     }
-    myStatus->setTextFormat(Qt::RichText);
-    myStatus->setText(QString("%1: <a href='copy:%2'>%3</a> %4")
-                          .arg(text.left(colon).toHtmlEscaped(), copy.toHtmlEscaped(), icons::copyImageHtml(),
-                               text.mid(colon + 2).toHtmlEscaped()));
+    setResultLines({{text.left(colon), text.mid(colon + 2)}}, {copy});
 }
 
-void OpPanel::setResultLines(const QList<QPair<QString, QString>>& lines) {
+/// The results as in Info: each value on a row, its name (blue, bold), then the copy button and the value; a line
+/// without name (a sentence) spans the row, uncut. `copies`: what each copy button gives (empty: the value shown).
+void OpPanel::setResultLines(const QList<QPair<QString, QString>>& lines, const QStringList& copies) {
     myStatusError = false;
     myStatusResult = true;
-    QStringList plain, html;
-    for (const auto& [label, value] : lines) {
-        if (value.startsWith('@')) {  // a shape's name: a link selecting it
-            const QString name = value.mid(1);
-            plain << label + ": " + name;
-            html << QString("%1: <a href='select:%2'>%3</a> <a href='copy:%2'>%4</a>")
-                        .arg(label.toHtmlEscaped(), name.toHtmlEscaped(), name.toHtmlEscaped(), icons::copyImageHtml());
+    QStringList plain;
+    QString html = "<style>td.k{color:#2f5f9e; font-weight:bold; padding-right:10px; vertical-align:top}</style>"
+                   "<table cellspacing=0 cellpadding=1>";
+    for (int i = 0; i < lines.size(); ++i) {
+        const auto& [label, value] = lines[i];
+        if (label.isEmpty()) {  // a sentence
+            plain << value;
+            html += QString("<tr><td colspan=2>%1</td></tr>").arg(value.toHtmlEscaped());
             continue;
         }
-        plain << label + ": " + value;
-        html << QString("%1: %2 <a href='copy:%3'>%4</a>")
-                    .arg(label.toHtmlEscaped(), value.toHtmlEscaped(), value.toHtmlEscaped(), icons::copyImageHtml());
+        const bool shape = value.startsWith('@');  // a shape's name: a link selecting it
+        const QString shown = shape ? value.mid(1) : value;
+        const QString copy = i < copies.size() && !copies[i].isEmpty() ? copies[i] : shown;
+        plain << label + ": " + shown;
+        const QString text = shape ? QString("<a href='select:%1'>%1</a>").arg(shown.toHtmlEscaped()) : shown.toHtmlEscaped();
+        html += QString("<tr><td class='k'>%1</td><td><a href='copy:%2'>%3</a> %4</td></tr>")
+                    .arg(label.toHtmlEscaped(), copy.toHtmlEscaped(), icons::copyImageHtml(), text);
     }
+    html += "</table>";
     myStatus->setProperty("plain", plain.join("\n"));
-    myStatus->setStyleSheet("color: palette(text); font-weight: bold");
+    myStatus->setStyleSheet("color: palette(text)");
     myStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
     myStatus->setTextFormat(Qt::RichText);
-    myStatus->setText(html.join("<br>"));
+    myStatus->setText(html);
 }
 
 QString OpPanel::number4(double value) {

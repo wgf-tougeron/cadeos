@@ -442,11 +442,25 @@ TopoDS_Shape hollow(const TopoDS_Shape& solid, const std::vector<TopoDS_Shape>& 
 TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& face, double pitch, double depth, double length,
                     bool leftHanded, double angleDeg = 60, double width = 0, QString* error = nullptr);
 
-/// Gear teeth cut into a cylindrical face (a shaft: outer teeth, its radius the tip circle; a hole: inner teeth):
-/// involute teeth of that pressure angle, straight or helical, over the face's length (or less). `note`: module and
-/// pitch diameter.
-TopoDS_Shape gearTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& face, int teeth, double pressureDeg,
-                       double helixDeg, double length, QString* error = nullptr, QString* note = nullptr);
+/// Gear teeth: their numbers (addendum, dedendum, shift in modules; backlash a length).
+struct GearParams {
+    int teeth = 20;
+    double pressureDeg = 20, helixDeg = 0, length = 0;
+    double addendum = 1, dedendum = 1.25, shift = 0, backlash = 0;
+};
+/// What came out (diameters; a rack: tip = addendum, root = dedendum as heights).
+struct GearInfo {
+    double module = 0, pitchDiameter = 0, tipDiameter = 0, rootDiameter = 0;
+};
+/// Involute gear teeth on a pitch circle (two gears on tangent pitch circles mesh, with the same module): the circle
+/// (an edge: the toothed outline), a disk (a toothed face) or a cylindrical face of `shape` (a shaft: outer teeth, a
+/// hole: inner teeth; over the face's length or less, straight or helical). The module comes from the circle and the
+/// number of teeth.
+TopoDS_Shape gearTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& input, const GearParams& g, QString* error = nullptr,
+                       GearInfo* info = nullptr);
+/// Rack teeth on a planar face of `shape` (the face is the pitch line): along the edge given (else its longest edge).
+TopoDS_Shape rackTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& face, const TopoDS_Shape& along, const GearParams& g,
+                       double module, QString* error = nullptr, GearInfo* info = nullptr);
 
 /// Faces tapered (a draft for molds): each turned by the angle about its line on the neutral plane, so that it leans
 /// away from the pull direction (OpenCascade's draft angle).

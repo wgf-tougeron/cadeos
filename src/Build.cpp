@@ -5615,66 +5615,32 @@ TopoDS_Shape thread(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, do
     }
 }
 
-TopoDS_Shape gearTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, int teeth, double pressureDeg,
-                       double helixDeg, double length, QString* error, QString* note) {
-    auto failed = [&](const QString& why) {
+namespace {
+
+/// A toothed outline in the plane (center, x, y): z involute teeth on the pitch circle r (module m = 2r / z), tips at
+/// rTip, roots at rRoot, the tooth `thickness` on the pitch circle (an arc length); a face (the whole disk inside).
+TopoDS_Face gearProfile(const gp_Ax3& frame, int z, double r, double alpha, double rTip, double rRoot, double thickness,
+                        QString* error) {
+    auto fail = [&](const QString& why) {
         if (error) *error = why;
-        return TopoDS_Shape();
+        return TopoDS_Face();
     };
-    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return failed("Click a cylindrical face.");
-    const TopoDS_Face& face = TopoDS::Face(faceShape);
-    BRepAdaptor_Surface surface(face);
-    if (surface.GetType() != GeomAbs_Cylinder) return failed("The face must be cylindrical (a shaft or a hole).");
-    if (teeth < 6) return failed("A gear needs 6 teeth at least.");
-    if (pressureDeg <= 0 || pressureDeg >= 45) return failed("The pressure angle must be between 0 and 45 degrees.");
-    if (std::abs(helixDeg) >= 80) return failed("The helix angle must be under 80 degrees.");
-    const gp_Cylinder cylinder = surface.Cylinder();
-    const double R = cylinder.Radius();
-    const gp_Ax1 axis = cylinder.Axis();
-    // A shaft (outer teeth) or a hole (inner teeth), from the face's outward normal.
-    const double um = (surface.FirstUParameter() + surface.LastUParameter()) / 2,
-                 vm = (surface.FirstVParameter() + surface.LastVParameter()) / 2;
-    gp_Pnt mid;
-    gp_Vec du, dv;
-    surface.D1(um, vm, mid, du, dv);
-    gp_Vec normal = du.Crossed(dv);
-    if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
-    const gp_Lin axisLine(axis);
-    const gp_Vec radial(ElCLib::Value(ElCLib::Parameter(axisLine, mid), axisLine), mid);
-    const bool shaft = normal.Dot(radial) > 0;
-    double z0 = 1e300, z1 = -1e300;
-    for (TopExp_Explorer ex(face, TopAbs_VERTEX); ex.More(); ex.Next()) {
-        const double z = gp_Vec(axis.Location(), BRep_Tool::Pnt(TopoDS::Vertex(ex.Current()))).Dot(gp_Vec(axis.Direction()));
-        z0 = std::min(z0, z), z1 = std::max(z1, z);
-    }
-    if (z1 - z0 < 1e-12) return failed("The face has no length along its axis.");
-    if (length <= 0 || length > z1 - z0) length = z1 - z0;
-    // The face's radius is the tip circle: outer teeth R = m (z + 2) / 2, inner teeth R = m (z - 2) / 2.
-    const int z = teeth;
-    if (!shaft && z < 8) return failed("An inner gear needs 8 teeth at least.");
-    const double m = shaft ? 2 * R / (z + 2) : 2 * R / (z - 2);
-    const double r = m * z / 2, alpha = pressureDeg * M_PI / 180, rb = r * std::cos(alpha);
-    const double inv = std::tan(alpha) - alpha, half = M_PI / (2 * z);
-    if (note) *note = QString("Module %1, pitch diameter %2").arg(m, 0, 'g', 5).arg(2 * r, 0, 'g', 6);
-    // Outer gear: tip r + m, root r - 1.25 m. Inner gear: its spaces are outer teeth reaching r + 1.25 m.
-    const double rTip = shaft ? r + m : r + 1.25 * m, rRoot = shaft ? r - 1.25 * m : r - 1.25 * m;
-    if (rRoot <= 0) return failed("Too few teeth for this size.");
-    if (M_PI / z + 2 * inv >= 2 * M_PI / z) return failed("Too many teeth for this pressure angle.");
-    const gp_Dir zDir = axis.Direction();
-    const gp_Dir xDir(radial);
-    const gp_Dir yDir = zDir.Crossed(xDir);
-    const gp_Pnt base = axis.Location().Translated(gp_Vec(zDir) * z0);
+    const double rb = r * std::cos(alpha), inv = std::tan(alpha) - alpha;
+    const double half = thickness / (2 * r);  // half the tooth's angle on the pitch circle
+    if (rRoot <= 0) return fail("Too few teeth for this size (the roots reach the center).");
     auto at = [&](double rho, double theta) {
-        return base.Translated(gp_Vec(xDir) * (rho * std::cos(theta)) + gp_Vec(yDir) * (rho * std::sin(theta)));
+        return frame.Location().Translated(gp_Vec(frame.XDirection()) * (rho * std::cos(theta)) +
+                                           gp_Vec(frame.YDirection()) * (rho * std::sin(theta)));
     };
-    // A flank: the involute of the base circle, its polar angle from the tooth's middle phi(t).
-    auto phi = [&](double t) { return half + inv - (t - std::atan(t)); };
+    auto phi = [&](double t) { return half + inv - (t - std::atan(t)); };  // a flank's angle from the tooth's middle
     const double rho0 = std::max(rb, rRoot);
     const double t0 = std::sqrt(std::max(0.0, (rho0 / rb) * (rho0 / rb) - 1)), t1 = std::sqrt((rTip / rb) * (rTip / rb) - 1);
-    if (phi(t1) <= 1e-9) return failed("The teeth come to a point (fewer teeth or a smaller pressure angle).");
+    if (phi(t1) <= 1e-9) return fail("The teeth come to a point (fewer teeth, a smaller addendum or less shift).");
+    const double phiRoot = phi(t0), phiTip = phi(t1);
+    if (2 * phiRoot >= 2 * M_PI / z) return fail("The teeth touch at their roots (more teeth, or less shift).");
     try {
         BRepBuilderAPI_MakeWire wire;
-        auto flank = [&](double center, double side) {  // side +1: the tooth's left flank (root to tip)
+        auto flank = [&](double center, double side) {  // root to tip
             const int n = 12;
             Handle(TColgp_HArray1OfPnt) pts = new TColgp_HArray1OfPnt(1, n);
             for (int i = 0; i < n; ++i) {
@@ -5685,44 +5651,239 @@ TopoDS_Shape gearTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape,
             interp.Perform();
             return BRepBuilderAPI_MakeEdge(interp.Curve()).Edge();
         };
-        auto arc = [&](double rho, double a, double b) {
-            return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(at(rho, a), at(rho, (a + b) / 2), at(rho, b)).Value()).Edge();
+        auto arc = [&](double rho, double a0, double a1) {
+            return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(at(rho, a0), at(rho, (a0 + a1) / 2), at(rho, a1)).Value()).Edge();
         };
-        const double phiRoot = phi(t0), phiTip = phi(t1);
         for (int k = 0; k < z; ++k) {
             const double c = 2 * M_PI * k / z, next = 2 * M_PI * (k + 1) / z;
             if (rRoot < rb) wire.Add(BRepBuilderAPI_MakeEdge(at(rRoot, c - phiRoot), at(rb, c - phiRoot)).Edge());
-            wire.Add(flank(c, -1));                          // right flank, root to tip
+            wire.Add(flank(c, -1));
             wire.Add(arc(rTip, c - phiTip, c + phiTip));
-            wire.Add(TopoDS::Edge(flank(c, +1).Reversed()));  // left flank: built root to tip, walked tip to root
+            wire.Add(TopoDS::Edge(flank(c, +1).Reversed()));
             if (rRoot < rb) wire.Add(BRepBuilderAPI_MakeEdge(at(rb, c + phiRoot), at(rRoot, c + phiRoot)).Edge());
             wire.Add(arc(rRoot, c + phiRoot, next - phiRoot));
         }
-        if (!wire.IsDone()) return failed("The gear's outline could not be made.");
-        BRepBuilderAPI_MakeFace profile(wire.Wire(), true);
-        if (!profile.IsDone()) return failed("The gear's section could not be made.");
-        // Straight teeth: a prism; helical: turned by length x tan(helix) / r over the length.
-        const double twistDeg = std::tan(helixDeg * M_PI / 180) * length / r * 180 / M_PI;
-        QString why;
-        TopoDS_Shape gear = std::abs(twistDeg) < 1e-9
-                                ? BRepPrimAPI_MakePrism(profile.Face(), gp_Vec(zDir) * length).Shape()
-                                : twistedExtrusion(profile.Face(), gp_Vec(zDir) * length, twistDeg, 1.0, &why, false);
-        if (gear.IsNull()) return failed(why.isEmpty() ? QString("The teeth could not be made.") : why);
-        const gp_Ax2 frame(base, zDir, xDir);
-        TopoDS_Shape gaps;
-        if (shaft) {  // what is around the teeth, out to beyond the face
-            const TopoDS_Shape around = BRepPrimAPI_MakeCylinder(frame, R * 1.05 + m, length).Shape();
-            gaps = BRepAlgoAPI_Cut(around, gear).Shape();
-        } else {      // the teeth's spaces beyond the hole
-            const TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(frame, R, length).Shape();
-            gaps = BRepAlgoAPI_Cut(gear, hole).Shape();
+        if (!wire.IsDone()) return fail("The gear's outline could not be made.");
+        BRepBuilderAPI_MakeFace face(wire.Wire(), true);
+        if (!face.IsDone()) return fail("The gear's section could not be made.");
+        return face.Face();
+    } catch (const Standard_Failure& e) {
+        return fail(QString("The gear's outline failed: %1").arg(e.GetMessageString()));
+    }
+}
+
+/// An annulus (rIn..rOut) in the frame's plane, extruded by `length` along its normal (0: the face itself).
+TopoDS_Shape ringOf(const gp_Ax3& frame, double rIn, double rOut, double length) {
+    const gp_Ax2 ax(frame.Location(), frame.Direction(), frame.XDirection());
+    const TopoDS_Face outer = BRepBuilderAPI_MakeFace(gp_Pln(frame), BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(gp_Circ(ax, rOut)).Edge()).Wire()).Face();
+    const TopoDS_Face inner = BRepBuilderAPI_MakeFace(gp_Pln(frame), BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(gp_Circ(ax, rIn)).Edge()).Wire()).Face();
+    TopoDS_Shape ring = BRepAlgoAPI_Cut(outer, inner).Shape();
+    if (length > 0) ring = BRepPrimAPI_MakePrism(ring, gp_Vec(frame.Direction()) * length).Shape();
+    return ring;
+}
+
+}  // namespace
+
+TopoDS_Shape gearTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& input, const GearParams& g, QString* error,
+                       GearInfo* info) {
+    auto failed = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (input.IsNull()) return failed("Click a circle, a disk or a cylindrical face.");
+    if (g.teeth < 6) return failed("A gear needs 6 teeth at least.");
+    if (g.pressureDeg <= 0 || g.pressureDeg >= 45) return failed("The pressure angle must be between 0 and 45 degrees.");
+    if (std::abs(g.helixDeg) >= 80) return failed("The helix angle must be under 80 degrees.");
+    if (g.addendum <= 0 || g.dedendum <= 0) return failed("The addendum and the dedendum must be positive.");
+    // The pitch circle: the circle, the disk's rim, the cylinder; a hole (inner teeth) or not.
+    gp_Ax3 frame;
+    double r = 0, length = 0;
+    bool hole = false, flat = true;
+    try {
+        if (input.ShapeType() == TopAbs_EDGE) {
+            BRepAdaptor_Curve c(TopoDS::Edge(input));
+            if (c.GetType() != GeomAbs_Circle) return failed("The edge must be a circle.");
+            const gp_Circ circle = c.Circle();
+            frame = gp_Ax3(circle.Position());
+            r = circle.Radius();
+        } else if (input.ShapeType() == TopAbs_FACE) {
+            const TopoDS_Face& face = TopoDS::Face(input);
+            BRepAdaptor_Surface surface(face);
+            if (surface.GetType() == GeomAbs_Cylinder) {
+                flat = false;
+                const gp_Cylinder cylinder = surface.Cylinder();
+                r = cylinder.Radius();
+                const gp_Ax1 axis = cylinder.Axis();
+                // A shaft (the outward normal away from the axis) or a hole (towards it).
+                const double um = (surface.FirstUParameter() + surface.LastUParameter()) / 2,
+                             vm = (surface.FirstVParameter() + surface.LastVParameter()) / 2;
+                gp_Pnt mid;
+                gp_Vec du, dv;
+                surface.D1(um, vm, mid, du, dv);
+                gp_Vec normal = du.Crossed(dv);
+                if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+                const gp_Lin axisLine(axis);
+                const gp_Vec radial(ElCLib::Value(ElCLib::Parameter(axisLine, mid), axisLine), mid);
+                hole = normal.Dot(radial) < 0;
+                double z0 = 1e300, z1 = -1e300;
+                for (TopExp_Explorer ex(face, TopAbs_VERTEX); ex.More(); ex.Next()) {
+                    const double z = gp_Vec(axis.Location(), BRep_Tool::Pnt(TopoDS::Vertex(ex.Current()))).Dot(gp_Vec(axis.Direction()));
+                    z0 = std::min(z0, z), z1 = std::max(z1, z);
+                }
+                if (z1 - z0 < 1e-12) return failed("The face has no length along its axis.");
+                length = g.length > 0 && g.length < z1 - z0 ? g.length : z1 - z0;
+                frame = gp_Ax3(axis.Location().Translated(gp_Vec(axis.Direction()) * z0), axis.Direction(), gp_Dir(radial));
+            } else if (surface.GetType() == GeomAbs_Plane) {  // a disk: its outer circle
+                const TopoDS_Wire outer = BRepTools::OuterWire(face);
+                TopExp_Explorer ex(outer, TopAbs_EDGE);
+                if (!ex.More()) return failed("The face has no outline.");
+                BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+                ex.Next();
+                if (c.GetType() != GeomAbs_Circle || ex.More()) return failed("The planar face must be a disk (a circle around it).");
+                frame = gp_Ax3(c.Circle().Position());
+                r = c.Circle().Radius();
+            } else {
+                return failed("The face must be a cylinder or a disk.");
+            }
+        } else {
+            return failed("Click a circle, a disk or a cylindrical face.");
         }
-        if (gaps.IsNull()) return failed("The spaces between the teeth could not be made.");
-        BRepAlgoAPI_Cut cut(shape, gaps);
-        if (!cut.IsDone()) return failed("The teeth could not be cut.");
-        return cut.Shape();
+    } catch (const Standard_Failure& e) {
+        return failed(QString("The circle could not be read: %1").arg(e.GetMessageString()));
+    }
+    // The teeth around the pitch circle: module m = 2r / z; tips at r + (addendum + shift) m, roots at
+    // r - (dedendum - shift) m; the tooth thickness on the pitch circle pi m / 2 + 2 shift m tan(alpha) - backlash.
+    const int z = g.teeth;
+    const double m = 2 * r / z, alpha = g.pressureDeg * M_PI / 180;
+    const double x = hole ? -g.shift : g.shift;
+    const double rTip = r + (g.addendum + x) * m, rRoot = r - (g.dedendum - x) * m;
+    const double thickness = M_PI * m / 2 + 2 * x * m * std::tan(alpha) - g.backlash;
+    if (info) {
+        info->module = m;
+        info->pitchDiameter = 2 * r;
+        info->tipDiameter = hole ? 2 * (r - (g.addendum + g.shift) * m) : 2 * rTip;
+        info->rootDiameter = hole ? 2 * (r + (g.dedendum - g.shift) * m) : 2 * rRoot;
+    }
+    QString why;
+    try {
+        // Inner teeth: the spaces are outer teeth (tips at the inner gear's roots, thickness: its space).
+        const double spaceTip = r + (g.dedendum - g.shift) * m, spaceRoot = r - (g.addendum + g.shift) * m;
+        const TopoDS_Face profile = hole ? gearProfile(frame, z, r, alpha, spaceTip, spaceRoot - 0.3 * m,
+                                                       M_PI * m / 2 - 2 * g.shift * m * std::tan(alpha) + g.backlash, &why)
+                                         : gearProfile(frame, z, r, alpha, rTip, rRoot, thickness, &why);
+        if (profile.IsNull()) return failed(why);
+        if (flat && shape.IsNull()) {  // a circle alone: its toothed outline
+            return BRepTools::OuterWire(profile);
+        }
+        // Straight teeth: a prism; helical: turned by length x tan(helix) / r.
+        TopoDS_Shape teeth = profile;
+        if (!flat) {
+            const double twistDeg = std::tan(g.helixDeg * M_PI / 180) * length / r * 180 / M_PI;
+            teeth = std::abs(twistDeg) < 1e-9 ? BRepPrimAPI_MakePrism(profile, gp_Vec(frame.Direction()) * length).Shape()
+                                              : twistedExtrusion(profile, gp_Vec(frame.Direction()) * length, twistDeg, 1.0, &why, false);
+            if (teeth.IsNull()) return failed(why.isEmpty() ? QString("The teeth could not be made.") : why);
+        }
+        if (flat && input.ShapeType() == TopAbs_EDGE) return BRepTools::OuterWire(profile);  // (an edge of something)
+        // Where the teeth are: a ring around the pitch circle; the shape keeps what is inside / outside it.
+        const double inner = hole ? spaceRoot - 0.2 * m : rRoot - 0.2 * m, outer = hole ? spaceTip + 0.2 * m : rTip + 0.2 * m;
+        const TopoDS_Shape ring = ringOf(frame, inner, outer, flat ? 0 : length);
+        const TopoDS_Shape toothed = hole ? BRepAlgoAPI_Cut(ring, teeth).Shape() : BRepAlgoAPI_Common(teeth, ring).Shape();
+        const TopoDS_Shape kept = BRepAlgoAPI_Cut(shape.IsNull() ? input : shape, ring).Shape();
+        BRepAlgoAPI_Fuse fuse(kept, toothed);
+        if (!fuse.IsDone()) return failed("The teeth could not be joined to the shape.");
+        fuse.SimplifyResult();
+        return fuse.Shape();
     } catch (const Standard_Failure& e) {
         return failed(QString("The gear failed: %1").arg(e.GetMessageString()));
+    }
+}
+
+TopoDS_Shape rackTeeth(const TopoDS_Shape& shape, const TopoDS_Shape& faceShape, const TopoDS_Shape& along, const GearParams& g,
+                       double module, QString* error, GearInfo* info) {
+    auto failed = [&](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return failed("Click the planar face to cut the teeth in.");
+    if (module <= 0) return failed("The module must be positive.");
+    const TopoDS_Face& face = TopoDS::Face(faceShape);
+    BRepAdaptor_Surface surface(face);
+    if (surface.GetType() != GeomAbs_Plane) return failed("The face must be planar.");
+    gp_Dir normal = surface.Plane().Axis().Direction();
+    if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+    // The row of teeth: along the edge given, else the face's longest edge.
+    gp_Dir row;
+    {
+        TopoDS_Edge best;
+        double longest = -1;
+        for (TopExp_Explorer ex(along.IsNull() ? faceShape : along, TopAbs_EDGE); ex.More(); ex.Next()) {
+            BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+            if (c.GetType() != GeomAbs_Line) continue;
+            const double l = GCPnts_AbscissaPoint::Length(c);
+            if (l > longest) longest = l, best = TopoDS::Edge(ex.Current());
+        }
+        if (best.IsNull()) return failed("No straight edge gives the direction of the teeth.");
+        row = BRepAdaptor_Curve(best).Line().Direction();
+    }
+    if (std::abs(gp_Vec(row).Dot(gp_Vec(normal))) > 1e-6) return failed("The direction must lie in the face.");
+    const gp_Dir across = normal.Crossed(row);
+    // The face's extent along the row and across it.
+    Bnd_Box box;
+    BRepBndLib::Add(face, box);
+    double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+    gp_Pnt origin = BRep_Tool::Pnt(TopExp::FirstVertex(TopoDS::Edge(TopExp_Explorer(face, TopAbs_EDGE).Current())));
+    for (TopExp_Explorer ex(face, TopAbs_VERTEX); ex.More(); ex.Next()) {
+        const gp_Vec v(origin, BRep_Tool::Pnt(TopoDS::Vertex(ex.Current())));
+        x0 = std::min(x0, v.Dot(gp_Vec(row))), x1 = std::max(x1, v.Dot(gp_Vec(row)));
+        y0 = std::min(y0, v.Dot(gp_Vec(across))), y1 = std::max(y1, v.Dot(gp_Vec(across)));
+    }
+    const double m = module, alpha = g.pressureDeg * M_PI / 180, p = M_PI * m, t = std::tan(alpha);
+    const double ha = (g.addendum + g.shift) * m, hf = (g.dedendum - g.shift) * m;
+    const double s = p / 2 + 2 * g.shift * m * t - g.backlash;  // the tooth thickness on the pitch line
+    if (info) {
+        info->module = m;
+        info->pitchDiameter = 0;
+        info->tipDiameter = ha;
+        info->rootDiameter = hf;
+    }
+    if (s - 2 * ha * t <= 0) return failed("The teeth come to a point (a smaller addendum or less shift).");
+    if (p - s - 2 * hf * t <= 0) return failed("The teeth touch at their roots (a smaller dedendum).");
+    // The outline across the row: from the face's start, teeth every pitch (in the plane row / normal), then extruded
+    // across the face; the face itself is the pitch line.
+    auto pt = [&](double u, double h) { return origin.Translated(gp_Vec(row) * u + gp_Vec(normal) * h + gp_Vec(across) * y0); };
+    try {
+        BRepBuilderAPI_MakePolygon poly;
+        const double base = -hf - 0.5 * m;
+        poly.Add(pt(x0, base));
+        poly.Add(pt(x1, base));
+        poly.Add(pt(x1, -hf));
+        std::vector<gp_Pnt> top;
+        for (double c = x1 - p / 2; c - (s / 2 + hf * t) > x0 - 1e-9; c -= p) {  // teeth centered every pitch, from the end
+            if (c + s / 2 + hf * t > x1 + 1e-9) continue;
+            top.push_back(pt(c + s / 2 + hf * t, -hf));
+            top.push_back(pt(c + s / 2 - ha * t, ha));
+            top.push_back(pt(c - s / 2 + ha * t, ha));
+            top.push_back(pt(c - s / 2 - hf * t, -hf));
+        }
+        if (top.empty()) return failed("The face is shorter than one tooth.");
+        for (const gp_Pnt& q : top) poly.Add(q);
+        poly.Add(pt(x0, -hf));
+        poly.Close();
+        const TopoDS_Face profile = BRepBuilderAPI_MakeFace(poly.Wire(), true).Face();
+        const TopoDS_Shape teeth = BRepPrimAPI_MakePrism(profile, gp_Vec(across) * (y1 - y0)).Shape();
+        // The slab of the teeth (from below the roots to above the tips, over the face): taken out, the teeth put in.
+        BRepBuilderAPI_MakePolygon slabOutline(pt(x0, -hf - 0.2 * m), pt(x1, -hf - 0.2 * m), pt(x1, ha + 0.2 * m),
+                                               pt(x0, ha + 0.2 * m), true);
+        const TopoDS_Shape slab = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(slabOutline.Wire(), true).Face(),
+                                                        gp_Vec(across) * (y1 - y0)).Shape();
+        const TopoDS_Shape kept = BRepAlgoAPI_Cut(shape, slab).Shape();
+        const TopoDS_Shape toothed = BRepAlgoAPI_Common(teeth, slab).Shape();
+        BRepAlgoAPI_Fuse fuse(kept, toothed);
+        if (!fuse.IsDone()) return failed("The teeth could not be joined to the shape.");
+        fuse.SimplifyResult();
+        return fuse.Shape();
+    } catch (const Standard_Failure& e) {
+        return failed(QString("The rack failed: %1").arg(e.GetMessageString()));
     }
 }
 

@@ -6130,10 +6130,10 @@
   }
  },
  "Gear teeth": {
-  "about": "Involute gear teeth cut into a cylindrical face: a shaft gets outer teeth, a hole inner teeth (found by itself). The face's radius is the tip circle, so the module follows from the number of teeth (shown under the values with the pitch diameter). Pressure angle 20 degrees by default; a helix angle makes helical teeth; over the whole face, or the length given from its lower end. The object is changed in place (or a copy is made).",
+  "about": "Involute gear teeth on a pitch circle: two gears whose pitch circles touch mesh (with the same module). The circle can be a circle (its toothed outline), a disk (a toothed face) or a cylindrical face (a shaft: outer teeth added beyond it and cut into it; a hole: inner teeth). The module comes from the circle and the number of teeth (module = pitch diameter / teeth): draw meshing circles in the ratio of their teeth. Rack: teeth on a planar face (its pitch line), along an edge (else its longest one), of the module given. Addendum and dedendum (in modules: 1 and 1.25 standard), profile shift (in modules: needed below 17 teeth), backlash (a length). The module and the diameters are shown, and kept with the object (Info).",
   "tabs": {
-   "": {
-    "text": "Click the cylindrical face, give the number of teeth.",
+   "Gear": {
+    "text": "Click the circle (pitch circle), give the number of teeth.",
     "example": [
      {
       "op": "New primitive",
@@ -6154,20 +6154,31 @@
        "teeth": 20,
        "helix": 20
       },
-      "open": true
+      "open": true,
+      "tab": "Gear"
      }
     ],
-    "caption": "A wheel 2 across with 20 helical teeth (helix angle 20 degrees)."
+    "caption": "A wheel 2 across (its pitch circle) with 20 helical teeth."
+   },
+   "Rack": {
+    "text": "Click the planar face (the pitch line), give the module."
    }
   },
   "fields": {
-   "face": "A cylindrical face: a shaft (outer teeth) or a hole (inner teeth). Its radius is the tip circle."
+   "face": "The pitch circle: a circle, a disk or a cylindrical face (a shaft or a hole).",
+   "rackFace": "The planar face: its plane is the pitch line.",
+   "along": "Optional: a straight edge along the row of teeth (else the face's longest edge)."
   },
   "values": {
    "teeth": "The number of teeth.",
-   "pressure": "The pressure angle, in degrees (20 is the standard).",
-   "helix": "0: straight teeth; otherwise the helix angle of helical teeth, in degrees (its sign: the hand).",
-   "length": "0: the whole face; otherwise that length from its lower end."
+   "helix": "0: straight teeth; otherwise the helix angle of helical teeth (cylinders).",
+   "length": "0: the whole face; otherwise that length from its lower end (cylinders).",
+   "module": "The size of the teeth (a rack): pitch = pi x module.",
+   "pressure": "The pressure angle, in degrees (20 standard).",
+   "addendum": "How far the teeth go beyond the pitch circle, in modules (1 standard).",
+   "dedendum": "How deep the roots go inside it, in modules (1.25 standard).",
+   "shift": "The profile shift, in modules: positive, thicker and longer teeth (needed below 17 teeth).",
+   "backlash": "The play between meshing teeth (a length): the teeth thinner by it."
   }
  },
  "Taper faces": {

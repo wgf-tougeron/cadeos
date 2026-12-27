@@ -685,6 +685,7 @@ private:
     gp_Trsf myDragFrom;                  // its placement when grabbed
     QString myDragReport;                // what the solver said last
     bool myClosingDrag = false;
+    QJsonArray myOpResultLines;  // the operation's output values ([label, value]): kept with what it makes
     std::set<qint64> myInputsKept;  // inputs of the parametric operation being validated: ghosts when deleted
     // Play assembly: the motors driven along time, the assembly solved at each instant.
     class QTimer* myPlayTimer = nullptr;

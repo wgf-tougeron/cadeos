@@ -9132,14 +9132,16 @@ Part* MainWindow::wholePartOf(const TopoDS_Shape& shape) const {
 void MainWindow::applyInPlace() {
     DLOG_SLOW("MainWindow::applyInPlace");
     clearOpResult();
+    const QJsonArray lines = myOpResultLines;  // (its output values: kept with the object, Info shows them)
     for (const auto& [part, shape] : myInPlace) {
         Part* p = part;
         const TopoDS_Shape result = ownGeometry(shape, p);  // (not shared with its tools)
-        refreshGeometry(p, [p, result] {
+        refreshGeometry(p, [p, result, lines] {
             p->placement = gp_Trsf();
             p->kind = kindFor(result);
             p->sourceFile.clear();
             p->setShape(result);
+            if (!lines.isEmpty() && p->kind != PrimKind::Analysis) p->analysis = QJsonObject{{"lines", lines}};
         });
     }
     removeParts(myInPlaceDeleted);  // (by uid: one may go with another, issue 216)
@@ -9740,6 +9742,7 @@ void MainWindow::commitOpResult() {
     part->display = myOpResultDisplay;  // its own display, not the preview's
     part->deflection = 0;               // the default precision, not the preview's
     if (myOp == Op::LibraryImport) applyLibraryLook(*part);  // (the entry's colors)
+    if (!myOpResultLines.isEmpty() && part->analysis.isEmpty()) part->analysis = QJsonObject{{"lines", myOpResultLines}};
     const QString given = myOpPanel ? myOpPanel->resultName() : QString();
     part->name = !given.isEmpty()           ? given
                  : myOpBaseName.isEmpty() ? QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind])
@@ -10424,13 +10427,24 @@ void MainWindow::startOp(Op op) {
             p->addNumber(-1, "length", "Length", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
             p->addOption(-1, "leftHanded", "Left-handed");
             break;
-        case Op::Gear:  // in place: involute gear teeth cut into a shaft or a hole
-            p->addField(-1, single("face", "Face", "click a cylindrical face (a shaft or a hole)", TopAbs_FACE));
-            p->addInteger(-1, "teeth", "Teeth", 20);
+        case Op::Gear: {  // involute teeth on a pitch circle (Gear) or on a planar face (Rack)
+            const int gearTab = p->addTab("Gear");
+            p->addField(gearTab, F{"face", "Circle", "click a circle, a disk or a cylindrical face (its pitch circle)", K::Single,
+                                   {TopAbs_EDGE, TopAbs_FACE}, TopAbs_FACE});
+            p->addInteger(gearTab, "teeth", "Teeth", 20);
+            p->addNumber(gearTab, "helix", "Helix angle (\u00b0)", 0, -1e12, 1e12, 6, 5);
+            p->addNumber(gearTab, "length", "Length", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
+            const int rackTab = p->addTab("Rack");
+            p->addField(rackTab, single("rackFace", "Face", "click the planar face (its pitch line)", TopAbs_FACE));
+            p->addField(rackTab, F{"along", "Direction", "optional: a straight edge along the teeth row", K::Single, {TopAbs_EDGE}, TopAbs_EDGE});
+            p->addNumber(rackTab, "module", "Module", prim::baseSize() / 20, -1e12, 1e12, 6, prim::baseSize() / 100);
             p->addNumber(-1, "pressure", "Pressure angle (\u00b0)", 20, -1e12, 1e12, 6, 1);
-            p->addNumber(-1, "helix", "Helix angle (\u00b0)", 0, -1e12, 1e12, 6, 5);
-            p->addNumber(-1, "length", "Length", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
+            p->addNumber(-1, "addendum", "Addendum", 1, -1e12, 1e12, 6, 0.05);
+            p->addNumber(-1, "dedendum", "Dedendum", 1.25, -1e12, 1e12, 6, 0.05);
+            p->addNumber(-1, "shift", "Profile shift", 0, -1e12, 1e12, 6, 0.05);
+            p->addNumber(-1, "backlash", "Backlash", 0, -1e12, 1e12, 6, prim::baseSize() / 1000);
             break;
+        }
         case Op::Hollow:  // in place: a solid hollowed out, faces left open
             p->addField(-1, single("solid", "Solid", "click the solid", TopAbs_SOLID));
             p->addField(-1, F{"open", "Open faces", "optional: click the faces to leave open", K::Set, {TopAbs_FACE}, TopAbs_FACE});
@@ -11812,6 +11826,7 @@ void MainWindow::updateOpNow() {
     QString analysis;  // an analysis's result (Curvature, Continuity): shown as a measured value, nothing made
     QString analysisNote;  // a result's note (a mate: the freedom left), shown with it
     QList<QPair<QString, QString>> analysisLines;  // an analysis's values, one line each (copy buttons)
+    myOpResultLines = QJsonArray();
     bool analysisQuiet = false;                    // an analysis drawn, nothing to say
     QString resultCopy;  // a measured value, every digit (the result's copy button)
     QStringList extra;
@@ -12558,26 +12573,53 @@ void MainWindow::updateOpNow() {
         }
         case Op::Gear: {
             myInPlace.clear();
-            const TopoDS_Shape face = p->shape("face");
-            if (face.IsNull()) {
-                need = "Click a cylindrical face.";
+            const bool rack = tab == 1;
+            const TopoDS_Shape input = p->shape(rack ? "rackFace" : "face");
+            if (input.IsNull()) {
+                need = rack ? "Click the planar face." : "Click a circle, a disk or a cylindrical face.";
                 break;
             }
             int index = 0;
-            Part* owner = subShapeOwner(face, index);
+            Part* owner = wholePartOf(input);
+            const bool whole = owner != nullptr;
+            if (!owner) owner = subShapeOwner(input, index);
             if (!owner) {
-                error = "The face must be of an object.";
+                error = "It must be of an object.";
                 break;
             }
-            QString note;
-            const TopoDS_Shape result = build::gearTeeth(owner->shape, face, int(p->number("teeth")), p->number("pressure"),
-                                                         p->number("helix"), p->number("length"), &error, &note);
+            build::GearParams g;
+            g.teeth = int(p->number("teeth"));
+            g.pressureDeg = p->number("pressure");
+            g.helixDeg = p->number("helix");
+            g.length = p->number("length");
+            g.addendum = p->number("addendum");
+            g.dedendum = p->number("dedendum");
+            g.shift = p->number("shift");
+            g.backlash = p->number("backlash");
+            build::GearInfo info;
+            // An edge of a bigger object (a sketch's circle): a new object, the toothed outline; otherwise in place.
+            const bool alone = !rack && input.ShapeType() == TopAbs_EDGE && !whole;
+            const TopoDS_Shape result = rack ? build::rackTeeth(owner->shape, input, p->shape("along"), g, p->number("module"), &error, &info)
+                                             : build::gearTeeth(alone ? TopoDS_Shape() : owner->shape, input, g, &error, &info);
             if (result.IsNull()) break;
-            analysisNote = note;
-            myInPlace.emplace_back(owner, build::simplest(result));
+            auto value = [](double v) {  // (at most 4 decimals)
+                QString t = QString::number(v, 'f', 4);
+                while (t.contains('.') && (t.endsWith('0') || t.endsWith('.'))) t.chop(1);
+                return t;
+            };
+            analysisLines << QPair<QString, QString>{"Module", value(info.module)};
+            if (rack) {
+                analysisLines << QPair<QString, QString>{"Addendum", value(info.tipDiameter)}
+                              << QPair<QString, QString>{"Dedendum", value(info.rootDiameter)};
+            } else {
+                analysisLines << QPair<QString, QString>{"Pitch diameter", value(info.pitchDiameter)}
+                              << QPair<QString, QString>{"Tip diameter", value(info.tipDiameter)}
+                              << QPair<QString, QString>{"Root diameter", value(info.rootDiameter)};
+            }
+            if (!alone) myInPlace.emplace_back(owner, build::simplest(result));
             shape = build::simplest(result);
             kind = kindFor(shape);
-            baseName = "Gear";
+            baseName = rack ? "Rack" : "Gear";
             break;
         }
         case Op::Hollow: {
@@ -14343,7 +14385,11 @@ void MainWindow::updateOpNow() {
     }
     if (myOp != Op::ClosestPoints && !myOpWarning.isEmpty()) p->setWarning("Warning: " + myOpWarning);  // in the trouble color
     else if (myOp == Op::ClosestPoints) p->setResult(need, resultCopy);
+    else if (!analysisLines.isEmpty()) p->setResultLines(analysisLines);  // (its output values: the gear's module...)
+    else if (!analysisNote.isEmpty()) p->setResult(analysisNote);
     else p->setStatus(QString(), false);
+    myOpResultLines = QJsonArray();  // kept with the object made / changed (Info shows them)
+    for (const auto& [label, value] : analysisLines) myOpResultLines.append(QJsonArray{label, value});
     if (myOp != Op::Compound && myOp != Op::ClosestPoints) {  // the simplest type (an explicit New compound stays one)
         const TopoDS_Shape simple = build::simplest(shape);
         if (!simple.IsSame(shape)) kind = kindFor(simple);
@@ -18926,8 +18972,7 @@ void MainWindow::updateInfo() {
         measures.rows.emplace_back(p->name.toHtmlEscaped(), copyable(num(value)) + unit);
     }
     // Analyses kept (Curvature, Continuity, Mass properties): their values, as the panel gave them.
-    for (const Part* p : parts) {
-        if (p->kind != PrimKind::Analysis) continue;
+    for (const Part* p : parts) {  // (and any object's output values: a gear's module...)
         const QJsonArray rows = p->analysis["lines"].toArray();
         if (rows.isEmpty()) continue;
         analyses.rows.emplace_back(p->name.toHtmlEscaped(), QString());

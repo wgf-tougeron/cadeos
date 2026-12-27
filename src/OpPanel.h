@@ -238,7 +238,7 @@ public:
     void setStatus(const QString& text, bool error);
     void setResult(const QString& text, const QString& copy = QString());  // a measured value: plain, bold, selectable
     /// Results, one line each: "label: value" and a copy button (the value); bold, selectable.
-    void setResultLines(const QList<QPair<QString, QString>>& lines);
+    void setResultLines(const QList<QPair<QString, QString>>& lines, const QStringList& copies = {});
     /// A number as results show it: at most 4 digits after the point (trailing zeros dropped).
     static QString number4(double value);
     bool statusIsResult() const { return myStatusResult; }  // the status is a measured value, not something missing
