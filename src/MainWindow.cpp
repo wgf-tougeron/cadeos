@@ -12664,7 +12664,6 @@ void MainWindow::updateOpNow() {
         case Op::MateFix:
         case Op::MateGear:
         case Op::MateRack: {
-            baseName = myOp == Op::MateGear ? "Gear" : myOp == Op::MateRack ? "Rack" : "Mate";
             if ((myOp == Op::MateGear || myOp == Op::MateRack) && !p->shape("first").IsNull() &&
                 assembly::geomOf(p->shape("first")).type != assembly::Geom::Type::Axis) {
                 error = "The gear: its axis (a cylinder, a circle or a straight edge).";
@@ -12678,6 +12677,7 @@ void MainWindow::updateOpNow() {
             }
             const TopoDS_Shape first = p->shape("first"), second = p->shape("second");
             const int mk = myOp == Op::Mate ? p->choice("kind") : mateKindOf(myOp);
+            baseName = assembly::kindName(assembly::Kind(mk));  // (Fix_1, Concentric_1, Gear_1...)
             const bool fix = mk == 6;
             if (first.IsNull()) {
                 need = fix ? "Click the part to fix." : "Click a face, an edge or a vertex of the first part.";
@@ -13286,7 +13286,7 @@ void MainWindow::updateOpNow() {
         }
         case Op::MotorRotation:
         case Op::MotorTranslation: {
-            baseName = "Motor";
+            baseName = myOp == Op::MotorRotation ? "RotationMotor" : "TranslationMotor";
             const TopoDS_Shape first = p->shape("first"), axis = p->shape("axis");
             if (first.IsNull()) {
                 need = "Click the part the motor moves.";
@@ -17783,6 +17783,7 @@ void MainWindow::updateOrientationSelected() {
 }
 
 void MainWindow::onTreeSelectionChanged() {
+    updateMateMarker();  // (a mate selected: what it holds, in fluorescent wireframe)
     if (mySketching && mySketchTool == SketchTool::Project && !myLoading && !mySyncing)  // projected at once
         QTimer::singleShot(0, this, [this] {
             if (mySketching && mySketchTool == SketchTool::Project && projectSelectionIntoSketch())

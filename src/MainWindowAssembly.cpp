@@ -16,6 +16,9 @@
 #include <AIS_InteractiveContext.hxx>
 #include <V3d_View.hxx>
 #include "OpPanel.h"
+#include <AIS_Shape.hxx>
+#include <TopoDS_Compound.hxx>
+#include <BRep_Builder.hxx>
 #include "Expression.h"
 #include <set>
 
@@ -234,6 +237,7 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
             ctx->MoveTo(int(m->position().x() * myViewer->devicePixelRatioF()), int(m->position().y() * myViewer->devicePixelRatioF()),
                         myViewer->view(), Standard_False);
             Part* p = ctx->HasDetected() ? partOf(itemOf(ctx->DetectedInteractive())) : nullptr;
+            ctx->ClearDetected(Standard_True);  // (no hover outline left behind where it was)
             if (!p || p->kind == PrimKind::Mate || isOriginPart(p)) return true;
             bool fix = isLocked(p);
             for (const auto& up : myParts)
@@ -395,4 +399,39 @@ bool MainWindow::solveMatesAt(double t, QString* report) {
         *report = QString("t = %1 s: ").arg(t, 0, 'g', 6) + (ok ? said : "the mates do not hold here (" + said + ")") +
                   (problems.isEmpty() ? QString() : " " + problems.join("; "));
     return ok;
+}
+
+
+/// The selected mates and motors: the faces, edges, vertices they hold, in fluorescent yellow wireframe above
+/// everything (hidden objects' too), in the active view.
+void MainWindow::updateMateMarker() {
+    const auto& ctx = myViewer->context();
+    if (!myMateMarker.IsNull()) {
+        ctx->Remove(myMateMarker, Standard_False);
+        myMateMarker.Nullify();
+    }
+    TopoDS_Compound held;
+    BRep_Builder builder;
+    builder.MakeCompound(held);
+    bool any = false;
+    for (const Part* p : selectedParts()) {
+        if (p->kind != PrimKind::Mate || p->mate.isEmpty()) continue;
+        for (const char* key : {"a", "b"}) {
+            if (!p->mate.contains(key)) continue;
+            const TopoDS_Shape s = mateSubShape(p->mate[key].toObject(), nullptr);
+            if (s.IsNull()) continue;
+            builder.Add(held, s);
+            any = true;
+        }
+    }
+    if (any) {
+        const Quantity_Color fluo(0.85, 1.0, 0.0, Quantity_TOC_sRGB);
+        myMateMarker = new AIS_Shape(held);
+        myMateMarker->SetColor(fluo);
+        myMateMarker->SetWidth(4.0);
+        ctx->Display(myMateMarker, AIS_WireFrame, -1, Standard_False);  // (not selectable)
+        ctx->SetZLayer(myMateMarker, Graphic3d_ZLayerId_Topmost);
+        myViewer->showOnlyHere(myMateMarker);
+    }
+    ctx->UpdateCurrentViewer();
 }

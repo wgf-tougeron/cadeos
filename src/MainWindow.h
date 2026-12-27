@@ -799,6 +799,8 @@ private:
     /// but not in the tree until the operation is accepted.
     std::unique_ptr<Part> myOpResult;
     Handle(AIS_Shape) myHighlightMarker;  // inputs selected in the panel's lists (magenta)
+    Handle(AIS_Shape) myMateMarker;       // what the selected mates hold (fluorescent wireframe, hidden ones too)
+    void updateMateMarker();
     QString myOpBaseName;  // name prefix of the result (empty: the kind's name)
 
     /// Removes the preview of the current operation's result, if any.
