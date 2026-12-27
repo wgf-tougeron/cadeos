@@ -2043,6 +2043,36 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
+        case Icon::Rack: {  // a toothed bar
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "...kkk..kkk..kkk..kkk...",
+                "...kdk..kdk..kdk..kdk...",
+                "..kdddkkdddkkdddkkdddk..",
+                "..kddddddddddddddddddk..",
+                "..kddddddddddddddddddk..",
+                "..kddddddddddddddddddk..",
+                "..kddddddddddddddddddk..",
+                "..kddddddddddddddddddk..",
+                "..kddddddddddddddddddk..",
+                "..kddddddddddddddddddk..",
+                "..kkkkkkkkkkkkkkkkkkkk..",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::Taper: {
             static const char* const rows[kSize] = {
                 "........................",

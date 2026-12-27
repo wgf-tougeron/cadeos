@@ -1152,6 +1152,9 @@ private:
 
     // Help
     void showMouseControls();
+    void showDemos();  // Help > Demos
+    bool playDemo(const QString& name, QString& error);
+    qint64 stepResult(const QJsonObject& result) const;
     void showAbout();
 
     // Tree <-> 3D view selection sync

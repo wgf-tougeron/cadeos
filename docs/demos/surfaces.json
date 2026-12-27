@@ -1,0 +1,516 @@
+{
+ "title": "Surfaces",
+ "text": "An airplane from curves and fillings: a fuselage lofted through elliptic sections (New curve: x = a cos t, y = b sin t), wings, tail and fin filled between NACA 0012 profiles (New curve with the airfoil's formula), the wings and the tail mirrored.",
+ "steps": [
+  {
+   "op": "New point",
+   "name": "S0",
+   "folder": "Construction",
+   "values": {
+    "x": 0.0,
+    "y": 0,
+    "z": 0.0
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Section_1",
+   "folder": "Sections",
+   "inputs": {
+    "origin": [
+     "$1"
+    ],
+    "xDir": [
+     "OY"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.06*cos(t)",
+    "fy": "0.06*sin(t)",
+    "t0": 0,
+    "t1": "2*pi",
+    "points": 40
+   }
+  },
+  {
+   "op": "New point",
+   "name": "S1",
+   "folder": "Construction",
+   "values": {
+    "x": 0.6,
+    "y": 0,
+    "z": 0.0
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Section_2",
+   "folder": "Sections",
+   "inputs": {
+    "origin": [
+     "$3"
+    ],
+    "xDir": [
+     "OY"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.38*cos(t)",
+    "fy": "0.4*sin(t)",
+    "t0": 0,
+    "t1": "2*pi",
+    "points": 40
+   }
+  },
+  {
+   "op": "New point",
+   "name": "S2",
+   "folder": "Construction",
+   "values": {
+    "x": 1.6,
+    "y": 0,
+    "z": 0.02
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Section_3",
+   "folder": "Sections",
+   "inputs": {
+    "origin": [
+     "$5"
+    ],
+    "xDir": [
+     "OY"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.62*cos(t)",
+    "fy": "0.68*sin(t)",
+    "t0": 0,
+    "t1": "2*pi",
+    "points": 40
+   }
+  },
+  {
+   "op": "New point",
+   "name": "S3",
+   "folder": "Construction",
+   "values": {
+    "x": 4.0,
+    "y": 0,
+    "z": 0.05
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Section_4",
+   "folder": "Sections",
+   "inputs": {
+    "origin": [
+     "$7"
+    ],
+    "xDir": [
+     "OY"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.7*cos(t)",
+    "fy": "0.76*sin(t)",
+    "t0": 0,
+    "t1": "2*pi",
+    "points": 40
+   }
+  },
+  {
+   "op": "New point",
+   "name": "S4",
+   "folder": "Construction",
+   "values": {
+    "x": 7.0,
+    "y": 0,
+    "z": 0.1
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Section_5",
+   "folder": "Sections",
+   "inputs": {
+    "origin": [
+     "$9"
+    ],
+    "xDir": [
+     "OY"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.6*cos(t)",
+    "fy": "0.66*sin(t)",
+    "t0": 0,
+    "t1": "2*pi",
+    "points": 40
+   }
+  },
+  {
+   "op": "New point",
+   "name": "S5",
+   "folder": "Construction",
+   "values": {
+    "x": 9.0,
+    "y": 0,
+    "z": 0.25
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Section_6",
+   "folder": "Sections",
+   "inputs": {
+    "origin": [
+     "$11"
+    ],
+    "xDir": [
+     "OY"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.3*cos(t)",
+    "fy": "0.36*sin(t)",
+    "t0": 0,
+    "t1": "2*pi",
+    "points": 40
+   }
+  },
+  {
+   "op": "New point",
+   "name": "S6",
+   "folder": "Construction",
+   "values": {
+    "x": 10.0,
+    "y": 0,
+    "z": 0.38
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Section_7",
+   "folder": "Sections",
+   "inputs": {
+    "origin": [
+     "$13"
+    ],
+    "xDir": [
+     "OY"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.08*cos(t)",
+    "fy": "0.1*sin(t)",
+    "t0": 0,
+    "t1": "2*pi",
+    "points": 40
+   }
+  },
+  {
+   "op": "New filling",
+   "tab": "Edges",
+   "name": "Fuselage",
+   "inputs": {
+    "edges": [
+     "$2",
+     "$4",
+     "$6",
+     "$8",
+     "$10",
+     "$12",
+     "$14"
+    ]
+   }
+  },
+  {
+   "op": "New point",
+   "name": "Wing_R",
+   "folder": "Construction",
+   "values": {
+    "x": 3.2,
+    "y": 0.55,
+    "z": -0.25
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Wing_root",
+   "folder": "Profiles",
+   "inputs": {
+    "origin": [
+     "$16"
+    ],
+    "xDir": [
+     "OX"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "2.0*t^2",
+    "fy": "0.6*2.0*(0.2969*t - 0.126*t*abs(t) - 0.3516*t^3*abs(t) + 0.2843*t^5*abs(t) - 0.1015*t^7*abs(t))",
+    "t0": -1,
+    "t1": 1,
+    "points": 40
+   }
+  },
+  {
+   "op": "New point",
+   "name": "Wing_T",
+   "folder": "Construction",
+   "values": {
+    "x": 4.4,
+    "y": 4.2,
+    "z": 0.05
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Wing_tip",
+   "folder": "Profiles",
+   "inputs": {
+    "origin": [
+     "$18"
+    ],
+    "xDir": [
+     "OX"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.8*t^2",
+    "fy": "0.6*0.8*(0.2969*t - 0.126*t*abs(t) - 0.3516*t^3*abs(t) + 0.2843*t^5*abs(t) - 0.1015*t^7*abs(t))",
+    "t0": -1,
+    "t1": 1,
+    "points": 40
+   }
+  },
+  {
+   "op": "New filling",
+   "tab": "Edges",
+   "name": "Wing",
+   "inputs": {
+    "edges": [
+     "$17",
+     "$19"
+    ]
+   }
+  },
+  {
+   "op": "Mirror",
+   "tab": "Plane",
+   "name": "Wing_mirrored",
+   "inputs": {
+    "shapes": [
+     "$20"
+    ],
+    "plane": [
+     "OZX"
+    ]
+   },
+   "values": {
+    "copy": true
+   }
+  },
+  {
+   "op": "New point",
+   "name": "Tail_R",
+   "folder": "Construction",
+   "values": {
+    "x": 8.6,
+    "y": 0.2,
+    "z": 0.3
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Tail_root",
+   "folder": "Profiles",
+   "inputs": {
+    "origin": [
+     "$22"
+    ],
+    "xDir": [
+     "OX"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.9*t^2",
+    "fy": "0.6*0.9*(0.2969*t - 0.126*t*abs(t) - 0.3516*t^3*abs(t) + 0.2843*t^5*abs(t) - 0.1015*t^7*abs(t))",
+    "t0": -1,
+    "t1": 1,
+    "points": 40
+   }
+  },
+  {
+   "op": "New point",
+   "name": "Tail_T",
+   "folder": "Construction",
+   "values": {
+    "x": 9.3,
+    "y": 1.6,
+    "z": 0.35
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Tail_tip",
+   "folder": "Profiles",
+   "inputs": {
+    "origin": [
+     "$24"
+    ],
+    "xDir": [
+     "OX"
+    ],
+    "yDir": [
+     "OZ"
+    ]
+   },
+   "values": {
+    "fx": "0.4*t^2",
+    "fy": "0.6*0.4*(0.2969*t - 0.126*t*abs(t) - 0.3516*t^3*abs(t) + 0.2843*t^5*abs(t) - 0.1015*t^7*abs(t))",
+    "t0": -1,
+    "t1": 1,
+    "points": 40
+   }
+  },
+  {
+   "op": "New filling",
+   "tab": "Edges",
+   "name": "Tail",
+   "inputs": {
+    "edges": [
+     "$23",
+     "$25"
+    ]
+   }
+  },
+  {
+   "op": "Mirror",
+   "tab": "Plane",
+   "name": "Tail_mirrored",
+   "inputs": {
+    "shapes": [
+     "$26"
+    ],
+    "plane": [
+     "OZX"
+    ]
+   },
+   "values": {
+    "copy": true
+   }
+  },
+  {
+   "op": "New point",
+   "name": "Fin_R",
+   "folder": "Construction",
+   "values": {
+    "x": 8.3,
+    "y": 0,
+    "z": 0.55
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Fin_root",
+   "folder": "Profiles",
+   "inputs": {
+    "origin": [
+     "$28"
+    ],
+    "xDir": [
+     "OX"
+    ],
+    "yDir": [
+     "OY"
+    ]
+   },
+   "values": {
+    "fx": "1.3*t^2",
+    "fy": "0.6*1.3*(0.2969*t - 0.126*t*abs(t) - 0.3516*t^3*abs(t) + 0.2843*t^5*abs(t) - 0.1015*t^7*abs(t))",
+    "t0": -1,
+    "t1": 1,
+    "points": "$28"
+   }
+  },
+  {
+   "op": "New point",
+   "name": "Fin_T",
+   "folder": "Construction",
+   "values": {
+    "x": 9.3,
+    "y": 0,
+    "z": 2.0
+   }
+  },
+  {
+   "op": "New curve",
+   "name": "Fin_tip",
+   "folder": "Profiles",
+   "inputs": {
+    "origin": [
+     "$30"
+    ],
+    "xDir": [
+     "OX"
+    ],
+    "yDir": [
+     "OY"
+    ]
+   },
+   "values": {
+    "fx": "0.55*t^2",
+    "fy": "0.6*0.55*(0.2969*t - 0.126*t*abs(t) - 0.3516*t^3*abs(t) + 0.2843*t^5*abs(t) - 0.1015*t^7*abs(t))",
+    "t0": -1,
+    "t1": 1,
+    "points": "$28"
+   }
+  },
+  {
+   "op": "New filling",
+   "tab": "Edges",
+   "name": "Fin",
+   "inputs": {
+    "edges": [
+     "$29",
+     "$31"
+    ]
+   }
+  }
+ ]
+}

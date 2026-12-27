@@ -2013,7 +2013,7 @@ void MainWindow::createActions() {
     assemblyAct(assemblyMenu, PI::JointBall, "Ball", Op::JointBall);
     assemblyMenu->addSeparator();
     assemblyAct(assemblyMenu, PI::Gear, "Gear mate", Op::MateGear);
-    assemblyAct(assemblyMenu, PI::Gear, "Rack mate", Op::MateRack);
+    assemblyAct(assemblyMenu, PI::Rack, "Rack mate", Op::MateRack);
     assemblyAct(assemblyMenu, PI::ConstraintAngle, "Rotation motor", Op::MotorRotation);
     assemblyAct(assemblyMenu, PI::ConstraintDistance, "Translation motor", Op::MotorTranslation);
     assemblyMenu->addSeparator();
@@ -2134,6 +2134,7 @@ void MainWindow::createActions() {
     // --- Help ---
     QMenu* helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("&Mouse controls", this, &MainWindow::showMouseControls);
+    helpMenu->addAction("&Demos", this, [this] { showDemos(); });
     helpMenu->addSeparator();
     helpMenu->addAction("&About Cadeos", this, &MainWindow::showAbout);
     helpMenu->addAction("About &Qt", qApp, &QApplication::aboutQt);

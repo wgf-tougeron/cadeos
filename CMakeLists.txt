@@ -52,6 +52,7 @@ add_executable(cadeos
   src/MainWindowAgent.cpp src/AgentServer.cpp src/AgentServer.h
   src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/ToolTabs.cpp src/ToolTabs.h
   docs/docs.qrc
+  docs/demos/demos.qrc
 )
 # The version shown by the application (splash screen, About, --version): the date of
 # the last commit, its number in that day and its short hash (2026-12-02.7 (5ecb6da)),

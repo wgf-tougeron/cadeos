@@ -12,6 +12,10 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <array>
+#include <QCoreApplication>
+#include <QStandardPaths>
+#include <QProcess>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -69,6 +73,128 @@ QJsonValue substitute(const QJsonValue& v, const std::vector<qint64>& made) {
 }
 }  // namespace
 
+/// What a step gave the steps after it ("$k"): the object it made, else the new version of what it changed.
+qint64 MainWindow::stepResult(const QJsonObject& result) const {
+    const QJsonArray objects = result["made"].toArray();
+    if (!objects.isEmpty()) return objects[0].toObject()["uid"].toInteger();
+    const QJsonArray changed = result["journal"].toObject()["changed"].toArray();
+    return changed.isEmpty() ? 0 : changed[0].toObject()["uid"].toInteger();
+}
+
+/// A demo (docs/demos/<name>.json: title, text, steps): its operations played in a folder Demos/<title> of the
+/// study (its steps' own folders inside), like Try it; one undo step.
+bool MainWindow::playDemo(const QString& name, QString& error) {
+    QFile f(":/docs/demos/" + name + ".json");
+    if (!f.open(QIODevice::ReadOnly)) {
+        error = "No demo " + name + ".";
+        return false;
+    }
+    const QJsonObject demo = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonArray steps = demo["steps"].toArray();
+    finishOperation(false);
+    QString root = "Demos/" + demo["title"].toString(name), why;
+    for (int n = 2; agentFolder(root, false, why); ++n) root = QString("Demos/%1 %2").arg(demo["title"].toString(name)).arg(n);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    beginUndoGroup();
+    pauseViews();
+    std::vector<qint64> made;
+    bool ok = true;
+    for (int i = 0; i < steps.size() && ok; ++i) {
+        QJsonObject args = substitute(steps[i], made).toObject();
+        args["folder"] = args.contains("folder") ? root + "/" + args["folder"].toString() : root;
+        args["help"] = true;  // (every operation, the hidden ones too)
+        const QJsonObject result = runAgentOperation(args, error);
+        if (result.isEmpty()) {
+            error = QString("Step %1 (%2): %3").arg(i + 1).arg(args["op"].toString(), error);
+            ok = false;
+            break;
+        }
+        made.push_back(stepResult(result));
+        statusBar()->showMessage(QString("Demo %1: step %2 / %3").arg(demo["title"].toString()).arg(i + 1).arg(steps.size()));
+        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    }
+    endUndoGroup();
+    resumeViews();
+    QApplication::restoreOverrideCursor();
+    if (!ok) return false;
+    if (QTreeWidgetItem* folder = agentFolder(root, false, why)) {  // seen: framed on it
+        Bnd_Box box;
+        std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
+            if (const Part* p = partOf(it); p && !p->shape.IsNull() && !p->ghost && p->lookIn(activeViewId()).visible) addToBox(p, box);
+            for (int k = 0; k < it->childCount(); ++k) walk(it->child(k));
+        };
+        walk(folder);
+        if (!box.IsVoid()) myViewer->fitBox(box);
+    }
+    statusBar()->showMessage("Demo " + demo["title"].toString() + ": in " + root + ".", 6000);
+    return true;
+}
+
+/// Help > Demos: one tab per demo (its picture, what it shows, Try it).
+void MainWindow::showDemos() {
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle("Demos");
+    auto* layout = new QVBoxLayout(dialog);
+    auto* tabs = new QTabWidget;
+    // The demos: their study (Open), their steps if recorded (Try it: played in this study).
+    const std::vector<std::array<QString, 3>> demos = {
+        {"assembly", "Assembly",
+         "A mechanism with joints: a driving gear turned by a motor on its revolute joint, a gear of half its teeth (Gear "
+         "mate, ratio 2) carrying a crank pin, a rod and a piston on a slider joint, a rack driven by the first gear (Rack "
+         "mate). Assembly > Play assembly plays it; Drag assembly moves it by hand."},
+        {"surfaces", "Surfaces",
+         "An airplane from curves and fillings: a fuselage lofted through elliptic sections (New curve: x = a cos t, "
+         "y = b sin t), wings, tail and fin filled between NACA 0012 profiles (New curve with the airfoil's formula), "
+         "the wings and the tail mirrored."}};
+    for (const auto& [name, title, about] : demos) {
+        QJsonObject demo{{"title", title}, {"text", about}};
+        const bool recorded = QFile::exists(":/docs/demos/" + name + ".json");
+        auto* page = new QWidget;
+        auto* v = new QVBoxLayout(page);
+        auto* picture = new QLabel;
+        picture->setPixmap(QPixmap(":/docs/demos/" + name + ".png"));
+        picture->setAlignment(Qt::AlignCenter);
+        v->addWidget(picture);
+        auto* text = new QLabel(demo["text"].toString());
+        text->setWordWrap(true);
+        v->addWidget(text);
+        auto* row = new QHBoxLayout;
+        row->addStretch();
+        // Open: the demo's study in another Cadeos window (this study stays as it is).
+        auto* open = new QPushButton("Open");
+        open->setToolTip("The demo's study, in another Cadeos window");
+        connect(open, &QPushButton::clicked, this, [this, name] {
+            const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/demos";
+            QDir().mkpath(dir);
+            const QString path = dir + "/" + name + ".cdos";
+            QFile::remove(path);
+            if (!QFile::copy(":/docs/demos/" + name + ".cdos", path)) {
+                showError("Demo: " + path + " could not be written.");
+                return;
+            }
+            QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther);
+            if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), {path}))
+                showError("Demo: another Cadeos could not be started.");
+        });
+        row->addWidget(open);
+        auto* tryIt = new QPushButton("Try it");
+        tryIt->setVisible(recorded);
+        tryIt->setToolTip("Made in this study, in a folder Demos/" + demo["title"].toString() + " (Ctrl+Z: gone)");
+        connect(tryIt, &QPushButton::clicked, this, [this, dialog, name] {
+            dialog->close();
+            QString error;
+            if (!playDemo(name, error)) showError("Demo: " + error);
+        });
+        row->addWidget(tryIt);
+        v->addLayout(row);
+        tabs->addTab(page, demo["title"].toString(name));
+    }
+    layout->addWidget(tabs);
+    dialog->resize(700, 620);
+    dialog->show();
+}
+
 bool MainWindow::tryExample(const QString& title, const QString& tab, QString& error, bool open, bool withoutLast) {
     const QJsonObject entry = operationHelp()[title].toObject()["tabs"].toObject()[tab].toObject();
     const QJsonArray steps = entry["example"].toArray();
@@ -113,8 +239,7 @@ bool MainWindow::tryExample(const QString& title, const QString& tab, QString& e
             ok = false;
             break;
         }
-        const QJsonArray objects = result["made"].toArray();
-        made.push_back(objects.isEmpty() ? 0 : objects[0].toObject()["uid"].toInteger());
+        made.push_back(stepResult(result));
     }
     endUndoGroup();
     resumeViews();

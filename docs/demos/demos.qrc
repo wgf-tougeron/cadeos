@@ -1,0 +1,9 @@
+<RCC>
+  <qresource prefix="/docs/demos">
+    <file>assembly.cdos</file>
+    <file>assembly.png</file>
+    <file>surfaces.json</file>
+    <file>surfaces.cdos</file>
+    <file>surfaces.png</file>
+  </qresource>
+</RCC>
