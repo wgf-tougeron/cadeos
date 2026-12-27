@@ -55,7 +55,7 @@ public:
     void addTab(const QString& name);
     void renameTab(int index, const QString& name);
     void removeTab(int index);
-    void showPalette();  // the window of every button
+    void showPalette(int target = -1);  // the window of every button; a double click adds to target (-1: the open tab)
     QAction* actionOf(const QString& id) const;
 signals:
     void changed();  // the tabs or their buttons (to save)
@@ -116,4 +116,5 @@ private:
     QPointer<QWidget> myPressed;  // a button pressed (a drag may start from it)
     int myPressedItem = -1;
     QPointer<QDialog> myPalette;
+    int myPaletteTarget = -1;  // where a double click in the palette adds (kPinnedTab: the pinned row)
 };

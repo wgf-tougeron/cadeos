@@ -486,7 +486,8 @@ void ToolTabs::startItemDrag(int tab, int index, QWidget* source) {
 
 void ToolTabs::contextMenuEvent(QContextMenuEvent* event) {
     QMenu menu;
-    menu.addAction("Edit buttons...", this, [this] { showPalette(); });
+    const int target = overPinned(event->pos()) ? kPinnedTab : -1;
+    menu.addAction("Edit buttons...", this, [this, target] { showPalette(target); });
     menu.exec(event->globalPos());
 }
 
@@ -567,7 +568,7 @@ bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
                 const QStringList* items = itemsOf(tab);
                 const QString id = items && index < items->size() ? (*items)[index] : QString();
                 QMenu menu;
-                menu.addAction("Edit buttons...", this, [this] { showPalette(); });
+                menu.addAction("Edit buttons...", this, [this, onPinned] { showPalette(onPinned ? kPinnedTab : -1); });
                 menu.addAction("Remove", this, [this, tab, index] { removeItem(tab, index); });
                 if (id != kSeparator && !id.isEmpty()) {
                     if (onArea) menu.addAction("Rename", this, [this, id] { emit labelAsked(id); });  // (pinned: icons only)
@@ -652,8 +653,10 @@ void ToolTabs::dropEvent(QDropEvent* event) {
     }
 }
 
-void ToolTabs::showPalette() {
+void ToolTabs::showPalette(int target) {
+    myPaletteTarget = target;
     if (myPalette) {
+        myPalette->setWindowTitle(target == kPinnedTab ? "Buttons: pinned row" : "Buttons");
         myPalette->raise();
         myPalette->activateWindow();
         return;
@@ -661,7 +664,7 @@ void ToolTabs::showPalette() {
     auto* dialog = new QDialog(window());
     myPalette = dialog;
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle("Buttons");
+    dialog->setWindowTitle(target == kPinnedTab ? "Buttons: pinned row" : "Buttons");
     auto* layout = new QVBoxLayout(dialog);
     layout->addWidget(new QLabel("Drag buttons onto the bar (onto a tab: it opens) or onto the row right of the tabs. "
                                  "There: drag to move, right click to remove."));
@@ -694,9 +697,10 @@ void ToolTabs::showPalette() {
             item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
             list->addItem(item);
         }
-        // A double click: at the end of the open tab.
+        // A double click: at the end of the bar the palette was opened from (the pinned row or the open tab).
         connect(list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
-            insertItem(myBar->currentIndex(), -1, item->data(Qt::UserRole).toString());
+            insertItem(myPaletteTarget == kPinnedTab ? kPinnedTab : myBar->currentIndex(), -1,
+                       item->data(Qt::UserRole).toString());
         });
         column->addWidget(list);
     }
