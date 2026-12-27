@@ -8534,15 +8534,15 @@
   "values": {}
  },
  "Rotation motor": {
-  "about": "A motion imposed on a part along time: it turns about the axis by Angle(t) degrees (t in seconds, from where it is at time 0); the study's parameters may be used. Active: whether Play assembly moves it (Edit to change). Assembly > Play assembly plays the motors, the other parts following their mates.",
+  "about": "A motion imposed along time: Axis a revolute (or cylindrical) joint, picked in the tree: its second part turns about its axis by Angle(t) degrees (t in seconds, from where it is at time 0); or a part and an axis (a straight edge, a circle, a cylinder). The study's parameters may be used. Active: whether Play assembly moves it (Edit to change).",
   "tabs": {
    "": {
     "text": "Click the part, then the axis; write the angle as a function of t."
    }
   },
   "fields": {
-   "first": "A face, an edge or a vertex of the part it turns.",
-   "axis": "A straight edge, a circle or a cylinder: the axis it turns about."
+   "first": "Optional with a joint: the part it turns.",
+   "axis": "A revolute (or cylindrical) joint (tree), or a straight edge, a circle or a cylinder."
   },
   "values": {
    "law": "The angle in degrees as a function of t (36*t: a turn in 10 s).",
@@ -8550,15 +8550,15 @@
   }
  },
  "Translation motor": {
-  "about": "A motion imposed on a part along time: it slides along the edge's direction by Distance(t) (t in seconds, from where it is at time 0). Active: whether Play assembly moves it (Edit to change).",
+  "about": "A motion imposed along time: Direction a slider (or cylindrical) joint, picked in the tree: its second part slides along it by Distance(t) (t in seconds); or a part and a straight edge giving the direction. Active: whether Play assembly moves it (Edit to change).",
   "tabs": {
    "": {
     "text": "Click the part, then a straight edge giving the direction; write the distance as a function of t."
    }
   },
   "fields": {
-   "first": "A face, an edge or a vertex of the part it moves.",
-   "axis": "A straight edge: the direction."
+   "first": "Optional with a joint: the part it moves.",
+   "axis": "A slider (or cylindrical) joint (tree), or a straight edge."
   },
   "values": {
    "law": "The distance as a function of t.",

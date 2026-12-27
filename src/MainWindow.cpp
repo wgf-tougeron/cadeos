@@ -10543,12 +10543,14 @@ void MainWindow::startOp(Op op) {
             break;
         case Op::MotorRotation:
         case Op::MotorTranslation:  // a motion imposed on a part, a function of the time t (seconds)
-            p->addField(-1, F{"first", "Part", "click a face, an edge or a vertex of the part it moves", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"first", "Part", "optional with a joint: the part it moves", K::Single, {}, TopAbs_FACE});
             if (op == Op::MotorRotation) {
-                p->addField(-1, F{"axis", "Axis", "click a straight edge, a circle or a cylinder", K::Single, {TopAbs_EDGE, TopAbs_FACE}, TopAbs_EDGE});
+                p->addField(-1, F{"axis", "Axis", "click a revolute joint (tree), or a straight edge, a circle, a cylinder", K::Single,
+                                  {TopAbs_EDGE, TopAbs_FACE, TopAbs_COMPOUND}, TopAbs_EDGE});
                 p->addText(-1, "law", "Angle(t) (\u00b0)", "36*t");
             } else {
-                p->addField(-1, single("axis", "Direction", "click a straight edge", TopAbs_EDGE));
+                p->addField(-1, F{"axis", "Direction", "click a slider joint (tree), or a straight edge", K::Single,
+                                  {TopAbs_EDGE, TopAbs_COMPOUND}, TopAbs_EDGE});
                 p->addText(-1, "law", "Distance(t)", QString::number(prim::baseSize() / 10) + "*t");
             }
             p->addOption(-1, "active", "Active", true);
@@ -13380,12 +13382,36 @@ void MainWindow::updateOpNow() {
         case Op::MotorTranslation: {
             baseName = myOp == Op::MotorRotation ? "RotationMotor" : "TranslationMotor";
             const TopoDS_Shape first = p->shape("first"), axis = p->shape("axis");
-            if (first.IsNull()) {
-                need = "Click the part the motor moves.";
+            if (axis.IsNull()) {
+                need = myOp == Op::MotorRotation ? "Click a revolute joint, or the axis." : "Click a slider joint, or the direction.";
                 break;
             }
-            if (axis.IsNull()) {
-                need = myOp == Op::MotorRotation ? "Click the axis." : "Click the direction (a straight edge).";
+            // A joint: it drives its second part about (along) its first part's axis (direction).
+            if (const Part* joint = wholePartOf(axis); joint && joint->kind == PrimKind::Mate) {
+                const QString jk = joint->mate["kind"].toString();
+                const bool fits = myOp == Op::MotorRotation ? (jk == "revolute" || jk == "cylindrical")
+                                                            : (jk == "slider" || jk == "cylindrical");
+                if (!fits) {
+                    error = myOp == Op::MotorRotation ? "A rotation motor drives a revolute (or cylindrical) joint."
+                                                      : "A translation motor drives a slider (or cylindrical) joint.";
+                    break;
+                }
+                QJsonObject mate{{"kind", myOp == Op::MotorRotation ? "motorRotation" : "motorTranslation"},
+                                 {"a", joint->mate["b"]}, {"b", joint->mate["a"]}, {"joint", joint->uid},
+                                 {"law", p->text("law")}, {"active", p->option("active")}};
+                custom = std::make_unique<Part>();
+                custom->kind = PrimKind::Mate;
+                custom->mate = mate;
+                TopoDS_Compound none;
+                BRep_Builder().MakeCompound(none);
+                custom->setShape(none);
+                custom->kind = PrimKind::Mate;
+                extra << joint->name;
+                analysisNote = p->option("active") ? "Active: it drives " + joint->name + " (Play assembly)." : "Not active.";
+                break;
+            }
+            if (first.IsNull()) {
+                need = "Click the part the motor moves (or give a joint as the axis).";
                 break;
             }
             int i1 = 0, i2 = 0;
