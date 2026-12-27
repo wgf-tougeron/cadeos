@@ -241,6 +241,7 @@ private:
     void clearScene();
     std::vector<Part*> selectedParts() const;    // objects selected directly in the tree
     std::vector<Part*> selectedObjects() const;  // ...plus the content of selected collections
+    Part* editTarget() const;  // what Edit edits (a ghost too), or null
 
     // Window layout (toolbars, panels, size), saved as soon as it changes
     void restoreLayout();
@@ -1229,6 +1230,7 @@ private:
     /// undo step); `extra`: a mate not made yet, taken with them (the panel's test). The report: holds / freedom.
     bool solveMates(QString* report, const QJsonObject* extra = nullptr, bool apply = true);
     TopoDS_Shape mateSubShape(const QJsonObject& ref, Part** owner) const;
+    bool isGrounded(const Part* part) const;  // fixed by a Fix part, or locked
     /// An analysis's colored mesh (nodes, triangles, normals; a color per node), drawn while the panel is open.
     void showColorMesh(const std::vector<gp_Pnt>& nodes, const std::vector<std::array<int, 3>>& triangles,
                        const std::vector<gp_Dir>& normals, const std::vector<QColor>& colors);

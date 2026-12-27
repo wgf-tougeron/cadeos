@@ -8422,73 +8422,73 @@
   "values": {}
  },
  "Coincident mate": {
-  "about": "Two planar faces face each other in one plane (Flip: aligned instead), two axes become one, two points meet, a point or an axis lies on a plane, a point on an axis. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "about": "Two planar faces face each other in one plane (Flip: aligned instead), two axes become one, two points meet, a point or an axis lies on a plane, a point on an axis. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the Reference's part stays where it is rather than the Shape's. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
   "tabs": {
    "": {
     "text": "Click one of each part."
    }
   },
   "fields": {
-   "first": "A face, an edge or a vertex of the part that stays.",
-   "second": "A face, an edge or a vertex of another part (it moves)."
+   "second": "A face, an edge or a vertex of the part to place (it moves).",
+   "first": "A face, an edge or a vertex of another part (it stays)."
   },
   "values": {
    "flip": "Aligned instead of facing each other."
   }
  },
  "Parallel mate": {
-  "about": "The two directions (planar faces, straight edges, axes) become parallel. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "about": "The two directions (planar faces, straight edges, axes) become parallel. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the Reference's part stays where it is rather than the Shape's. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
   "tabs": {
    "": {
     "text": "Click one of each part."
    }
   },
   "fields": {
-   "first": "A face, an edge or a vertex of the part that stays.",
-   "second": "A face, an edge or a vertex of another part (it moves)."
+   "second": "A face, an edge or a vertex of the part to place (it moves).",
+   "first": "A face, an edge or a vertex of another part (it stays)."
   },
   "values": {
    "flip": "The other way round."
   }
  },
  "Perpendicular mate": {
-  "about": "The two directions (planar faces, straight edges, axes) become perpendicular. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "about": "The two directions (planar faces, straight edges, axes) become perpendicular. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the Reference's part stays where it is rather than the Shape's. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
   "tabs": {
    "": {
     "text": "Click one of each part."
    }
   },
   "fields": {
-   "first": "A face, an edge or a vertex of the part that stays.",
-   "second": "A face, an edge or a vertex of another part (it moves)."
+   "second": "A face, an edge or a vertex of the part to place (it moves).",
+   "first": "A face, an edge or a vertex of another part (it stays)."
   },
   "values": {}
  },
  "Concentric mate": {
-  "about": "Two axes (cylinders, cones, circles, straight edges) become one. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "about": "Two axes (cylinders, cones, circles, straight edges) become one. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the Reference's part stays where it is rather than the Shape's. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
   "tabs": {
    "": {
     "text": "Click one of each part."
    }
   },
   "fields": {
-   "first": "A face, an edge or a vertex of the part that stays.",
-   "second": "A face, an edge or a vertex of another part (it moves)."
+   "second": "A face, an edge or a vertex of the part to place (it moves).",
+   "first": "A face, an edge or a vertex of another part (it stays)."
   },
   "values": {
    "flip": "The other way round."
   }
  },
  "Distance mate": {
-  "about": "Two planes facing each other at that distance, a point or an axis at that distance from a plane, two parallel axes that far apart. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "about": "Two planes facing each other at that distance, a point or an axis at that distance from a plane, two parallel axes that far apart. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the Reference's part stays where it is rather than the Shape's. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
   "tabs": {
    "": {
     "text": "Click one of each part."
    }
   },
   "fields": {
-   "first": "A face, an edge or a vertex of the part that stays.",
-   "second": "A face, an edge or a vertex of another part (it moves)."
+   "second": "A face, an edge or a vertex of the part to place (it moves).",
+   "first": "A face, an edge or a vertex of another part (it stays)."
   },
   "values": {
    "value": "The distance.",
@@ -8496,15 +8496,15 @@
   }
  },
  "Angle mate": {
-  "about": "The angle between the two directions. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the first part stays where it is rather than the second. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
+  "about": "The angle between the two directions. The parts are moved (their placements only, never their geometry) so that every mate of the study holds; the Reference's part stays where it is rather than the Shape's. The panel says whether the mates hold and how many degrees of freedom are left. Assembly > Solve assembly solves them again after a part was moved.",
   "tabs": {
    "": {
     "text": "Click one of each part."
    }
   },
   "fields": {
-   "first": "A face, an edge or a vertex of the part that stays.",
-   "second": "A face, an edge or a vertex of another part (it moves)."
+   "second": "A face, an edge or a vertex of the part to place (it moves).",
+   "first": "A face, an edge or a vertex of another part (it stays)."
   },
   "values": {
    "value": "The angle, in degrees.",
@@ -8618,73 +8618,73 @@
    }
   },
   "fields": {
-   "first": "A part (or any of its faces, edges, vertices).",
-   "second": "The other part."
+   "second": "The part held (or any of its faces, edges, vertices).",
+   "first": "The part it is held to."
   },
   "values": {}
  },
  "Revolute joint": {
-  "about": "The second part only turns about the axis (no sliding along it): a wheel on its shaft, a hinge. The axes become one; the offset along the axis is kept as it is. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "about": "The part (Shape) only turns about the axis (no sliding along it): a wheel on its shaft, a hinge. The axes become one; the offset along the axis is kept as it is. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
   "tabs": {
    "": {
     "text": "Click what each part gives."
    }
   },
   "fields": {
-   "first": "An axis of a part: a cylinder, a circle or a straight edge.",
-   "second": "The other part's axis."
+   "second": "The part's axis: a cylinder, a circle or a straight edge.",
+   "first": "The axis it turns about, of another part."
   },
   "values": {}
  },
  "Slider joint": {
-  "about": "The second part only slides along the direction (no turning): a piston, a drawer. Its orientation and its offset across the direction are kept as they are. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "about": "The part (Shape) only slides along the direction (no turning): a piston, a drawer. Its orientation and its offset across the direction are kept as they are. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
   "tabs": {
    "": {
     "text": "Click what each part gives."
    }
   },
   "fields": {
-   "first": "A straight edge of a part along the motion.",
-   "second": "The other part."
+   "second": "The part that slides (or any of its faces, edges, vertices).",
+   "first": "A straight edge of another part along the motion."
   },
   "values": {}
  },
  "Cylindrical joint": {
-  "about": "The second part turns about the axis and slides along it: the axes become one. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "about": "The part (Shape) turns about the axis and slides along it: the axes become one. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
   "tabs": {
    "": {
     "text": "Click what each part gives."
    }
   },
   "fields": {
-   "first": "An axis of a part: a cylinder, a circle or a straight edge.",
-   "second": "The other part's axis."
+   "second": "The part's axis: a cylinder, a circle or a straight edge.",
+   "first": "The axis it turns about and slides along, of another part."
   },
   "values": {}
  },
  "Planar joint": {
-  "about": "The second part stays on the plane, facing it: it slides and turns in it. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "about": "The part (Shape) stays on the plane, facing it: it slides and turns in it. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
   "tabs": {
    "": {
     "text": "Click what each part gives."
    }
   },
   "fields": {
-   "first": "A planar face of a part.",
-   "second": "A planar face of the other part."
+   "second": "A planar face of the part.",
+   "first": "The planar face of another part it slides on."
   },
   "values": {}
  },
  "Ball joint": {
-  "about": "The second part turns about the point: the points become one. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "about": "The part (Shape) turns about the point: the points become one. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
   "tabs": {
    "": {
     "text": "Click what each part gives."
    }
   },
   "fields": {
-   "first": "A vertex (or a sphere) of a part.",
-   "second": "The other part's vertex (or sphere)."
+   "second": "A vertex (or a sphere) of the part.",
+   "first": "The vertex (or sphere) of another part it turns about."
   },
   "values": {}
  }

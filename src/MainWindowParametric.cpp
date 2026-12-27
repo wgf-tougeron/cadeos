@@ -412,7 +412,7 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
         const qint64 self = part->remake["self"].toInteger();
         for (const auto& [input, shape] : myInPlace)
             if (input->uid == self && !shape.IsNull()) {
-                result = shape;
+                result = ownGeometry(shape, part);  // (never shared with the ghost it was made from: as on OK)
                 return done(true);
             }
         for (const auto& [input, start] : myTransformed)
@@ -422,7 +422,7 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
             }
         // (a ghost is not an object of the scene: a transformation copies it, the copy is the result)
         if (myOpResult && !myOpResult->shape.IsNull() && myOp != Op::Detach) {
-            result = myOpResult->shape;
+            result = ownGeometry(myOpResult->shape, part);
             return done(true);
         }
         error = "In place: nothing done to it.";

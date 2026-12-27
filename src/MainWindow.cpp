@@ -1523,15 +1523,10 @@ void MainWindow::createActions() {
     // Edit: the selected parametric object's operation again, its inputs and values to change (a sketch: its plane;
     // Edit sketch, next to it: its drawing).
     myEditAct = editMenu->addAction(icons::editParametric(), "Edit", this, [this] {
-        for (Part* p : selectedObjects()) {
-            if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) {  // its plane (Edit sketch: its drawing)
-                editSketchPlane(p);
-                return;
-            }
-            if (p->hasRemake()) {
-                editOperation(p);
-                return;
-            }
+        if (Part* p = editTarget()) {
+            if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) editSketchPlane(p);  // its plane (Edit sketch: its drawing)
+            else editOperation(p);
+            return;
         }
         showError("Edit: select a parametric object or a sketch.");
     });
@@ -5749,18 +5744,20 @@ Part* MainWindow::subShapeOwner(const TopoDS_Shape& sub, int& index) const {
     DLOG_SLOW("MainWindow::subShapeOwner");
     index = 0;
     if (sub.IsNull()) return nullptr;
-    for (const Part* g : myRemakeOwners)  // a remake on ghosts: theirs first
-        if (const int i = subShapeMap(g, sub.ShapeType()).FindIndex(sub)) {
-            index = i;
-            return const_cast<Part*>(g);
-        }
-    for (const auto& up : myParts) {
-        if (isViewAid(up->kind) || up->shape.IsNull()) continue;
-        if (const int i = subShapeMap(up.get(), sub.ShapeType()).FindIndex(sub)) {
-            index = i;
-            return up.get();
-        }
-    }
+    // A sub-shape may be in several objects (edges a boolean left untouched: in its result and in the ghost it was made
+    // from): the living objects first, then the ghosts a remake is on (its old inputs), then the other ghosts.
+    auto in = [&](const Part* p) {
+        if (isViewAid(p->kind) || p->shape.IsNull()) return false;
+        index = subShapeMap(p, sub.ShapeType()).FindIndex(sub);
+        return index != 0;
+    };
+    for (const auto& up : myParts)
+        if (!up->ghost && in(up.get())) return up.get();
+    for (const Part* g : myRemakeOwners)
+        if (in(g)) return const_cast<Part*>(g);
+    for (const auto& up : myParts)
+        if (up->ghost && in(up.get())) return up.get();
+    index = 0;
     return nullptr;
 }
 
@@ -9127,10 +9124,13 @@ void MainWindow::moveMeasureLabel(const Handle(AIS_InteractiveObject)& dimension
 
 Part* MainWindow::wholePartOf(const TopoDS_Shape& shape) const {
     DLOG_SLOW("MainWindow::wholePartOf");
-    for (const Part* g : myRemakeOwners)  // a remake on ghosts: theirs first
+    // (as subShapeOwner: the living objects first, then a remake's ghosts, then the other ghosts)
+    for (const auto& up : myParts)
+        if (!up->ghost && up->shape.IsSame(shape)) return up.get();
+    for (const Part* g : myRemakeOwners)
         if (g->shape.IsSame(shape)) return const_cast<Part*>(g);
     for (const auto& up : myParts)
-        if (up->shape.IsSame(shape)) return up.get();
+        if (up->ghost && up->shape.IsSame(shape)) return up.get();
     return nullptr;
 }
 
@@ -10492,8 +10492,9 @@ void MainWindow::startOp(Op op) {
         case Op::MateConcentric:
         case Op::MateDistance:
         case Op::MateAngle:
-            p->addField(-1, F{"first", "First", "click a face, an edge or a vertex of a part (it stays)", K::Single, {}, TopAbs_FACE});
-            p->addField(-1, F{"second", "Second", "click one of another part (it moves)", K::Single, {}, TopAbs_FACE});
+            // (first the shape placed, then what places it; saved as before: "first" = the reference)
+            p->addField(-1, F{"second", "Shape", "click a face, an edge or a vertex of the part to place", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"first", "Reference", "click one of another part", K::Single, {}, TopAbs_FACE});
             if (op == Op::MateDistance) p->addNumber(-1, "value", "Distance", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 10);
             if (op == Op::MateAngle) p->addNumber(-1, "value", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
             if (op != Op::MatePerpendicular) p->addOption(-1, "flip", op == Op::MateDistance ? "Other side" : "Flip");
@@ -10504,25 +10505,25 @@ void MainWindow::startOp(Op op) {
             break;
         // Joints: two parts, what each gives (an axis, a direction, a plane, a point); the motion left between them.
         case Op::JointRigid:
-            p->addField(-1, F{"first", "Part", "click a part (or any of its faces, edges, vertices)", K::Single, {}, TopAbs_FACE});
-            p->addField(-1, F{"second", "Other part", "click the other part", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Shape", "click the part held (or any of its faces, edges, vertices)", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"first", "Reference", "click the part it is held to", K::Single, {}, TopAbs_FACE});
             break;
         case Op::JointRevolute:
         case Op::JointCylindrical:
-            p->addField(-1, F{"first", "Axis", "click an axis of a part: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
-            p->addField(-1, F{"second", "Other axis", "click the other part's axis", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Shape", "click the part's axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addField(-1, F{"first", "Axis", "click the axis it turns about (of another part)", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
             break;
         case Op::JointSlider:
-            p->addField(-1, single("first", "Direction", "click a straight edge of a part along the motion", TopAbs_EDGE));
-            p->addField(-1, F{"second", "Other part", "click the other part (or any of its faces, edges, vertices)", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Shape", "click the part that slides (or any of its faces, edges, vertices)", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, single("first", "Direction", "click a straight edge of another part along the motion", TopAbs_EDGE));
             break;
         case Op::JointPlanar:
-            p->addField(-1, single("first", "Plane", "click a planar face of a part", TopAbs_FACE));
-            p->addField(-1, single("second", "Other plane", "click a planar face of the other part", TopAbs_FACE));
+            p->addField(-1, single("second", "Shape", "click a planar face of the part", TopAbs_FACE));
+            p->addField(-1, single("first", "Plane", "click the planar face of another part it slides on", TopAbs_FACE));
             break;
         case Op::JointBall:
-            p->addField(-1, F{"first", "Point", "click a vertex or a sphere of a part", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
-            p->addField(-1, F{"second", "Other point", "click the other part's vertex or sphere", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
+            p->addField(-1, F{"second", "Shape", "click a vertex or a sphere of the part", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
+            p->addField(-1, F{"first", "Point", "click the vertex or sphere of another part it turns about", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
             break;
         case Op::MateGear:  // two gears: the second turns by -ratio x the first's turn
             p->addField(-1, F{"first", "Gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
@@ -13388,7 +13389,8 @@ void MainWindow::updateOpNow() {
                 need = myOp == Op::MotorRotation ? "Click a revolute joint, or the axis." : "Click a slider joint, or the direction.";
                 break;
             }
-            // A joint: it drives its second part about (along) its first part's axis (direction).
+            // A joint: it drives its part (Shape) about (along) its axis (direction); if that part is fixed (Fix part, a
+            // padlock) and the other one is not, the other one (a joint has no "way": the clicking order does not count).
             if (const Part* joint = wholePartOf(axis); joint && joint->kind == PrimKind::Mate) {
                 const QString jk = joint->mate["kind"].toString();
                 const bool fits = myOp == Op::MotorRotation ? (jk == "revolute" || jk == "cylindrical")
@@ -13398,8 +13400,13 @@ void MainWindow::updateOpNow() {
                                                       : "A translation motor drives a slider (or cylindrical) joint.";
                     break;
                 }
+                Part* shapePart = nullptr;
+                Part* referencePart = nullptr;
+                mateSubShape(joint->mate["b"].toObject(), &shapePart);
+                mateSubShape(joint->mate["a"].toObject(), &referencePart);
+                const bool other = isGrounded(shapePart) && referencePart && !isGrounded(referencePart);
                 QJsonObject mate{{"kind", myOp == Op::MotorRotation ? "motorRotation" : "motorTranslation"},
-                                 {"a", joint->mate["b"]}, {"b", joint->mate["a"]}, {"joint", joint->uid},
+                                 {"a", other ? joint->mate["a"] : joint->mate["b"]}, {"b", joint->mate["a"]}, {"joint", joint->uid},
                                  {"law", p->text("law")}, {"active", p->option("active")}};
                 custom = std::make_unique<Part>();
                 custom->kind = PrimKind::Mate;
@@ -14659,6 +14666,20 @@ void MainWindow::clearSelectionNow() {
 
 /// Selected objects, a selected collection standing for all its objects (each
 /// object once, in tree order).
+/// What Edit edits: the one object selected (a ghost too, selected alone in the tree), parametric or a sketch.
+Part* MainWindow::editTarget() const {
+    Part* p = nullptr;
+    const auto parts = selectedObjects();
+    if (parts.size() == 1 && selectedSubShapes().empty()) {
+        p = parts.front();
+    } else if (parts.empty()) {
+        const auto items = myTree->selectedItems();
+        if (items.size() == 1) p = partOf(items.front());
+    }
+    if (!p) return nullptr;
+    return p->hasRemake() || (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()) ? p : nullptr;
+}
+
 std::vector<Part*> MainWindow::selectedObjects() const {
     DLOG_SLOW("MainWindow::selectedObjects");
     std::vector<Part*> parts;
@@ -14841,10 +14862,8 @@ void MainWindow::updateDisplayActions() {
     const bool anything = !parts.empty() || !selectedSubShapes().empty();
     for (QAction* a : mySelectionActions) a->setEnabled(a == myExportAct ? !parts.empty() : anything);
 
-    // Edit: exactly one parametric object (or sketch) selected, no sub-shape; Make parametric: an ordinary one.
-    if (myEditAct)
-        myEditAct->setEnabled(parts.size() == 1 && selectedSubShapes().empty() &&
-                              (parts.front()->hasRemake() || (parts.front()->kind == PrimKind::Sketch && !parts.front()->sketch.isEmpty())));
+    // Edit: exactly one parametric object (or sketch, or ghost) selected, no sub-shape; Make parametric: an ordinary one.
+    if (myEditAct) myEditAct->setEnabled(editTarget() != nullptr);
     if (myMakeParametricAct)
         myMakeParametricAct->setEnabled(std::any_of(parts.begin(), parts.end(), [](const Part* p) { return !p->hasRemake(); }));
     // Update: a stale parametric object selected; Update all: one in the study.

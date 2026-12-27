@@ -43,6 +43,19 @@ QJsonArray MainWindow::jointReference(const Part* a, const Part* b) const {
     return trsfToJson(a->placement.Inverted() * b->placement);
 }
 
+/// A part that never moves: fixed by a Fix part, or locked.
+bool MainWindow::isGrounded(const Part* part) const {
+    if (!part) return false;
+    if (isLocked(part)) return true;
+    for (const auto& up : myParts) {
+        if (up->kind != PrimKind::Mate || up->ghost || up->mate["kind"].toString() != assembly::kindId(assembly::Kind::Fix)) continue;
+        Part* fixed = nullptr;
+        mateSubShape(up->mate["a"].toObject(), &fixed);
+        if (fixed == part) return true;
+    }
+    return false;
+}
+
 TopoDS_Shape MainWindow::mateSubShape(const QJsonObject& ref, Part** owner) const {
     Part* part = partByUid(ref["uid"].toInteger());
     if (owner) *owner = part;
