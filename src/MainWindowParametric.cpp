@@ -771,25 +771,6 @@ void MainWindow::makeSelectionParametric() {
                 if (made[k].toObject()["uid"].toInteger() == p->uid) {
                     remake = e["remake"].toObject();
                     if (!remake.isEmpty() && made.size() > 1) remake["piece"] = k;  // its own piece
-                    // A piece of To folder: the compound's own remake (made earlier), this piece of it.
-                    if (remake.isEmpty() && e["title"].toString() == "Compound to folder" && !e["deleted"].toArray().isEmpty()) {
-                        const qint64 compound = e["deleted"].toArray().first().toObject()["uid"].toInteger();
-                        for (int j = i - 1; j >= 0 && remake.isEmpty(); --j) {
-                            const QJsonObject before = myJournal[j].toObject();
-                            const QJsonArray madeBefore = before["made"].toArray();
-                            for (int m = 0; m < madeBefore.size(); ++m)
-                                if (madeBefore[m].toObject()["uid"].toInteger() == compound &&
-                                    !before["remake"].toObject().isEmpty() && !before["remake"].toObject().contains("piece")) {
-                                    remake = before["remake"].toObject();
-                                    if (madeBefore.size() > 1) remake["piece"] = m;  // (the compound was itself a piece)
-                                    break;
-                                }
-                        }
-                        if (!remake.isEmpty()) {
-                            if (remake.contains("piece")) remake = QJsonObject();  // (a piece of a piece: not kept)
-                            else remake["piece"] = k;
-                        }
-                    }
                     break;
                 }
         }
@@ -797,15 +778,7 @@ void MainWindow::makeSelectionParametric() {
             refused << p->name + (changedSince ? " (changed in place since it was made)" : "");
             continue;
         }
-        // Out of date at once when a parent is (its parents changed since it was made).
-        const bool staleParent = std::any_of(p->parents.begin(), p->parents.end(), [this](qint64 u) {
-            const Part* parent = partByUid(u);
-            return parent && parent->stale;
-        });
-        refreshGeometry(p, [p, remake, staleParent] {
-            p->remake = remake;
-            if (staleParent) p->stale = true;
-        });
+        refreshGeometry(p, [p, remake] { p->remake = remake; });
         changed.append(journalRef(p));
     }
     if (!changed.isEmpty()) addJournal({{"kind", "edit"}, {"title", "Make parametric"}, {"changed", changed}});
