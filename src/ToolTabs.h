@@ -2,7 +2,8 @@
 // there, in any order, with separators, duplicates allowed (no fixed groups). Buttons come from a palette (Edit, a
 // right click on the bar: every button, by category, dragged onto the bar); on the bar they are moved by drag and drop
 // (onto another tab: it opens when hovered) and removed, renamed or given a shortcut by a right click. The runs of
-// buttons between separators wrap onto more rows when the window is narrow. Our own widget, not QMainWindow's toolbars.
+// buttons are on one row, scrolled sideways. The pinned row (right of the tabs, icons only, always shown) is edited the
+// same way. Our own widget, not QMainWindow's toolbars.
 #pragma once
 
 #include <QFont>
@@ -25,6 +26,7 @@ class ToolTabs : public QWidget {
     Q_OBJECT
 public:
     static constexpr const char* kSeparator = "|";
+    static constexpr int kPinnedTab = -2;  // the pinned row, where a tab index is expected
     struct Tab {
         QString name;
         QStringList items;  // action ids, kSeparator for a separator
@@ -37,9 +39,10 @@ public:
     /// Every button there can be, by category, and each one's id (saved in the tabs).
     void setCatalog(const std::vector<Category>& categories, std::function<QString(QAction*)> idOf);
     void setTabs(const std::vector<Tab>& tabs, int current);
-    /// Groups always shown (icons only) on the tabs' row, on its right; the row shared half and half when narrow,
+    /// Buttons always shown (icons only) on the tabs' row, on its right; the row shared half and half when narrow,
     /// each part scrolled with the wheel (no scroll bar).
-    void setPinned(const std::vector<QToolBar*>& groups);
+    void setPinned(const QStringList& items);
+    const QStringList& pinned() const { return myPinnedItems; }
     /// How the buttons look (the preferences: labels under / beside / none, their font, the icon size).
     void setButtonLook(Qt::ToolButtonStyle style, const QFont& font, int iconSize);
     const std::vector<Tab>& tabs() const { return myTabs; }
@@ -76,6 +79,11 @@ private:
     };
     void rebuild();        // the tab bar
     void buildPieces();    // the current tab's runs and separators
+    void buildPinned();    // the pinned row's buttons
+    QStringList* itemsOf(int tab);  // a tab's items, or the pinned row's (kPinnedTab); null if none
+    void refresh(int tab);  // everything built again, that tab shown (kPinnedTab: the current one kept)
+    int pinnedIndexAt(const QPoint& pinnedPos) const;
+    bool overPinned(const QPoint& pos) const;  // (this widget's coordinates)
     void layoutPieces();
     int rowsHeight(int width, bool place) const;
     int itemAt(const QPoint& areaPos, bool* onItem = nullptr) const;  // where something dropped there goes
@@ -83,13 +91,15 @@ private:
     void moveItem(int fromTab, int fromIndex, int toTab, int toIndex);
     void removeItem(int tab, int index);
     void placeRow();
-    void startItemDrag(int index, QWidget* source);
+    void startItemDrag(int tab, int index, QWidget* source);
     void markUnused();  // the palette's buttons on no tab: on a light gray
     QTabBar* myBar = nullptr;
     QWidget* myRow = nullptr;
     class QScrollArea* myTabScroll = nullptr;
     class QScrollArea* myPinnedScroll = nullptr;
     QWidget* myPinned = nullptr;
+    QStringList myPinnedItems;
+    QWidget* myPinnedMark = nullptr;  // where a button dropped on the pinned row goes
     QWidget* myArea = nullptr;  // the buttons' place: one row, scrolled sideways with the wheel (no scroll bar)
     class QScrollArea* myAreaScroll = nullptr;
     std::vector<Tab> myTabs;

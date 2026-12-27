@@ -2255,16 +2255,14 @@ void MainWindow::createActions() {
     parametricBar->addAction(myUpdateAct);
     parametricBar->addAction(myUpdateAllAct);
 
-    // The toolbars into tabs under the menu bar (ToolTabs), no longer QMainWindow's.
-    // Always shown, icons only, on the tabs' row: selection, pre-selection, display.
-    for (QToolBar* bar : {selectBar, viewBar, displayBar}) bar->setProperty("pinned", true);
+    // The toolbars into tabs under the menu bar (ToolTabs), no longer QMainWindow's; the pinned row (right of the tabs)
+    // starts with selection, pre-selection, display.
     setupToolTabs({fileBar, newBar, primitivesBar, generateBar, transformBar, modifyBar, measureBar, meshBar, booleanBar,
-                   sheetBar, assemblyBar, parametricBar},
-                  {selectBar, viewBar, displayBar});
+                   sheetBar, assemblyBar, parametricBar, selectBar, viewBar, displayBar});
 
 }
 
-void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars, const std::vector<QToolBar*>& pinned) {
+void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars) {
     myMenuBar = menuBar();
     // The former toolbars are the palette's categories now (kept hidden: their actions, their labels).
     for (QToolBar* bar : bars) {
@@ -2272,9 +2270,7 @@ void MainWindow::setupToolTabs(const std::vector<QToolBar*>& bars, const std::ve
         bar->hide();
     }
     myCatalogBars = bars;
-    for (QToolBar* bar : pinned) removeToolBar(bar);
     myToolTabs = new ToolTabs;
-    myToolTabs->setPinned(pinned);
     // The menu widget: the menu bar, the tabs under it.
     auto* top = new QWidget;
     auto* column = new QVBoxLayout(top);
@@ -2360,6 +2356,9 @@ void MainWindow::loadToolTabs() {
         for (const auto& [name, groups] : first) tabs.push_back({name, fromGroups(groups)});
     }
     myToolTabs->setTabs(tabs, settings->value("toolTabs/current", 0).toInt());
+    const QJsonDocument pinned = QJsonDocument::fromJson(settings->value("toolTabs/pinned").toByteArray());
+    if (pinned.isArray()) myToolTabs->setPinned(QVariant(pinned.array().toVariantList()).toStringList());
+    else myToolTabs->setPinned(fromGroups({"SelectionToolbar", "ViewToolbar", "DisplayToolbar"}));
 }
 
 std::vector<QToolBar*> MainWindow::allToolbars() const {
@@ -2378,6 +2377,7 @@ void MainWindow::saveToolTabs() {
     const auto settings = openSettings();
     settings->setValue("toolTabs/tabs", QJsonDocument(tabs).toJson(QJsonDocument::Compact));
     settings->setValue("toolTabs/current", myToolTabs->currentTab());
+    settings->setValue("toolTabs/pinned", QJsonDocument(QJsonArray::fromStringList(myToolTabs->pinned())).toJson(QJsonDocument::Compact));
 }
 
 namespace {
@@ -2560,7 +2560,7 @@ void MainWindow::applyToolbarLabels() {
     font.setItalic(s->value("toolbar/labelItalic", false).toBool());
     // The main window's toolbars (not the 3D views' own bars).
     for (QToolBar* bar : allToolbars()) {
-        bar->setToolButtonStyle(bar->property("pinned").toBool() ? Qt::ToolButtonIconOnly : style);  // (always shown: icons)
+        bar->setToolButtonStyle(style);
         bar->setFont(font);
         for (QAction* a : bar->actions()) {
             if (a->isSeparator() || a->text().isEmpty()) continue;

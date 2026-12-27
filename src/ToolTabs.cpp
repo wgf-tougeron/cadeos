@@ -27,7 +27,7 @@
 namespace {
 
 const char* kButtonMime = "application/x-cadeos-button";  // from the palette: an id (a copy)
-const char* kMoveMime = "application/x-cadeos-button-move";  // from the bar: "tab index" (moved)
+const char* kMoveMime = "application/x-cadeos-button-move";  // from the bar: "tab index" (moved; tab -2: pinned)
 
 bool ours(const QMimeData* data) {
     return data->hasFormat(kButtonMime) || data->hasFormat(kMoveMime);
@@ -130,6 +130,9 @@ ToolTabs::ToolTabs(QWidget* parent) : QWidget(parent) {
     pinnedRow->setContentsMargins(0, 0, 0, 0);
     pinnedRow->setSpacing(4);
     myPinnedScroll->setWidget(myPinned);
+    myPinnedMark = new QWidget(myPinned);
+    myPinnedMark->setStyleSheet("background: #2f6fd6");
+    myPinnedMark->hide();
     layout->addWidget(myRow);
     myArea = new QWidget;
     myArea->setAcceptDrops(true);
@@ -188,18 +191,67 @@ QAction* ToolTabs::actionOf(const QString& id) const {
     return it == myActions.end() ? nullptr : it->second;
 }
 
-void ToolTabs::setPinned(const std::vector<QToolBar*>& groups) {
+void ToolTabs::setPinned(const QStringList& items) {
+    myPinnedItems.clear();
+    for (const QString& id : items)  // (buttons that no longer exist: dropped)
+        if (id == kSeparator || myActions.count(id)) myPinnedItems << id;
+    buildPinned();
+}
+
+void ToolTabs::buildPinned() {
     auto* row = static_cast<QHBoxLayout*>(myPinned->layout());
-    for (QToolBar* bar : groups) {
-        bar->setParent(myPinned);
-        bar->setMovable(false);
-        bar->setFloatable(false);
-        bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        bar->show();
-        row->addWidget(bar);
+    while (QLayoutItem* item = row->takeAt(0)) {
+        if (QWidget* w = item->widget()) w->deleteLater();
+        delete item;
     }
+    for (int i = 0; i < myPinnedItems.size(); ++i) {
+        QWidget* w = nullptr;
+        if (myPinnedItems[i] == kSeparator) {
+            w = new SeparatorMark(myPinned);
+        } else {
+            auto* button = new QToolButton(myPinned);
+            button->setDefaultAction(actionOf(myPinnedItems[i]));
+            button->setAutoRaise(true);
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            button->setIconSize(QSize(myIconSize, myIconSize));
+            w = button;
+        }
+        w->setProperty("pinnedItem", i);
+        w->installEventFilter(this);
+        row->addWidget(w);
+        w->show();  // (made after the window was shown)
+    }
+    if (myPinnedItems.isEmpty()) row->addSpacing(40);  // (somewhere to drop the first one)
+    row->activate();
     myPinned->adjustSize();
     placeRow();
+    updateGeometry();
+}
+
+QStringList* ToolTabs::itemsOf(int tab) {
+    if (tab == kPinnedTab) return &myPinnedItems;
+    return tab >= 0 && tab < int(myTabs.size()) ? &myTabs[size_t(tab)].items : nullptr;
+}
+
+void ToolTabs::refresh(int tab) {
+    rebuild();
+    if (tab != kPinnedTab) myBar->setCurrentIndex(tab);
+    buildPieces();
+    buildPinned();
+    emit changed();
+}
+
+bool ToolTabs::overPinned(const QPoint& pos) const {
+    return myPinnedScroll->geometry().contains(myRow->mapFrom(this, pos));
+}
+
+int ToolTabs::pinnedIndexAt(const QPoint& p) const {
+    for (QWidget* w : myPinned->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+        const QVariant index = w->property("pinnedItem");
+        if (!index.isValid() || w->isHidden()) continue;
+        if (p.x() < w->geometry().center().x()) return index.toInt();
+    }
+    return int(myPinnedItems.size());
 }
 
 void ToolTabs::setButtonLook(Qt::ToolButtonStyle style, const QFont& font, int iconSize) {
@@ -207,6 +259,7 @@ void ToolTabs::setButtonLook(Qt::ToolButtonStyle style, const QFont& font, int i
     myFont = font;
     myIconSize = iconSize;
     buildPieces();
+    buildPinned();
 }
 
 void ToolTabs::placeRow() {
@@ -381,37 +434,29 @@ void ToolTabs::removeTab(int index) {
 }
 
 void ToolTabs::insertItem(int tab, int position, const QString& id) {
-    if (tab < 0 || tab >= int(myTabs.size()) || (id != kSeparator && !actionOf(id))) return;
-    QStringList& items = myTabs[size_t(tab)].items;
-    if (position < 0 || position > items.size()) position = int(items.size());
-    items.insert(position, id);
-    rebuild();
-    myBar->setCurrentIndex(tab);
-    buildPieces();
-    emit changed();
+    QStringList* items = itemsOf(tab);
+    if (!items || (id != kSeparator && !actionOf(id))) return;
+    if (position < 0 || position > items->size()) position = int(items->size());
+    items->insert(position, id);
+    refresh(tab);
 }
 
 void ToolTabs::moveItem(int fromTab, int fromIndex, int toTab, int toIndex) {
-    if (fromTab < 0 || fromTab >= int(myTabs.size()) || toTab < 0 || toTab >= int(myTabs.size())) return;
-    QStringList& from = myTabs[size_t(fromTab)].items;
-    if (fromIndex < 0 || fromIndex >= from.size()) return;
-    const QString id = from.takeAt(fromIndex);
+    QStringList* from = itemsOf(fromTab);
+    QStringList* to = itemsOf(toTab);
+    if (!from || !to || fromIndex < 0 || fromIndex >= from->size()) return;
+    const QString id = from->takeAt(fromIndex);
     if (fromTab == toTab && toIndex > fromIndex) --toIndex;
-    QStringList& to = myTabs[size_t(toTab)].items;
-    if (toIndex < 0 || toIndex > to.size()) toIndex = int(to.size());
-    to.insert(toIndex, id);
-    rebuild();
-    myBar->setCurrentIndex(toTab);
-    buildPieces();
-    emit changed();
+    if (toIndex < 0 || toIndex > to->size()) toIndex = int(to->size());
+    to->insert(toIndex, id);
+    refresh(toTab);
 }
 
 void ToolTabs::removeItem(int tab, int index) {
-    if (tab < 0 || tab >= int(myTabs.size()) || index < 0 || index >= myTabs[size_t(tab)].items.size()) return;
-    myTabs[size_t(tab)].items.removeAt(index);
-    rebuild();
-    buildPieces();
-    emit changed();
+    QStringList* items = itemsOf(tab);
+    if (!items || index < 0 || index >= items->size()) return;
+    items->removeAt(index);
+    refresh(tab == kPinnedTab ? kPinnedTab : myBar->currentIndex());
 }
 
 int ToolTabs::itemAt(const QPoint& p, bool* onItem) const {
@@ -428,10 +473,10 @@ int ToolTabs::itemAt(const QPoint& p, bool* onItem) const {
     return tab >= 0 && tab < int(myTabs.size()) ? int(myTabs[size_t(tab)].items.size()) : 0;
 }
 
-void ToolTabs::startItemDrag(int index, QWidget* source) {
+void ToolTabs::startItemDrag(int tab, int index, QWidget* source) {
     auto* drag = new QDrag(this);
     auto* data = new QMimeData;
-    data->setData(kMoveMime, QString("%1 %2").arg(myBar->currentIndex()).arg(index).toUtf8());
+    data->setData(kMoveMime, QString("%1 %2").arg(tab).arg(index).toUtf8());
     drag->setMimeData(data);
     drag->setPixmap(source->grab());
     drag->setHotSpot(QPoint(source->width() / 2, source->height() / 2));
@@ -487,10 +532,13 @@ bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
         }
         return QWidget::eventFilter(watched, event);
     }
-    // A button or a separator of the bar: dragged (moved), right click (its menu).
+    // A button or a separator of the bar or of the pinned row: dragged (moved), right click (its menu).
     auto* w = qobject_cast<QWidget*>(watched);
-    if (w && w->parentWidget() == myArea && w->property("toolItem").isValid()) {
-        const int index = w->property("toolItem").toInt();
+    const bool onArea = w && w->parentWidget() == myArea && w->property("toolItem").isValid();
+    const bool onPinned = w && w->parentWidget() == myPinned && w->property("pinnedItem").isValid();
+    if (onArea || onPinned) {
+        const int index = w->property(onArea ? "toolItem" : "pinnedItem").toInt();
+        const int tab = onArea ? myBar->currentIndex() : kPinnedTab;
         switch (event->type()) {
             case QEvent::MouseButtonPress: {
                 auto* e = static_cast<QMouseEvent*>(event);
@@ -506,7 +554,7 @@ bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
                 if (myPressed == w && (e->buttons() & Qt::LeftButton) &&
                     (e->globalPosition().toPoint() - myPressPos).manhattanLength() >= QApplication::startDragDistance()) {
                     myPressed = nullptr;
-                    startItemDrag(myPressedItem, w);
+                    startItemDrag(tab, myPressedItem, w);
                     return true;
                 }
                 break;
@@ -516,13 +564,13 @@ bool ToolTabs::eventFilter(QObject* watched, QEvent* event) {
                 break;
             case QEvent::ContextMenu: {
                 auto* e = static_cast<QContextMenuEvent*>(event);
-                const int tab = myBar->currentIndex();
-                const QString id = tab >= 0 && index < myTabs[size_t(tab)].items.size() ? myTabs[size_t(tab)].items[index] : QString();
+                const QStringList* items = itemsOf(tab);
+                const QString id = items && index < items->size() ? (*items)[index] : QString();
                 QMenu menu;
                 menu.addAction("Edit buttons...", this, [this] { showPalette(); });
                 menu.addAction("Remove", this, [this, tab, index] { removeItem(tab, index); });
                 if (id != kSeparator && !id.isEmpty()) {
-                    menu.addAction("Rename", this, [this, id] { emit labelAsked(id); });
+                    if (onArea) menu.addAction("Rename", this, [this, id] { emit labelAsked(id); });  // (pinned: icons only)
                     menu.addAction("Shortcut", this, [this, id] { emit shortcutAsked(id); });
                 }
                 menu.exec(e->globalPos());
@@ -542,6 +590,19 @@ void ToolTabs::dragEnterEvent(QDragEnterEvent* event) {
 void ToolTabs::dragMoveEvent(QDragMoveEvent* event) {
     if (!ours(event->mimeData())) return;
     event->acceptProposedAction();
+    if (overPinned(event->position().toPoint())) {  // the pinned row: a blue bar where it would go
+        myDropMark->hide();
+        const QPoint p = myPinned->mapFrom(this, event->position().toPoint());
+        const int index = pinnedIndexAt(p);
+        int x = myPinned->width() - 3;
+        for (QWidget* w : myPinned->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+            if (w->property("pinnedItem").toInt() == index && w->property("pinnedItem").isValid()) x = std::max(0, w->x() - 2);
+        myPinnedMark->setGeometry(x, 2, 3, myPinned->height() - 4);
+        myPinnedMark->raise();
+        myPinnedMark->show();
+        return;
+    }
+    myPinnedMark->hide();
     // Near an end of the row: it scrolls (to drop beyond what is seen).
     {
         const QPoint v = myAreaScroll->viewport()->mapFrom(this, event->position().toPoint());
@@ -569,13 +630,17 @@ void ToolTabs::dragMoveEvent(QDragMoveEvent* event) {
 
 void ToolTabs::dragLeaveEvent(QDragLeaveEvent*) {
     myDropMark->hide();
+    myPinnedMark->hide();
 }
 
 void ToolTabs::dropEvent(QDropEvent* event) {
     myDropMark->hide();
+    myPinnedMark->hide();
     if (!ours(event->mimeData())) return;
-    const int index = itemAt(myArea->mapFrom(this, event->position().toPoint()));
-    const int tab = myBar->currentIndex();
+    const QPoint pos = event->position().toPoint();
+    const bool pinned = overPinned(pos);
+    const int index = pinned ? pinnedIndexAt(myPinned->mapFrom(this, pos)) : itemAt(myArea->mapFrom(this, pos));
+    const int tab = pinned ? kPinnedTab : myBar->currentIndex();
     if (event->mimeData()->hasFormat(kMoveMime)) {
         const QStringList from = QString::fromUtf8(event->mimeData()->data(kMoveMime)).split(' ');
         if (from.size() == 2) moveItem(from[0].toInt(), from[1].toInt(), tab, index);
@@ -598,7 +663,8 @@ void ToolTabs::showPalette() {
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle("Buttons");
     auto* layout = new QVBoxLayout(dialog);
-    layout->addWidget(new QLabel("Drag buttons onto the bar (onto a tab: it opens). On the bar: drag to move, right click to remove."));
+    layout->addWidget(new QLabel("Drag buttons onto the bar (onto a tab: it opens) or onto the row right of the tabs. "
+                                 "There: drag to move, right click to remove."));
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -647,6 +713,7 @@ void ToolTabs::markUnused() {
     QSet<QString> used;
     for (const Tab& t : myTabs)
         for (const QString& id : t.items) used.insert(id);
+    for (const QString& id : myPinnedItems) used.insert(id);
     for (QListWidget* list : myPalette->findChildren<QListWidget*>())
         for (int i = 0; i < list->count(); ++i) {
             QListWidgetItem* item = list->item(i);
@@ -654,7 +721,7 @@ void ToolTabs::markUnused() {
             const bool unused = id != kSeparator && !used.contains(id);
             item->setBackground(unused ? QBrush(QColor(128, 128, 128, 70)) : QBrush());
             QString tip = item->toolTip();
-            tip.remove(" (on no tab)");
-            item->setToolTip(unused ? tip + " (on no tab)" : tip);
+            tip.remove(" (unused)");
+            item->setToolTip(unused ? tip + " (unused)" : tip);
         }
 }

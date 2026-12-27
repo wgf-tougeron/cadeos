@@ -1636,7 +1636,7 @@ private:
     // Toolbar tabs (ToolTabs): the main toolbars in tabs, under the menu bar.
     class ToolTabs* myToolTabs = nullptr;
     class QMenuBar* myMenuBar = nullptr;  // (the menu widget is a box holding it and the tabs)
-    void setupToolTabs(const std::vector<QToolBar*>& bars, const std::vector<QToolBar*>& pinned);
+    void setupToolTabs(const std::vector<QToolBar*>& bars);
     void loadToolTabs();
     std::vector<QToolBar*> myCatalogBars;  // the palette's categories (hidden toolbars)
     void saveToolTabs();
