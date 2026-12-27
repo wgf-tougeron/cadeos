@@ -2023,7 +2023,7 @@ void MainWindow::createActions() {
                                                    [this] { startOp(Op::MotorRotation); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::ConstraintDistance)), "Translation motor", this,
                                                    [this] { startOp(Op::MotorTranslation); }));
-    assemblyActs.push_back(assemblyMenu->addAction(style()->standardIcon(QStyle::SP_MediaPlay), "Play assembly", this,
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::TimePlay)), "Play assembly", this,
                                                    [this] { startOp(Op::AssemblyPlay); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::DragAssembly)), "Drag assembly", this,
                                                    [this] { startOp(Op::AssemblyDrag); }));
@@ -10522,9 +10522,9 @@ void MainWindow::startOp(Op op) {
             auto* row = new QWidget;
             auto* h = new QHBoxLayout(row);
             h->setContentsMargins(0, 0, 0, 0);
-            auto button = [&](QStyle::StandardPixmap icon, const QString& tip, int direction, bool reset) {
+            auto button = [&](pixelicons::Icon icon, const QString& tip, int direction, bool reset) {
                 auto* b = new QToolButton;
-                b->setIcon(style()->standardIcon(icon));
+                b->setIcon(icons::pixel(int(icon)));
                 b->setToolTip(tip);
                 b->setIconSize(QSize(22, 22));
                 connect(b, &QToolButton::clicked, this, [this, direction, reset] {
@@ -10558,10 +10558,10 @@ void MainWindow::startOp(Op op) {
                 });
                 h->addWidget(b);
             };
-            button(QStyle::SP_MediaSkipBackward, "Reset (time 0)", 0, true);
-            button(QStyle::SP_MediaSeekBackward, "Backward", -1, false);
-            button(QStyle::SP_MediaPause, "Pause", 0, false);
-            button(QStyle::SP_MediaPlay, "Play", 1, false);
+            button(pixelicons::Icon::TimeReset, "Reset (time 0)", 0, true);
+            button(pixelicons::Icon::TimeBackward, "Backward", -1, false);
+            button(pixelicons::Icon::TimePause, "Pause", 0, false);
+            button(pixelicons::Icon::TimePlay, "Play", 1, false);
             h->addStretch();
             p->addWidget(-1, row);
             break;
