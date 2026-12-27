@@ -685,6 +685,8 @@ private:
     gp_Dir myDragNormal;
     gp_Trsf myDragFrom;                  // its placement when grabbed
     QString myDragReport;                // what the solver said last
+    gp_Pnt myDragLastCursor;             // the cursor at the last move (a part no longer following: at its limit)
+    bool myDragHasLast = false;
     bool myClosingDrag = false;
     QJsonArray myOpResultLines;  // the operation's output values ([label, value]): kept with what it makes
     std::set<qint64> myInputsKept;  // inputs of the parametric operation being validated: ghosts when deleted

@@ -285,6 +285,7 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
                 return true;
             }
             myDragPart = p->id;
+            myDragHasLast = false;
             myDragFrom = myDragNow.count(p->id) ? myDragNow[p->id] : p->placement;
             Bnd_Box b;
             BRepBndLib::Add(p->shape.Moved(TopLoc_Location(myDragFrom * p->placement.Inverted())), b);
@@ -312,7 +313,12 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
             std::map<int, gp_Trsf> placements = myDragNow;
             if (!placements.count(p->id)) placements[p->id] = myDragFrom;
             QString report;
+            const gp_Pnt pointBefore = grabbed.Transformed(placements[p->id]);
             if (solveMatesFor(p, placements, &report, nullptr, &grabbed, &at)) {
+                // The cursor goes on, the part no longer follows: at its limit (said).
+                const double cursorMoved = myDragLastCursor.Distance(at), partMoved = pointBefore.Distance(grabbed.Transformed(placements[p->id]));
+                if (myDragHasLast && cursorMoved > 1e-9 && partMoved < 0.02 * cursorMoved)
+                    report = p->name + " is at its limit (its joints hold it there).";
                 for (const auto& [id, t] : placements)
                     if (!myDragStart.count(id))
                         for (const auto& up : myParts)
@@ -322,6 +328,8 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
             }
             myDragReport = report;
             myOpPanel->setResult(report);
+            myDragLastCursor = at;
+            myDragHasLast = true;
             return true;
         }
         case QEvent::MouseButtonRelease:
