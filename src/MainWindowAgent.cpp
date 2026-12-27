@@ -370,7 +370,7 @@ void MainWindow::setupAgentServer() {
     });
     connect(myAgentServer, &AgentServer::toolCalled, this, [this](const QString& name) {
         myAgentActing = true;
-        if (name != "get_view_image")
+        if (name != "get_view_image" && name != "set_camera")  // (the camera: framed on the view as it is)
             for (Viewer* v : myViews) v->setFrozen(true);
         dlog::write("agent", "tool " + name);
         statusBar()->showMessage("Agent: " + name, 2000);
