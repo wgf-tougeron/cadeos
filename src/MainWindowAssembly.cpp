@@ -10,6 +10,7 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 
 #include <QStatusBar>
+#include <QTimer>
 #include <QMouseEvent>
 #include <QScopedValueRollback>
 #include <AIS_InteractiveContext.hxx>
@@ -294,6 +295,8 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
 
 /// OK: the parts keep the placements they were dragged to (one step); Cancel / Esc: all back where they were.
 void MainWindow::finishAssemblyDrag(bool accept) {
+    const bool playing = myOp == Op::AssemblyPlay;
+    if (myPlayTimer) myPlayTimer->stop();
     const std::map<int, gp_Trsf> moves = accept ? myDragNow : std::map<int, gp_Trsf>();
     const auto& ctx = myViewer->context();
     for (const auto& [id, now] : myDragNow)
@@ -309,6 +312,7 @@ void MainWindow::finishAssemblyDrag(bool accept) {
         const QScopedValueRollback closing(myClosingDrag, true);
         finishOperation(false);  // (the panel closed)
     }
+    QJsonArray changed;
     bool moved = false;
     for (const auto& [id, after] : moves)
         for (const auto& up : myParts) {
@@ -320,9 +324,11 @@ void MainWindow::finishAssemblyDrag(bool accept) {
                 p->placement = after;
                 p->updatePlacedShape();
             });
+            changed.append(journalRef(p));
             moved = true;
         }
-    if (moved) {
+    if (moved) {  // (journaled: the parts moved, by dragging or playing)
+        addJournal({{"kind", "edit"}, {"title", playing ? "Play assembly" : "Drag assembly"}, {"changed", changed}});
         updateVisibility();
         setModified(true);
     }

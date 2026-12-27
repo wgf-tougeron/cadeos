@@ -27,8 +27,9 @@ From the command line (no setup): every tool below is `cadeos --call <target> <t
    - name: the new object's name (optional)
    It answers with the journal entry: what was made / changed / deleted (uids), and a "warning" when the
    result was made but looks wrong (a fusion still giving several solids: tangent or touching surfaces): check
-   it (get_object counts) before going on. Operations that change
-   objects in place (Fillet, Scale, Split, Sewing...) keep their uid; "copy": true makes a new object.
+   it (get_object counts) before going on. Operations that change objects in place (Fillet, Scale, Split,
+   Rotation, Gear teeth...) make a new version of the object, with a new uid ("changed" in the answer: use it
+   from then on); the version before stays as a ghost (hidden, its parent). "copy": true makes a new object.
    - folder: a folder path ("dice", "parts/dice") where the new objects go (made if missing), or "#<uid>":
      the folder with that unique id (list_objects gives each folder's uid; it stays when renamed or moved)
 5. delete_objects, rename_object, select (to show the user what you mean), create_folder, move_to_folder

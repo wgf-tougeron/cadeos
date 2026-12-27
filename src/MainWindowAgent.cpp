@@ -1467,16 +1467,8 @@ void MainWindow::endAgentWork(bool stoppedByUser) {
 bool MainWindow::agentInputBlocked(QObject* watched, QEvent* event) const {
     auto* w = qobject_cast<QWidget*>(watched);
     if (!w || w->window() != this) return false;  // dialogs...
+    // Only the banner's Stop: nothing else, the views' cameras neither (the agent's pictures stay as it set them).
     if (myAgentBanner && (w == myAgentBanner || myAgentBanner->isAncestorOf(w))) return false;
-    // The 3D views' own button bars (standard views, fit...): the views can still be handled.
-    for (QWidget* up = w; up; up = up->parentWidget())
-        if (qobject_cast<QToolBar*>(up) && up->parentWidget() && up->parentWidget()->objectName() == "viewFrame")
-            return false;
-    for (QWidget* up = w; up; up = up->parentWidget())  // (their menus: synchronize...)
-        if (auto* menu = qobject_cast<QMenu*>(up); menu && menu->parentWidget())
-            for (QWidget* owner = menu->parentWidget(); owner; owner = owner->parentWidget())
-                if (qobject_cast<QToolBar*>(owner) && owner->parentWidget() && owner->parentWidget()->objectName() == "viewFrame")
-                    return false;
     switch (event->type()) {
         case QEvent::ShortcutOverride:
             event->accept();  // no shortcut...
@@ -1486,14 +1478,9 @@ bool MainWindow::agentInputBlocked(QObject* watched, QEvent* event) const {
             return true;  // ...and no key
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonRelease:
-        case QEvent::MouseButtonDblClick: {
-            const auto* mouse = static_cast<QMouseEvent*>(event);
-            bool inView = false;
-            for (QWidget* up = w; up && !inView; up = up->parentWidget()) inView = qobject_cast<Viewer*>(up) != nullptr;
-            const bool camera = inView && (mouse->button() == Qt::MiddleButton ||
-                                           (mouse->button() == Qt::RightButton && myViewer->leftDragSelects()));
-            return !camera;
-        }
+        case QEvent::MouseButtonDblClick:
+        case QEvent::Wheel:
+            return true;
         case QEvent::ContextMenu:
         case QEvent::DragEnter:
         case QEvent::Drop:
@@ -1504,11 +1491,8 @@ bool MainWindow::agentInputBlocked(QObject* watched, QEvent* event) const {
         case QEvent::HoverMove:
         case QEvent::HoverLeave:
             return true;  // nothing looks clickable meanwhile
-        case QEvent::MouseMove: {  // the camera's drags in the views only
-            bool inView = false;
-            for (QWidget* up = w; up && !inView; up = up->parentWidget()) inView = qobject_cast<Viewer*>(up) != nullptr;
-            return !inView;
-        }
+        case QEvent::MouseMove:
+            return true;
         default:
             return false;
     }
@@ -1529,7 +1513,7 @@ bool MainWindow::agentRef(const QJsonValue& ref, std::pair<TopoDS_Shape, QString
     auto byName = [&](const QString& name) -> const Part* {
         const Part* found = nullptr;
         for (const auto& up : myParts)
-            if (up->name == name) {
+            if (up->name == name && !up->ghost) {  // (a ghost: an earlier version, hidden; its uid reaches it)
                 if (found) {
                     error = "Several objects are named " + name + ": use the uid.";
                     return nullptr;

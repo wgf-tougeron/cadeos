@@ -2025,7 +2025,7 @@ void MainWindow::createActions() {
                                                    [this] { startOp(Op::MotorTranslation); }));
     assemblyActs.push_back(assemblyMenu->addAction(style()->standardIcon(QStyle::SP_MediaPlay), "Play assembly", this,
                                                    [this] { startOp(Op::AssemblyPlay); }));
-    assemblyActs.push_back(assemblyMenu->addAction(icons::pick(), "Drag assembly", this,
+    assemblyActs.push_back(assemblyMenu->addAction(icons::pixel(int(pixelicons::Icon::DragAssembly)), "Drag assembly", this,
                                                    [this] { startOp(Op::AssemblyDrag); }));
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
         QString report;
