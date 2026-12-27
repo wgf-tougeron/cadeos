@@ -232,6 +232,7 @@ int runOnFile(const QString& file, const std::vector<std::pair<QString, QJsonObj
     {  // (its own server only, on its own port: the preference's would take another one)
         QSettings settings(config.filePath("cadeos/cadeos.ini"), QSettings::IniFormat);
         settings.setValue("agent/enabled", false);
+        settings.remove("window/geometry");  // (made for the user's screen, not the virtual one: the views' framing)
         settings.sync();
     }
     QProcess cadeos;
