@@ -2355,10 +2355,11 @@ void MainWindow::loadToolTabs() {
             {"Parametric", {"ParametricToolbar"}}};
         for (const auto& [name, groups] : first) tabs.push_back({name, fromGroups(groups)});
     }
-    myToolTabs->setTabs(tabs, settings->value("toolTabs/current", 0).toInt());
+    // The pinned row first: setTabs may save everything (the current tab changing).
     const QJsonDocument pinned = QJsonDocument::fromJson(settings->value("toolTabs/pinned").toByteArray());
     if (pinned.isArray()) myToolTabs->setPinned(QVariant(pinned.array().toVariantList()).toStringList());
     else myToolTabs->setPinned(fromGroups({"SelectionToolbar", "ViewToolbar", "DisplayToolbar"}));
+    myToolTabs->setTabs(tabs, settings->value("toolTabs/current", 0).toInt());
 }
 
 std::vector<QToolBar*> MainWindow::allToolbars() const {
