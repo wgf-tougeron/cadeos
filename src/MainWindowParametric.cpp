@@ -857,6 +857,8 @@ void MainWindow::pruneGhosts() {
     };
     for (const auto& up : myParts)
         if (!up->ghost) from(*up);
+    for (qint64 u : myInputsKept)  // the inputs of the operation being validated (its recipe comes after)
+        if (needed.insert(u).second) todo.push_back(u);
     if (mySketching) {  // the sketch being drawn: what it refers to stays
         std::vector<qint64> uids;
         sketchUids(sketch::toJson(mySketch), uids);

@@ -3785,7 +3785,9 @@ void MainWindow::removeCollectionItem(QTreeWidgetItem* collection) {
     for (int i = 0; i < collection->childCount(); ++i) children.push_back(collection->child(i));
     for (QTreeWidgetItem* child : children) {
         if (isCollection(child)) removeCollectionItem(child);
-        else if (partOf(child)) removePartItem(child);
+        else if (Part* p = partOf(child)) {
+            if (!(p->ghost && isRemakeInput(p->uid))) removePartItem(child);  // (a ghost still needed stays: below)
+        }
         else {  // a label
             if (child == myActiveCollection) myActiveCollection = nullptr;
             delete child;
@@ -4600,7 +4602,7 @@ void MainWindow::removePartItem(QTreeWidgetItem* it) {
     Part* p = partOf(it);
     if (!p) return;
     // Something is made from it: it becomes a ghost (hidden, in the tree with Show ghosts) instead.
-    if (!myForgettingGhosts && !p->ghost && isRemakeInput(p->uid)) {
+    if (!myForgettingGhosts && !p->ghost && (isRemakeInput(p->uid) || myInputsKept.count(p->uid))) {
         makeGhost(p);
         return;
     }
@@ -4833,63 +4835,67 @@ void MainWindow::collectionTo(PrimKind kind) {
         showError("Select one or more non-empty folders.");
         return;
     }
-    // A sub-collection becomes a sub-compound (any depth).
-    std::function<TopoDS_Shape(QTreeWidgetItem*)> compoundOf = [&](QTreeWidgetItem* coll) {
-        TopoDS_Compound compound;
-        BRep_Builder builder;
-        builder.MakeCompound(compound);
-        for (int j = 0; j < coll->childCount(); ++j) {
-            QTreeWidgetItem* child = coll->child(j);
-            if (const Part* p = partOf(child)) builder.Add(compound, p->shape);
-            else if (isCollection(child) && child->childCount() > 0) builder.Add(compound, compoundOf(child));
+    // The operation itself (New compound / wire / shell / compsolid) on the folder's objects, its sources deleted
+    // (kept as ghosts: parents of the result): the result is parametric like any other, journaled as that operation.
+    const Op op = kind == PrimKind::Wire ? Op::Wire : kind == PrimKind::Shell ? Op::Shell
+                  : kind == PrimKind::CompSolid ? Op::CompSolid : Op::Compound;
+    const QString field = op == Op::Wire ? "edges" : op == Op::Shell ? "faces" : op == Op::CompSolid ? "solids" : "shapes";
+    std::function<bool(QTreeWidgetItem*)> convert = [&](QTreeWidgetItem* coll) -> bool {
+        // A compound: its sub-folders first (sub-compounds); the others: every object inside, at any depth.
+        if (op == Op::Compound) {
+            std::vector<QTreeWidgetItem*> subs;
+            for (int j = 0; j < coll->childCount(); ++j)
+                if (isCollection(coll->child(j)) && !isLabel(coll->child(j)) && coll->child(j)->childCount() > 0)
+                    subs.push_back(coll->child(j));
+            for (QTreeWidgetItem* sub : subs) convert(sub);
         }
-        return TopoDS_Shape(compound);
-    };
-    for (QTreeWidgetItem* coll : collections) {
+        std::vector<std::pair<TopoDS_Shape, QString>> inputs;
+        auto take = [&](QTreeWidgetItem* it) {
+            if (const Part* p = partOf(it); p && !p->ghost && !p->shape.IsNull()) inputs.push_back({p->shape, p->name});
+        };
+        if (op == Op::Compound)
+            for (int j = 0; j < coll->childCount(); ++j) take(coll->child(j));
+        else
+            walk(coll, take);
+        const QString name = coll->text(kColName);
+        if (inputs.empty()) return false;
+        {
+            const QScopedValueRollback quiet(myAgentStart, true);  // (the panel takes these inputs only)
+            startOp(op);
+        }
+        if (!myOpPanel) return false;
+        QString error;
+        myOpPanel->setFieldShapes(field, inputs, &error);
+        myOpPanel->setOption("deleteSources", true);
+        myOpPanel->setResultName(name);
+        {  // (the preview off for these: the result computed now, as OK does)
+            const QScopedValueRollback computed(myComputeOnOk, myOpPanel->hasOption("preview") && !myOpPanel->option("preview"));
+            updateOpNow();
+        }
+        if (myOpPanel->statusIsError() || myOpResult == nullptr || myOpResult->shape.IsNull()) {
+            const QString why = myOpPanel->statusText();
+            finishOperation(false);
+            showError(name + ": " + (why.isEmpty() ? QString("cannot be made.") : why));
+            return false;
+        }
         const std::set<int> before = partIds();
-        const QJsonArray sources = refsOf({coll});
-        std::vector<qint64> sourceUids;
-        for (const QJsonValue& v : sources) sourceUids.push_back(v.toObject()["uid"].toInteger());
-        auto part = std::make_unique<Part>();
-        for (int j = 0; j < coll->childCount(); ++j) part->inputs << coll->child(j)->text(kColName);
-        TopoDS_Shape shape = compoundOf(coll);
-        if (kind != PrimKind::Compound) {
-            std::vector<TopoDS_Shape> shapes;
-            walk(coll, [&](QTreeWidgetItem* it) {
-                if (const Part* p = partOf(it); p && !p->ghost && !p->shape.IsNull()) shapes.push_back(p->shape);
-            });
-            QString error;
-            shape = build::make(kind, shapes, &error);
-            if (shape.IsNull()) {
-                showError(coll->text(kColName) + ": " + (error.isEmpty() ? QString("cannot be made.") : error));
-                continue;
-            }
-        }
-        part->kind = kind;
-        part->name = coll->text(kColName);
-        part->color = defaultColor(kind);
-        part->setShape(shape);
-        QTreeWidgetItem* parent = coll->parent();
-        QTreeWidgetItem* item = insertPart(std::move(part), parent);
-        {  // where the collection was
+        finishOperation(true);
+        QTreeWidgetItem* made = nullptr;
+        for (QTreeWidgetItem* it : partItems())
+            if (const Part* p = partOf(it); p && !p->ghost && !before.count(p->id)) made = it;
+        if (made) {  // where the folder was
             QSignalBlocker block(myTree);
-            if (parent) {
-                parent->removeChild(item);
-                parent->insertChild(parent->indexOfChild(coll), item);
-            } else {
-                myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(item));
-                myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(coll), item);
-            }
+            QTreeWidgetItem* parent = coll->parent();
+            if (QTreeWidgetItem* from = made->parent()) from->removeChild(made);
+            else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(made));
+            if (parent) parent->insertChild(parent->indexOfChild(coll), made);
+            else myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(coll), made);
+            myItemIndexValid = false;
         }
-        journalAction({{"kind", "edit"},
-                       {"title", kind == PrimKind::Wire    ? "Folder to wire"
-                                 : kind == PrimKind::Shell ? "Folder to shell"
-                                 : kind == PrimKind::CompSolid ? "Folder to compsolid"
-                                                              : "Folder to compound"},
-                       {"deleted", sources}},
-                      before, sourceUids);
-        removeCollectionItem(coll);
-    }
+        removeCollectionItem(coll);  // (its ghosts stay where it was)
+        return made != nullptr;
+    };
+    for (QTreeWidgetItem* coll : collections) convert(coll);
     updateVisibility();
     refreshProperties();
     setModified(true);
@@ -5665,6 +5671,8 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     if (!parts.empty() || facesOrSolids)
         menu.addAction(icons::eye(ES::Hidden), "Hide", this, &MainWindow::toggleSelectionVisibility)
             ->setShortcut(myHideAct->shortcut());
+    if (!parts.empty())  // (selected objects hidden meanwhile, the selection kept: shown again)
+        menu.addAction(icons::eye(ES::Visible), "Show", this, [this] { setSelectionFlags(true, true, false, false); });
     if (!parts.empty())
         menu.addAction(icons::eye(ES::Visible), "Show only", this, &MainWindow::showOnlySelection)
             ->setShortcut(myShowOnlyAct->shortcut());
@@ -6919,6 +6927,13 @@ void MainWindow::finishOperation(bool accept) {
     }
     // The journal: the operation as it is about to be applied (its panel still open).
     const OpRecord record = accept ? recordOperation() : OpRecord();
+    // Its inputs deleted by it (Delete the sources / tools / parents): kept as ghosts when it is parametric (its
+    // remake reads them again); its recipe is given only once it is journaled, after they go.
+    const QScopedValueRollback keep(myInputsKept, std::set<qint64>());
+    if (accept && !record.remake.isEmpty()) {
+        myInputsKept.insert(record.inputs.begin(), record.inputs.end());
+        myInputsKept.insert(record.tools.begin(), record.tools.end());
+    }
     if (parametricInPlace && !copy)
         for (const auto& [part, shape] : myInPlace)
             if (!ghostsBefore.count(part->id)) {
