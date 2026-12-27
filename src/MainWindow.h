@@ -693,7 +693,8 @@ private:
     bool solveMatesAt(double t, QString* report);
     bool handleAssemblyDrag(QObject* watched, QEvent* event);
     bool solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report,
-                       const std::set<int>* pinned = nullptr);  // pinned: parts held where `placements` puts them
+                       const std::set<int>* pinned = nullptr,  // pinned: parts held where `placements` puts them
+                       const gp_Pnt* grabbed = nullptr, const gp_Pnt* cursor = nullptr);  // the dragged part's point
     void showDragPlacements();
     void finishAssemblyDrag(bool accept);  // Update: the objects not made, why (a row selects them)
     qint64 myRemakeBadSource = 0;       // Update: the source that failed (shapeOfRef)

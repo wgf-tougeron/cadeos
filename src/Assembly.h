@@ -45,9 +45,19 @@ struct Result {
 
 /// The parts moved so that every mate holds, each as little as it can; `weights`: how easily each part moves (a
 /// small weight: it stays); fixed parts do not move. `size`: the assembly's size (scales the rotations).
+/// A point of a part pulled towards a place (a drag): reached as near as the mates let it, after them.
+struct Target {
+    int part = -1;
+    gp_Pnt local;  // the point, in the part's coordinates before its placement
+    gp_Pnt place;  // where it is pulled to
+};
+
 /// `previous`: where the parts were just before (gears and racks link the motions from there; empty: `placements`).
+/// `target`: a point pulled (the mates hold first; then the smallest motion bringing it nearest: a part that can
+/// slide slides, one that can only turn turns).
 Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
-             const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous = {});
+             const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous = {},
+             const Target* target = nullptr);
 
 /// A short name of a mate kind (and its id in files).
 QString kindName(Kind k);

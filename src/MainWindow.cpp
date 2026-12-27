@@ -7371,8 +7371,9 @@ void MainWindow::onUserSelectionChanged() {
             }
             return;
         }
-        // No field active: the selection is free (nothing goes into the fields).
-        if (myOpPanel->activeFieldKey().isEmpty() && !myOpPanel->visibleInputs().empty()) return;
+        // No field active (or none at all: Play assembly, Drag assembly...): the selection is free (nothing goes into
+        // the fields, no message).
+        if (myOpPanel->activeFieldKey().isEmpty()) return;
         // A Single field: the last thing selected that it takes; then the next empty field, if any.
         if (myOpPanel->activeIsSingle()) {
             auto picks = selectionInputs();

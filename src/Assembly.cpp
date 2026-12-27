@@ -242,7 +242,7 @@ bool cholesky(std::vector<double>& a, std::vector<double>& b, size_t n) {
 }  // namespace
 
 Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
-             const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous) {
+             const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous, const Target* target) {
     Result result;
     const size_t parts = placements.size();
     result.moves.assign(parts, gp_Trsf());
@@ -261,6 +261,7 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
             if (m.a >= 0) used[size_t(m.a)] = true;
             if (m.b >= 0) used[size_t(m.b)] = true;
         }
+    if (target && target->part >= 0 && target->part < int(parts)) used[size_t(target->part)] = true;
     std::vector<int> slot(parts, -1);
     std::vector<double> w;
     int n = 0;
@@ -322,6 +323,114 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
             if (largest(f) < error) break;
         }
         x = trial;
+        error = largest(f);
+    }
+    // The pulled point: the smallest motions keeping the mates (their Jacobian's null space) bringing it nearest.
+    if (target && target->part >= 0 && slot[size_t(target->part)] >= 0 && error <= 1e-7 * size) {
+        auto pointAt = [&](const std::vector<double>& xs) {
+            const gp_Trsf t = moveOf(&xs[size_t(slot[size_t(target->part)])], size) * placements[size_t(target->part)];
+            return target->local.Transformed(t);
+        };
+        auto pull = [&](const std::vector<double>& xs) { return pointAt(xs).Distance(target->place); };
+        for (int iteration = 0; iteration < 40; ++iteration) {
+            jacobian();
+            residuals(mates, placements, slot, x, size, f, previous);
+            const gp_Pnt now = pointAt(x);
+            const double r[3] = {now.X() - target->place.X(), now.Y() - target->place.Y(), now.Z() - target->place.Z()};
+            if (std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]) < 1e-9 * size) break;
+            // The point's Jacobian (3 x n).
+            std::vector<double> Jt(3 * size_t(n), 0.0);
+            for (int k = 0; k < n; ++k) {
+                std::vector<double> xh = x;
+                const double h = 1e-7 * size;
+                xh[size_t(k)] += h;
+                const gp_Pnt q = pointAt(xh);
+                Jt[0 * size_t(n) + size_t(k)] = (q.X() - now.X()) / h;
+                Jt[1 * size_t(n) + size_t(k)] = (q.Y() - now.Y()) / h;
+                Jt[2 * size_t(n) + size_t(k)] = (q.Z() - now.Z()) / h;
+            }
+            // The mates' null space projector: N = I - W Jm^T (Jm W Jm^T)^-1 Jm (weighted).
+            std::vector<double> A(m * m, 0.0);
+            double diagonal = 0;
+            for (size_t i = 0; i < m; ++i)
+                for (size_t j = 0; j <= i; ++j) {
+                    double v = 0;
+                    for (int k = 0; k < n; ++k) v += J[i * size_t(n) + size_t(k)] * w[size_t(k)] * J[j * size_t(n) + size_t(k)];
+                    A[i * m + j] = A[j * m + i] = v;
+                }
+            for (size_t i = 0; i < m; ++i) diagonal = std::max(diagonal, A[i * m + i]);
+            for (size_t i = 0; i < m; ++i) A[i * m + i] += 1e-9 * (1 + diagonal);
+            auto project = [&](std::vector<double> v) {  // N v
+                std::vector<double> jv(m, 0.0);
+                for (size_t i = 0; i < m; ++i)
+                    for (int k = 0; k < n; ++k) jv[i] += J[i * size_t(n) + size_t(k)] * v[size_t(k)];
+                std::vector<double> a = A;
+                if (!cholesky(a, jv, m)) return v;
+                for (int k = 0; k < n; ++k) {
+                    double s2 = 0;
+                    for (size_t i = 0; i < m; ++i) s2 += J[i * size_t(n) + size_t(k)] * jv[i];
+                    v[size_t(k)] -= w[size_t(k)] * s2;
+                }
+                return v;
+            };
+            // Columns of Jt N (rows of N Jt^T, N being W-self-adjoint): B = Jt N W (3 x n), then the step
+            // dz = -W N^T Jt^T (Jt N W N^T Jt^T + damping)^-1 r, projected: the smallest motion along the free ones.
+            std::vector<std::vector<double>> rows(3);
+            for (int i = 0; i < 3; ++i) {
+                std::vector<double> col(static_cast<size_t>(n), 0.0);
+                for (int k = 0; k < n; ++k) col[size_t(k)] = w[size_t(k)] * Jt[size_t(i) * size_t(n) + size_t(k)];
+                rows[size_t(i)] = project(col);  // N W Jt^T column i
+            }
+            double G[9];
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    double v = 0;
+                    for (int k = 0; k < n; ++k) v += Jt[size_t(i) * size_t(n) + size_t(k)] * rows[size_t(j)][size_t(k)];
+                    G[i * 3 + j] = v;
+                }
+            const double g = std::max({G[0], G[4], G[8], 1e-30});
+            std::vector<double> Gm(G, G + 9), y(r, r + 3);
+            for (int i = 0; i < 3; ++i) Gm[size_t(i) * 3 + size_t(i)] += 1e-6 * g;
+            if (!cholesky(Gm, y, 3)) break;
+            std::vector<double> dx(size_t(n), 0.0);
+            for (int k = 0; k < n; ++k)
+                for (int i = 0; i < 3; ++i) dx[size_t(k)] -= rows[size_t(i)][size_t(k)] * y[size_t(i)];
+            // A step that brings it nearer, the mates made to hold again after it.
+            const double before = pull(x);
+            bool better = false;
+            for (double t = 1; t > 1e-3 && !better; t /= 2) {
+                trial = x;
+                for (int k = 0; k < n; ++k) trial[size_t(k)] += t * dx[size_t(k)];
+                for (int fix = 0; fix < 10; ++fix) {  // back onto the mates (small corrections)
+                    std::vector<double> ft;
+                    residuals(mates, placements, slot, trial, size, ft, previous);
+                    if (largest(ft) <= 1e-9 * size) break;
+                    std::vector<double> xs = x;
+                    x = trial;
+                    jacobian();
+                    x = xs;
+                    std::vector<double> a = A, yy = ft;
+                    for (size_t i = 0; i < m; ++i)
+                        for (size_t j = 0; j <= i; ++j) {
+                            double v = 0;
+                            for (int k = 0; k < n; ++k) v += J[i * size_t(n) + size_t(k)] * w[size_t(k)] * J[j * size_t(n) + size_t(k)];
+                            a[i * m + j] = a[j * m + i] = v + (i == j ? 1e-9 * (1 + diagonal) : 0);
+                        }
+                    if (!cholesky(a, yy, m)) break;
+                    for (int k = 0; k < n; ++k) {
+                        double v = 0;
+                        for (size_t i = 0; i < m; ++i) v += J[i * size_t(n) + size_t(k)] * yy[i];
+                        trial[size_t(k)] -= w[size_t(k)] * v;
+                    }
+                }
+                std::vector<double> ft;
+                residuals(mates, placements, slot, trial, size, ft, previous);
+                if (largest(ft) <= 1e-7 * size && pull(trial) < before - 1e-12 * size) better = true;
+            }
+            if (!better) break;
+            x = trial;
+        }
+        residuals(mates, placements, slot, x, size, f, previous);
         error = largest(f);
     }
     result.residual = error;

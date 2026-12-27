@@ -129,7 +129,7 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
 /// where it is put as much as the mates let it (the others following); `placements` gets the result. False: they
 /// do not hold (`placements` unchanged).
 bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report,
-                               const std::set<int>* pinned) {
+                               const std::set<int>* pinned, const gp_Pnt* grabbed, const gp_Pnt* cursor) {
     std::vector<QJsonObject> mates;
     for (const auto& up : myParts)
         if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty()) mates.push_back(up->mate);
@@ -164,7 +164,13 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         solved.push_back(mate);
     }
     const auto draggedIt = std::find(parts.begin(), parts.end(), dragged);
-    if (dragged && draggedIt == parts.end()) {  // in no mate: it goes where it is put
+    if (dragged && draggedIt == parts.end()) {  // in no mate: it goes where it is put (its point to the cursor)
+        if (grabbed && cursor) {
+            const gp_Trsf now = placements.count(dragged->id) ? placements[dragged->id] : dragged->placement;
+            gp_Trsf move;
+            move.SetTranslation(gp_Vec(grabbed->Transformed(now), *cursor));
+            placements[dragged->id] = move * now;
+        }
         if (report) *report = dragged->name + " has no mate: it moves freely.";
         return true;
     }
@@ -175,7 +181,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         const auto it = placements.find(p->id);
         start.push_back(it != placements.end() ? it->second : p->placement);
         fixed.push_back(isLocked(p) || (pinned && pinned->count(p->id)));
-        weights.push_back(p == dragged ? 1e-6 : 1.0);  // (the dragged one stays where it is put)
+        weights.push_back(p == dragged && !grabbed ? 1e-6 : 1.0);  // (put there: it stays; pulled: as the others)
     }
     const bool anyFixed = std::any_of(fixed.begin(), fixed.end(), [](bool f) { return f; }) ||
                           std::any_of(solved.begin(), solved.end(), [](const assembly::Mate& m) { return m.kind == assembly::Kind::Fix; });
@@ -185,7 +191,13 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
     const double size = box.IsVoid() ? prim::baseSize() : std::sqrt(box.SquareExtent());
     std::vector<gp_Trsf> previous;  // where each part is shown now (gears and racks link the motions from there)
     for (Part* p : parts) previous.push_back(myDragNow.count(p->id) ? myDragNow.at(p->id) : p->placement);
-    const assembly::Result r = assembly::solve(start, fixed, weights, solved, size, previous);
+    assembly::Target pull;  // the dragged part's grabbed point pulled to the cursor (it slides, or turns if it cannot)
+    if (dragged && grabbed && cursor) {
+        pull.part = int(draggedIt - parts.begin());
+        pull.local = *grabbed;
+        pull.place = *cursor;
+    }
+    const assembly::Result r = assembly::solve(start, fixed, weights, solved, size, previous, pull.part >= 0 ? &pull : nullptr);
     if (report)
         *report = r.ok ? QString("The mates hold: %1 degree%2 of freedom left.").arg(r.freedom).arg(r.freedom == 1 ? "" : "s")
                        : r.message;
@@ -271,12 +283,13 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
                 if (up->id == myDragPart) p = up.get();
             gp_Pnt at;
             if (!p || !onPlane(pixelOf(m), at)) return true;
-            gp_Trsf move;
-            move.SetTranslation(gp_Vec(myDragAnchor, at));
+            // Its grabbed point (in its own coordinates) pulled to the cursor: it slides where its mates let it,
+            // turns where it can only turn.
+            const gp_Pnt grabbed = myDragAnchor.Transformed(myDragFrom.Inverted());
             std::map<int, gp_Trsf> placements = myDragNow;
-            placements[p->id] = move * myDragFrom;
+            if (!placements.count(p->id)) placements[p->id] = myDragFrom;
             QString report;
-            if (solveMatesFor(p, placements, &report)) {
+            if (solveMatesFor(p, placements, &report, nullptr, &grabbed, &at)) {
                 for (const auto& [id, t] : placements)
                     if (!myDragStart.count(id))
                         for (const auto& up : myParts)
