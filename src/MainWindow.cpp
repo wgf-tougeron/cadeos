@@ -1298,14 +1298,15 @@ const StandardView kStandardViews[] = {
 const PrimKind kPrimitives[] = {PrimKind::Point, PrimKind::Vector, PrimKind::Box, PrimKind::Cylinder,
                                 PrimKind::Sphere, PrimKind::Torus};
 
-/// User preferences: ~/.config/cadeos/cadeos.ini (INI text file).
-std::unique_ptr<QSettings> openSettings() {
-    return std::make_unique<QSettings>(QSettings::IniFormat, QSettings::UserScope, "cadeos",
-                                       "cadeos");
-}
+
 /// Increase when toolbars/docks change so much that an old layout must be ignored.
 constexpr int kLayoutVersion = 3;  // 2: separate Scene and Parameters docks; 3: menus regrouped
 }  // namespace
+
+/// User preferences: ~/.config/cadeos/cadeos.ini (INI text file).
+std::unique_ptr<QSettings> openSettings() {
+    return std::make_unique<QSettings>(QSettings::IniFormat, QSettings::UserScope, "cadeos", "cadeos");
+}
 
 bool MainWindow::measureOf(const Part& part, double& value) {
     return measureValue(part, value);
@@ -1631,6 +1632,7 @@ void MainWindow::createActions() {
         myKeypadViews.push_back({v.key, v.keyNoLock, v.ctrl, a});
     }
     viewMenu->addAction(icons::saveView(), "Save image of the view...", this, [this] { saveViewImage(myViewer); });
+    viewMenu->addAction("Save video...", this, &MainWindow::showVideoDialog);
     viewMenu->addAction(icons::turnView(false), "Turn 90° counterclockwise", this, [this] { myViewer->turnView(false); });
     viewMenu->addAction(icons::turnView(true), "Turn 90° clockwise", this, [this] { myViewer->turnView(true); });
     viewMenu->addAction(icons::zVertical(), "Z vertical", this, [this] { myViewer->makeZVertical(); });

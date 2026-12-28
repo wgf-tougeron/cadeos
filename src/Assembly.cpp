@@ -105,6 +105,15 @@ gp_Trsf moveOf(const double* x, double size) {
 
 }  // namespace
 
+gp_Trsf rigid(const gp_Trsf& t) {
+    gp_Quaternion q = t.GetRotation();
+    q.Normalize();
+    gp_Trsf out;
+    out.SetRotation(q);
+    out.SetTranslationPart(gp_Vec(t.TranslationPart()));
+    return out;
+}
+
 double Path::wrap(double s) const {
     if (!closed || length <= 0) return std::clamp(s, 0.0, length);
     s = std::fmod(s, length);

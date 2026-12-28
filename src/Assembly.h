@@ -24,6 +24,10 @@ struct Geom {
 };
 Geom geomOf(const TopoDS_Shape& sub);
 
+/// A placement made a rigid motion again (its rotation normalized): products of placements drift otherwise, and a
+/// placement that is not quite a rotation has a wrong inverse (the drift then doubles at each step of a drag).
+gp_Trsf rigid(const gp_Trsf& t);
+
 /// A planar path (a wire or an edge) sampled along its length: its points, the frame sliding along it (X: the
 /// tangent, Z: the plane's normal), the length where a point is nearest.
 struct Path {

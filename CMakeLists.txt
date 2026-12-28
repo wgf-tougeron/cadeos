@@ -33,6 +33,7 @@ add_executable(cadeos
   src/main.cpp
   src/MainWindow.cpp src/MainWindow.h
   src/MainWindowUndo.cpp
+  src/MainWindowVideo.cpp
   src/Viewer.cpp     src/Viewer.h
   src/Model.cpp      src/Model.h
   src/Icons.cpp      src/Icons.h

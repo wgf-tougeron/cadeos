@@ -459,7 +459,7 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
         const gp_Trsf move = r.moves[i];
         Part* p = parts[i];
         const gp_Trsf before = p->placement;
-        gp_Trsf after = move * before;
+        gp_Trsf after = assembly::rigid(move * before);
         if (after.TranslationPart().IsEqual(before.TranslationPart(), 1e-12) &&
             after.GetRotation().IsEqual(before.GetRotation()))
             continue;
@@ -529,7 +529,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         *report = r.ok ? QString("The mates hold: %1 degree%2 of freedom left.").arg(r.freedom).arg(r.freedom == 1 ? "" : "s")
                        : r.message;
     if (!r.ok) return false;
-    for (size_t i = 0; i < parts.size(); ++i) placements[parts[i]->id] = r.moves[i] * start[i];
+    for (size_t i = 0; i < parts.size(); ++i) placements[parts[i]->id] = assembly::rigid(r.moves[i] * start[i]);
     return true;
 }
 

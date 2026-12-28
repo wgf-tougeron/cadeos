@@ -33,6 +33,9 @@
 #include <vector>
 
 class Bnd_Box;
+class QSettings;
+/// User preferences: ~/.config/cadeos/cadeos.ini (INI text file).
+std::unique_ptr<QSettings> openSettings();
 namespace assembly { struct Mate; struct Path; }
 class QAction;
 class QToolButton;
@@ -1237,6 +1240,13 @@ private:
     TopoDS_Shape mateSubShape(const QJsonObject& ref, Part** owner) const;
     bool isGrounded(const Part* part) const;  // fixed by a Fix part, or locked
     static std::vector<QJsonObject> matePieces(const QJsonObject& mate);
+    struct VideoSettings {  // (MainWindowVideo.cpp)
+        double from = 0, to = 6, speed = 1, fps = 25;  // seconds of the assembly; its seconds per second of video
+        int width = 960;                               // pixels (0: the view's)
+        QString path;                                  // .mp4, .webm or .gif
+    };
+    bool saveVideo(const VideoSettings& v, QString* error, const std::function<bool(int, int)>& progress = {});
+    void showVideoDialog();
     bool repointMates(const Part* from, const std::vector<Part*>& pieces);  // a part split: its mates onto the pieces  // one per part ("more": several)
     bool updateTouch(const TopoDS_Shape& shape, const TopoDS_Shape& target, QString& said);  // Touch: shown where it touches
     static QJsonArray placementJson(const gp_Trsf& t);  // a placement as 12 numbers (mates)

@@ -370,7 +370,7 @@ void MainWindow::setupAgentServer() {
     });
     connect(myAgentServer, &AgentServer::toolCalled, this, [this](const QString& name) {
         myAgentActing = true;
-        if (name != "get_view_image" && name != "set_camera")  // (the camera: framed on the view as it is)
+        if (name != "get_view_image" && name != "set_camera" && name != "save_video")  // (framed / filmed as it is)
             for (Viewer* v : myViews) v->setFrozen(true);
         dlog::write("agent", "tool " + name);
         statusBar()->showMessage("Agent: " + name, 2000);
@@ -535,6 +535,30 @@ void MainWindow::setupAgentServer() {
                 return QJsonArray();
             }
             return QJsonArray{AgentServer::image(png(image))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "save_video",
+        "A video of the active view while the assembly plays (its active motors): from one time to another (seconds), "
+        "speed = seconds of the assembly per second of video, frames per second, width in pixels; written to path "
+        "(.mp4, .webm or .gif, by ffmpeg). The parts go back where they were.",
+        schema({{"path", QJsonObject{{"type", "string"}}}, {"from", QJsonObject{{"type", "number"}}},
+                {"to", QJsonObject{{"type", "number"}}}, {"speed", QJsonObject{{"type", "number"}}},
+                {"fps", QJsonObject{{"type", "number"}}}, {"width", QJsonObject{{"type", "integer"}}}}),
+        [this](const QJsonObject& args, QString& error) {
+            VideoSettings v;
+            v.path = args["path"].toString();
+            v.from = args["from"].toDouble(0);
+            v.to = args["to"].toDouble(6);
+            v.speed = args["speed"].toDouble(1);
+            v.fps = args["fps"].toDouble(25);
+            v.width = std::clamp(args["width"].toInt(960), 64, 2000);
+            if (v.path.isEmpty() || QFileInfo(v.path).isRelative()) {
+                error = "path: an absolute file path (.mp4, .webm or .gif).";
+                return QJsonArray();
+            }
+            if (!saveVideo(v, &error)) return QJsonArray();
+            return QJsonArray{AgentServer::json(QJsonObject{{"saved", v.path}})};
         }});
 
     myAgentServer->addTool(Tool{
