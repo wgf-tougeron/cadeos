@@ -2137,6 +2137,37 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
+        case Icon::JointLine: {  // line contact (French "lineaire rectiligne"): a trapezoid (wider on top) resting on a
+            // wide line, a line to each (the green one from below)
+            static const char* const rows[kSize] = {
+                "........................",
+                "...........bb...........",
+                "...........bb...........",
+                "...........bb...........",
+                "...........bb...........",
+                "...........bb...........",
+                "...........bb...........",
+                "...bbbbbbbbbbbbbbbbbb...",
+                "...bbbbbbbbbbbbbbbbbb...",
+                "....bb............bb....",
+                ".....bb..........bb.....",
+                "......bb........bb......",
+                ".......bbbbbbbbbb.......",
+                ".......bbbbbbbbbb.......",
+                ".gggggggggggggggggggggg.",
+                ".gggggggggggggggggggggg.",
+                "...........gg...........",
+                "...........gg...........",
+                "...........gg...........",
+                "...........gg...........",
+                "...........gg...........",
+                "...........gg...........",
+                "...........gg...........",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::JointBall: {  // ball joint (French "rotule"): a small circle in a bigger one open on its side, a line
             // to each
             static const char* const rows[kSize] = {
