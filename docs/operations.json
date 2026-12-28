@@ -8700,5 +8700,74 @@
    "target": "A face, an edge or a vertex of another part (e.g. a tooth flank of the gear)."
   },
   "values": {}
+ },
+ "Helical joint": {
+  "about": "The part screws along the axis: it turns about it and slides along it by the pitch for each turn (a screw in its nut). A rotation or translation motor on it drives the whole screw motion. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "tabs": {
+   "": {
+    "text": "Click the part, then what it moves about."
+   }
+  },
+  "fields": {
+   "second": "The part.",
+   "first": "The axis, of another part: a cylinder, a circle or a straight edge."
+  },
+  "values": {
+   "value": "The slide for one turn (its sign: the hand of the screw)."
+  }
+ },
+ "Point contact": {
+  "about": "A point of the part stays on the plane: it slides on it and turns freely (a ball on a table). The point: the part's point nearest to the plane when the joint is made. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "tabs": {
+   "": {
+    "text": "Click the part, then what it moves about."
+   }
+  },
+  "fields": {
+   "second": "The part.",
+   "first": "The plane, a planar face of another part."
+  },
+  "values": {}
+ },
+ "Sphere-cylinder joint": {
+  "about": "A point of the part stays on the axis: it slides along it and turns freely about that point (a ball in a tube). The point: the part's center brought onto the axis when the joint is made. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "tabs": {
+   "": {
+    "text": "Click the part, then what it moves about."
+   }
+  },
+  "fields": {
+   "second": "The part.",
+   "first": "The axis, of another part: a cylinder, a circle or a straight edge."
+  },
+  "values": {}
+ },
+ "Line contact": {
+  "about": "A line of the part stays in the plane: it slides on it, turns about the plane's normal and about the line (a cylinder lying on a table). Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "tabs": {
+   "": {
+    "text": "Click the part, then what it moves about."
+   }
+  },
+  "fields": {
+   "second": "The part.",
+   "first": "The plane, a planar face of another part.",
+   "line": "The line: a straight edge of the part, the one lying on the plane."
+  },
+  "values": {}
+ },
+ "Pin-in-sphere joint": {
+  "about": "The ball joint with a pin: the part turns about the point, but not about the pin. Place the parts first (as they should be), then add the joint: it keeps what it holds from there. Drag assembly and Play assembly move the parts as the joints allow.",
+  "tabs": {
+   "": {
+    "text": "Click the part, then what it moves about."
+   }
+  },
+  "fields": {
+   "second": "The part.",
+   "first": "The point, of another part: a vertex or a sphere.",
+   "pin": "The pin's direction: a straight edge, a circle or a cylinder."
+  },
+  "values": {}
  }
 }

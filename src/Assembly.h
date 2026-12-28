@@ -29,8 +29,12 @@ Geom geomOf(const TopoDS_Shape& sub);
 /// Joints (the motions they leave): Rigid (none), Revolute (turning about the axis), Slider (sliding along the
 /// direction), Cylindrical (both), Planar (in the plane), Ball (turning about the point); Rigid, Revolute and
 /// Slider keep the parts' relative position from when the joint was made (`rel`, `value`).
+/// Helical (turning about the axis, sliding by value = the pitch per turn), PointContact (a point of the second part
+/// on the plane: `c`), SphereCylinder (a point of the second part on the axis: `c`), LineContact (a line of the
+/// second part in the plane: `c`, `v`), PinSphere (the ball joint, the turning about `v` held).
 enum class Kind { Coincident, Parallel, Perpendicular, Concentric, Distance, Angle, Fix, Gear, Rack,
-                  Rigid, Revolute, Slider, Cylindrical, Planar, Ball };
+                  Rigid, Revolute, Slider, Cylindrical, Planar, Ball, Helical, PointContact, SphereCylinder, LineContact,
+                  PinSphere };
 struct Mate {
     Kind kind = Kind::Coincident;
     int a = -1, b = -1;  // parts (indices); Fix: a only
@@ -39,6 +43,8 @@ struct Mate {
     bool flip = false;   // planes: aligned instead of facing each other; distances: the other side
     gp_Trsf rel;         // joints: the second part's placement relative to the first's when made
     bool hasRel = false; // (joints made before 2026-12-28 but Rigid / Slider: none, two sub-shapes instead)
+    gp_Pnt c;            // a point of the second part when made (in the first part's coordinates)
+    gp_Dir v;            // a direction of the second part when made (same)
 };
 
 struct Result {

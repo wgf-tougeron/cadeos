@@ -82,6 +82,10 @@ void MainWindow::readMates(const QJsonObject* extra, bool couplings, std::vector
         mate.flip = m["flip"].toBool();
         mate.rel = trsfFromJson(m["rel"].toArray());
         mate.hasRel = !m["rel"].toArray().isEmpty();
+        const QJsonArray c = m["c"].toArray(), v = m["v"].toArray();
+        if (c.size() == 3) mate.c = gp_Pnt(c[0].toDouble(), c[1].toDouble(), c[2].toDouble());
+        if (v.size() == 3 && gp_Vec(v[0].toDouble(), v[1].toDouble(), v[2].toDouble()).Magnitude() > 1e-12)
+            mate.v = gp_Dir(v[0].toDouble(), v[1].toDouble(), v[2].toDouble());
         solved.push_back(mate);
     }
 }
@@ -554,6 +558,16 @@ bool MainWindow::solveMatesAt(double t, QString* report) {
         gp_Trsf m;
         if (kind == "motorRotation") m.SetRotation(gp_Ax1(g.p, g.d), v * M_PI / 180);
         else m.SetTranslation(gp_Vec(g.d) * v);
+        // On a helical joint: the screw motion (turning and sliding by the pitch per turn), not one of the two.
+        if (const Part* joint = partByUid(up->mate["joint"].toInteger());
+            joint && joint->mate["kind"].toString() == assembly::kindId(assembly::Kind::Helical)) {
+            const double pitch = joint->mate["value"].toDouble();
+            const double turns = kind == "motorRotation" ? v / 360 : (std::abs(pitch) > 1e-15 ? v / pitch : 0);
+            gp_Trsf turn, slide;
+            turn.SetRotation(gp_Ax1(g.p, g.d), turns * 2 * M_PI);
+            slide.SetTranslation(gp_Vec(g.d) * (pitch * turns));
+            m = slide * turn;
+        }
         const auto it = imposed.find(a->id);
         imposed[a->id] = m * (it != imposed.end() ? it->second : a->placement);
         ++motors;

@@ -72,6 +72,7 @@
 #include "Viewer.h"
 
 #include <BRepBndLib.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <ElSLib.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
@@ -2006,6 +2007,11 @@ void MainWindow::createActions() {
     assemblyAct(assemblyMenu, PI::JointCylindrical, "Cylindrical", Op::JointCylindrical);
     assemblyAct(assemblyMenu, PI::JointPlanar, "Planar", Op::JointPlanar);
     assemblyAct(assemblyMenu, PI::JointBall, "Ball", Op::JointBall);
+    assemblyAct(assemblyMenu, PI::JointHelical, "Helical", Op::JointHelical);
+    assemblyAct(assemblyMenu, PI::JointPoint, "Point contact", Op::JointPoint);
+    assemblyAct(assemblyMenu, PI::JointSphereCylinder, "Sphere-cylinder", Op::JointSphereCylinder);
+    assemblyAct(assemblyMenu, PI::JointLine, "Line contact", Op::JointLine);
+    assemblyAct(assemblyMenu, PI::JointPin, "Pin in sphere", Op::JointPin);
     assemblyMenu->addSeparator();
     assemblyAct(assemblyMenu, PI::Gear, "Gear mate", Op::MateGear);
     assemblyAct(assemblyMenu, PI::Rack, "Rack mate", Op::MateRack);
@@ -6765,7 +6771,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Touch, "Touch"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::JointHelical, "Helical joint"}, {Op::JointPoint, "Point contact"}, {Op::JointSphereCylinder, "Sphere-cylinder joint"}, {Op::JointLine, "Line contact"}, {Op::JointPin, "Pin-in-sphere joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Touch, "Touch"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -10524,8 +10530,27 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, single("first", "Plane", "planar face", TopAbs_FACE));
             break;
         case Op::JointBall:
+        case Op::JointPin:
             p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
             p->addField(-1, F{"first", "Point", "vertex or sphere", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
+            if (op == Op::JointPin)
+                p->addField(-1, F{"pin", "Pin", "straight edge, circle or cylinder", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_EDGE});
+            break;
+        case Op::JointHelical:
+            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addNumber(-1, "value", "Pitch", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
+            p->setPrimary({"value"});
+            break;
+        case Op::JointPoint:
+        case Op::JointLine:
+            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, single("first", "Plane", "planar face", TopAbs_FACE));
+            if (op == Op::JointLine) p->addField(-1, single("line", "Line", "straight edge of the part", TopAbs_EDGE));
+            break;
+        case Op::JointSphereCylinder:
+            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
             break;
         case Op::MateGear:  // two gears: the second turns by -ratio x the first's turn
             p->addField(-1, F{"first", "Gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
@@ -12753,7 +12778,12 @@ void MainWindow::updateOpNow() {
         case Op::JointSlider:
         case Op::JointCylindrical:
         case Op::JointPlanar:
-        case Op::JointBall: {
+        case Op::JointBall:
+        case Op::JointHelical:
+        case Op::JointPoint:
+        case Op::JointSphereCylinder:
+        case Op::JointLine:
+        case Op::JointPin: {
             if ((myOp == Op::MateGear || myOp == Op::MateRack) && !p->shape("first").IsNull() &&
                 assembly::geomOf(p->shape("first")).type != assembly::Geom::Type::Axis) {
                 error = "The gear: its axis (a cylinder, a circle or a straight edge).";
@@ -12770,13 +12800,16 @@ void MainWindow::updateOpNow() {
             baseName = assembly::kindName(assembly::Kind(mk));  // (Fix_1, Concentric_1, Gear_1...)
             const bool fix = mk == 6;
             const bool joint = myOp == Op::JointRigid || myOp == Op::JointRevolute || myOp == Op::JointSlider ||
-                               myOp == Op::JointCylindrical || myOp == Op::JointPlanar || myOp == Op::JointBall;
+                               myOp == Op::JointCylindrical || myOp == Op::JointPlanar || myOp == Op::JointBall ||
+                               myOp == Op::JointHelical || myOp == Op::JointPoint || myOp == Op::JointSphereCylinder ||
+                               myOp == Op::JointLine || myOp == Op::JointPin;
             // What is missing, in the panel's order (the shape placed first).
             const QString needReference = myOp == Op::JointRigid ? "Click the other part."
-                                          : myOp == Op::JointRevolute || myOp == Op::JointCylindrical ? "Click the axis."
+                                          : myOp == Op::JointRevolute || myOp == Op::JointCylindrical || myOp == Op::JointHelical ||
+                                                    myOp == Op::JointSphereCylinder ? "Click the axis."
                                           : myOp == Op::JointSlider ? "Click the direction."
-                                          : myOp == Op::JointPlanar ? "Click the plane."
-                                          : myOp == Op::JointBall ? "Click the point."
+                                          : myOp == Op::JointPlanar || myOp == Op::JointPoint || myOp == Op::JointLine ? "Click the plane."
+                                          : myOp == Op::JointBall || myOp == Op::JointPin ? "Click the point."
                                           : myOp == Op::MateGear ? "Click the gear's axis."
                                           : myOp == Op::MateRack ? "Click the gear's axis." : "Click the reference.";
             if (!fix && second.IsNull() && !(myOp == Op::MateGear || myOp == Op::MateRack)) {
@@ -12812,8 +12845,8 @@ void MainWindow::updateOpNow() {
                 if (joint) {
                     using GT = assembly::Geom::Type;
                     const GT wanted = myOp == Op::JointRigid ? GT::None
-                                      : myOp == Op::JointPlanar ? GT::Plane
-                                      : myOp == Op::JointBall ? GT::Point : GT::Axis;
+                                      : myOp == Op::JointPlanar || myOp == Op::JointPoint || myOp == Op::JointLine ? GT::Plane
+                                      : myOp == Op::JointBall || myOp == Op::JointPin ? GT::Point : GT::Axis;
                     if (wanted != GT::None && assembly::geomOf(first).type != wanted) {
                         error = wanted == GT::Plane ? "The plane: a planar face."
                                 : wanted == GT::Point ? "The point: a vertex or a sphere."
@@ -12822,6 +12855,63 @@ void MainWindow::updateOpNow() {
                         break;
                     }
                     mate["rel"] = jointReference(a, b);
+                    // What of the part it holds (in the first part's coordinates, as the solver reads them).
+                    const gp_Trsf toA = a->placement.Inverted();
+                    const assembly::Geom ref = assembly::geomOf(first);
+                    auto point = [&](const gp_Pnt& q) { return QJsonArray{q.Transformed(toA).X(), q.Transformed(toA).Y(), q.Transformed(toA).Z()}; };
+                    auto direction = [&](const gp_Dir& d) {
+                        const gp_Dir t = d.Transformed(toA);
+                        return QJsonArray{t.X(), t.Y(), t.Z()};
+                    };
+                    if (myOp == Op::JointPoint) {  // its point nearest to the plane
+                        BRepExtrema_DistShapeShape d(b->shape, first);
+                        if (!d.IsDone() || d.NbSolution() == 0) {
+                            error = "The part's point nearest to the plane cannot be found.";
+                            break;
+                        }
+                        mate["c"] = point(d.PointOnShape1(1));
+                    }
+                    if (myOp == Op::JointSphereCylinder) {  // its center brought onto the axis
+                        Bnd_Box bb;
+                        BRepBndLib::Add(b->shape, bb);
+                        double x0, y0, z0, x1, y1, z1;
+                        bb.Get(x0, y0, z0, x1, y1, z1);
+                        const gp_Pnt center((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+                        const gp_Vec along(ref.d);
+                        mate["c"] = point(ref.p.Translated(along * gp_Vec(ref.p, center).Dot(along)));
+                    }
+                    if (myOp == Op::JointLine) {  // its line: a straight edge of the part
+                        const TopoDS_Shape line = p->shape("line");
+                        int il = 0;
+                        if (line.IsNull()) {
+                            need = "Click the part's line.";
+                            break;
+                        }
+                        if (subShapeOwner(line, il) != b) {
+                            error = "The line: a straight edge of the part.";
+                            break;
+                        }
+                        const assembly::Geom g = assembly::geomOf(line);
+                        if (g.type != GT::Axis) {
+                            error = "The line: a straight edge.";
+                            break;
+                        }
+                        mate["c"] = point(g.p);
+                        mate["v"] = direction(g.d);
+                    }
+                    if (myOp == Op::JointPin) {  // the pin: the turning about it held
+                        const TopoDS_Shape pin = p->shape("pin");
+                        if (pin.IsNull()) {
+                            need = "Click the pin.";
+                            break;
+                        }
+                        const assembly::Geom g = assembly::geomOf(pin);
+                        if (g.type != GT::Axis) {
+                            error = "The pin: a straight edge, a circle or a cylinder.";
+                            break;
+                        }
+                        mate["v"] = direction(g.d);
+                    }
                 }
             }
             // Tried with the other mates (nothing moved yet): does it hold, what freedom is left.
@@ -13423,8 +13513,8 @@ void MainWindow::updateOpNow() {
             // padlock) and the other one is not, the other one (a joint has no "way": the clicking order does not count).
             if (const Part* joint = wholePartOf(axis); joint && joint->kind == PrimKind::Mate) {
                 const QString jk = joint->mate["kind"].toString();
-                const bool fits = myOp == Op::MotorRotation ? (jk == "revolute" || jk == "cylindrical")
-                                                            : (jk == "slider" || jk == "cylindrical");
+                const bool fits = myOp == Op::MotorRotation ? (jk == "revolute" || jk == "cylindrical" || jk == "helical")
+                                                            : (jk == "slider" || jk == "cylindrical" || jk == "helical");
                 if (!fits) {
                     error = myOp == Op::MotorRotation ? "A rotation motor drives a revolute (or cylindrical) joint."
                                                       : "A translation motor drives a slider (or cylindrical) joint.";

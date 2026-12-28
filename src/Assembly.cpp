@@ -135,7 +135,8 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
         // A joint: the second part's motion relative to the first (in its coordinates) is only the joint's.
         if (m.hasRel || m.kind == Kind::Rigid || m.kind == Kind::Slider) {
             if (m.kind == Kind::Rigid || m.kind == Kind::Slider || m.kind == Kind::Revolute || m.kind == Kind::Cylindrical ||
-                m.kind == Kind::Planar || m.kind == Kind::Ball) {
+                m.kind == Kind::Planar || m.kind == Kind::Ball || m.kind == Kind::Helical || m.kind == Kind::PointContact ||
+                m.kind == Kind::SphereCylinder || m.kind == Kind::LineContact || m.kind == Kind::PinSphere) {
                 const gp_Trsf now = placementOf(m.a).Inverted() * placementOf(m.b);
                 const gp_Trsf D = now * m.rel.Inverted();
                 const gp_Quaternion q = D.GetRotation();
@@ -150,6 +151,29 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
                     case Kind::Revolute: push3(turn.Crossed(u)); push3(moved); break;
                     case Kind::Cylindrical: push3(turn.Crossed(u)); push3(moved.Crossed(u)); break;
                     case Kind::Planar: push3(turn.Crossed(u)); f.push_back(moved.Dot(u)); break;
+                    case Kind::Helical: {  // a screw: the slide along the axis is the pitch times the turns
+                        push3(turn.Crossed(u));
+                        push3(moved.Crossed(u));
+                        const double angle = 2 * std::atan2(q.X() * u.X() + q.Y() * u.Y() + q.Z() * u.Z(), q.W());
+                        f.push_back(moved.Dot(u) - m.value * angle / (2 * M_PI));
+                        break;
+                    }
+                    case Kind::PointContact:  // its point on the plane
+                        f.push_back(gp_Vec(m.ga.p, m.c.Transformed(D)).Dot(u));
+                        break;
+                    case Kind::SphereCylinder:  // its point on the axis
+                        push3(gp_Vec(m.ga.p, m.c.Transformed(D)).Crossed(u));
+                        break;
+                    case Kind::LineContact: {  // its line in the plane: two of its points
+                        f.push_back(gp_Vec(m.ga.p, m.c.Transformed(D)).Dot(u));
+                        const gp_Pnt far = m.c.Translated(gp_Vec(m.v) * size);
+                        f.push_back(gp_Vec(m.ga.p, far.Transformed(D)).Dot(u));
+                        break;
+                    }
+                    case Kind::PinSphere:  // the ball joint, the turning about the pin held
+                        push3(moved);
+                        f.push_back(turn.Dot(gp_Vec(m.v)));
+                        break;
                     default: push3(moved); break;  // Ball
                 }
                 continue;
@@ -526,6 +550,11 @@ QString kindName(Kind k) {
         case Kind::Cylindrical: return "Cylindrical";
         case Kind::Planar: return "Planar";
         case Kind::Ball: return "Ball";
+        case Kind::Helical: return "Helical";
+        case Kind::PointContact: return "PointContact";
+        case Kind::SphereCylinder: return "SphereCylinder";
+        case Kind::LineContact: return "LineContact";
+        case Kind::PinSphere: return "PinSphere";
     }
     return {};
 }
@@ -537,7 +566,8 @@ QString kindId(Kind k) {
 bool kindFromId(const QString& id, Kind& k) {
     for (Kind c : {Kind::Coincident, Kind::Parallel, Kind::Perpendicular, Kind::Concentric, Kind::Distance, Kind::Angle,
                    Kind::Fix, Kind::Gear, Kind::Rack, Kind::Rigid, Kind::Revolute, Kind::Slider, Kind::Cylindrical,
-                   Kind::Planar, Kind::Ball})
+                   Kind::Planar, Kind::Ball, Kind::Helical, Kind::PointContact, Kind::SphereCylinder, Kind::LineContact,
+                   Kind::PinSphere})
         if (kindId(c) == id) {
             k = c;
             return true;
