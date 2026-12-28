@@ -1070,6 +1070,8 @@ private:
     gp_Trsf partFileFrame(const Part* part) const;
     bool updatePartFile(Part* part, QString& error, std::shared_ptr<PartContent> content = nullptr);
     void editPartParameters(Part* part);
+    static const std::vector<std::array<QString, 3>>& demoList();
+    static QString demoPartFile(const QString& name);
     void checkPartFiles();
     void followPartFiles();
     void editPartFile(const Part* part);

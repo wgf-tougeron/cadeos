@@ -306,7 +306,7 @@ std::unique_ptr<Part> MainWindow::partFileCopy(const Part& from, int view) {
     p->id = 0;
     if (!p->geometry.IsNull() && p->kind != PrimKind::Mate) {
         try {
-            BRepBuilderAPI_Copy copy(p->geometry);
+            BRepBuilderAPI_Copy copy(p->geometry, Standard_True, Standard_True);  // (its mesh too: not made again)
             if (copy.IsDone()) {
                 const auto keep = std::make_tuple(p->subColors, p->subDisplay, p->subTransparency, p->subDeflection,
                                                   p->hiddenFaces, p->hiddenSolids, p->dashedEdges);

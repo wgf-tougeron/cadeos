@@ -81,6 +81,40 @@ qint64 MainWindow::stepResult(const QJsonObject& result) const {
     return changed.isEmpty() ? 0 : changed[0].toObject()["uid"].toInteger();
 }
 
+/// The demos: name (docs/demos/<name>.cdos, .png, .json), title, what it shows.
+const std::vector<std::array<QString, 3>>& MainWindow::demoList() {
+    static const std::vector<std::array<QString, 3>> list = {
+        {"assembly", "Assembly",
+         "A mechanism with joints: a driving gear turned by a motor on its revolute joint, a gear of half its teeth (Gear "
+         "mate, ratio 2) carrying a crank pin, a rod and a piston on a slider joint, a rack driven by the first gear (Rack "
+         "mate). Assembly > Play assembly plays it; Drag assembly moves it by hand."},
+        {"surfaces", "Surfaces",
+         "An airplane from curves and fillings: a fuselage lofted through elliptic sections (New curve: x = a cos t, "
+         "y = b sin t), wings, tail and fin filled between NACA 0012 profiles (New curve with the airfoil's formula), "
+         "the wings and the tail mirrored."},
+        {"bicycle", "Bicycle",
+         "A bicycle to play with: Assembly > Drag assembly, then pull a pedal (the chain runs on the chainring and the "
+         "sprocket, the rear wheel turns), the handlebar (the fork and the front wheel steer) or a brake lever (its "
+         "caliper closes on the rim). Play assembly pedals. The chain: 47 links carried along its path by the chainring "
+         "(Belt), the rear wheel coupled to the crankset (Gear mate, 40 / 16 teeth), the brakes coupled to their levers."}};
+    return list;
+}
+
+/// A demo's study as a Part comes from: a copy of its own (written again when Cadeos brings another version: the
+/// Parts made from it are then out of date).
+QString MainWindow::demoPartFile(const QString& name) {
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/demo-parts";
+    QDir().mkpath(dir);
+    const QString path = dir + "/" + name + ".cdos";
+    QFile bundled(":/docs/demos/" + name + ".cdos"), copy(path);
+    const QByteArray bytes = bundled.open(QIODevice::ReadOnly) ? bundled.readAll() : QByteArray();
+    if (bytes.isEmpty()) return {};
+    if (copy.open(QIODevice::ReadOnly) && copy.readAll() == bytes) return path;
+    copy.close();
+    if (!copy.open(QIODevice::WriteOnly | QIODevice::Truncate) || copy.write(bytes) != bytes.size()) return {};
+    return path;
+}
+
 /// A demo (docs/demos/<name>.json: title, text, steps): its operations played in a folder Demos/<title> of the
 /// study (its steps' own folders inside), like Try it; one undo step.
 bool MainWindow::playDemo(const QString& name, QString& error) {
@@ -138,20 +172,7 @@ void MainWindow::showDemos() {
     auto* layout = new QVBoxLayout(dialog);
     auto* tabs = new QTabWidget;
     // The demos: their study (Open), their steps if recorded (Try it: played in this study).
-    const std::vector<std::array<QString, 3>> demos = {
-        {"assembly", "Assembly",
-         "A mechanism with joints: a driving gear turned by a motor on its revolute joint, a gear of half its teeth (Gear "
-         "mate, ratio 2) carrying a crank pin, a rod and a piston on a slider joint, a rack driven by the first gear (Rack "
-         "mate). Assembly > Play assembly plays it; Drag assembly moves it by hand."},
-        {"surfaces", "Surfaces",
-         "An airplane from curves and fillings: a fuselage lofted through elliptic sections (New curve: x = a cos t, "
-         "y = b sin t), wings, tail and fin filled between NACA 0012 profiles (New curve with the airfoil's formula), "
-         "the wings and the tail mirrored."},
-        {"bicycle", "Bicycle",
-         "A bicycle to play with: Assembly > Drag assembly, then pull a pedal (the chain runs on the chainring and the "
-         "sprocket, the rear wheel turns), the handlebar (the fork and the front wheel steer) or a brake lever (its "
-         "caliper closes on the rim). Play assembly pedals. The chain: 47 links carried along its path by the chainring "
-         "(Belt), the rear wheel coupled to the crankset (Gear mate, 40 / 16 teeth), the brakes coupled to their levers."}};
+    const std::vector<std::array<QString, 3>>& demos = demoList();
     for (const auto& [name, title, about] : demos) {
         QJsonObject demo{{"title", title}, {"text", about}};
         const bool recorded = QFile::exists(":/docs/demos/" + name + ".json");

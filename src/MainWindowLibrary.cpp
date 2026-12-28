@@ -61,6 +61,7 @@
 namespace {
 
 constexpr int kRolePath = Qt::UserRole, kRoleIsDir = Qt::UserRole + 1;
+constexpr int kRoleDemo = Qt::UserRole + 3;  // a demo (its name): Cadeos's own, inserted from a copy of its own
 constexpr int kColName = 0;                          // the study tree's name column (see MainWindow.cpp)
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // a folder's own visibility (see MainWindow.cpp)
 const char* kLibraryMime = "application/x-cadeos-library";  // paths of entries / folders dragged in the panel
@@ -94,7 +95,7 @@ protected:
         QList<QUrl> urls;
         QStringList paths;
         for (QTreeWidgetItem* it : selectedItems()) {
-            if (!it->parent()) continue;  // (the place itself stays)
+            if (!it->parent() || it->data(0, kRolePath).toString().isEmpty()) continue;  // (the place stays; the demos too)
             const QString path = it->data(0, kRolePath).toString();
             paths << path;
             if (!it->data(0, kRoleIsDir).toBool()) urls << QUrl::fromLocalFile(path);
@@ -227,6 +228,12 @@ void MainWindow::createLibraryPanel(QDockWidget::DockWidgetFeatures features) {
     });
     connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it) {
         if (!it) return;
+        if (const QString demo = it->data(0, kRoleDemo).toString(); !demo.isEmpty()) {
+            const QString file = demoPartFile(demo);
+            if (file.isEmpty()) showError("Library: the demo could not be written.");
+            else startLibraryImport(file);
+            return;
+        }
         if (it->data(0, kRoleIsDir).toBool()) it->setExpanded(!it->isExpanded());
         else startLibraryImport(it->data(0, kRolePath).toString());
     });
@@ -252,10 +259,21 @@ void MainWindow::createLibraryPanel(QDockWidget::DockWidgetFeatures features) {
             menu.exec(tree->viewport()->mapToGlobal(pos));
             return;
         }
+        if (const QString demo = it->data(0, kRoleDemo).toString(); !demo.isEmpty() || it->text(0) == "Demos") {
+            if (!demo.isEmpty()) {
+                menu.addAction(icons::importShape(), "Insert", this, [this, demo] {
+                    const QString file = demoPartFile(demo);
+                    if (file.isEmpty()) showError("Library: the demo could not be written.");
+                    else startLibraryImport(file);
+                });
+                menu.exec(tree->viewport()->mapToGlobal(pos));
+            }
+            return;
+        }
         const QString path = it->data(0, kRolePath).toString();
         const bool isDir = it->data(0, kRoleIsDir).toBool();
         if (!isDir) {
-            menu.addAction(icons::importShape(), "Import", this, [this, path] { startLibraryImport(path); });
+            menu.addAction(icons::importShape(), "Insert", this, [this, path] { startLibraryImport(path); });
             menu.addAction(icons::editParametric(), "Edit", this, [this, path] {
                 // In another Cadeos window (this study stays): Save there changes the entry, Save as makes another.
                 if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), {path}))
@@ -291,7 +309,8 @@ QString MainWindow::selectedLibraryFolder() const {
     QTreeWidgetItem* it = myLibraryTree->currentItem();
     if (it && !it->isSelected()) it = nullptr;
     if (it && !it->data(0, kRoleIsDir).toBool()) it = it->parent();
-    return it ? it->data(0, kRolePath).toString() : libraryPlace();
+    const QString path = it ? it->data(0, kRolePath).toString() : QString();
+    return path.isEmpty() ? libraryPlace() : path;  // (the demos: the place)
 }
 
 void MainWindow::queueLibraryRefresh() {
@@ -340,7 +359,7 @@ void MainWindow::refreshLibrary() {
     QSet<QString> open;
     const QString current = myLibraryTree->currentItem() ? myLibraryTree->currentItem()->data(0, kRolePath).toString() : QString();
     std::function<void(QTreeWidgetItem*)> note = [&](QTreeWidgetItem* it) {
-        if (it->isExpanded()) open.insert(it->data(0, kRolePath).toString());
+        if (it->isExpanded()) open.insert(it->data(0, kRolePath).toString().isEmpty() ? QString("demos:") : it->data(0, kRolePath).toString());
         for (int i = 0; i < it->childCount(); ++i) note(it->child(i));
     };
     for (int i = 0; i < myLibraryTree->topLevelItemCount(); ++i) note(myLibraryTree->topLevelItem(i));
@@ -392,6 +411,20 @@ void MainWindow::refreshLibrary() {
     if (QFileInfo::exists(root)) fill(it, root);
     else it->setForeground(0, Qt::gray);  // (made when something is saved there)
     it->setExpanded(true);  // (the place: always open)
+    // Cadeos's demos, after the place: inserted as Parts too (from a copy of their own), never changed here.
+    auto* demos = new QTreeWidgetItem(myLibraryTree, {"Demos"});
+    demos->setIcon(0, folderIcon);
+    demos->setFlags(Qt::ItemIsEnabled);
+    demos->setFont(0, bold);
+    demos->setToolTip(0, "Cadeos's demos (Help > Demos)");
+    for (const auto& [name, title, about] : demoList()) {
+        auto* d = new QTreeWidgetItem(demos, {title});
+        d->setIcon(0, entryIcon);
+        d->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+        d->setData(0, kRoleDemo, name);
+        d->setToolTip(0, "Double click: inserted as a Part.");
+    }
+    demos->setExpanded(open.contains("demos:"));
     if (currentItem) myLibraryTree->setCurrentItem(currentItem);
     myLibraryCache.clear();  // (entries read again when used)
 }
