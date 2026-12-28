@@ -285,6 +285,116 @@ std::vector<QJsonObject> MainWindow::matePieces(const QJsonObject& mate) {
     return out;
 }
 
+QJsonObject subShapeSignature(const TopoDS_Shape& s);  // (MainWindowParametric.cpp)
+
+/// A part split into pieces (To folder: the pieces share its sub-shapes, their geometry placed, no placement of their
+/// own): the mates on it go onto the pieces (the one holding each sub-shape; the whole part: the first piece), what
+/// they keep in its coordinates taken through its placement; their recipes too (Edit, Update). True if any did.
+bool MainWindow::repointMates(const Part* from, const std::vector<Part*>& pieces) {
+    if (pieces.empty()) return false;
+    const gp_Trsf P = from->placement;
+    const gp_Trsf Pi = P.Inverted();
+    bool any = false;
+    auto onto = [&](const QJsonObject& ref, TopoDS_Shape& sub) -> Part* {  // the piece holding what ref names
+        sub = mateSubShape(ref, nullptr);
+        if (ref["index"].toInt(0) <= 0 || sub.IsNull()) return pieces.front();
+        for (Part* piece : pieces)
+            if (subShapeMap(piece, sub.ShapeType()).Contains(sub)) return piece;
+        return pieces.front();
+    };
+    auto point = [](const QJsonValue& v, const gp_Trsf& t) {
+        const QJsonArray a = v.toArray();
+        if (a.size() != 3) return v;
+        const gp_Pnt p = gp_Pnt(a[0].toDouble(), a[1].toDouble(), a[2].toDouble()).Transformed(t);
+        return QJsonValue(QJsonArray{p.X(), p.Y(), p.Z()});
+    };
+    auto direction = [](const QJsonValue& v, const gp_Trsf& t) {
+        const QJsonArray a = v.toArray();
+        if (a.size() != 3) return v;
+        const gp_Vec d = gp_Vec(a[0].toDouble(), a[1].toDouble(), a[2].toDouble()).Transformed(t);
+        return QJsonValue(QJsonArray{d.X(), d.Y(), d.Z()});
+    };
+    for (const auto& up : myParts) {
+        if (up->kind != PrimKind::Mate || up->ghost || up->mate.isEmpty()) continue;
+        QJsonObject mate = up->mate;
+        const bool belt = mate["kind"].toString() == assembly::kindId(assembly::Kind::Belt);
+        const bool aFrom = mate["a"].toObject()["uid"].toInteger() == from->uid;
+        std::set<qint64> used;
+        bool changed = false;
+        // One piece's own data: its part (b), what it keeps (rel, c, v) from either side's placement.
+        auto piece = [&](QJsonObject& m, bool top) {
+            TopoDS_Shape sub;
+            if (top)
+                for (const char* key : {"a", "path"})
+                    if (m.contains(key) && m[key].toObject()["uid"].toInteger() == from->uid) {
+                        Part* to = onto(m[key].toObject(), sub);
+                        m[key] = shapeRef(to, m[key].toObject()["index"].toInt(0) > 0 ? sub : to->shape);
+                        used.insert(to->uid);
+                        changed = true;
+                    }
+            const bool bFrom = m.contains("b") && m["b"].toObject()["uid"].toInteger() == from->uid;
+            if (bFrom) {
+                Part* to = onto(m["b"].toObject(), sub);
+                m["b"] = shapeRef(to, m["b"].toObject()["index"].toInt(0) > 0 ? sub : to->shape);
+                used.insert(to->uid);
+                changed = true;
+            }
+            if (m.contains("rel")) {  // joints: a^-1 b; belts: frame^-1 b
+                gp_Trsf rel = trsfFromJson(m["rel"].toArray());
+                if (aFrom && !belt) rel = P * rel;
+                if (bFrom) rel = rel * Pi;
+                m["rel"] = trsfToJson(rel);
+            }
+            if (aFrom && !belt) {  // (in a's coordinates)
+                if (m.contains("c")) m["c"] = point(m["c"], P);
+                if (m.contains("v")) m["v"] = direction(m["v"], P);
+            }
+            if (bFrom && belt && m.contains("c")) m["c"] = point(m["c"], P);  // (in b's coordinates)
+        };
+        piece(mate, true);
+        if (mate.contains("more")) {
+            QJsonArray more = mate["more"].toArray();
+            for (int i = 0; i < more.size(); ++i) {
+                QJsonObject m = more[i].toObject();
+                piece(m, false);
+                more[i] = m;
+            }
+            mate["more"] = more;
+        }
+        if (!changed) continue;
+        any = true;
+        up->mate = mate;
+        // Its recipe's inputs and its parents: the pieces now.
+        QJsonObject inputs = up->remake["inputs"].toObject();
+        for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+            QJsonArray refs = it.value().toArray();
+            for (int i = 0; i < refs.size(); ++i) {
+                const QJsonObject r = refs[i].toObject();
+                if (r["uid"].toInteger() != from->uid) continue;
+                TopoDS_Shape sub;
+                Part* to = onto(r, sub);
+                QJsonObject now{{"uid", to->uid}};
+                if (r["index"].toInt(0) > 0 && !sub.IsNull()) {
+                    const TopTools_IndexedMapOfShape& map = subShapeMap(to, sub.ShapeType());
+                    now = QJsonObject{{"uid", to->uid}, {"type", int(sub.ShapeType())}, {"index", map.FindIndex(sub)},
+                                      {"sig", subShapeSignature(sub)}, {"n", map.Extent()}};
+                }
+                refs[i] = now;
+                used.insert(to->uid);
+            }
+            inputs[it.key()] = refs;
+        }
+        if (!inputs.isEmpty()) up->remake["inputs"] = inputs;
+        std::vector<qint64> parents;
+        for (qint64 u : up->parents)
+            if (u != from->uid) parents.push_back(u);
+        for (qint64 u : used)
+            if (std::find(parents.begin(), parents.end(), u) == parents.end()) parents.push_back(u);
+        up->parents = parents;
+    }
+    return any;
+}
+
 /// A part that never moves: fixed by a Fix part, or locked.
 bool MainWindow::isGrounded(const Part* part) const {
     if (!part) return false;

@@ -1236,7 +1236,8 @@ private:
     bool solveMates(QString* report, const QJsonObject* extra = nullptr, bool apply = true);
     TopoDS_Shape mateSubShape(const QJsonObject& ref, Part** owner) const;
     bool isGrounded(const Part* part) const;  // fixed by a Fix part, or locked
-    static std::vector<QJsonObject> matePieces(const QJsonObject& mate);  // one per part ("more": several)
+    static std::vector<QJsonObject> matePieces(const QJsonObject& mate);
+    bool repointMates(const Part* from, const std::vector<Part*>& pieces);  // a part split: its mates onto the pieces  // one per part ("more": several)
     bool updateTouch(const TopoDS_Shape& shape, const TopoDS_Shape& target, QString& said);  // Touch: shown where it touches
     static QJsonArray placementJson(const gp_Trsf& t);  // a placement as 12 numbers (mates)
     std::shared_ptr<const assembly::Path> beltPath(const QJsonObject& ref, QString* why = nullptr) const;

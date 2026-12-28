@@ -4791,6 +4791,7 @@ void MainWindow::compoundToCollection() {
             myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(it) + 1, coll);
         }
         int index = 0;
+        std::vector<Part*> pieces;
         for (TopoDS_Iterator child(compound->shape); child.More(); child.Next()) {
             const TopoDS_Shape& s = child.Value();
             auto part = std::make_unique<Part>();
@@ -4812,9 +4813,25 @@ void MainWindow::compoundToCollection() {
                 part->remake["piece"] = index - 1;
                 part->stale = compound->stale;
             }
+            pieces.push_back(part.get());
             insertPart(std::move(part), coll);
         }
         coll->setExpanded(true);
+        // In an assembly: its mates go onto the pieces, and the pieces are held together (a Rigid joint in the folder).
+        if (repointMates(compound, pieces) && pieces.size() >= 2) {
+            const QScopedValueRollback agent(myAgentStart, true);  // (the panel takes no selection)
+            startOp(Op::JointRigid);
+            if (myOpPanel) {
+                QString why;
+                std::vector<std::pair<TopoDS_Shape, QString>> held;
+                for (Part* piece : pieces) held.push_back({piece->shape, piece->name});
+                myOpPanel->setFieldShapes("second", held, &why);
+                myOpFolder = coll;
+                myOpPanel->setFolderName(coll->text(kColName));
+                updateOpNow();
+                finishOperation(true);
+            }
+        }
         journalAction({{"kind", "edit"}, {"title", "Compound to folder"}}, before, {compoundUid});  // before it goes
         removePartItem(it);
         if (!myJournal.isEmpty()) {  // the compound is gone
