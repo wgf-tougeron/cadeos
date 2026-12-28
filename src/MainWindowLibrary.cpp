@@ -693,7 +693,8 @@ bool MainWindow::computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QStri
             return false;
         }
     }
-    const gp_Trsf place = libraryImportFrame(error);
+    const Part* edited = partByUid(myOpPanel->text("part").toLongLong());  // (its parameters changed: where it is)
+    const gp_Trsf place = edited ? partFileFrame(edited) : libraryImportFrame(error);
     if (!error.isEmpty()) return false;
     // The preview: its pieces in the frame (OK: the Part, its pieces and joints under it).
     TopoDS_Compound all;

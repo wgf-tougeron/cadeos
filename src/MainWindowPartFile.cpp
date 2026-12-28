@@ -10,6 +10,7 @@
 #include "Expression.h"
 #include "Log.h"
 #include "MainWindow.h"
+#include "OpPanel.h"
 #include "Study.h"
 #include "Viewer.h"
 
@@ -26,6 +27,7 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QMainWindow>
 #include <QProcess>
 #include <QStatusBar>
@@ -451,15 +453,15 @@ gp_Trsf MainWindow::partFileFrame(const Part* part) const {
 
 /// Its file again (Update): its pieces made again where it is (each keeping its uid: what is made from it follows,
 /// out of date), its joints again; its pieces moved by its joints come back to where they are there.
-bool MainWindow::updatePartFile(Part* part, QString& error) {
+bool MainWindow::updatePartFile(Part* part, QString& error, std::shared_ptr<PartContent> content) {
     const QString file = partFilePath(part);
     if (!QFileInfo::exists(file)) {
         error = "its study is gone (" + part->link["abs"].toString() + "): the copy kept here stays.";
         return false;
     }
-    std::shared_ptr<PartContent> content;
     const QJsonObject params = part->link["params"].toObject();
-    if (params.isEmpty()) {
+    if (content) {  // (made already: its parameters changed)
+    } else if (params.isEmpty()) {
         content = readPartContent(file);
     } else {
         QStringList sets;
@@ -504,6 +506,23 @@ bool MainWindow::updatePartFile(Part* part, QString& error) {
     markDescendantsStale(changed);
     followPartFiles();
     return true;
+}
+
+/// Parameters: Insert part again for it, its values in the table; OK makes it again where it is.
+void MainWindow::editPartParameters(Part* part) {
+    if (!part || part->kind != PrimKind::PartFile) return;
+    const QString file = partFilePath(part);
+    if (!QFileInfo::exists(file)) {
+        showError(part->name + ": its study is gone (" + part->link["abs"].toString() + ").");
+        return;
+    }
+    startLibraryImport(file);
+    if (!myOpPanel) return;
+    myOpPanel->setText("part", QString::number(part->uid));
+    const QJsonObject params = part->link["params"].toObject();
+    myOpPanel->setText("params", params.isEmpty() ? QString() : QString::fromUtf8(QJsonDocument(params).toJson(QJsonDocument::Compact)));
+    myLibraryParamsEntry.clear();  // (the table filled again with them)
+    updateOp();
 }
 
 /// Its file changed since it was read: out of date; gone: said (the copy here stays).

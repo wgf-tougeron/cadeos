@@ -3025,6 +3025,10 @@ void MainWindow::createSidePanel() {
                 const qint64 uid = p->uid;
                 menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
             }
+            if (p->kind == PrimKind::PartFile) {  // its public parameters (made again where it is)
+                const qint64 uid = p->uid;
+                menu.addAction(icons::parameters(), "Parameters", this, [this, uid] { editPartParameters(partByUid(uid)); });
+            }
             menu.addSeparator();
         }
         // New folder: after the right-clicked item, a folder too (issue 196); New sub-folder: inside a folder.
@@ -9757,10 +9761,22 @@ void MainWindow::commitOpResult() {
     if (myOp == Op::LibraryImport && myPartPreview) {  // Insert part: the Part, its pieces and joints under it
         const std::shared_ptr<PartContent> content = myPartPreview;
         clearOpResult();
+        const QJsonObject params = QJsonDocument::fromJson(myOpPanel->text("params").toUtf8()).object();
+        if (Part* part = partByUid(myOpPanel->text("part").toLongLong())) {  // its parameters changed: made again there
+            QString error;
+            QJsonObject link = part->link;
+            if (params.isEmpty()) link.remove("params");
+            else link["params"] = params;
+            part->link = link;
+            if (!updatePartFile(part, error, content)) showError(part->name + ": " + error);
+            updateRemakeStyles();
+            updateVisibility();
+            setModified(true);
+            return;
+        }
         QString error;
         const gp_Trsf frame = libraryImportFrame(error);
         const QString file = myOpPanel->text("entry");
-        const QJsonObject params = QJsonDocument::fromJson(myOpPanel->text("params").toUtf8()).object();
         const QString given = myOpPanel->resultName();
         const QString name = !given.isEmpty() ? given : nextName(myOpBaseName.isEmpty() ? QString("Part") : myOpBaseName);
         Part* made = insertPartFile(*content, file, params, frame, name, targetCollection());
@@ -11031,6 +11047,8 @@ void MainWindow::startOp(Op op) {
             p->hideValue("entry");
             p->addText(-1, "params", "Parameters", QString());  // (the values changed, for the journal)
             p->hideValue("params");
+            p->addText(-1, "part", "Part", QString());  // (a Part's parameters changed: its uid; it stays where it is)
+            p->hideValue("part");
             myLibraryParamsEntry.clear();
             myLibraryParams = new QTableWidget(0, 3);
             myLibraryParams->setHorizontalHeaderLabels({"Parameter", "Expression", "Value"});

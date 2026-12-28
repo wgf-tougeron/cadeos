@@ -1068,7 +1068,8 @@ private:
     Part* insertPartFile(const PartContent& content, const QString& file, const QJsonObject& params, const gp_Trsf& frame,
                          const QString& name, QTreeWidgetItem* folder);
     gp_Trsf partFileFrame(const Part* part) const;
-    bool updatePartFile(Part* part, QString& error);
+    bool updatePartFile(Part* part, QString& error, std::shared_ptr<PartContent> content = nullptr);
+    void editPartParameters(Part* part);
     void checkPartFiles();
     void followPartFiles();
     void editPartFile(const Part* part);
