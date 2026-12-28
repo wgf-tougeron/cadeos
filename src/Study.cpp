@@ -1,7 +1,9 @@
 #include "Study.h"
 #include <QJsonObject>
 
+#include <BRep_Builder.hxx>
 #include <BinTools.hxx>
+#include <TopoDS_Compound.hxx>
 #include <Standard_Failure.hxx>
 #include <QColor>
 #include <QDateTime>
@@ -135,6 +137,7 @@ QJsonObject recipeOf(const Part& p) {
     if (!p.deadMesh.isEmpty()) r["deadMesh"] = QString::fromLatin1(p.deadMesh.toBase64());
     if (!p.mate.isEmpty()) r["mate"] = p.mate;
     if (!p.analysis.isEmpty()) r["analysis"] = p.analysis;
+    if (!p.link.isEmpty()) r["link"] = p.link;
     if (p.deflection != 0) r["deflection"] = p.deflection;
     if (p.meshDeflection != 0) r["meshDeflection"] = p.meshDeflection;  // its saved mesh
     if (!p.sketch.isEmpty()) r["sketch"] = p.sketch;  // a sketch's plane and elements
@@ -228,6 +231,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.deadMesh = QByteArray::fromBase64(r["deadMesh"].toString().toLatin1());
     p.mate = r["mate"].toObject();
     p.analysis = r["analysis"].toObject();
+    p.link = r["link"].toObject();
     p.deflection = r["deflection"].toDouble(0);
     p.meshDeflection = r["meshDeflection"].toDouble(0);
     p.sketch = r["sketch"].toObject();
@@ -418,7 +422,8 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
         // Written again when its mesh changed (the triangulation is saved with it).
         const bool remesh = p->meshChanged && !rewritten.contains(p->geomKey);
         // A ghost with a recipe: its shape is not saved (made again when needed).
-        const bool recipeOnly = p->ghost && !p->remake.isEmpty();
+        // A Part: its shape is its pieces' (made again from them when read).
+        const bool recipeOnly = (p->ghost && !p->remake.isEmpty()) || p->kind == PrimKind::PartFile;
         if (!recipeOnly && !p->geomKey.isEmpty() && (!storedShapes.contains(p->geomKey) || remesh) && !p->geometry.IsNull()) {
             if (remesh) rewritten.insert(p->geomKey);
             QSqlQuery qs(db);
@@ -458,9 +463,19 @@ bool save(const QString& path, const std::vector<EntryToSave>& entries, const Co
     // root level has no parent (NULL).
     std::function<bool(const EntryToSave&, const QVariant&, int)> writeEntry =
         [&](const EntryToSave& entry, const QVariant& parentId, int entryPos) {
-            if (entry.part)
-                return writeObject(entry.part, parentId, entryPos,
-                                   QVariant(QMetaType::fromType<qlonglong>())) >= 0;
+            if (entry.part) {
+                // An object and what is under it (a Part's pieces and joints), each under its object.
+                std::function<bool(const EntryToSave&, const QVariant&, int)> object =
+                    [&](const EntryToSave& e, const QVariant& under, int pos) {
+                        const qlonglong row = writeObject(e.part, parentId, pos, under);
+                        if (row < 0) return false;
+                        int k = 0;
+                        for (const EntryToSave& child : e.children)
+                            if (child.part && !object(child, QVariant(row), k++)) return false;
+                        return true;
+                    };
+                return object(entry, QVariant(QMetaType::fromType<qlonglong>()), entryPos);
+            }
             QSqlQuery qc(db);
             qc.prepare("INSERT INTO collections (parent_id, position, name, visible, selectable, views, locked, label,"
                        " expanded, highlighted, uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -559,6 +574,11 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
             part->updatePlacedShape();
         } else if (part->isParametric()) {
             part->setShape(part->buildShape());  // geometry missing: rebuild from the recipe
+        } else if (part->kind == PrimKind::PartFile) {  // (its pieces' shape: made again from them)
+            TopoDS_Compound none;
+            BRep_Builder().MakeCompound(none);
+            part->geometry = none;
+            part->updatePlacedShape();
         }
         if (part->shape.IsNull() && !(part->ghost && !part->remake.isEmpty())) return nullptr;  // (a ghost: made again)
         for (const QString& i : q.value(12).toString().split(',', Qt::SkipEmptyParts)) {
@@ -645,7 +665,21 @@ bool load(const QString& path, std::vector<LoadedEntry>& entries, Content& conte
         std::vector<LoadedEntry> result;
         // Older studies: the groups of an object (and theirs) come right after
         // it, as plain objects.
+        // A Part: its pieces and joints under it.
+        std::function<void(LoadedEntry&)> nest = [&](LoadedEntry& e) {
+            const auto id = objectIds.find(e.part.get());
+            if (id == objectIds.end()) return;
+            for (auto& [gpos, g] : groupsOf[id->second]) {
+                nest(g);
+                e.children.push_back(std::move(g));
+            }
+        };
         std::function<void(LoadedEntry&)> addWithGroups = [&](LoadedEntry& entry) {
+            if (entry.part && entry.part->kind == PrimKind::PartFile) {
+                nest(entry);
+                result.push_back(std::move(entry));
+                return;
+            }
             const auto id = entry.part ? objectIds.find(entry.part.get()) : objectIds.end();
             result.push_back(std::move(entry));
             if (id == objectIds.end()) return;

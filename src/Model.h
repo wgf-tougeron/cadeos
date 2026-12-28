@@ -30,13 +30,15 @@ enum class PrimKind {
     Sketch,   // 2D elements on a plane (Part::sketch), making faces / wires
     CutPlane,  // a cutting plane (issue 173): shown, it cuts the views; its shape is the plane (a square face)
     Mate,      // an assembly mate between two parts (Part::mate); its shape is empty
-    Analysis   // an analysis kept (curvature combs, normals, color map): its shape = what it analyzes, Part::analysis
+    Analysis,  // an analysis kept (curvature combs, normals, color map): its shape = what it analyzes, Part::analysis
+    PartFile   // a Part: another study's content (Part::link), its pieces and joints under it in the tree (hidden);
+               // its shape is theirs (a compound, not drawn: the pieces are)
 };
 constexpr PrimKind kAllKinds[] = {
     PrimKind::Point, PrimKind::Vector, PrimKind::Box,   PrimKind::Cylinder, PrimKind::Sphere,
     PrimKind::Cone,  PrimKind::Torus,  PrimKind::Edge,  PrimKind::Wire,     PrimKind::Face,
     PrimKind::Shell, PrimKind::Solid,  PrimKind::CompSolid, PrimKind::Compound, PrimKind::Imported,
-    PrimKind::Measure, PrimKind::Sketch, PrimKind::CutPlane, PrimKind::Mate, PrimKind::Analysis};
+    PrimKind::Measure, PrimKind::Sketch, PrimKind::CutPlane, PrimKind::Mate, PrimKind::Analysis, PrimKind::PartFile};
 /// Measures and cutting planes: seen in the views, not shapes of the scene (no faces to show, pick, export...).
 inline bool isViewAid(PrimKind k) { return k == PrimKind::Measure || k == PrimKind::CutPlane || k == PrimKind::Mate ||
                                          k == PrimKind::Analysis; }
@@ -115,6 +117,10 @@ struct Part {
     QJsonObject mate;
     /// An analysis kept (kind Analysis): {"op", "tab", its settings}; drawn by `marks` (rebuilt from it). Saved.
     QJsonObject analysis;
+    /// A Part (kind PartFile): {"path" (from the study's folder), "abs", "stamp", "size" (of the file when read),
+    /// "params" {name: expression}, "anchor" (the piece giving its place)}; one of its pieces: {"src" (its uid in the
+    /// Part's study), "srcPlacement" (its placement there)}. Saved.
+    QJsonObject link;
     std::vector<Handle(AIS_InteractiveObject)> marks;
     bool isPlane() const {
         return kind == PrimKind::Face && (infinitePlane || inputs == QStringList{"base plane"});

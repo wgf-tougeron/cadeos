@@ -438,7 +438,7 @@ bool isEmptyShape(const TopoDS_Shape& shape) {
 QIcon treeIcon(const Part& part, int state = 0) {
     static std::map<std::pair<PrimKind, bool>, QIcon> cache;
     PrimKind kind = part.kind;
-    if (!isViewAid(kind) && kind != PrimKind::Sketch && !part.shape.IsNull()) {  // its shape type
+    if (!isViewAid(kind) && kind != PrimKind::Sketch && kind != PrimKind::PartFile && !part.shape.IsNull()) {  // its shape type
         switch (part.shape.ShapeType()) {
             case TopAbs_VERTEX: kind = PrimKind::Point; break;
             case TopAbs_EDGE: kind = PrimKind::Edge; break;
@@ -1478,6 +1478,16 @@ void MainWindow::createActions() {
     QAction* importAct = fileMenu->addAction(icons::importShape(), "&Import...", this,
                                              &MainWindow::importShapes);
     importAct->setShortcut(QKeySequence("Ctrl+I"));
+    // Insert part: another study as one object (its Part view's content, its joints), followed (MainWindowPartFile.cpp).
+    fileMenu->addAction(icons::primitive(PrimKind::PartFile), "Insert &part...", this, [this] {
+        const QString file = QFileDialog::getOpenFileName(this, "Insert part", studyFolder(), "Cadeos studies (*.cdos)");
+        if (file.isEmpty()) return;
+        if (!myStudyPath.isEmpty() && QFileInfo(file).canonicalFilePath() == QFileInfo(myStudyPath).canonicalFilePath()) {
+            showError("Insert part: a study cannot hold itself.");
+            return;
+        }
+        startLibraryImport(file);
+    });
     QAction* exportAct = fileMenu->addAction(icons::exportShape(), "&Export...", this,
                                              &MainWindow::exportShapes);
     exportAct->setShortcut(QKeySequence("Ctrl+E"));
@@ -2858,7 +2868,7 @@ void MainWindow::createSidePanel() {
     // Files dropped on the tree (the library, a file manager): imported, into the folder they fell in.
     static_cast<SceneTree*>(myTree)->setUrlDrop([this](const QStringList& files, QTreeWidgetItem* parent) {
         const qint64 parentUid = parent && isCollection(parent) ? itemUid(parent) : 0;
-        if (files.size() == 1 && isLibraryEntry(files.front())) {  // an entry of the library: into that folder
+        if (files.size() == 1 && QFileInfo(files.front()).suffix().toLower() == "cdos") {  // a study: a Part, in that folder
             QTimer::singleShot(0, this, [this, files, parentUid] {
                 QTreeWidgetItem* folder = nullptr;
                 std::function<void(QTreeWidgetItem*)> find = [&](QTreeWidgetItem* it) {
@@ -3750,14 +3760,19 @@ std::vector<Part*> MainWindow::partsBelow(QTreeWidgetItem* item) const {
 }
 
 bool MainWindow::ancestorsVisibleIn(QTreeWidgetItem* item, int view) const {
-    for (QTreeWidgetItem* c = item->parent(); c; c = c->parent())
+    for (QTreeWidgetItem* c = item->parent(); c; c = c->parent()) {
         if (isCollection(c) && !collectionVisibleIn(c, view)) return false;
+        if (const Part* up = partOf(c); up && up->kind == PrimKind::PartFile && (up->ghost || !up->lookIn(view).visible))
+            return false;  // (a Part: its pieces shown with it)
+    }
     return true;
 }
 
 bool MainWindow::ancestorsSelectable(QTreeWidgetItem* item) {
-    for (QTreeWidgetItem* c = item->parent(); c; c = c->parent())
+    for (QTreeWidgetItem* c = item->parent(); c; c = c->parent()) {
         if (isCollection(c) && !isCollectionSelectable(c)) return false;
+        if (const Part* up = partOf(c); up && up->kind == PrimKind::PartFile && !up->selectable) return false;
+    }
     return true;
 }
 
@@ -4228,6 +4243,7 @@ QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
     applyRemakeStyle(item, part);
     // A ghost (read with a study, or restored): its row hidden unless Show ghosts is down (issue 240).
     if (part->ghost && !(myGhostsButton && myGhostsButton->isChecked())) item->setHidden(true);
+    if (isPartPiece(part)) item->setHidden(true);  // (a Part's pieces and joints: the Part is one object)
     // Never unfolds its folder: folders open only when the user opens them.
     return item;
 }
@@ -4706,10 +4722,29 @@ void MainWindow::removeSources(const std::vector<TopoDS_Shape>& sources, Part* k
 bool MainWindow::refuseLocked() {
     if (!myOpPanel || (myOpPanel->hasOption("copy") && myOpPanel->option("copy"))) return true;
     const QStringList locked = lockedTouched();
-    if (locked.isEmpty()) return true;
+    std::vector<Part*> changed;
+    for (const auto& [part, shape] : myInPlace) changed.push_back(part);
+    for (Part* part : myInPlaceDeleted) changed.push_back(part);
+    for (const auto& [part, saved] : myColorOriginals) changed.push_back(part);
+    const QStringList sealed = sealedAmong(changed);
+    if (locked.isEmpty() && sealed.isEmpty()) return true;
     finishOperation(false);
-    showError("Locked, nothing done: " + locked.join(", "));
+    showError(!locked.isEmpty() ? "Locked, nothing done: " + locked.join(", ") : sealedMessage(sealed));
     return false;
+}
+
+/// Parts and their pieces among them: never changed here (only moved), their study is (Edit).
+QStringList MainWindow::sealedAmong(const std::vector<Part*>& parts) const {
+    QStringList names;
+    for (const Part* p : parts) {
+        const Part* owner = p && p->kind == PrimKind::PartFile ? p : partFileOf(p);
+        if (owner && !names.contains(owner->name)) names << owner->name;
+    }
+    return names;
+}
+
+QString MainWindow::sealedMessage(const QStringList& parts) {
+    return "A Part is changed in its own study (Edit), never here: " + parts.join(", ") + ".";
 }
 
 /// The locked objects an operation would change (in place, moved, deleted, recolored).
@@ -4733,8 +4768,10 @@ bool MainWindow::isLocked(const Part* part) const {
     if (!part) return false;
     if (part->locked) return true;
     QTreeWidgetItem* it = itemFor(part);
-    for (QTreeWidgetItem* up = it ? it->parent() : nullptr; up; up = up->parent())
+    for (QTreeWidgetItem* up = it ? it->parent() : nullptr; up; up = up->parent()) {
         if (up->data(kColName, kRoleCollLocked).toBool()) return true;
+        if (const Part* owner = partOf(up); owner && owner->kind == PrimKind::PartFile && owner->locked) return true;
+    }
     return false;
 }
 
@@ -4777,6 +4814,14 @@ void MainWindow::compoundToCollection() {
     if (compounds.empty()) {
         showError("Select compounds, compsolids, shells or wires.");
         return;
+    }
+    {
+        std::vector<Part*> chosen;
+        for (QTreeWidgetItem* it : compounds) chosen.push_back(partOf(it));
+        if (const QStringList sealed = sealedAmong(chosen); !sealed.isEmpty()) {
+            showError(sealedMessage(sealed));
+            return;
+        }
     }
     for (QTreeWidgetItem* it : compounds) {
         const Part* compound = partOf(it);
@@ -5027,6 +5072,7 @@ void MainWindow::refreshGeometry(Part* part, const std::function<void()>& change
             break;
         }
     }
+    if (Part* owner = partFileOf(part)) syncPartFileShape(owner);  // (a Part's shape: its pieces')
     if (updateView) ctx->UpdateCurrentViewer();
 }
 
@@ -6797,7 +6843,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
         {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
-        {Op::Ellipse, "New ellipse"}, {Op::Curve, "New curve"}, {Op::LibraryImport, "Import from library"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
+        {Op::Ellipse, "New ellipse"}, {Op::Curve, "New curve"}, {Op::LibraryImport, "Insert part"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
         {Op::Helix, "Helical extrusion"}, {Op::CutPlane, "Cutting plane"}};
     return titles;
 }
@@ -6904,6 +6950,13 @@ void MainWindow::finishOperation(bool accept) {
                 return;
             }
     }
+    // The preview was off: the result computed now (a move too: what it moves counts as changed, and it is baked below).
+    if (accept && myOpPanel && myOpPanel->hasOption("preview") && !myOpPanel->option("preview")) {
+        myComputeOnOk = true;
+        updateOp();
+        myComputeOnOk = false;
+        if (!refuseLocked()) return;
+    }
     // On OK, what the operation made or changed becomes the selection (below).
     std::set<int> before;
     std::set<int> changed;
@@ -6938,13 +6991,6 @@ void MainWindow::finishOperation(bool accept) {
     if (myRemakeEdited) previewTransform(gp_Trsf());  // Edit: the sources stay where they are (the result moves)
     bakeTransform();
     if (!accept) myInPlaceDeleted.clear();
-    // The preview was off: the result computed now.
-    if (accept && myOpPanel && myOpPanel->hasOption("preview") && !myOpPanel->option("preview")) {
-        myComputeOnOk = true;
-        updateOp();
-        myComputeOnOk = false;
-        if (!refuseLocked()) return;
-    }
     // Make a copy: the objects stay as they are, the result is a new object.
     const bool copy = accept && myOpPanel && myOpPanel->hasOption("copy") && myOpPanel->option("copy");
     if (copy) {
@@ -7075,7 +7121,7 @@ void MainWindow::finishOperation(bool accept) {
     myOpPanel = nullptr;
     myLibraryParams = nullptr;  // (gone with the panel)
     QTimer::singleShot(0, this, [this] { updateUndoActions(); });  // (Undo button: no operation open any more)
-    myImportLook.reset();
+    myPartPreview.reset();
     myTangentPickRow = -1;  // (a row's glow gone with the panel)
     myTangentGlow.Nullify();
     if (!myCutPreview.IsNull()) {  // (a cutting plane's: its object made, the preview goes)
@@ -7097,7 +7143,7 @@ void MainWindow::finishOperation(bool accept) {
         Part* part = nullptr;
         for (const auto& up : myParts)
             if (up->id == id) part = up.get();
-        if (!part) continue;
+        if (!part || isPartPiece(part) || part->kind == PrimKind::PartFile) continue;  // (a Part only moves)
         const qint64 old = part->uid;
         const qint64 fresh = newUid();
         // The tools' chain (made from the source, leading to a tool): stays on the ghost.
@@ -7217,7 +7263,7 @@ void MainWindow::finishOperation(bool accept) {
     if (accept) {  // the new objects; none: the objects changed in place
         std::vector<QTreeWidgetItem*> made, result;
         for (QTreeWidgetItem* it : partItems())
-            if (const Part* p = partOf(it)) {
+            if (const Part* p = partOf(it); p && !isPartPiece(p)) {  // (a Part's pieces: the Part stands for them)
                 if (!before.count(p->id)) made.push_back(it);
                 else if (changed.count(p->id)) result.push_back(it);
             }
@@ -8724,9 +8770,9 @@ void MainWindow::updateVisibility() {
         const bool empty = !isViewAid(p->kind) && isEmptyShape(p->shape);
         if (it->data(kColName, kRoleEmpty).toBool() != empty) it->setData(kColName, kRoleEmpty, empty);
         const bool interactive = isSelectableInView(p);
-        if (p->kind == PrimKind::CutPlane) {  // nothing drawn: it cuts the views where it is shown (updateCutPlanes)
-            if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
-            continue;
+        if (p->kind == PrimKind::CutPlane || p->kind == PrimKind::PartFile) {  // nothing drawn: a cutting plane cuts
+            if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);      // the views (updateCutPlanes); a
+            continue;                                                             // Part's pieces are drawn
         }
         if (p->kind == PrimKind::Analysis) {  // only its drawings are shown, view by view
             if (ctx->IsDisplayed(p->ais)) ctx->Erase(p->ais, Standard_False);
@@ -8985,9 +9031,14 @@ void MainWindow::resyncSelection(bool redraw) {
     // The objects selected themselves (a selected folder does not select its
     // content: highlighting every object of a big folder took ages).
     for (Part* p : selectedParts())
-        if (ctx->IsDisplayed(p->ais)) ctx->AddOrRemoveSelected(p->ais, Standard_False);
-        else if (!p->dimension.IsNull() && ctx->IsDisplayed(p->dimension))
+        if (p->kind == PrimKind::PartFile) {  // (a Part: its pieces)
+            for (Part* piece : partFilePieces(p, false))
+                if (ctx->IsDisplayed(piece->ais) && !ctx->IsSelected(piece->ais)) ctx->AddOrRemoveSelected(piece->ais, Standard_False);
+        } else if (ctx->IsDisplayed(p->ais)) {
+            ctx->AddOrRemoveSelected(p->ais, Standard_False);
+        } else if (!p->dimension.IsNull() && ctx->IsDisplayed(p->dimension)) {
             ctx->AddOrRemoveSelected(p->dimension, Standard_False);
+        }
     if (redraw) ctx->UpdateCurrentViewer();
 }
 
@@ -9703,6 +9754,21 @@ void MainWindow::commitOpResult() {
         setModified(true);
         return;
     }
+    if (myOp == Op::LibraryImport && myPartPreview) {  // Insert part: the Part, its pieces and joints under it
+        const std::shared_ptr<PartContent> content = myPartPreview;
+        clearOpResult();
+        QString error;
+        const gp_Trsf frame = libraryImportFrame(error);
+        const QString file = myOpPanel->text("entry");
+        const QJsonObject params = QJsonDocument::fromJson(myOpPanel->text("params").toUtf8()).object();
+        const QString given = myOpPanel->resultName();
+        const QString name = !given.isEmpty() ? given : nextName(myOpBaseName.isEmpty() ? QString("Part") : myOpBaseName);
+        Part* made = insertPartFile(*content, file, params, frame, name, targetCollection());
+        placeAtTarget(itemFor(made));
+        updateVisibility();
+        setModified(true);
+        return;
+    }
     const auto& ctx = myViewer->context();
     for (const Handle(AIS_Shape)& obj : myOpResult->presentations())
         if (!obj.IsNull()) ctx->Remove(obj, Standard_False);
@@ -9713,7 +9779,6 @@ void MainWindow::commitOpResult() {
     part->nullifyPresentations();  // new, selectable presentations
     part->display = myOpResultDisplay;  // its own display, not the preview's
     part->deflection = 0;               // the default precision, not the preview's
-    if (myOp == Op::LibraryImport) applyLibraryLook(*part);  // (the entry's colors)
     if (!myOpResultLines.isEmpty() && part->analysis.isEmpty()) part->analysis = QJsonObject{{"lines", myOpResultLines}};
     const QString given = myOpPanel ? myOpPanel->resultName() : QString();
     part->name = !given.isEmpty()           ? given
@@ -9988,6 +10053,10 @@ void MainWindow::startOp(Op op) {
             const QStringList locked = lockedAmong(touched);
             if (!locked.isEmpty()) {
                 showError("Locked: " + locked.join(", "));
+                return;
+            }
+            if (const QStringList sealed = changes ? sealedAmong(touched) : QStringList(); !sealed.isEmpty()) {
+                showError(sealedMessage(sealed));
                 return;
             }
         }
@@ -12802,6 +12871,7 @@ void MainWindow::updateOpNow() {
             int i1 = 0, i2 = 0;
             Part* a = wholePartOf(first);
             if (!a) a = subShapeOwner(first, i1);
+            a = mateBody(a);  // (a whole Part: its base piece)
             if (!a) {
                 error = "The first one is not of a part.";
                 break;
@@ -12819,6 +12889,7 @@ void MainWindow::updateOpNow() {
                 for (size_t k = 0; k < seconds.size(); ++k) {
                 Part* b = wholePartOf(seconds[k]);
                 if (!b) b = subShapeOwner(seconds[k], i2);
+                b = mateBody(b);  // (a whole Part: its base piece)
                 if (!b || b == a) {
                     error = "The second one must be of another part.";
                     break;
@@ -12910,6 +12981,7 @@ void MainWindow::updateOpNow() {
                     int ik = 0;
                     Part* f = wholePartOf(firsts[k]);
                     if (!f) f = subShapeOwner(firsts[k], ik);
+                    f = mateBody(f);  // (a whole Part: its base piece)
                     if (f) more.append(QJsonObject{{"a", shapeRef(f, firsts[k])}});
                 }
                 if (!more.isEmpty()) mate["more"] = more;
@@ -14785,6 +14857,19 @@ void MainWindow::updateTransformOp() {
         if (whole) parts.push_back(whole);
         else subShapes.push_back(s);
     }
+    {  // A Part (or one of its pieces) moves as a whole: its pieces move (its shape follows them).
+        std::vector<Part*> moved;
+        auto add = [&](Part* q) {
+            if (std::find(moved.begin(), moved.end(), q) == moved.end()) moved.push_back(q);
+        };
+        for (Part* w : parts) {
+            Part* owner = w->kind == PrimKind::PartFile ? w : partFileOf(w);
+            if (!owner) add(w);
+            else
+                for (Part* piece : partFilePieces(owner, false)) add(piece);
+        }
+        parts = moved;
+    }
     const auto& ctx = myViewer->context();
     for (auto it = myTransformed.begin(); it != myTransformed.end();) {
         if (std::find(parts.begin(), parts.end(), it->first) == parts.end()) {
@@ -15374,6 +15459,9 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     myJournal = content.app["journal"].toArray();
     readGhosts(content.app["ghosts"].toArray());
     readParameters(content.app["parameters"].toArray());
+    for (const auto& up : myParts)  // (a Part's shape: its pieces', not saved)
+        if (up->kind == PrimKind::PartFile) syncPartFileShape(up.get());
+    if (!myHeadless) QTimer::singleShot(0, this, [this] { checkPartFiles(); });  // (their files changed meanwhile?)
     for (int i = 0; i < myJournal.size(); ++i) {  // (no times kept: older journals had them)
         QJsonObject e = myJournal[i].toObject();
         if (e.remove("time"), true) myJournal[i] = e;
@@ -15419,6 +15507,7 @@ QJsonObject MainWindow::viewsState() const {
     state["ids"] = ids;
     state["active"] = myViewer->id();
     state["layout"] = QString::fromLatin1(myViewArea->saveState().toBase64());
+    state["partView"] = partViewId();  // what this study shows as a Part elsewhere
     state["cameras"] = cameras;
     state["backgrounds"] = backgrounds;
     QJsonObject sizes;
@@ -15526,6 +15615,7 @@ void MainWindow::restoreViews(const QJsonObject& state) {
         for (const QJsonValue& v : state["ids"].toArray()) ids << v.toInt();
         layout = QByteArray::fromBase64(state["layout"].toString().toLatin1());
     }
+    myLoadedPartView = state["partView"].toInt(1);
     myViewBackgrounds.clear();
     const QJsonObject backgrounds = state["backgrounds"].toObject();
     for (auto it = backgrounds.begin(); it != backgrounds.end(); ++it) {
@@ -19123,7 +19213,10 @@ void MainWindow::onViewerSelectionChanged() {
     std::vector<QTreeWidgetItem*> items;
     for (ctx->InitSelected(); ctx->MoreSelected(); ctx->NextSelected()) {
         if (ctx->SelectedOwner()->ComesFromDecomposition()) continue;  // sub-shape
-        if (QTreeWidgetItem* it = itemOf(ctx->SelectedInteractive())) items.push_back(it);
+        QTreeWidgetItem* it = itemOf(ctx->SelectedInteractive());
+        // A piece of a Part: the Part (one object), but for an operation's fields (a joint takes the piece).
+        if (Part* owner = !myOpPanel ? partFileOf(partOf(it)) : nullptr) it = itemFor(owner);
+        if (it && std::find(items.begin(), items.end(), it) == items.end()) items.push_back(it);
     }
     if (myViewer->lastClickScheme() == AIS_SelectionScheme_Replace) {
         myKeptSubShapes.clear();  // a new selection
@@ -21840,7 +21933,8 @@ void MainWindow::refreshGhostTree() {
     for (const auto& up : myParts) {
         QTreeWidgetItem* it = itemFor(up.get());
         if (!it) continue;
-        if (it->isHidden() != (up->ghost && !show)) it->setHidden(up->ghost && !show);
+        const bool hide = (up->ghost && !show) || isPartPiece(up.get());
+        if (it->isHidden() != hide) it->setHidden(hide);
         applyRemakeStyle(it, up.get());
     }
 }

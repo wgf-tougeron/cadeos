@@ -453,6 +453,10 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
 void MainWindow::editOperation(Part* part) {
     DLOG_SLOW("MainWindow::editOperation");
     if (!part || !part->hasRemake()) return;
+    if (part->kind == PrimKind::PartFile) {  // a Part: its study, in another window
+        editPartFile(part);
+        return;
+    }
     QString error;
     // Its sources read without their shape (ghosts): made again first.
     {
@@ -612,6 +616,18 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
         myRemakeBadSource = 0;
         TopoDS_Shape shape;
         QString error;
+        if (p->kind == PrimKind::PartFile) {  // a Part: its file read again (headless: as it is)
+            if (myHeadless) continue;
+            if (!updatePartFile(p, error)) {
+                p->remakeError = error;
+                refreshGeometry(p, [] {});
+                problems.push_back({p->uid, 0, error});
+                failed.insert(p->uid);
+                continue;
+            }
+            changed.append(journalRef(p));
+            continue;
+        }
         Part primitive;  // (a primitive: its parameters too)
         primitive.kind = PrimKind::Compound;
         if (p->remake["op"].toString() == "Sketch") {  // a sketch: from its sources, solved

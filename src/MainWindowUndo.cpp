@@ -55,7 +55,8 @@ bool samePart(const Part& a, const Part& b) {
            a.transparency == b.transparency && a.deflection == b.deflection && a.hasTextPosition == b.hasTextPosition &&
            (!a.hasTextPosition || a.textPosition.IsEqual(b.textPosition, 1e-12)) && a.display == b.display && a.inputs == b.inputs &&
            a.sourceFile == b.sourceFile && a.meshSettings == b.meshSettings && a.meshLocal == b.meshLocal && a.material == b.material &&
-           a.remake == b.remake && a.stale == b.stale && a.remakeError == b.remakeError;
+           a.remake == b.remake && a.stale == b.stale && a.remakeError == b.remakeError && a.link == b.link &&
+           a.mate == b.mate;
 }
 
 /// Copy of an object's data without its presentations (they are not needed in

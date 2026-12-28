@@ -396,6 +396,22 @@ bool MainWindow::repointMates(const Part* from, const std::vector<Part*>& pieces
 }
 
 /// A part that never moves: fixed by a Fix part, or locked.
+/// A Part's base (its pieces fixed in its study) stays where the Part was put, unless a mate of this study holds one
+/// of its pieces (then it moves with what holds it).
+bool MainWindow::partBaseHeld(const Part* piece) const {
+    if (!piece || !piece->link["base"].toBool()) return false;
+    const Part* owner = partFileOf(piece);
+    if (!owner) return false;
+    for (const auto& up : myParts) {
+        if (up->kind != PrimKind::Mate || up->ghost || isPartPiece(up.get())) continue;
+        for (const QJsonObject& m : matePieces(up->mate))
+            for (const char* key : {"a", "b"})
+                if (const Part* q = partByUid(m[key].toObject()["uid"].toInteger()); q && (q == owner || partFileOf(q) == owner))
+                    return false;
+    }
+    return true;
+}
+
 bool MainWindow::isGrounded(const Part* part) const {
     if (!part) return false;
     if (isLocked(part)) return true;
@@ -436,11 +452,13 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
         if (m.a >= 0) weights[size_t(m.a)] = std::min(weights[size_t(m.a)], 1e-3);
     for (const assembly::Mate& m : solved)
         if (m.b >= 0) weights[size_t(m.b)] = 1.0;
+    for (size_t i = 0; i < parts.size(); ++i)  // a Part's base (fixed in its study) stays rather than its other pieces
+        if (parts[i]->link["base"].toBool()) weights[i] = 1e-6;
     std::vector<gp_Trsf> placements;
     std::vector<bool> fixed;
     for (Part* p : parts) {
         placements.push_back(p->placement);
-        fixed.push_back(isLocked(p));  // (a locked part never moves)
+        fixed.push_back(isLocked(p) || partBaseHeld(p));  // (a locked part never moves)
     }
     // Nothing fixed (no Fix mate, nothing locked): the first part of the first mate is the ground (it stays).
     const bool anyFixed = std::any_of(fixed.begin(), fixed.end(), [](bool f) { return f; }) ||
@@ -507,8 +525,10 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
     for (Part* p : parts) {
         const auto it = placements.find(p->id);
         start.push_back(it != placements.end() ? it->second : p->placement);
-        fixed.push_back(isLocked(p) || (pinned && pinned->count(p->id)));
-        weights.push_back(p == dragged && !grabbed ? 1e-6 : 1.0);  // (put there: it stays; pulled: as the others)
+        fixed.push_back(isLocked(p) || (pinned && pinned->count(p->id)) || (p != dragged && partBaseHeld(p)));
+        // (put there: it stays; pulled: as the others; a Part's base, fixed in its study: it stays rather than its
+        // other pieces)
+        weights.push_back((p == dragged && !grabbed) || (p != dragged && p->link["base"].toBool()) ? 1e-6 : 1.0);
     }
     const bool anyFixed = std::any_of(fixed.begin(), fixed.end(), [](bool f) { return f; }) ||
                           std::any_of(solved.begin(), solved.end(), [](const assembly::Mate& m) { return m.kind == assembly::Kind::Fix; });

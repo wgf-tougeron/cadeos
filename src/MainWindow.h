@@ -1009,6 +1009,7 @@ private:
     bool myParametersRefreshQueued = false;
     void createParametersPanel(QDockWidget::DockWidgetFeatures features);
     // The library (MainWindowLibrary.cpp): entries = studies (*.cdos) in one folder of the disk and its sub-folders.
+    struct PartContent;
     struct LibraryEntry {
         struct Param {
             QString name, expression;
@@ -1017,8 +1018,7 @@ private:
         };
         qint64 stamp = 0;  // the file's time when read
         QString error;     // why it cannot be imported
-        std::vector<std::unique_ptr<Part>> owned;
-        Part* leaf = nullptr;  // its only object without children
+        std::shared_ptr<PartContent> content;  // what it gives as a Part
         std::vector<Param> params;
     };
     struct LibraryBuild {
@@ -1032,14 +1032,48 @@ private:
     bool myLibraryRefreshQueued = false, myLibraryFilling = false;
     QString myLibraryNewFolder;
     std::map<QString, std::shared_ptr<LibraryEntry>> myLibraryCache;
-    std::map<QString, std::shared_ptr<Part>> myLibraryResults;  // made again with parameters: key -> object
+    std::map<QString, std::shared_ptr<PartContent>> myLibraryResults;  // made again with parameters: key -> it
     std::map<QString, QString> myLibraryFailures;               // key -> why not
     class QProcess* myLibraryProcess = nullptr;
     std::unique_ptr<QTemporaryDir> myLibraryTemp;
     LibraryBuild myLibraryPending;
     QTableWidget* myLibraryParams = nullptr;  // the import's parameters
     QString myLibraryParamsEntry;
-    std::shared_ptr<Part> myImportLook;  // the imported object's looks
+    // Parts (PrimKind::PartFile, MainWindowPartFile.cpp): another study's content as one object.
+    struct PartContent {
+        std::vector<std::unique_ptr<Part>> pieces;  // what its Part view shows (placed as there)
+        std::vector<std::unique_ptr<Part>> joints;  // its mates between them (Fix: a Rigid joint between the fixed ones)
+        qint64 anchor = 0;  // the piece giving the Part's place (its first fixed one, else its first)
+        std::set<qint64> base;  // its fixed pieces there (here: they move as little as they can)
+        int view = 1;       // its Part view (the pieces' looks there)
+        QJsonArray parameters;  // its parameters (name, expression, public)
+        QStringList usedNames;  // the names its objects' values use (its parameters used or not)
+        QString error;
+    };
+    std::shared_ptr<PartContent> myPartPreview;  // Insert part: what OK makes
+    int myLoadedPartView = 1;  // headless: the opened study's Part view (its layout is not laid out)
+    class QFileSystemWatcher* myPartFileWatcher = nullptr;
+    int partViewId() const;
+    static std::shared_ptr<PartContent> readPartContent(const QString& file);
+    std::shared_ptr<PartContent> buildPartContent(const QString& file, const QStringList& sets, QString& error);
+    static bool isPartPiece(const Part* p);  // a piece or a joint of a Part
+    Part* partFileOf(const Part* p) const;   // the Part it belongs to
+    std::vector<Part*> partFilePieces(const Part* part, bool joints) const;
+    void syncPartFileShape(Part* part);
+    Part* mateBody(Part* p) const;
+    QString partFilePath(const Part* part) const;
+    QJsonObject partFileLink(const QString& file, const QJsonObject& params, qint64 anchor) const;
+    static std::unique_ptr<Part> partFileCopy(const Part& from, int view);
+    void placePartContent(Part* part, const PartContent& content, const gp_Trsf& frame, const std::map<qint64, Part*>& reuse);
+    Part* insertPartFile(const PartContent& content, const QString& file, const QJsonObject& params, const gp_Trsf& frame,
+                         const QString& name, QTreeWidgetItem* folder);
+    gp_Trsf partFileFrame(const Part* part) const;
+    bool updatePartFile(Part* part, QString& error);
+    void checkPartFiles();
+    void followPartFiles();
+    void editPartFile(const Part* part);
+    QStringList sealedAmong(const std::vector<Part*>& parts) const;
+    static QString sealedMessage(const QStringList& parts);
     bool myHeadless = false;  // --library-build: no window, errors on the error output
     void createLibraryPanel(QDockWidget::DockWidgetFeatures features);
     QString libraryPlace() const;
@@ -1053,9 +1087,7 @@ private:
     void fillLibraryParams(const LibraryEntry& entry, const QString& path);
     void requestLibraryBuild(const QString& path, const QStringList& sets, const QString& key);
     bool computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QString& baseName, QString& need, QString& error);
-    void applyLibraryLook(Part& part) const;
-    bool writeLibraryItem(const Part& p, const QString& name, const QString& path, QString* error) const;
-    std::unique_ptr<Part> readLibraryItem(const QString& path, QString* error) const;
+    gp_Trsf libraryImportFrame(QString& error) const;
 public:
     bool isLibraryEntry(const QString& path) const;
     void startLibraryImport(const QString& path, QTreeWidgetItem* folder = nullptr);
@@ -1239,6 +1271,7 @@ private:
     bool solveMates(QString* report, const QJsonObject* extra = nullptr, bool apply = true);
     TopoDS_Shape mateSubShape(const QJsonObject& ref, Part** owner) const;
     bool isGrounded(const Part* part) const;  // fixed by a Fix part, or locked
+    bool partBaseHeld(const Part* piece) const;
     static std::vector<QJsonObject> matePieces(const QJsonObject& mate);
     struct VideoSettings {  // (MainWindowVideo.cpp)
         double from = 0, to = 6, speed = 1, fps = 25;  // seconds of the assembly; its seconds per second of video

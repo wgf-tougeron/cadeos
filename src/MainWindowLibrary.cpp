@@ -1,9 +1,9 @@
 // The library: entries kept for every study, in one folder on disk ("the place", its sub-folders as a tree). An entry
-// is a study (*.cdos): an object and all its parents, saved when the object is dropped on the Library panel (or any
-// study saved there). Edit opens it in another Cadeos window (Save: the entry changes; Save as: a new entry).
-// A double click or a drag to the tree / the 3D view opens Import from library: where it goes (origin, X, Y) and its
-// public parameters; the entry's only object without children is made again with the values given (another Cadeos,
-// headless, on a copy) and added as a plain shape with its colors.
+// is a study (*.cdos): an object and all its parents (only the object shown), saved when the object is dropped on the
+// Library panel, or any study saved there. Edit opens it in another Cadeos window (Save: the entry changes; Save as:
+// a new entry). A double click or a drag to the tree / the 3D view opens Insert part: where it goes (origin, X, Y)
+// and its public parameters; it comes in as a Part (MainWindowPartFile.cpp: what its Part view shows, its joints),
+// made again with the values given when they are changed (another Cadeos, headless, on a copy).
 #include "Expression.h"
 #include "Log.h"
 #include "MainWindow.h"
@@ -437,7 +437,7 @@ void MainWindow::saveToLibrary(const QString& folder) {
 }
 
 /// A study holding `leaf` and every object it was made from (parents of parents...), in their folders; the study's
-/// parameters, the journal entries about them.
+/// parameters, the journal entries about them. Only `leaf` shown (its view 1: what it gives as a Part).
 bool MainWindow::writeLibraryEntry(const Part* leaf, const QString& path, QString* error) {
     std::set<qint64> keep;
     std::function<void(const Part*)> climb = [&](const Part* p) {
@@ -454,11 +454,21 @@ bool MainWindow::writeLibraryEntry(const Part* leaf, const QString& path, QStrin
             if (holds(it->child(i))) return true;
         return false;
     };
+    std::vector<std::unique_ptr<Part>> hidden;  // the others, hidden there
     std::function<study::EntryToSave(QTreeWidgetItem*)> entryOf = [&](QTreeWidgetItem* it) {
         study::EntryToSave e;
         e.uid = itemUid(it);
         if (const Part* p = partOf(it)) {
             e.part = p;
+            if (p != leaf && !isPartPiece(p)) {
+                auto copy = std::make_unique<Part>(*p);
+                copy->nullifyPresentations();
+                copy->visible = false;
+                copy->viewLooks.clear();
+                e.part = copy.get();
+                hidden.push_back(std::move(copy));
+            }
+            for (int j = 0; j < it->childCount(); ++j) e.children.push_back(entryOf(it->child(j)));  // (a Part's pieces)
             return e;
         }
         e.collection = it->text(kColName);
@@ -489,7 +499,7 @@ bool MainWindow::writeLibraryEntry(const Part* leaf, const QString& path, QStrin
 }
 
 // ---------------------------------------------------------------------------
-// Reading an entry (cached): its only object without children, its public parameters
+// Reading an entry (cached): what it gives as a Part, its public parameters
 // ---------------------------------------------------------------------------
 
 std::shared_ptr<MainWindow::LibraryEntry> MainWindow::libraryEntry(const QString& path) {
@@ -498,45 +508,13 @@ std::shared_ptr<MainWindow::LibraryEntry> MainWindow::libraryEntry(const QString
     auto entry = std::make_shared<LibraryEntry>();
     entry->stamp = stamp;
     myLibraryCache[path] = entry;
-    std::vector<study::LoadedEntry> entries;
-    study::Content content;
-    QString error;
-    if (!study::load(path, entries, content, &error)) {
-        entry->error = QFileInfo(path).fileName() + ": " + error;
-        return entry;
-    }
-    // Every object, the origin's apart.
-    std::vector<Part*> parts;
-    std::function<void(study::LoadedEntry&, bool)> walk = [&](study::LoadedEntry& e, bool inOrigin) {
-        if (e.part) {
-            if (!inOrigin) parts.push_back(e.part.get());
-            entry->owned.push_back(std::move(e.part));
-        }
-        for (auto& c : e.children) walk(c, inOrigin || (e.collection == "Origin" && !e.part));
-    };
-    for (auto& e : entries) walk(e, !e.part && e.collection == "Origin");
-    std::set<qint64> parents;
-    for (const Part* p : parts)
-        for (qint64 u : p->parents) parents.insert(u);
-    std::vector<Part*> leaves;
-    for (Part* p : parts)
-        if (!p->ghost && !parents.count(p->uid)) leaves.push_back(p);
-    if (leaves.size() != 1) {
-        QStringList names;
-        for (const Part* p : leaves) names << p->name;
-        entry->error = leaves.empty() ? QFileInfo(path).completeBaseName() + ": no object without children (Edit it to correct it)."
-                                      : QFileInfo(path).completeBaseName() + ": several objects without children (" +
-                                            names.join(", ") + "): Edit it to keep one.";
-        return entry;
-    }
-    entry->leaf = leaves.front();
+    entry->content = readPartContent(path);
+    entry->error = entry->content->error;
     // Its parameters: their values (computed among themselves), used or not, public or not.
     std::map<QString, QString> expressions;
-    std::vector<QString> order;
-    for (const QJsonValue& v : content.app["parameters"].toArray()) {
+    for (const QJsonValue& v : entry->content->parameters) {
         const QJsonObject o = v.toObject();
         expressions[o["name"].toString()] = o["expression"].toString();
-        order.push_back(o["name"].toString());
         LibraryEntry::Param prm;
         prm.name = o["name"].toString();
         prm.expression = o["expression"].toString();
@@ -557,11 +535,7 @@ std::shared_ptr<MainWindow::LibraryEntry> MainWindow::libraryEntry(const QString
         if (ok) values[name] = value;
         return ok;
     };
-    QStringList usedNames;
-    for (const Part* p : parts) {
-        for (const QJsonValue& v : p->remake["values"].toArray()) usedNames << expr::namesIn(v.toObject()["value"].toString());
-        for (const QJsonValue& c : p->sketch["constraints"].toArray()) usedNames << expr::namesIn(c.toObject()["expression"].toString());
-    }
+    QStringList usedNames = entry->content->usedNames;
     for (const auto& [name, text] : expressions) usedNames << expr::namesIn(text);
     for (LibraryEntry::Param& prm : entry->params) {
         prm.ok = valueOf(prm.name, prm.value);
@@ -632,7 +606,7 @@ void MainWindow::requestLibraryBuild(const QString& path, const QStringList& set
         updateOp();
         return;
     }
-    const QString out = myLibraryTemp->filePath("result.json");
+    const QString out = myLibraryTemp->filePath("made.cdos");
     QFile::remove(out);
     QStringList args{"--no-splash", "--library-build", copy, "--out", out};
     for (const QString& s : values) args << "--set" << s;
@@ -642,12 +616,13 @@ void MainWindow::requestLibraryBuild(const QString& path, const QStringList& set
     }
     disconnect(myLibraryProcess, nullptr, this, nullptr);
     connect(myLibraryProcess, &QProcess::finished, this, [this, out, wanted](int code) {
-        QString error;
-        std::unique_ptr<Part> made = code == 0 ? readLibraryItem(out, &error) : nullptr;
-        if (made) myLibraryResults[wanted] = std::shared_ptr<Part>(std::move(made));
-        else {
+        std::shared_ptr<PartContent> made = code == 0 ? readPartContent(out) : nullptr;
+        if (made && made->error.isEmpty()) {
+            myLibraryResults[wanted] = made;
+        } else {
             const QString said = QString::fromUtf8(myLibraryProcess->readAll()).trimmed().split('\n').filter("library:").join(" ");
-            myLibraryFailures[wanted] = !said.isEmpty() ? said.section("library:", 1).trimmed() : error.isEmpty() ? "it could not be made" : error;
+            myLibraryFailures[wanted] = !said.isEmpty() ? said.section("library:", 1).trimmed()
+                                        : made ? made->error : QString("it could not be made");
         }
         if (!myLibraryPending.key.isEmpty()) {
             const auto next = myLibraryPending;
@@ -666,6 +641,10 @@ bool MainWindow::computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QStri
         return false;
     }
     baseName = safeFileName(QFileInfo(path).completeBaseName());
+    if (!myStudyPath.isEmpty() && QFileInfo(path).canonicalFilePath() == QFileInfo(myStudyPath).canonicalFilePath()) {
+        error = "A study cannot hold itself.";
+        return false;
+    }
     std::shared_ptr<LibraryEntry> entry = libraryEntry(path);
     if (!entry->error.isEmpty()) {
         error = entry->error;
@@ -699,9 +678,9 @@ bool MainWindow::computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QStri
     }
     myOpPanel->setText("params", changed.isEmpty() ? QString() : QString::fromUtf8(QJsonDocument(changed).toJson(QJsonDocument::Compact)));
     if (!error.isEmpty()) return false;
-    std::shared_ptr<Part> made;
+    std::shared_ptr<PartContent> made;
     if (sets.isEmpty()) {
-        made = std::shared_ptr<Part>(entry, entry->leaf);  // (the entry's own: kept alive with it)
+        made = entry->content;
     } else {
         const QString key = path + "|" + QString::number(entry->stamp) + "|" + sets.join(";");
         if (auto it = myLibraryResults.find(key); it != myLibraryResults.end()) made = it->second;
@@ -714,7 +693,21 @@ bool MainWindow::computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QStri
             return false;
         }
     }
-    // The frame: origin, X, Y (made perpendicular), Z = X x Y.
+    const gp_Trsf place = libraryImportFrame(error);
+    if (!error.isEmpty()) return false;
+    // The preview: its pieces in the frame (OK: the Part, its pieces and joints under it).
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    for (const auto& p : made->pieces) builder.Add(all, p->shape.Moved(TopLoc_Location(place)));
+    shape = all;
+    kind = PrimKind::Compound;
+    myPartPreview = made;
+    return true;
+}
+
+/// Where Insert part puts it: origin, X, Y (made perpendicular), Z = X x Y.
+gp_Trsf MainWindow::libraryImportFrame(QString& error) const {
     const gp_Pnt origin = myOpPanel->shape("origin").IsNull() ? gp::Origin() : BRep_Tool::Pnt(TopoDS::Vertex(myOpPanel->shape("origin")));
     gp_Vec x(1, 0, 0), y(0, 1, 0);
     for (auto [field, vec] : {std::pair<const char*, gp_Vec*>{"xDir", &x}, {"yDir", &y}}) {
@@ -724,34 +717,18 @@ bool MainWindow::computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QStri
         TopExp::Vertices(TopoDS::Edge(s), a, b, Standard_True);
         if (a.IsNull() || b.IsNull() || BRep_Tool::Pnt(a).Distance(BRep_Tool::Pnt(b)) < 1e-12) {
             error = "The directions must be edges of some length.";
-            return false;
+            return {};
         }
         *vec = gp_Vec(BRep_Tool::Pnt(a), BRep_Tool::Pnt(b));
     }
     const gp_Vec yFlat = y - x.Normalized() * y.Dot(x.Normalized());
     if (yFlat.Magnitude() < 1e-9) {
         error = "The Y direction must not be along the X direction.";
-        return false;
+        return {};
     }
     gp_Trsf place;
     place.SetDisplacement(gp::XOY(), gp_Ax3(origin, gp_Dir(x.Crossed(yFlat)), gp_Dir(x)));
-    shape = made->shape.Moved(TopLoc_Location(place));
-    kind = made->kind == PrimKind::Sketch ? PrimKind::Imported : made->kind;
-    if (!made->isParametric() && made->kind != PrimKind::Face) kind = PrimKind::Imported;
-    myImportLook = made;
-    return true;
-}
-
-/// Its looks on the object made (color, transparency, colors of sub-shapes...).
-void MainWindow::applyLibraryLook(Part& part) const {
-    if (!myImportLook) return;
-    part.color = myImportLook->color;
-    part.transparency = myImportLook->transparency;
-    part.subColors = myImportLook->subColors;
-    part.subDisplay = myImportLook->subDisplay;
-    part.subTransparency = myImportLook->subTransparency;
-    part.image = myImportLook->image;
-    part.deadMesh = myImportLook->deadMesh;
+    return place;
 }
 
 /// --library-build: this (a copy of an entry) opened without a window, the parameters set, every object made again;
@@ -771,106 +748,11 @@ int MainWindow::buildLibraryEntry(const QString& path, const QStringList& sets, 
         }
         setParameter(name, value);
     }
-    updateAllParametric();
-    std::set<qint64> parents;
-    for (const auto& up : myParts)
-        for (qint64 u : up->parents) parents.insert(u);
-    std::vector<Part*> leaves;
-    for (const auto& up : myParts)
-        if (!up->ghost && !isOriginPart(up.get()) && !parents.count(up->uid)) leaves.push_back(up.get());
-    if (leaves.size() != 1) {
-        std::fprintf(stderr, "library: %s object without children\n", leaves.empty() ? "no" : "more than one");
-        return 1;
-    }
-    Part* leaf = leaves.front();
-    if (!leaf->remakeError.isEmpty() || leaf->stale) {
-        std::fprintf(stderr, "library: %s\n", qPrintable(leaf->remakeError.isEmpty() ? QString("it could not be made again")
-                                                                                     : leaf->remakeError));
-        return 1;
-    }
+    if (!sets.isEmpty()) updateAllParametric();
     QString error;
-    if (!writeLibraryItem(*leaf, leaf->name, out, &error)) {
+    if (!writeStudy(out, {}, &error)) {
         std::fprintf(stderr, "library: %s\n", qPrintable(error));
         return 1;
     }
     return 0;
-}
-
-/// A shape with its looks, as a file (the result of --library-build): JSON with the geometry (BREP text), the color,
-/// transparency, display, colors of sub-shapes, a picture's image, a mesh's triangles.
-bool MainWindow::writeLibraryItem(const Part& p, const QString& name, const QString& path, QString* error) const {
-    std::ostringstream brep;
-    try {
-        BRepTools::Write(p.shape, brep);
-    } catch (const Standard_Failure&) {
-        *error = "the geometry could not be written";
-        return false;
-    }
-    QJsonObject o{{"format", "cadeos-shape"}, {"version", 1}, {"name", name}, {"kind", prim::kindId(p.kind)},
-                  {"brep", QString::fromStdString(brep.str())}};
-    Standard_Real r = 0, g = 0, b = 0;
-    p.color.Values(r, g, b, Quantity_TOC_sRGB);
-    o["color"] = QColor::fromRgbF(float(r), float(g), float(b)).name();
-    if (p.transparency != 0) o["transparency"] = p.transparency;
-    o["display"] = p.display;
-    QJsonArray colors, modes, transparencies;
-    for (const auto& [key, rgb] : p.subColors) colors.append(QJsonArray{key.first, key.second, QColor(QRgb(rgb)).name()});
-    for (const auto& [key, mode] : p.subDisplay) modes.append(QJsonArray{key.first, key.second, mode});
-    for (const auto& [key, value] : p.subTransparency) transparencies.append(QJsonArray{key.first, key.second, value});
-    o["subColors"] = colors;
-    o["subDisplay"] = modes;
-    o["subTransparency"] = transparencies;
-    if (!p.image.isEmpty()) o["image"] = QString::fromLatin1(p.image.toBase64());
-    if (!p.deadMesh.isEmpty()) o["deadMesh"] = QString::fromLatin1(p.deadMesh.toBase64());
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) {
-        *error = f.errorString();
-        return false;
-    }
-    f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
-    return true;
-}
-
-std::unique_ptr<Part> MainWindow::readLibraryItem(const QString& path, QString* error) const {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
-        *error = "the result cannot be read";
-        return nullptr;
-    }
-    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-    TopoDS_Shape shape;
-    try {
-        std::istringstream in(o["brep"].toString().toStdString());
-        BRep_Builder builder;
-        BRepTools::Read(shape, in, builder);
-    } catch (const Standard_Failure&) {
-    }
-    auto part = std::make_unique<Part>();
-    part->deadMesh = QByteArray::fromBase64(o["deadMesh"].toString().toLatin1());
-    if (shape.IsNull() && part->deadMesh.isEmpty()) {
-        *error = "its geometry cannot be read";
-        return nullptr;
-    }
-    if (shape.IsNull()) {
-        TopoDS_Compound none;
-        BRep_Builder().MakeCompound(none);
-        shape = none;
-    }
-    part->kind = PrimKind::Imported;
-    if (PrimKind k; prim::kindFromId(o["kind"].toString(), k)) part->kind = k;
-    part->image = QByteArray::fromBase64(o["image"].toString().toLatin1());
-    part->name = o["name"].toString();
-    part->setShape(shape);
-    const QColor c(o["color"].toString("#c0c0c0"));
-    part->color = Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB);
-    part->transparency = o["transparency"].toDouble(0);
-    if (o.contains("display")) part->display = o["display"].toInt();
-    for (const QJsonValue& v : o["subColors"].toArray())
-        if (const QJsonArray a = v.toArray(); a.size() == 3)
-            part->subColors[{a[0].toInt(), a[1].toInt()}] = QColor(a[2].toString()).rgb() & 0xFFFFFF;
-    for (const QJsonValue& v : o["subDisplay"].toArray())
-        if (const QJsonArray a = v.toArray(); a.size() == 3) part->subDisplay[{a[0].toInt(), a[1].toInt()}] = a[2].toInt();
-    for (const QJsonValue& v : o["subTransparency"].toArray())
-        if (const QJsonArray a = v.toArray(); a.size() == 3) part->subTransparency[{a[0].toInt(), a[1].toInt()}] = a[2].toDouble();
-    return part;
 }

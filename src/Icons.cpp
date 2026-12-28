@@ -653,6 +653,18 @@ QIcon treeIcon(PrimKind kind) {
                 p.setPen(QPen(QColor("#1A3A8F"), 1.6, Qt::SolidLine, Qt::RoundCap));
                 p.drawLine(QPointF(5, 8), QPointF(11, 8));
             });
+        case PrimKind::PartFile:
+            return smoothTreeIcon([](QPainter& p) {  // a box from another study: a page with its corner folded
+                treeBox(p, {5.5, 0.5}, 3.2, 3.2, 6.5, kTreeTop, kTreeLeft, kTreeRight);
+                p.setPen(treePen(0.8));
+                p.setBrush(QColor("#FFFFFF"));
+                p.drawPolygon(QPolygonF({{8.5, 7.5}, {13, 7.5}, {15.5, 10}, {15.5, 15.5}, {8.5, 15.5}}));
+                p.setBrush(QColor("#C8C8C8"));
+                p.drawPolygon(QPolygonF({{13, 7.5}, {13, 10}, {15.5, 10}}));
+                p.setPen(QPen(QColor("#1A3A8F"), 1.1, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(QPointF(10, 12), QPointF(14, 12));
+                p.drawLine(QPointF(10, 14), QPointF(14, 14));
+            });
         case PrimKind::Compound:
         case PrimKind::Imported:
             break;
@@ -695,6 +707,7 @@ QIcon pixelShapeType(PrimKind kind) {
         case PrimKind::Mate:
         case PrimKind::Analysis: which = S::Measure; break;
         case PrimKind::Compound:
+        case PrimKind::PartFile:
         case PrimKind::Imported: which = S::Compound; break;
     }
     return renderSmallPixels(pixelicons::small(which));
@@ -722,6 +735,7 @@ QIcon primitive(PrimKind kind) {
         case PrimKind::CutPlane: return cutPlane();
         case PrimKind::Mate: return treeIcon(PrimKind::Mate);
         case PrimKind::Analysis: return curvature();
+        case PrimKind::PartFile: return treeIcon(PrimKind::PartFile);
         case PrimKind::Imported: break;
     }
     return {};
