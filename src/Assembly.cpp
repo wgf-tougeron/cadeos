@@ -132,6 +132,29 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
         };
         using T = Geom::Type;
         const bool planes = A.type == T::Plane && B.type == T::Plane, axes = A.type == T::Axis && B.type == T::Axis;
+        // A joint: the second part's motion relative to the first (in its coordinates) is only the joint's.
+        if (m.hasRel || m.kind == Kind::Rigid || m.kind == Kind::Slider) {
+            if (m.kind == Kind::Rigid || m.kind == Kind::Slider || m.kind == Kind::Revolute || m.kind == Kind::Cylindrical ||
+                m.kind == Kind::Planar || m.kind == Kind::Ball) {
+                const gp_Trsf now = placementOf(m.a).Inverted() * placementOf(m.b);
+                const gp_Trsf D = now * m.rel.Inverted();
+                const gp_Quaternion q = D.GetRotation();
+                const double s = q.W() < 0 ? -2 * size : 2 * size;
+                const gp_Vec turn(q.X() * s, q.Y() * s, q.Z() * s);  // (its axis times about the angle, scaled)
+                const gp_Vec t(D.TranslationPart());
+                const gp_Vec u(m.ga.d);
+                const gp_Vec moved(m.ga.p, m.ga.p.Transformed(D));  // where the joint's point went
+                switch (m.kind) {
+                    case Kind::Rigid: push3(turn); push3(t); break;
+                    case Kind::Slider: push3(turn); push3(t.Crossed(u)); break;
+                    case Kind::Revolute: push3(turn.Crossed(u)); push3(moved); break;
+                    case Kind::Cylindrical: push3(turn.Crossed(u)); push3(moved.Crossed(u)); break;
+                    case Kind::Planar: push3(turn.Crossed(u)); f.push_back(moved.Dot(u)); break;
+                    default: push3(moved); break;  // Ball
+                }
+                continue;
+            }
+        }
         switch (m.kind) {
             case Kind::Coincident:
                 if (planes) {  // facing each other (or aligned), in one plane
@@ -194,16 +217,10 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
             }
             case Kind::Fix:
                 break;
+            // (joints made before 2026-12-28: two sub-shapes, not the part's relative position)
             case Kind::Rigid:
-            case Kind::Slider: {  // the relative position kept (Slider: but along its direction)
-                const gp_Trsf now = placementOf(m.a).Inverted() * placementOf(m.b);
-                const gp_Quaternion q = (now * m.rel.Inverted()).GetRotation();
-                const double s = q.W() < 0 ? -2 * size : 2 * size;
-                push3(gp_Vec(q.X() * s, q.Y() * s, q.Z() * s));
-                const gp_Vec d(now.TranslationPart() - m.rel.TranslationPart());  // (in the first part's coordinates)
-                push3(m.kind == Kind::Rigid ? d : d.Crossed(gp_Vec(m.ga.d)));
+            case Kind::Slider:
                 break;
-            }
             case Kind::Revolute:  // one axis, the offset along it kept
                 push3(na.Crossed(nb));
                 push3(ab.Crossed(na));
@@ -275,8 +292,8 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
     size = std::max(size, 1e-9);
     for (const Mate& m : mates) {
         if (m.kind == Kind::Fix && m.a >= 0) fixed[size_t(m.a)] = true;
-        const bool needsA = m.kind != Kind::Fix && m.kind != Kind::Rigid;  // (a slider: its direction only)
-        const bool needsB = needsA && m.kind != Kind::Slider;
+        const bool needsA = m.kind != Kind::Fix && m.kind != Kind::Rigid;  // (a joint: what it moves about only)
+        const bool needsB = needsA && m.kind != Kind::Slider && !m.hasRel;
         if ((needsA && m.ga.type == Geom::Type::None) || (needsB && m.gb.type == Geom::Type::None)) {
             result.message = "A mate refers to something it cannot use (a plane, an axis or a point is needed).";
             return result;

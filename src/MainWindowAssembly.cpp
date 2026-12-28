@@ -107,6 +107,7 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
         mate.value = m["value"].toDouble();
         mate.flip = m["flip"].toBool();
         mate.rel = trsfFromJson(m["rel"].toArray());
+        mate.hasRel = !m["rel"].toArray().isEmpty();
         solved.push_back(mate);
     }
     // The first part of each mate stays rather than the second (the one clicked first: the reference).
@@ -197,6 +198,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         mate.value = m["value"].toDouble();
         mate.flip = m["flip"].toBool();
         mate.rel = trsfFromJson(m["rel"].toArray());
+        mate.hasRel = !m["rel"].toArray().isEmpty();
         solved.push_back(mate);
     }
     const auto draggedIt = std::find(parts.begin(), parts.end(), dragged);

@@ -37,7 +37,8 @@ struct Mate {
     Geom ga, gb;
     double value = 0;    // a distance, an angle (degrees); Revolute: the offset along the axis when made
     bool flip = false;   // planes: aligned instead of facing each other; distances: the other side
-    gp_Trsf rel;         // Rigid, Slider: the second part's placement relative to the first's when made
+    gp_Trsf rel;         // joints: the second part's placement relative to the first's when made
+    bool hasRel = false; // (joints made before 2026-12-28 but Rigid / Slider: none, two sub-shapes instead)
 };
 
 struct Result {

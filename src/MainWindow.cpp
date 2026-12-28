@@ -10493,37 +10493,38 @@ void MainWindow::startOp(Op op) {
         case Op::MateDistance:
         case Op::MateAngle:
             // (first the shape placed, then what places it; saved as before: "first" = the reference)
-            p->addField(-1, F{"second", "Shape", "click a face, an edge or a vertex of the part to place", K::Single, {}, TopAbs_FACE});
-            p->addField(-1, F{"first", "Reference", "click one of another part", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Shape", "face, edge or vertex", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"first", "Reference", "face, edge or vertex of another part", K::Single, {}, TopAbs_FACE});
             if (op == Op::MateDistance) p->addNumber(-1, "value", "Distance", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 10);
             if (op == Op::MateAngle) p->addNumber(-1, "value", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
             if (op != Op::MatePerpendicular) p->addOption(-1, "flip", op == Op::MateDistance ? "Other side" : "Flip");
             p->setPrimary({"value"});
             break;
         case Op::MateFix:
-            p->addField(-1, F{"first", "Part", "click the part that never moves", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"first", "Part", "click the part", K::Single, {}, TopAbs_SHAPE});
             break;
-        // Joints: two parts, what each gives (an axis, a direction, a plane, a point); the motion left between them.
+        // Joints: the part (whole), then what of another part it moves about (an axis, a direction, a plane, a point);
+        // the position between them when made is kept, but for the joint's motion.
         case Op::JointRigid:
-            p->addField(-1, F{"second", "Shape", "click the part held (or any of its faces, edges, vertices)", K::Single, {}, TopAbs_FACE});
-            p->addField(-1, F{"first", "Reference", "click the part it is held to", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, F{"first", "Reference", "click the other part", K::Single, {}, TopAbs_SHAPE});
             break;
         case Op::JointRevolute:
         case Op::JointCylindrical:
-            p->addField(-1, F{"second", "Shape", "click the part's axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
-            p->addField(-1, F{"first", "Axis", "click the axis it turns about (of another part)", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
             break;
         case Op::JointSlider:
-            p->addField(-1, F{"second", "Shape", "click the part that slides (or any of its faces, edges, vertices)", K::Single, {}, TopAbs_FACE});
-            p->addField(-1, single("first", "Direction", "click a straight edge of another part along the motion", TopAbs_EDGE));
+            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, single("first", "Direction", "straight edge", TopAbs_EDGE));
             break;
         case Op::JointPlanar:
-            p->addField(-1, single("second", "Shape", "click a planar face of the part", TopAbs_FACE));
-            p->addField(-1, single("first", "Plane", "click the planar face of another part it slides on", TopAbs_FACE));
+            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, single("first", "Plane", "planar face", TopAbs_FACE));
             break;
         case Op::JointBall:
-            p->addField(-1, F{"second", "Shape", "click a vertex or a sphere of the part", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
-            p->addField(-1, F{"first", "Point", "click the vertex or sphere of another part it turns about", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
+            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, F{"first", "Point", "vertex or sphere", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
             break;
         case Op::MateGear:  // two gears: the second turns by -ratio x the first's turn
             p->addField(-1, F{"first", "Gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
@@ -12761,8 +12762,22 @@ void MainWindow::updateOpNow() {
             const int mk = myOp == Op::Mate ? p->choice("kind") : mateKindOf(myOp);
             baseName = assembly::kindName(assembly::Kind(mk));  // (Fix_1, Concentric_1, Gear_1...)
             const bool fix = mk == 6;
+            const bool joint = myOp == Op::JointRigid || myOp == Op::JointRevolute || myOp == Op::JointSlider ||
+                               myOp == Op::JointCylindrical || myOp == Op::JointPlanar || myOp == Op::JointBall;
+            // What is missing, in the panel's order (the shape placed first).
+            const QString needReference = myOp == Op::JointRigid ? "Click the other part."
+                                          : myOp == Op::JointRevolute || myOp == Op::JointCylindrical ? "Click the axis."
+                                          : myOp == Op::JointSlider ? "Click the direction."
+                                          : myOp == Op::JointPlanar ? "Click the plane."
+                                          : myOp == Op::JointBall ? "Click the point."
+                                          : myOp == Op::MateGear ? "Click the gear's axis."
+                                          : myOp == Op::MateRack ? "Click the gear's axis." : "Click the reference.";
+            if (!fix && second.IsNull() && !(myOp == Op::MateGear || myOp == Op::MateRack)) {
+                need = joint ? "Click the part." : "Click the shape to place.";
+                break;
+            }
             if (first.IsNull()) {
-                need = fix ? "Click the part to fix." : "Click a face, an edge or a vertex of the first part.";
+                need = fix ? "Click the part to fix." : needReference;
                 break;
             }
             int i1 = 0, i2 = 0;
@@ -12776,7 +12791,7 @@ void MainWindow::updateOpNow() {
                              {"value", p->number("value")}, {"flip", p->option("flip")}};
             if (!fix) {
                 if (second.IsNull()) {
-                    need = "Click a face, an edge or a vertex of the second part.";
+                    need = myOp == Op::MateRack ? "Click the rack's edge." : "Click the other gear's axis.";
                     break;
                 }
                 Part* b = wholePartOf(second);
@@ -12786,20 +12801,20 @@ void MainWindow::updateOpNow() {
                     break;
                 }
                 mate["b"] = shapeRef(b, second);
-                // A joint keeping the relative position from now: the other part's placement relative to the first's
-                // (Rigid, Slider), the offset along the axis (Revolute).
-                if (myOp == Op::JointRigid || myOp == Op::JointSlider) mate["rel"] = jointReference(a, b);
-                if (myOp == Op::JointRevolute) {
-                    const assembly::Geom ga = assembly::geomOf(first), gb = assembly::geomOf(second);
-                    if (ga.type != assembly::Geom::Type::Axis || gb.type != assembly::Geom::Type::Axis) {
-                        error = "Both must be axes: a cylinder, a circle or a straight edge.";
+                // A joint: the part's position relative to the other one from now on, but for the joint's motion.
+                if (joint) {
+                    using GT = assembly::Geom::Type;
+                    const GT wanted = myOp == Op::JointRigid ? GT::None
+                                      : myOp == Op::JointPlanar ? GT::Plane
+                                      : myOp == Op::JointBall ? GT::Point : GT::Axis;
+                    if (wanted != GT::None && assembly::geomOf(first).type != wanted) {
+                        error = wanted == GT::Plane ? "The plane: a planar face."
+                                : wanted == GT::Point ? "The point: a vertex or a sphere."
+                                : myOp == Op::JointSlider ? "The direction: a straight edge."
+                                                          : "The axis: a cylinder, a circle or a straight edge.";
                         break;
                     }
-                    mate["value"] = gp_Vec(ga.p, gb.p).Dot(gp_Vec(ga.d));
-                }
-                if (myOp == Op::JointSlider && assembly::geomOf(first).type != assembly::Geom::Type::Axis) {
-                    error = "The direction: a straight edge.";
-                    break;
+                    mate["rel"] = jointReference(a, b);
                 }
             }
             // Tried with the other mates (nothing moved yet): does it hold, what freedom is left.
@@ -18426,24 +18441,10 @@ void MainWindow::treeHovered(QTreeWidgetItem* item) {
         if (had) ctx->UpdateCurrentViewer();
         return;
     }
-    // The object, or a folder's content (the first ones of a big folder), hidden ones too: where they are. Rows not
-    // shown in the tree (ghosts without Show ghosts) left out.
-    TopoDS_Compound shown;
-    BRep_Builder builder;
-    builder.MakeCompound(shown);
-    int count = 0;
-    std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
-        if (count >= 500 || it->isHidden()) return;
-        if (const Part* p = partOf(it)) {
-            if (!p->shape.IsNull()) {
-                builder.Add(shown, p->shape);
-                ++count;
-            }
-        }
-        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
-    };
-    walk(item);
-    if (count > 0) {
+    // The object hovered (hidden too: where it is); a folder: nothing (it may hold dozens).
+    TopoDS_Shape shown;
+    if (const Part* p = partOf(item); p && !p->shape.IsNull()) shown = p->shape;
+    if (!shown.IsNull()) {
         myTreeHoverMarker = new AIS_Shape(shown);
         myTreeHoverMarker->SetColor(Quantity_Color(gTheme.hover.redF(), gTheme.hover.greenF(), gTheme.hover.blueF(), Quantity_TOC_RGB));
         myTreeHoverMarker->SetWidth(gEdgeWidth + 1);

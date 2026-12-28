@@ -8519,7 +8519,7 @@
    }
   },
   "fields": {
-   "first": "The part (or any of its faces, edges, vertices)."
+   "first": "The part."
   },
   "values": {}
  },
@@ -8618,8 +8618,8 @@
    }
   },
   "fields": {
-   "second": "The part held (or any of its faces, edges, vertices).",
-   "first": "The part it is held to."
+   "second": "The part.",
+   "first": "The other part."
   },
   "values": {}
  },
@@ -8631,8 +8631,8 @@
    }
   },
   "fields": {
-   "second": "The part's axis: a cylinder, a circle or a straight edge.",
-   "first": "The axis it turns about, of another part."
+   "second": "The part.",
+   "first": "The axis it turns about, of another part: a cylinder, a circle or a straight edge."
   },
   "values": {}
  },
@@ -8644,7 +8644,7 @@
    }
   },
   "fields": {
-   "second": "The part that slides (or any of its faces, edges, vertices).",
+   "second": "The part.",
    "first": "A straight edge of another part along the motion."
   },
   "values": {}
@@ -8657,7 +8657,7 @@
    }
   },
   "fields": {
-   "second": "The part's axis: a cylinder, a circle or a straight edge.",
+   "second": "The part.",
    "first": "The axis it turns about and slides along, of another part."
   },
   "values": {}
@@ -8670,7 +8670,7 @@
    }
   },
   "fields": {
-   "second": "A planar face of the part.",
+   "second": "The part.",
    "first": "The planar face of another part it slides on."
   },
   "values": {}
@@ -8683,7 +8683,7 @@
    }
   },
   "fields": {
-   "second": "A vertex (or a sphere) of the part.",
+   "second": "The part.",
    "first": "The vertex (or sphere) of another part it turns about."
   },
   "values": {}
