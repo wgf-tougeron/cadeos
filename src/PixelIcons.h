@@ -38,7 +38,7 @@ QImage deflection();
 /// The other toolbar icons.
 enum class Icon {
     SelectVertices, SelectEdges, SelectFaces, SelectSolids, SelectObjects, SelectAdd, SelectRemove, SelectEmpty, CircleSelection,
-    NewPoint, NewEdge, NewWire, NewFace, NewShell, NewSolid, NewCompSolid, NewCompound, NewFolder,
+    NewPoint, NewEdge, NewWire, NewFace, NewShell, NewSolid, NewCompSolid, NewCompound, NewFolder, Filter, FilterEdit, FilterRefresh, FilterReset,
     Duplicate, Projection, Normal, ClosestPoints,
     Circle, Arc, Block, Filling,
     Extrusion, Revolution,

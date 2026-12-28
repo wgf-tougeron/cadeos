@@ -1145,6 +1145,127 @@ QImage icon(Icon which) {
                      {[](double x, double y, double z) { return boxF(x, y, z, 0, 0, 0, 0.4, 0.4, 0.375); }, QColor("#BEBEBE")}},
                     10.5, 12, 10, 0);
             break;
+        // The Tree's filter: a funnel; Edit filter (a pencil), Refresh filter (two arrows), Reset filter (a red cross).
+        case Icon::Filter: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                ".kkkkkkkkkkkkkkkkkkkkkk.",
+                ".kcccccccccccccccccccck.",
+                "..kcccccccccccccccccck..",
+                "...kcccccccccccccccck...",
+                "....kcccccccccccccck....",
+                ".....kcccccccccccck.....",
+                "......kcccccccccck......",
+                ".......kcccccccck.......",
+                "........kcccccck........",
+                ".........kcccck.........",
+                "..........kcck..........",
+                "..........kcck..........",
+                "..........kcck..........",
+                "..........kcck..........",
+                "..........kcck..........",
+                "..........kcck..........",
+                "..........kcck..........",
+                "..........kcck..........",
+                "..........kkkk..........",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::FilterEdit: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "kkkkkkkkkkkkkkkk........",
+                "kcccccccccccccck........",
+                ".kcccccccccccck.........",
+                "..kcccccccccck..........",
+                "...kcccccccck...........",
+                "....kcccccck............",
+                ".....kcccck.............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck.........kk...",
+                "......kkkk........kyyk..",
+                ".................kyyyk..",
+                "................kyyyk...",
+                "...............kyyyk....",
+                "..............kyyyk.....",
+                ".............kyyyk......",
+                "............koyyk.......",
+                "............kook........",
+                "............kkk.........",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::FilterRefresh: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "kkkkkkkkkkkkkkkk........",
+                "kcccccccccccccck........",
+                ".kcccccccccccck.........",
+                "..kcccccccccck..........",
+                "...kcccccccck...........",
+                "....kcccccck............",
+                ".....kcccck.............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck.........k....",
+                "......kcck........kk....",
+                "......kcck....k..kkkk...",
+                "......kcck...kkk..kkkk..",
+                "......kcck..kkk....kkkk.",
+                "......kkkk..kk.......kk.",
+                "............kk.......kk.",
+                "............kk.......kk.",
+                "............kk.......kk.",
+                "............kk.......kk.",
+                "............kkkk....kkk.",
+                ".............kkkk..kkk..",
+                "..............kkkk..k...",
+                "...............kk.......",
+            };
+            ascii(im, rows);
+            break;
+        }
+        case Icon::FilterReset: {
+            static const char* const rows[kSize] = {
+                "........................",
+                "kkkkkkkkkkkkkkkk........",
+                "kcccccccccccccck........",
+                ".kcccccccccccck.........",
+                "..kcccccccccck..........",
+                "...kcccccccck...........",
+                "....kcccccck............",
+                ".....kcccck.............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck..............",
+                "......kcck...rr......rr.",
+                "......kcck....rr....rr..",
+                "......kkkk.....rr..rr...",
+                "................rrrr....",
+                ".................rr.....",
+                "................rrrr....",
+                "...............rr..rr...",
+                "..............rr....rr..",
+                ".............rr......rr.",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::NewFolder: {
             const QColor body("#E8C46A"), tab("#D4A94A");
             rect(im, 1, 5, 9, 7, tab);

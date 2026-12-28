@@ -970,6 +970,32 @@ private:
     bool myForgettingGhosts = false;  // pruneGhosts: a ghost really deleted (not made a ghost again)
     std::vector<const Part*> myRemakeOwners;  // the ghosts a remake works on: owners before the others
     class QPushButton* myGhostsButton = nullptr;
+    // The Tree's filter (MainWindowTreeFilter.cpp): rules all to be met, applied on OK / Refresh only; what is made
+    // afterwards stays in sight (not in myTreeFilterSeen). Rule types: Lineage (uids, ancestors, descendants), Kind and
+    // State (chosen: any of them), Name (text: part of the name, or a pattern with * ?).
+    struct TreeFilterRule {
+        QString type;
+        bool active = true;
+        std::vector<qint64> uids;
+        bool ancestors = true, descendants = true;
+        QStringList chosen;
+        QString text;
+    };
+    std::vector<TreeFilterRule> myTreeFilter;
+    bool myTreeFilterOn = false;
+    std::set<qint64> myTreeFilterSeen, myTreeFilterKept;
+    QWidget* myFilterOffRow = nullptr;  // Filter
+    QWidget* myFilterOnRow = nullptr;   // Edit filter, Refresh filter, Reset filter
+    QPointer<class QDialog> myTreeFilterDialog;
+    void editTreeFilter();
+    void applyTreeFilter();
+    void resetTreeFilter();
+    void filterLineage(const std::vector<qint64>& uids);
+    /// The objects these are made from (ancestors) and / or made from them (descendants), these included.
+    std::set<qint64> lineageOf(const std::vector<qint64>& uids, bool ancestors, bool descendants) const;
+    /// A row hidden: a Part's piece, out of the filter, or a ghost while Show ghosts is up.
+    bool treeRowHidden(const Part* p) const;
+    void refreshTreeFolders();
     std::function<void()> myFitTreeButtons;  // the tree's buttons: full text or icon only, by the room they have
     /// A refusal or an error, said in a window (never only in the status bar, easily missed).
     void showError(const QString& text);

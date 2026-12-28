@@ -22,6 +22,8 @@ QIcon pixel(int which);  // a toolbar pixel-art icon (pixelicons::Icon)
 /// Measure icons: 0 distance, 1 angle, 2 radius.
 QIcon measure(int type);
 QIcon newFolder();
+/// The Tree's filter: 0 Filter, 1 Edit filter, 2 Refresh filter, 3 Reset filter.
+QIcon treeFilter(int which);
 QIcon newLabel();  // a text label in the tree
 QIcon selectContent();
 QIcon mirror();

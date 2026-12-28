@@ -1056,6 +1056,11 @@ QIcon newLabel() {
 QIcon newFolder() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::NewFolder));
 }
+QIcon treeFilter(int which) {
+    using I = pixelicons::Icon;
+    const I icons[] = {I::Filter, I::FilterEdit, I::FilterRefresh, I::FilterReset};
+    return renderPixels(pixelicons::icon(icons[which]));
+}
 QIcon newStudy() {
     return renderPixels(pixelicons::icon(pixelicons::Icon::NewStudy));
 }

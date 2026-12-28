@@ -2985,6 +2985,19 @@ void MainWindow::createSidePanel() {
         // The right-clicked item framed while its menu is open.
         static_cast<SceneTree*>(myTree)->setMenuItem(it);
         connect(&menu, &QMenu::aboutToHide, this, [this] { static_cast<SceneTree*>(myTree)->setMenuItem(nullptr); });
+        // Filter lineage: the right-clicked object's (or the selected objects', ghosts too) ancestors and descendants
+        // only, in the tree (a filter of one Lineage rule, Edit filter adds others).
+        auto addFilterLineage = [this, &menu, it] {
+            std::vector<qint64> uids;
+            if (it && it->isSelected())
+                for (QTreeWidgetItem* s : myTree->selectedItems()) {
+                    if (const Part* p = partOf(s)) uids.push_back(p->uid);
+                }
+            else if (const Part* p = partOf(it))
+                uids.push_back(p->uid);
+            if (uids.empty()) return;
+            menu.addAction(icons::treeFilter(0), "Filter lineage", this, [this, uids] { filterLineage(uids); });
+        };
         if (Part* g = partOf(it); g && g->ghost) {  // a ghost: Edit, or back among the objects
             const qint64 uid = g->uid;
             QAction* edit = menu.addAction(icons::editParametric(), "Edit", this, [this, uid] { editGhost(uid); });
@@ -3004,6 +3017,7 @@ void MainWindow::createSidePanel() {
                 updateVisibility();
                 setModified(true);
             });
+            addFilterLineage();
             menu.exec(myTree->viewport()->mapToGlobal(pos));
             return;
         }
@@ -3029,6 +3043,10 @@ void MainWindow::createSidePanel() {
                 const qint64 uid = p->uid;
                 menu.addAction(icons::parameters(), "Parameters", this, [this, uid] { editPartParameters(partByUid(uid)); });
             }
+            menu.addSeparator();
+        }
+        if (partOf(it)) {
+            addFilterLineage();
             menu.addSeparator();
         }
         // New folder: after the right-clicked item, a folder too (issue 196); New sub-folder: inside a folder.
@@ -3248,6 +3266,29 @@ void MainWindow::createSidePanel() {
     pageLayout->addWidget(myTreeButtons);
     // A narrow tree: the buttons show their icon only (their name stays the tooltip).
     myFitTreeButtons = iconsWhenNarrow(myTreeButtons, {newColl, newLabelButton, myGhostsButton});
+    // The filter (the whole width): Filter; once applied, Edit filter, Refresh filter, Reset filter.
+    {
+        myFilterOffRow = new QWidget;
+        auto* off = new QHBoxLayout(myFilterOffRow);
+        off->setContentsMargins(0, 0, 0, 0);
+        auto* filter = new QPushButton(icons::treeFilter(0), "Filter");
+        connect(filter, &QPushButton::clicked, this, &MainWindow::editTreeFilter);
+        off->addWidget(filter);
+        myFilterOnRow = new QWidget;
+        auto* on = new QHBoxLayout(myFilterOnRow);
+        on->setContentsMargins(0, 0, 0, 0);
+        auto* edit = new QPushButton(icons::treeFilter(1), "Edit filter");
+        connect(edit, &QPushButton::clicked, this, &MainWindow::editTreeFilter);
+        auto* refresh = new QPushButton(icons::treeFilter(2), "Refresh filter");
+        connect(refresh, &QPushButton::clicked, this, &MainWindow::applyTreeFilter);
+        auto* reset = new QPushButton(icons::treeFilter(3), "Reset filter");
+        connect(reset, &QPushButton::clicked, this, &MainWindow::resetTreeFilter);
+        for (QPushButton* b : {edit, refresh, reset}) on->addWidget(b);
+        iconsWhenNarrow(myFilterOnRow, {edit, refresh, reset});
+        myFilterOnRow->setVisible(false);
+        pageLayout->addWidget(myFilterOffRow);
+        pageLayout->addWidget(myFilterOnRow);
+    }
     // Saved cameras: a panel of their own (issue 187), above the tree: Save camera, New folder, New label; the cameras
     // (double click: applied to the active view), folders and labels renamed, reordered by drag and drop, deleted.
     myCamerasBox = new QWidget;
@@ -4246,8 +4287,9 @@ QTreeWidgetItem* MainWindow::createPartItem(Part* part, QTreeWidgetItem* coll) {
                    Qt::ItemIsDragEnabled);
     applyRemakeStyle(item, part);
     // A ghost (read with a study, or restored): its row hidden unless Show ghosts is down (issue 240).
-    if (part->ghost && !(myGhostsButton && myGhostsButton->isChecked())) item->setHidden(true);
-    if (isPartPiece(part)) item->setHidden(true);  // (a Part's pieces and joints: the Part is one object)
+    if (treeRowHidden(part)) item->setHidden(true);
+    else if (myTreeFilterOn)  // (made under a filter: in sight, its folders too)
+        for (QTreeWidgetItem* f = item->parent(); f; f = f->parent()) f->setHidden(false);
     // Never unfolds its folder: folders open only when the user opens them.
     return item;
 }
@@ -21951,10 +21993,11 @@ void MainWindow::refreshGhostTree() {
     for (const auto& up : myParts) {
         QTreeWidgetItem* it = itemFor(up.get());
         if (!it) continue;
-        const bool hide = (up->ghost && !show) || isPartPiece(up.get());
+        const bool hide = treeRowHidden(up.get());
         if (it->isHidden() != hide) it->setHidden(hide);
         applyRemakeStyle(it, up.get());
     }
+    refreshTreeFolders();
 }
 
 void MainWindow::updateRemakeStyles() {
