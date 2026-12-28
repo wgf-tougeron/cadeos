@@ -2075,6 +2075,37 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
+        case Icon::JointPin: {  // pin in sphere (French "spherique a doigt"): the ball joint, a pin from the small
+            // circle through the big one
+            static const char* const rows[kSize] = {
+                "........................",
+                "...........bb...........",
+                "...........bb...........",
+                "...........bb...........",
+                ".........ggbbgg.........",
+                ".......ggggbbgggg.......",
+                "......ggg..bb..ggg......",
+                ".....ggg...bb...ggg.....",
+                ".....gg...bbbb..........",
+                "....gg...bbbbbb.........",
+                "....gg..bb....bb........",
+                ".ggggg..bb....bbbbbbbbb.",
+                ".ggggg..bb....bbbbbbbbb.",
+                "....gg..bb....bb........",
+                "....gg...bbbbbb.........",
+                ".....gg...bbbb..........",
+                ".....ggg........ggg.....",
+                "......ggg......ggg......",
+                ".......gggggggggg.......",
+                ".........gggggg.........",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::JointBall: {  // ball joint (French "rotule"): a small circle in a bigger one open on its side, a line
             // to each
             static const char* const rows[kSize] = {
