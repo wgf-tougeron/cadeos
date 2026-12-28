@@ -2106,6 +2106,37 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
+        case Icon::JointSphereCylinder: {  // sphere-cylinder (French "lineaire annulaire"): a circle (the sphere) in front of
+            // a rectangle (the cylinder), a line to each
+            static const char* const rows[kSize] = {
+                "........................",
+                "...........bb...........",
+                "...........bb...........",
+                "...........bb...........",
+                "...........bb...........",
+                "...........bb...........",
+                "..........bbbb..........",
+                "........bbbbbbbb........",
+                "...ggggbbb....bbbgggg...",
+                "...ggggbb......bbgggg...",
+                "...gg.bb........bb.gg...",
+                ".gggg.bb........bb.gg...",
+                ".gggg.bb........bb.gg...",
+                "...gg.bb........bb.gg...",
+                "...ggggbb......bbgggg...",
+                "...ggggbbb....bbbgggg...",
+                "........bbbbbbbb........",
+                "..........bbbb..........",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::JointBall: {  // ball joint (French "rotule"): a small circle in a bigger one open on its side, a line
             // to each
             static const char* const rows[kSize] = {
