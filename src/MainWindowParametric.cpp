@@ -372,6 +372,7 @@ bool MainWindow::ensureShape(Part* p, QString& error) {
     if (!ok) return false;
     const bool isPrimitive = !primitive.geometry.IsNull();
     refreshGeometry(p, [p, made, primitive, isPrimitive] {
+        if (!primitive.mate.isEmpty()) p->mate = primitive.mate;
         if (isPrimitive) {
             p->kind = primitive.kind;
             p->params = primitive.params;
@@ -438,6 +439,7 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
         return done(false);
     }
     result = ownGeometry(result, part);  // (never shared with its sources)
+    if (primitive && myOpResult->kind == PrimKind::Mate) primitive->mate = myOpResult->mate;  // (its parts, as found now)
     if (primitive && myOp == Op::Primitive) {
         primitive->kind = myOpResult->kind;
         primitive->params = myOpResult->params;
@@ -509,8 +511,9 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
     if (!part || !myOpResult || myOpResult->shape.IsNull()) return;
     const TopoDS_Shape shape = ownPiece(part->remake, myOpResult->shape);
     if (shape.IsNull()) return;
-    Part made;  // a primitive: its parameters follow
+    Part made;  // a primitive: its parameters follow; a mate: its parts and values
     const bool isPrimitive = myOp == Op::Primitive;
+    if (myOpResult->kind == PrimKind::Mate) made.mate = myOpResult->mate;
     if (isPrimitive) {
         made.kind = myOpResult->kind;
         made.params = myOpResult->params;
@@ -520,6 +523,7 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
     }
     clearOpResult();
     refreshGeometry(part, [part, shape, made, isPrimitive] {
+        if (!made.mate.isEmpty()) part->mate = made.mate;
         if (isPrimitive) {
             part->kind = made.kind;
             part->params = made.params;
@@ -632,6 +636,7 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
         const bool isPrimitive = !primitive.geometry.IsNull();
         p->remake["inputs"] = myRemakeResolved;  // its sources as found this time
         refreshGeometry(p, [p, shape, primitive, isPrimitive] {  // (up to date before it is drawn: its own colors)
+            if (!primitive.mate.isEmpty()) p->mate = primitive.mate;
             if (isPrimitive) {  // its parameters follow (Info, the journal)
                 p->kind = primitive.kind;
                 p->params = primitive.params;

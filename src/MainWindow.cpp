@@ -18426,16 +18426,16 @@ void MainWindow::treeHovered(QTreeWidgetItem* item) {
         if (had) ctx->UpdateCurrentViewer();
         return;
     }
-    // What it shows in the active view: an object, or a folder's content (the first ones of a big folder).
-    const int view = activeViewId();
+    // The object, or a folder's content (the first ones of a big folder), hidden ones too: where they are. Rows not
+    // shown in the tree (ghosts without Show ghosts) left out.
     TopoDS_Compound shown;
     BRep_Builder builder;
     builder.MakeCompound(shown);
     int count = 0;
     std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* it) {
-        if (count >= 500) return;
+        if (count >= 500 || it->isHidden()) return;
         if (const Part* p = partOf(it)) {
-            if (!p->ghost && !p->shape.IsNull() && p->lookIn(view).visible && ancestorsVisibleIn(it, view)) {
+            if (!p->shape.IsNull()) {
                 builder.Add(shown, p->shape);
                 ++count;
             }
