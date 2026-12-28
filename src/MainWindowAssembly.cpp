@@ -56,8 +56,10 @@ void MainWindow::readMates(const QJsonObject* extra, bool couplings, std::vector
                            std::vector<assembly::Mate>& solved, Bnd_Box& box) const {
     std::vector<QJsonObject> mates;
     for (const auto& up : myParts)
-        if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty()) mates.push_back(up->mate);
-    if (extra) mates.push_back(*extra);
+        if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty())
+            for (const QJsonObject& m : matePieces(up->mate)) mates.push_back(m);
+    if (extra)
+        for (const QJsonObject& m : matePieces(*extra)) mates.push_back(m);
     auto indexOf = [&](Part* p) {  // (its box added once)
         const auto it = std::find(parts.begin(), parts.end(), p);
         if (it != parts.end()) return int(it - parts.begin());
@@ -177,15 +179,17 @@ bool MainWindow::updateTouch(const TopoDS_Shape& shape, const TopoDS_Shape& targ
         const QString kind = up->mate["kind"].toString();
         const bool revolute = kind == assembly::kindId(assembly::Kind::Revolute);
         if (!revolute && kind != assembly::kindId(assembly::Kind::Slider)) continue;
-        Part* a = nullptr;
-        Part* b = nullptr;
-        const TopoDS_Shape ref = mateSubShape(up->mate["a"].toObject(), &a);
-        mateSubShape(up->mate["b"].toObject(), &b);
-        if (a != part && b != part) continue;
-        axis = assembly::geomOf(ref);  // (placed: where it is now)
-        if (axis.type != assembly::Geom::Type::Axis) continue;
-        turning = revolute;
-        break;
+        for (const QJsonObject& m : matePieces(up->mate)) {
+            Part* a = nullptr;
+            Part* b = nullptr;
+            const TopoDS_Shape ref = mateSubShape(m["a"].toObject(), &a);
+            mateSubShape(m["b"].toObject(), &b);
+            if (a != part && b != part) continue;
+            axis = assembly::geomOf(ref);  // (placed: where it is now)
+            if (axis.type == assembly::Geom::Type::Axis) turning = revolute;
+            break;
+        }
+        if (axis.type == assembly::Geom::Type::Axis) break;
     }
     if (axis.type != assembly::Geom::Type::Axis) {
         said = part->name + ": its freedom is not that of a revolute or slider joint.";
@@ -267,15 +271,31 @@ std::shared_ptr<const assembly::Path> MainWindow::beltPath(const QJsonObject& re
     return path;
 }
 
+/// A mate's pieces: itself for its first part, then one for each more part ("more": a joint, a belt or Fix on several
+/// parts: each one's part and what it keeps, the rest shared).
+std::vector<QJsonObject> MainWindow::matePieces(const QJsonObject& mate) {
+    std::vector<QJsonObject> out{mate};
+    out.front().remove("more");
+    for (const QJsonValue& v : mate["more"].toArray()) {
+        QJsonObject m = out.front();
+        const QJsonObject piece = v.toObject();
+        for (auto it = piece.begin(); it != piece.end(); ++it) m[it.key()] = it.value();
+        out.push_back(m);
+    }
+    return out;
+}
+
 /// A part that never moves: fixed by a Fix part, or locked.
 bool MainWindow::isGrounded(const Part* part) const {
     if (!part) return false;
     if (isLocked(part)) return true;
     for (const auto& up : myParts) {
         if (up->kind != PrimKind::Mate || up->ghost || up->mate["kind"].toString() != assembly::kindId(assembly::Kind::Fix)) continue;
-        Part* fixed = nullptr;
-        mateSubShape(up->mate["a"].toObject(), &fixed);
-        if (fixed == part) return true;
+        for (const QJsonObject& m : matePieces(up->mate)) {
+            Part* fixed = nullptr;
+            mateSubShape(m["a"].toObject(), &fixed);
+            if (fixed == part) return true;
+        }
     }
     return false;
 }
@@ -661,13 +681,14 @@ void MainWindow::updateMateMarker() {
     for (const Part* p : mates) {
         if (p->kind != PrimKind::Mate || p->mate.isEmpty()) continue;
         front = front || p->front || p->lookIn(activeViewId()).front;  // (above all only when the mate is)
-        for (const char* key : {"a", "b"}) {
-            if (!p->mate.contains(key)) continue;
-            const TopoDS_Shape s = mateSubShape(p->mate[key].toObject(), nullptr);
-            if (s.IsNull()) continue;
-            builder.Add(held, s);
-            any = true;
-        }
+        for (const QJsonObject& m : matePieces(p->mate))
+            for (const char* key : {"a", "b"}) {
+                if (!m.contains(key)) continue;
+                const TopoDS_Shape s = mateSubShape(m[key].toObject(), nullptr);
+                if (s.IsNull()) continue;
+                builder.Add(held, s);
+                any = true;
+            }
     }
     if (any) {
         const Quantity_Color fluo(0.85, 1.0, 0.0, Quantity_TOC_sRGB);

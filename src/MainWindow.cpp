@@ -9978,6 +9978,12 @@ void MainWindow::startOp(Op op) {
     using K = OpPanel::FieldKind;
     const TopAbs_ShapeEnum userMode = OperationPanel::kUserSelectionMode;
     // The shapes an operation processes (common to its tabs, kept by Ctrl+Z).
+    // Whole parts, one or more (a joint's, a belt's, Fix's): never their sub-shapes.
+    auto partsField = [](const QString& name, const QString& label) {
+        F f{name, label, "click the parts", K::Set, {}, TopAbs_SHAPE};
+        f.explode = false;
+        return f;
+    };
     auto shapesField = [userMode](const QString& placeholder) {
         return F{"shapes", "Shapes", placeholder, K::Set, {}, userMode, true};
     };
@@ -10447,48 +10453,48 @@ void MainWindow::startOp(Op op) {
             p->setPrimary({"value"});
             break;
         case Op::MateFix:
-            p->addField(-1, F{"first", "Part", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("first", "Part"));
             break;
         // Joints: the part (whole), then what of another part it moves about (an axis, a direction, a plane, a point);
         // the position between them when made is kept, but for the joint's motion.
         case Op::JointRigid:
-            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
-            p->addField(-1, F{"first", "Reference", "click the other part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
+            p->addField(-1, F{"first", "Reference", "optional: the first one", K::Single, {}, TopAbs_SHAPE});
             break;
         case Op::JointRevolute:
         case Op::JointCylindrical:
-            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
             p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
             break;
         case Op::JointSlider:
-            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
             p->addField(-1, single("first", "Direction", "straight edge", TopAbs_EDGE));
             break;
         case Op::JointPlanar:
-            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
             p->addField(-1, single("first", "Plane", "planar face", TopAbs_FACE));
             break;
         case Op::JointBall:
         case Op::JointPin:
-            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
             p->addField(-1, F{"first", "Point", "vertex or sphere", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
             if (op == Op::JointPin)
                 p->addField(-1, F{"pin", "Pin", "straight edge, circle or cylinder", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_EDGE});
             break;
         case Op::JointHelical:
-            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
             p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
             p->addNumber(-1, "value", "Pitch", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
             p->setPrimary({"value"});
             break;
         case Op::JointPoint:
         case Op::JointLine:
-            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
             p->addField(-1, single("first", "Plane", "planar face", TopAbs_FACE));
             if (op == Op::JointLine) p->addField(-1, single("line", "Line", "straight edge of the part", TopAbs_EDGE));
             break;
         case Op::JointSphereCylinder:
-            p->addField(-1, F{"second", "Shape", "click the part", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
             p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
             break;
         case Op::MateGear:  // two gears: the second turns by -ratio x the first's turn
@@ -10512,7 +10518,7 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, F{"target", "Target", "face, edge or vertex of another part", K::Single, {}, TopAbs_FACE});
             break;
         case Op::MateBelt:  // a piece carried along a path by a wheel (a belt, a chain)
-            p->addField(-1, F{"second", "Shape", "click the piece", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, partsField("second", "Shape"));
             p->addField(-1, F{"first", "Wheel", "its axis: cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
             p->addField(-1, F{"path", "Path", "wire or edge", K::Single, {TopAbs_WIRE, TopAbs_EDGE}, TopAbs_SHAPE});
             p->addNumber(-1, "value", "Radius", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
@@ -12742,7 +12748,14 @@ void MainWindow::updateOpNow() {
                                              : "The rack: a straight edge along its motion.";
                 break;
             }
-            const TopoDS_Shape first = p->shape("first"), second = p->shape("second");
+            TopoDS_Shape first = p->shape("first"), second = p->shape("second");
+            std::vector<TopoDS_Shape> parts = p->shapes("second");  // (none: Fix)
+            // Rigid without a reference: the parts held together (to the first one).
+            if (myOp == Op::JointRigid && first.IsNull() && parts.size() >= 2) {
+                first = parts.front();
+                parts.erase(parts.begin());
+                second = parts.front();
+            }
             const int mk = myOp == Op::Mate ? p->choice("kind") : mateKindOf(myOp);
             baseName = assembly::kindName(assembly::Kind(mk));  // (Fix_1, Concentric_1, Gear_1...)
             const bool fix = mk == 6;
@@ -12781,13 +12794,17 @@ void MainWindow::updateOpNow() {
                     need = myOp == Op::MateRack ? "Click the rack's edge." : "Click the other gear's axis.";
                     break;
                 }
-                Part* b = wholePartOf(second);
-                if (!b) b = subShapeOwner(second, i2);
+                // A joint takes several parts (each one held so); a mate one.
+                const std::vector<TopoDS_Shape> seconds = joint ? parts : std::vector<TopoDS_Shape>{second};
+                QJsonArray more;
+                for (size_t k = 0; k < seconds.size(); ++k) {
+                Part* b = wholePartOf(seconds[k]);
+                if (!b) b = subShapeOwner(seconds[k], i2);
                 if (!b || b == a) {
                     error = "The second one must be of another part.";
                     break;
                 }
-                mate["b"] = shapeRef(b, second);
+                QJsonObject piece{{"b", shapeRef(b, seconds[k])}};
                 // A joint: the part's position relative to the other one from now on, but for the joint's motion.
                 if (joint) {
                     using GT = assembly::Geom::Type;
@@ -12801,7 +12818,7 @@ void MainWindow::updateOpNow() {
                                                           : "The axis: a cylinder, a circle or a straight edge.";
                         break;
                     }
-                    mate["rel"] = jointReference(a, b);
+                    piece["rel"] = jointReference(a, b);
                     // What of the part it holds (in the first part's coordinates, as the solver reads them).
                     const gp_Trsf toA = a->placement.Inverted();
                     const assembly::Geom ref = assembly::geomOf(first);
@@ -12816,7 +12833,7 @@ void MainWindow::updateOpNow() {
                             error = "The part's point nearest to the plane cannot be found.";
                             break;
                         }
-                        mate["c"] = point(d.PointOnShape1(1));
+                        piece["c"] = point(d.PointOnShape1(1));
                     }
                     if (myOp == Op::JointSphereCylinder) {  // its center brought onto the axis
                         Bnd_Box bb;
@@ -12825,7 +12842,7 @@ void MainWindow::updateOpNow() {
                         bb.Get(x0, y0, z0, x1, y1, z1);
                         const gp_Pnt center((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
                         const gp_Vec along(ref.d);
-                        mate["c"] = point(ref.p.Translated(along * gp_Vec(ref.p, center).Dot(along)));
+                        piece["c"] = point(ref.p.Translated(along * gp_Vec(ref.p, center).Dot(along)));
                     }
                     if (myOp == Op::JointLine) {  // its line: a straight edge of the part
                         const TopoDS_Shape line = p->shape("line");
@@ -12835,7 +12852,7 @@ void MainWindow::updateOpNow() {
                             break;
                         }
                         if (subShapeOwner(line, il) != b) {
-                            error = "The line: a straight edge of the part.";
+                            error = "The line: a straight edge of the part (one part only).";
                             break;
                         }
                         const assembly::Geom g = assembly::geomOf(line);
@@ -12843,8 +12860,8 @@ void MainWindow::updateOpNow() {
                             error = "The line: a straight edge.";
                             break;
                         }
-                        mate["c"] = point(g.p);
-                        mate["v"] = direction(g.d);
+                        piece["c"] = point(g.p);
+                        piece["v"] = direction(g.d);
                     }
                     if (myOp == Op::JointPin) {  // the pin: the turning about it held
                         const TopoDS_Shape pin = p->shape("pin");
@@ -12857,9 +12874,26 @@ void MainWindow::updateOpNow() {
                             error = "The pin: a straight edge, a circle or a cylinder.";
                             break;
                         }
-                        mate["v"] = direction(g.d);
+                        piece["v"] = direction(g.d);
                     }
                 }
+                if (k == 0)
+                    for (auto it = piece.begin(); it != piece.end(); ++it) mate[it.key()] = it.value();
+                else
+                    more.append(piece);
+                }
+                if (!error.isEmpty() || !need.isEmpty()) break;
+                if (!more.isEmpty()) mate["more"] = more;
+            } else {  // Fix: several parts
+                const auto firsts = p->shapes("first");
+                QJsonArray more;
+                for (size_t k = 1; k < firsts.size(); ++k) {
+                    int ik = 0;
+                    Part* f = wholePartOf(firsts[k]);
+                    if (!f) f = subShapeOwner(firsts[k], ik);
+                    if (f) more.append(QJsonObject{{"a", shapeRef(f, firsts[k])}});
+                }
+                if (!more.isEmpty()) mate["more"] = more;
             }
             // Tried with the other mates (nothing moved yet): does it hold, what freedom is left.
             QString report;
@@ -13440,15 +13474,13 @@ void MainWindow::updateOpNow() {
             if (piece.IsNull()) { need = "Click the piece."; break; }
             if (wheel.IsNull()) { need = "Click the wheel's axis."; break; }
             if (along.IsNull()) { need = "Click the path."; break; }
-            int i1 = 0, i2 = 0, i3 = 0;
-            Part* b = wholePartOf(piece);
-            if (!b) b = subShapeOwner(piece, i1);
+            int i2 = 0, i3 = 0;
             Part* a = wholePartOf(wheel);
             if (!a) a = subShapeOwner(wheel, i2);
             Part* pathPart = wholePartOf(along);
             if (!pathPart) pathPart = subShapeOwner(along, i3);
-            if (!a || !b || !pathPart || a == b) {
-                error = "The piece, the wheel and the path: of objects, the wheel another part.";
+            if (!a || !pathPart) {
+                error = "The wheel and the path: of objects.";
                 break;
             }
             const assembly::Geom axis = assembly::geomOf(wheel);
@@ -13457,23 +13489,38 @@ void MainWindow::updateOpNow() {
                 break;
             }
             QJsonObject mate{{"kind", assembly::kindId(assembly::Kind::Belt)}, {"a", shapeRef(a, wheel)},
-                             {"b", shapeRef(b, b->shape)}, {"path", shapeRef(pathPart, along)}, {"value", p->number("value")}};
+                             {"path", shapeRef(pathPart, along)}, {"value", p->number("value")}};
             QString why;
             const auto path = beltPath(mate["path"].toObject(), &why);
             if (!path) {
                 error = why;
                 break;
             }
-            // The piece's point (its box's center, in its own coordinates) and its place relative to the path's frame.
-            Bnd_Box bb;
-            BRepBndLib::Add(b->shape, bb);
-            double x0, y0, z0, x1, y1, z1;
-            bb.Get(x0, y0, z0, x1, y1, z1);
-            const gp_Pnt center((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-            const gp_Pnt own = center.Transformed(b->placement.Inverted());
-            mate["c"] = QJsonArray{own.X(), own.Y(), own.Z()};
-            const double s0 = path->project(center);
-            mate["rel"] = placementJson(path->frame(s0).Inverted() * b->placement);
+            // Each piece's point (its box's center, in its own coordinates) and its place relative to the path's frame.
+            QJsonArray more;
+            for (const TopoDS_Shape& s : p->shapes("second")) {
+                int i1 = 0;
+                Part* b = wholePartOf(s);
+                if (!b) b = subShapeOwner(s, i1);
+                if (!b || b == a) {
+                    error = "The pieces: of objects, not the wheel.";
+                    break;
+                }
+                Bnd_Box bb;
+                BRepBndLib::Add(b->shape, bb);
+                double x0, y0, z0, x1, y1, z1;
+                bb.Get(x0, y0, z0, x1, y1, z1);
+                const gp_Pnt center((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+                const gp_Pnt own = center.Transformed(b->placement.Inverted());
+                const QJsonObject one{{"b", shapeRef(b, b->shape)}, {"c", QJsonArray{own.X(), own.Y(), own.Z()}},
+                                      {"rel", placementJson(path->frame(path->project(center)).Inverted() * b->placement)}};
+                if (!mate.contains("b"))
+                    for (auto it = one.begin(); it != one.end(); ++it) mate[it.key()] = it.value();
+                else
+                    more.append(one);
+            }
+            if (!error.isEmpty()) break;
+            if (!more.isEmpty()) mate["more"] = more;
             // The way: the path where it wraps the wheel (nearest to its radius) goes as the wheel's rim turning about
             // its axis; Other way: the other one.
             double best = 1e300;
