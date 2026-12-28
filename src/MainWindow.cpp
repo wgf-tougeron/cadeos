@@ -2025,6 +2025,7 @@ void MainWindow::createActions() {
     assemblyMenu->addSeparator();
     assemblyAct(assemblyMenu, PI::DragAssembly, "Drag assembly", Op::AssemblyDrag);
     assemblyAct(assemblyMenu, PI::TimePlay, "Play assembly", Op::AssemblyPlay);
+    assemblyAct(assemblyMenu, PI::Touch, "Touch", Op::Touch);
     assemblyActs.push_back(assemblyMenu->addAction(icons::updateParametric(), "Solve assembly", this, [this] {
         QString report;
         solveMates(&report);
@@ -6764,7 +6765,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Touch, "Touch"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -6782,7 +6783,7 @@ void MainWindow::finishOperation(bool accept) {
         showError(myOpPanel->statusText());
         return;
     }
-    if ((myOp == Op::AssemblyDrag || myOp == Op::AssemblyPlay) && myOpPanel && !myClosingDrag) {  // OK: the parts stay where they were dragged; Esc: back
+    if ((myOp == Op::AssemblyDrag || myOp == Op::AssemblyPlay || myOp == Op::Touch) && myOpPanel && !myClosingDrag) {  // OK: the parts stay where they were dragged; Esc: back
         finishAssemblyDrag(accept);
         return;
     }
@@ -10540,6 +10541,12 @@ void MainWindow::startOp(Op op) {
             p->addOption(-1, "flip", "Other way");
             p->setPrimary({"value"});
             break;
+        case Op::Touch:  // a part along its only freedom until its shape touches another's
+            myDragNow.clear();
+            myDragStart.clear();
+            p->addField(-1, F{"shape", "Shape", "face, edge or vertex of the part to move", K::Single, {}, TopAbs_FACE});
+            p->addField(-1, F{"target", "Target", "face, edge or vertex of another part", K::Single, {}, TopAbs_FACE});
+            break;
         case Op::AssemblyDrag:  // parts dragged with the mouse, the assembly following (nothing to fill)
             myDragStart.clear();
             myDragNow.clear();
@@ -11255,7 +11262,7 @@ void MainWindow::startOp(Op op) {
     const bool sketchPlane = op == Op::Sketch && mySketchPlaneEdited;  // (Edit: a sketch's plane, nothing made)
     const bool onlyChangesObjects =
         op == Op::ChangeColor || op == Op::Transparency || op == Op::Deflection || op == Op::Triangulate || sketchPlane ||
-        op == Op::Draft || op == Op::Interference || op == Op::AssemblyDrag || op == Op::AssemblyPlay;  // (an analysis, parts moved: nothing made)
+        op == Op::Draft || op == Op::Interference || op == Op::AssemblyDrag || op == Op::AssemblyPlay || op == Op::Touch;  // (an analysis, parts moved: nothing made)
     myOpFolder = nullptr;
     if (!onlyChangesObjects) {
         p->addNameField();
@@ -13390,6 +13397,14 @@ void MainWindow::updateOpNow() {
         case Op::AssemblyDrag:  // nothing computed here: the parts move with the mouse
             analysisNote = myDragReport.isEmpty() ? QString("Drag a part with the left button (Esc: everything back).") : myDragReport;
             break;
+        case Op::Touch: {  // where the part touches (shown there; OK: it stays)
+            QString why;
+            const bool ok = updateTouch(p->shape("shape"), p->shape("target"), why);
+            if (!ok && why.startsWith("Click")) need = why;
+            else if (!ok) error = why;
+            else analysisNote = why;
+            break;
+        }
         case Op::AssemblyPlay: {  // the assembly at that time
             QString report;
             solveMatesAt(p->number("time"), &report);

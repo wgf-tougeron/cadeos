@@ -5,6 +5,8 @@
 #include "Viewer.h"
 
 #include <BRepBndLib.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <gp_Lin.hxx>
 #include <Bnd_Box.hxx>
 #include <gp_Quaternion.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -43,6 +45,188 @@ QJsonArray MainWindow::jointReference(const Part* a, const Part* b) const {
     return trsfToJson(a->placement.Inverted() * b->placement);
 }
 
+/// The study's mates as the solver sees them: the parts in them, each mate's geometry in its part's own coordinates
+/// (the placed sub-shape taken back by the placement), their box. `extra`: one more (being made); `couplings`: the
+/// Gear and Rack mates too (they link motions, not positions).
+void MainWindow::readMates(const QJsonObject* extra, bool couplings, std::vector<Part*>& parts,
+                           std::vector<assembly::Mate>& solved, Bnd_Box& box) const {
+    std::vector<QJsonObject> mates;
+    for (const auto& up : myParts)
+        if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty()) mates.push_back(up->mate);
+    if (extra) mates.push_back(*extra);
+    auto indexOf = [&](Part* p) {
+        const auto it = std::find(parts.begin(), parts.end(), p);
+        if (it != parts.end()) return int(it - parts.begin());
+        parts.push_back(p);
+        return int(parts.size()) - 1;
+    };
+    for (const QJsonObject& m : mates) {
+        assembly::Mate mate;
+        if (!assembly::kindFromId(m["kind"].toString(), mate.kind)) continue;
+        if (!couplings && (mate.kind == assembly::Kind::Gear || mate.kind == assembly::Kind::Rack)) continue;
+        Part* a = nullptr;
+        const TopoDS_Shape subA = mateSubShape(m["a"].toObject(), &a);
+        if (!a) continue;
+        mate.a = indexOf(a);
+        mate.ga = assembly::geomOf(subA.Moved(TopLoc_Location(a->placement.Inverted())));
+        BRepBndLib::Add(a->shape, box);
+        if (mate.kind != assembly::Kind::Fix) {
+            Part* b = nullptr;
+            const TopoDS_Shape subB = mateSubShape(m["b"].toObject(), &b);
+            if (!b) continue;
+            mate.b = indexOf(b);
+            mate.gb = assembly::geomOf(subB.Moved(TopLoc_Location(b->placement.Inverted())));
+            BRepBndLib::Add(b->shape, box);
+        }
+        mate.value = m["value"].toDouble();
+        mate.flip = m["flip"].toBool();
+        mate.rel = trsfFromJson(m["rel"].toArray());
+        mate.hasRel = !m["rel"].toArray().isEmpty();
+        solved.push_back(mate);
+    }
+}
+
+/// Touch: the part of `shape` moved along its only freedom (its revolute or slider joint; gear and rack mates left out:
+/// they link motions, so a part can be set in phase with its gear) until `shape` touches `target`, by the smallest
+/// motion one way or the other (conservative advancement: each step at most what the distance left allows, so no
+/// contact is jumped over). Shown there (OK: it stays); false and why if it cannot.
+bool MainWindow::updateTouch(const TopoDS_Shape& shape, const TopoDS_Shape& target, QString& said) {
+    // Back where it was (the last trial shown).
+    for (auto& [id, now] : myDragNow)
+        for (const auto& up : myParts)
+            if (up->id == id) now = up->placement;
+    showDragPlacements();
+    myDragNow.clear();
+    if (shape.IsNull()) {
+        said = "Click the shape of the part to move.";
+        return false;
+    }
+    if (target.IsNull()) {
+        said = "Click the shape it must touch.";
+        return false;
+    }
+    int i = 0;
+    Part* part = wholePartOf(shape);
+    if (!part) part = subShapeOwner(shape, i);
+    Part* other = wholePartOf(target);
+    if (!other) other = subShapeOwner(target, i);
+    if (!part || !other) {
+        said = "Both must be of objects.";
+        return false;
+    }
+    if (part == other) {
+        said = "The target: of another part.";
+        return false;
+    }
+    // Its freedom, the others held (the gear and rack mates left out): one, and that of a revolute or slider joint.
+    std::vector<Part*> parts;
+    std::vector<assembly::Mate> solved;
+    Bnd_Box box;
+    readMates(nullptr, false, parts, solved, box);
+    const auto at = std::find(parts.begin(), parts.end(), part);
+    if (at == parts.end()) {
+        said = part->name + " is in no joint.";
+        return false;
+    }
+    std::vector<gp_Trsf> placements;
+    std::vector<bool> fixed;
+    for (Part* p : parts) {
+        placements.push_back(p->placement);
+        fixed.push_back(p != part);
+    }
+    BRepBndLib::Add(other->shape, box);
+    const double size = box.IsVoid() ? prim::baseSize() : std::sqrt(box.SquareExtent());
+    const assembly::Result r = assembly::solve(placements, fixed, std::vector<double>(parts.size(), 1.0), solved, size);
+    if (!r.ok) {
+        said = r.message;
+        return false;
+    }
+    if (r.freedom != 1) {
+        said = QString("%1 must have one degree of freedom (it has %2).").arg(part->name).arg(r.freedom);
+        return false;
+    }
+    bool turning = false;
+    assembly::Geom axis;
+    for (const auto& up : myParts) {
+        if (up->kind != PrimKind::Mate || up->ghost) continue;
+        const QString kind = up->mate["kind"].toString();
+        const bool revolute = kind == assembly::kindId(assembly::Kind::Revolute);
+        if (!revolute && kind != assembly::kindId(assembly::Kind::Slider)) continue;
+        Part* a = nullptr;
+        Part* b = nullptr;
+        const TopoDS_Shape ref = mateSubShape(up->mate["a"].toObject(), &a);
+        mateSubShape(up->mate["b"].toObject(), &b);
+        if (a != part && b != part) continue;
+        axis = assembly::geomOf(ref);  // (placed: where it is now)
+        if (axis.type != assembly::Geom::Type::Axis) continue;
+        turning = revolute;
+        break;
+    }
+    if (axis.type != assembly::Geom::Type::Axis) {
+        said = part->name + ": its freedom is not that of a revolute or slider joint.";
+        return false;
+    }
+    auto motion = [&](double s) {
+        gp_Trsf t;
+        if (turning) t.SetRotation(gp_Ax1(axis.p, axis.d), s);
+        else t.SetTranslation(gp_Vec(axis.d) * s);
+        return t;
+    };
+    auto distance = [&](double s) {
+        BRepExtrema_DistShapeShape d(shape.Moved(TopLoc_Location(motion(s))), target);
+        return d.IsDone() ? d.Value() : -1.0;
+    };
+    const double tolerance = size * 1e-7;
+    const double start = distance(0);
+    if (start < 0) {
+        said = "The distance between them cannot be computed.";
+        return false;
+    }
+    if (start <= tolerance) {
+        said = "They already touch (or overlap).";
+        return false;
+    }
+    // How fast a point of the shape can move (per radian, or per length unit): its farthest point from the axis.
+    double speed = 1;
+    if (turning) {
+        Bnd_Box b;
+        BRepBndLib::Add(shape, b);
+        double x0, y0, z0, x1, y1, z1;
+        b.Get(x0, y0, z0, x1, y1, z1);
+        speed = 1e-12;
+        for (double x : {x0, x1})
+            for (double y : {y0, y1})
+                for (double z : {z0, z1})
+                    speed = std::max(speed, gp_Lin(axis.p, axis.d).Distance(gp_Pnt(x, y, z)));
+    }
+    const double limit = turning ? 2 * M_PI : 2 * size;
+    auto advance = [&](double way, double& reached) {
+        double s = 0, d = start;
+        for (int k = 0; k < 4000 && std::abs(s) < limit; ++k) {
+            s += way * std::max(d / speed, tolerance / speed);
+            d = distance(s);
+            if (d < 0) return false;
+            if (d <= tolerance) {
+                reached = s;
+                return true;
+            }
+        }
+        return false;
+    };
+    double plus = 0, minus = 0;
+    const bool up = advance(1, plus), down = advance(-1, minus);
+    if (!up && !down) {
+        said = "They never touch along its motion.";
+        return false;
+    }
+    const double s = !down || (up && plus <= -minus) ? plus : minus;
+    myDragNow[part->id] = motion(s) * part->placement;
+    showDragPlacements();
+    said = turning ? QString("%1 turns %2\u00b0.").arg(part->name).arg(s * 180 / M_PI, 0, 'f', 4)
+                   : QString("%1 slides %2.").arg(part->name).arg(s, 0, 'f', 4);
+    return true;
+}
+
 /// A part that never moves: fixed by a Fix part, or locked.
 bool MainWindow::isGrounded(const Part* part) const {
     if (!part) return false;
@@ -67,48 +251,14 @@ TopoDS_Shape MainWindow::mateSubShape(const QJsonObject& ref, Part** owner) cons
 }
 
 bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool apply) {
-    std::vector<QJsonObject> mates;
-    for (const auto& up : myParts)
-        if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty()) mates.push_back(up->mate);
-    if (extra) mates.push_back(*extra);
-    if (mates.empty()) {
-        if (report) *report = "No mate in the study.";
-        return true;
-    }
-    // The parts in them, their placements, the mates' geometry in each part's own coordinates.
     std::vector<Part*> parts;
-    auto indexOf = [&](Part* p) {
-        const auto it = std::find(parts.begin(), parts.end(), p);
-        if (it != parts.end()) return int(it - parts.begin());
-        parts.push_back(p);
-        return int(parts.size()) - 1;
-    };
     std::vector<assembly::Mate> solved;
     std::vector<double> weights;
     Bnd_Box box;
-    for (const QJsonObject& m : mates) {
-        assembly::Mate mate;
-        if (!assembly::kindFromId(m["kind"].toString(), mate.kind)) continue;
-        Part* a = nullptr;
-        const TopoDS_Shape subA = mateSubShape(m["a"].toObject(), &a);
-        if (!a) continue;
-        mate.a = indexOf(a);
-        // In the part's own coordinates: the placed sub-shape taken back by its placement.
-        mate.ga = assembly::geomOf(subA.Moved(TopLoc_Location(a->placement.Inverted())));
-        BRepBndLib::Add(a->shape, box);
-        if (mate.kind != assembly::Kind::Fix) {
-            Part* b = nullptr;
-            const TopoDS_Shape subB = mateSubShape(m["b"].toObject(), &b);
-            if (!b) continue;
-            mate.b = indexOf(b);
-            mate.gb = assembly::geomOf(subB.Moved(TopLoc_Location(b->placement.Inverted())));
-            BRepBndLib::Add(b->shape, box);
-        }
-        mate.value = m["value"].toDouble();
-        mate.flip = m["flip"].toBool();
-        mate.rel = trsfFromJson(m["rel"].toArray());
-        mate.hasRel = !m["rel"].toArray().isEmpty();
-        solved.push_back(mate);
+    readMates(extra, true, parts, solved, box);
+    if (solved.empty()) {
+        if (report) *report = "No mate in the study.";
+        return true;
     }
     // The first part of each mate stays rather than the second (the one clicked first: the reference).
     weights.assign(parts.size(), 1.0);
@@ -166,41 +316,10 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
 /// do not hold (`placements` unchanged).
 bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report,
                                const std::set<int>* pinned, const gp_Pnt* grabbed, const gp_Pnt* cursor) {
-    std::vector<QJsonObject> mates;
-    for (const auto& up : myParts)
-        if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty()) mates.push_back(up->mate);
     std::vector<Part*> parts;
-    auto indexOf = [&](Part* p) {
-        const auto it = std::find(parts.begin(), parts.end(), p);
-        if (it != parts.end()) return int(it - parts.begin());
-        parts.push_back(p);
-        return int(parts.size()) - 1;
-    };
     std::vector<assembly::Mate> solved;
     Bnd_Box box;
-    for (const QJsonObject& m : mates) {
-        assembly::Mate mate;
-        if (!assembly::kindFromId(m["kind"].toString(), mate.kind)) continue;
-        Part* a = nullptr;
-        const TopoDS_Shape subA = mateSubShape(m["a"].toObject(), &a);
-        if (!a) continue;
-        mate.a = indexOf(a);
-        mate.ga = assembly::geomOf(subA.Moved(TopLoc_Location(a->placement.Inverted())));
-        BRepBndLib::Add(a->shape, box);
-        if (mate.kind != assembly::Kind::Fix) {
-            Part* b = nullptr;
-            const TopoDS_Shape subB = mateSubShape(m["b"].toObject(), &b);
-            if (!b) continue;
-            mate.b = indexOf(b);
-            mate.gb = assembly::geomOf(subB.Moved(TopLoc_Location(b->placement.Inverted())));
-            BRepBndLib::Add(b->shape, box);
-        }
-        mate.value = m["value"].toDouble();
-        mate.flip = m["flip"].toBool();
-        mate.rel = trsfFromJson(m["rel"].toArray());
-        mate.hasRel = !m["rel"].toArray().isEmpty();
-        solved.push_back(mate);
-    }
+    readMates(nullptr, true, parts, solved, box);
     const auto draggedIt = std::find(parts.begin(), parts.end(), dragged);
     if (dragged && draggedIt == parts.end()) {  // in no mate: it goes where it is put (its point to the cursor)
         if (grabbed && cursor) {
@@ -359,6 +478,7 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
 /// OK: the parts keep the placements they were dragged to (one step); Cancel / Esc: all back where they were.
 void MainWindow::finishAssemblyDrag(bool accept) {
     const bool playing = myOp == Op::AssemblyPlay;
+    const QString title = playing ? "Play assembly" : myOp == Op::Touch ? "Touch" : "Drag assembly";
     if (myPlayTimer) myPlayTimer->stop();
     const std::map<int, gp_Trsf> moves = accept ? myDragNow : std::map<int, gp_Trsf>();
     const auto& ctx = myViewer->context();
@@ -391,7 +511,7 @@ void MainWindow::finishAssemblyDrag(bool accept) {
             moved = true;
         }
     if (moved) {  // (journaled: the parts moved, by dragging or playing)
-        addJournal({{"kind", "edit"}, {"title", playing ? "Play assembly" : "Drag assembly"}, {"changed", changed}});
+        addJournal({{"kind", "edit"}, {"title", title}, {"changed", changed}});
         updateVisibility();
         setModified(true);
     }

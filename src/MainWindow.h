@@ -32,6 +32,8 @@
 #include <optional>
 #include <vector>
 
+class Bnd_Box;
+namespace assembly { struct Mate; }
 class QAction;
 class QToolButton;
 class QCheckBox;
@@ -392,7 +394,7 @@ private:
                     Cut, RemoveSubShapes, AddSubShapes, Projection, Normal, ClosestPoints,
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
-                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, MateGear, MateRack, JointRigid, JointRevolute, JointSlider, JointCylindrical, JointPlanar, JointBall, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode };
+                    Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, MateGear, MateRack, JointRigid, JointRevolute, JointSlider, JointCylindrical, JointPlanar, JointBall, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode, Touch };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -1231,6 +1233,9 @@ private:
     bool solveMates(QString* report, const QJsonObject* extra = nullptr, bool apply = true);
     TopoDS_Shape mateSubShape(const QJsonObject& ref, Part** owner) const;
     bool isGrounded(const Part* part) const;  // fixed by a Fix part, or locked
+    bool updateTouch(const TopoDS_Shape& shape, const TopoDS_Shape& target, QString& said);  // Touch: shown where it touches
+    void readMates(const QJsonObject* extra, bool couplings, std::vector<Part*>& parts,
+                   std::vector<assembly::Mate>& solved, Bnd_Box& box) const;  // the mates as the solver sees them
     /// An analysis's colored mesh (nodes, triangles, normals; a color per node), drawn while the panel is open.
     void showColorMesh(const std::vector<gp_Pnt>& nodes, const std::vector<std::array<int, 3>>& triangles,
                        const std::vector<gp_Dir>& normals, const std::vector<QColor>& colors);

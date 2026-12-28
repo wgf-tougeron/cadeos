@@ -2073,6 +2073,36 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
+        case Icon::Touch: {  // a block pushed against another: their contact in green
+            static const char* const rows[kSize] = {
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                ".............k..........",
+                "............k...........",
+                "...........kkkkkkkkk....",
+                "............k...........",
+                ".............k..........",
+                "..kkkkkkkkgkkkkkkkkk....",
+                "..kmmmmmmkgkbbbbbbbk....",
+                "..kmmmmmmkgkbbbbbbbk....",
+                "..kmmmmmmkgkbbbbbbbk....",
+                "..kmmmmmmkgkbbbbbbbk....",
+                "..kmmmmmmkgkbbbbbbbk....",
+                "..kmmmmmmkgkbbbbbbbk....",
+                "..kmmmmmmkgkbbbbbbbk....",
+                "..kmmmmmmkgkbbbbbbbk....",
+                "..kkkkkkkkgkkkkkkkkk....",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+            };
+            ascii(im, rows);
+            break;
+        }
         case Icon::Taper: {
             static const char* const rows[kSize] = {
                 "........................",

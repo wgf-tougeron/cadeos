@@ -8687,5 +8687,18 @@
    "first": "The vertex (or sphere) of another part it turns about."
   },
   "values": {}
+ },
+ "Touch": {
+  "about": "Moves a part along its only freedom (its revolute or slider joint) until one of its faces, edges or vertices touches one of another part: the smallest motion, one way or the other. Gear and rack mates are left out (they link motions): a rack or a gear is set in phase with the teeth it meshes with. Refused if the part has more than one degree of freedom, or if the two already touch.",
+  "tabs": {
+   "": {
+    "text": "Click the shape of the part to move, then the shape it must touch."
+   }
+  },
+  "fields": {
+   "shape": "A face, an edge or a vertex of the part to move (e.g. a tooth flank of the rack).",
+   "target": "A face, an edge or a vertex of another part (e.g. a tooth flank of the gear)."
+  },
+  "values": {}
  }
 }
