@@ -55,6 +55,9 @@ add_executable(cadeos
   docs/docs.qrc
   docs/demos/demos.qrc
 )
+
+# The assembly solver is pure arithmetic: optimized in every build (the Dev build has none: a drag was seconds long).
+set_source_files_properties(src/Assembly.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 # The version shown by the application (splash screen, About, --version): the date of
 # the last commit, its number in that day and its short hash (2026-12-02.7 (5ecb6da)),
 # worked out again at every build (cmake/Version.cmake).

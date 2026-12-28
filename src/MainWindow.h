@@ -33,7 +33,7 @@
 #include <vector>
 
 class Bnd_Box;
-namespace assembly { struct Mate; }
+namespace assembly { struct Mate; struct Path; }
 class QAction;
 class QToolButton;
 class QCheckBox;
@@ -395,7 +395,7 @@ private:
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
                     Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, MateGear, MateRack, JointRigid, JointRevolute, JointSlider, JointCylindrical, JointPlanar, JointBall, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode, Touch,
-                    JointHelical, JointPoint, JointSphereCylinder, JointLine, JointPin };
+                    JointHelical, JointPoint, JointSphereCylinder, JointLine, JointPin, MateBelt };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -495,8 +495,9 @@ private:
         const Op ops[] = {Op::MateCoincident, Op::MateParallel, Op::MatePerpendicular, Op::MateConcentric,
                           Op::MateDistance, Op::MateAngle, Op::MateFix, Op::MateGear, Op::MateRack,
                           Op::JointRigid, Op::JointRevolute, Op::JointSlider, Op::JointCylindrical, Op::JointPlanar, Op::JointBall,
-                          Op::JointHelical, Op::JointPoint, Op::JointSphereCylinder, Op::JointLine, Op::JointPin};
-        for (int k = 0; k < 20; ++k)
+                          Op::JointHelical, Op::JointPoint, Op::JointSphereCylinder, Op::JointLine, Op::JointPin,
+                          Op::MateBelt};
+        for (int k = 0; k < 21; ++k)
             if (ops[k] == op) return k;
         return -1;
     }
@@ -1236,6 +1237,9 @@ private:
     TopoDS_Shape mateSubShape(const QJsonObject& ref, Part** owner) const;
     bool isGrounded(const Part* part) const;  // fixed by a Fix part, or locked
     bool updateTouch(const TopoDS_Shape& shape, const TopoDS_Shape& target, QString& said);  // Touch: shown where it touches
+    static QJsonArray placementJson(const gp_Trsf& t);  // a placement as 12 numbers (mates)
+    std::shared_ptr<const assembly::Path> beltPath(const QJsonObject& ref, QString* why = nullptr) const;
+    mutable std::map<QString, std::shared_ptr<const assembly::Path>> myPaths;  // (by uid and geometry)
     void readMates(const QJsonObject* extra, bool couplings, std::vector<Part*>& parts,
                    std::vector<assembly::Mate>& solved, Bnd_Box& box) const;  // the mates as the solver sees them
     /// An analysis's colored mesh (nodes, triangles, normals; a color per node), drawn while the panel is open.

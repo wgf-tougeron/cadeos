@@ -146,7 +146,12 @@ void MainWindow::showDemos() {
         {"surfaces", "Surfaces",
          "An airplane from curves and fillings: a fuselage lofted through elliptic sections (New curve: x = a cos t, "
          "y = b sin t), wings, tail and fin filled between NACA 0012 profiles (New curve with the airfoil's formula), "
-         "the wings and the tail mirrored."}};
+         "the wings and the tail mirrored."},
+        {"bicycle", "Bicycle",
+         "A bicycle to play with: Assembly > Drag assembly, then pull a pedal (the chain runs on the chainring and the "
+         "sprocket, the rear wheel turns), the handlebar (the fork and the front wheel steer) or a brake lever (its "
+         "caliper closes on the rim). Play assembly pedals. The chain: 47 links carried along its path by the chainring "
+         "(Belt), the rear wheel coupled to the crankset (Gear mate, 40 / 16 teeth), the brakes coupled to their levers."}};
     for (const auto& [name, title, about] : demos) {
         QJsonObject demo{{"title", title}, {"text", about}};
         const bool recorded = QFile::exists(":/docs/demos/" + name + ".json");

@@ -41,6 +41,10 @@ gp_Trsf trsfFromJson(const QJsonArray& a) {
 }
 }  // namespace
 
+QJsonArray MainWindow::placementJson(const gp_Trsf& t) {
+    return trsfToJson(t);
+}
+
 QJsonArray MainWindow::jointReference(const Part* a, const Part* b) const {
     return trsfToJson(a->placement.Inverted() * b->placement);
 }
@@ -54,29 +58,31 @@ void MainWindow::readMates(const QJsonObject* extra, bool couplings, std::vector
     for (const auto& up : myParts)
         if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty()) mates.push_back(up->mate);
     if (extra) mates.push_back(*extra);
-    auto indexOf = [&](Part* p) {
+    auto indexOf = [&](Part* p) {  // (its box added once)
         const auto it = std::find(parts.begin(), parts.end(), p);
         if (it != parts.end()) return int(it - parts.begin());
         parts.push_back(p);
+        BRepBndLib::Add(p->shape, box);
         return int(parts.size()) - 1;
     };
     for (const QJsonObject& m : mates) {
         assembly::Mate mate;
         if (!assembly::kindFromId(m["kind"].toString(), mate.kind)) continue;
-        if (!couplings && (mate.kind == assembly::Kind::Gear || mate.kind == assembly::Kind::Rack)) continue;
+        if (!couplings && (mate.kind == assembly::Kind::Gear || mate.kind == assembly::Kind::Rack ||
+                           mate.kind == assembly::Kind::Belt))
+            continue;
+        if (mate.kind == assembly::Kind::Belt && !(mate.path = beltPath(m["path"].toObject()))) continue;
         Part* a = nullptr;
         const TopoDS_Shape subA = mateSubShape(m["a"].toObject(), &a);
         if (!a) continue;
         mate.a = indexOf(a);
         mate.ga = assembly::geomOf(subA.Moved(TopLoc_Location(a->placement.Inverted())));
-        BRepBndLib::Add(a->shape, box);
         if (mate.kind != assembly::Kind::Fix) {
             Part* b = nullptr;
             const TopoDS_Shape subB = mateSubShape(m["b"].toObject(), &b);
             if (!b) continue;
             mate.b = indexOf(b);
             mate.gb = assembly::geomOf(subB.Moved(TopLoc_Location(b->placement.Inverted())));
-            BRepBndLib::Add(b->shape, box);
         }
         mate.value = m["value"].toDouble();
         mate.flip = m["flip"].toBool();
@@ -88,6 +94,21 @@ void MainWindow::readMates(const QJsonObject* extra, bool couplings, std::vector
             mate.v = gp_Dir(v[0].toDouble(), v[1].toDouble(), v[2].toDouble());
         solved.push_back(mate);
     }
+    // The couplings' parts: the part each one turns on (its revolute, cylindrical, helical or slider joint's other part).
+    auto turnsOn = [&](int part) {
+        using K = assembly::Kind;
+        for (const assembly::Mate& j : solved) {
+            if (j.kind != K::Revolute && j.kind != K::Cylindrical && j.kind != K::Helical && j.kind != K::Slider) continue;
+            if (j.b == part && j.a >= 0) return j.a;
+            if (j.a == part && j.b >= 0) return j.b;
+        }
+        return -1;
+    };
+    for (assembly::Mate& m : solved)
+        if (m.kind == assembly::Kind::Gear || m.kind == assembly::Kind::Rack || m.kind == assembly::Kind::Belt) {
+            m.refA = turnsOn(m.a);
+            m.refB = turnsOn(m.b);
+        }
 }
 
 /// Touch: the part of `shape` moved along its only freedom (its revolute or slider joint; gear and rack mates left out:
@@ -229,6 +250,21 @@ bool MainWindow::updateTouch(const TopoDS_Shape& shape, const TopoDS_Shape& targ
     said = turning ? QString("%1 turns %2\u00b0.").arg(part->name).arg(s * 180 / M_PI, 0, 'f', 4)
                    : QString("%1 slides %2.").arg(part->name).arg(s, 0, 'f', 4);
     return true;
+}
+
+/// A belt's path, sampled once for each geometry (the solver reads it at every step of a drag).
+std::shared_ptr<const assembly::Path> MainWindow::beltPath(const QJsonObject& ref, QString* why) const {
+    Part* owner = nullptr;
+    const TopoDS_Shape shape = mateSubShape(ref, &owner);
+    if (!owner || shape.IsNull()) {
+        if (why) *why = "The path is gone.";
+        return nullptr;
+    }
+    const QString key = QString("%1:%2:%3").arg(owner->uid).arg(owner->geomKey).arg(ref["index"].toInt());
+    if (const auto it = myPaths.find(key); it != myPaths.end()) return it->second;
+    auto path = assembly::pathOf(shape, why);
+    if (path) myPaths[key] = path;
+    return path;
 }
 
 /// A part that never moves: fixed by a Fix part, or locked.
@@ -378,7 +414,11 @@ void MainWindow::showDragPlacements() {
         const gp_Trsf delta = now * p->placement.Inverted();
         const bool still = delta.TranslationPart().Modulus() < 1e-12 && delta.GetRotation().IsEqual(gp_Quaternion());
         for (const Handle(AIS_Shape)& obj : allPresentations(p)) {
-            if (obj.IsNull()) continue;
+            if (obj.IsNull() || !ctx->IsDisplayed(obj)) continue;  // (moved only where drawn: a chain has hundreds)
+            const gp_Trsf& was = obj->LocalTransformation();
+            if (still ? was.Form() == gp_Identity
+                      : was.TranslationPart().IsEqual(delta.TranslationPart(), 1e-12) && was.GetRotation().IsEqual(delta.GetRotation()))
+                continue;
             if (still) ctx->ResetLocation(obj);
             else ctx->SetLocation(obj, TopLoc_Location(delta));
         }

@@ -2015,6 +2015,7 @@ void MainWindow::createActions() {
     assemblyMenu->addSeparator();
     assemblyAct(assemblyMenu, PI::Gear, "Gear mate", Op::MateGear);
     assemblyAct(assemblyMenu, PI::Rack, "Rack mate", Op::MateRack);
+    assemblyAct(assemblyMenu, PI::Belt, "Belt", Op::MateBelt);
     assemblyAct(assemblyMenu, PI::ConstraintAngle, "Rotation motor", Op::MotorRotation);
     assemblyAct(assemblyMenu, PI::ConstraintDistance, "Translation motor", Op::MotorTranslation);
     assemblyMenu->addSeparator();
@@ -6771,7 +6772,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::JointHelical, "Helical joint"}, {Op::JointPoint, "Point contact"}, {Op::JointSphereCylinder, "Sphere-cylinder joint"}, {Op::JointLine, "Line contact"}, {Op::JointPin, "Pin-in-sphere joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Touch, "Touch"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::MateBelt, "Belt"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::JointHelical, "Helical joint"}, {Op::JointPoint, "Point contact"}, {Op::JointSphereCylinder, "Sphere-cylinder joint"}, {Op::JointLine, "Line contact"}, {Op::JointPin, "Pin-in-sphere joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Touch, "Touch"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -10510,6 +10511,14 @@ void MainWindow::startOp(Op op) {
             p->addField(-1, F{"shape", "Shape", "face, edge or vertex of the part to move", K::Single, {}, TopAbs_FACE});
             p->addField(-1, F{"target", "Target", "face, edge or vertex of another part", K::Single, {}, TopAbs_FACE});
             break;
+        case Op::MateBelt:  // a piece carried along a path by a wheel (a belt, a chain)
+            p->addField(-1, F{"second", "Shape", "click the piece", K::Single, {}, TopAbs_SHAPE});
+            p->addField(-1, F{"first", "Wheel", "its axis: cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            p->addField(-1, F{"path", "Path", "wire or edge", K::Single, {TopAbs_WIRE, TopAbs_EDGE}, TopAbs_SHAPE});
+            p->addNumber(-1, "value", "Radius", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
+            p->addOption(-1, "flip", "Other way");
+            p->setPrimary({"value"});
+            break;
         case Op::AssemblyDrag:  // parts dragged with the mouse, the assembly following (nothing to fill)
             myDragStart.clear();
             myDragNow.clear();
@@ -13425,6 +13434,73 @@ void MainWindow::updateOpNow() {
         case Op::AssemblyDrag:  // nothing computed here: the parts move with the mouse
             analysisNote = myDragReport.isEmpty() ? QString("Drag a part with the left button (Esc: everything back).") : myDragReport;
             break;
+        case Op::MateBelt: {  // the piece's place on the path now; the way the wheel carries it
+            baseName = "Belt";
+            const TopoDS_Shape piece = p->shape("second"), wheel = p->shape("first"), along = p->shape("path");
+            if (piece.IsNull()) { need = "Click the piece."; break; }
+            if (wheel.IsNull()) { need = "Click the wheel's axis."; break; }
+            if (along.IsNull()) { need = "Click the path."; break; }
+            int i1 = 0, i2 = 0, i3 = 0;
+            Part* b = wholePartOf(piece);
+            if (!b) b = subShapeOwner(piece, i1);
+            Part* a = wholePartOf(wheel);
+            if (!a) a = subShapeOwner(wheel, i2);
+            Part* pathPart = wholePartOf(along);
+            if (!pathPart) pathPart = subShapeOwner(along, i3);
+            if (!a || !b || !pathPart || a == b) {
+                error = "The piece, the wheel and the path: of objects, the wheel another part.";
+                break;
+            }
+            const assembly::Geom axis = assembly::geomOf(wheel);
+            if (axis.type != assembly::Geom::Type::Axis) {
+                error = "The wheel: its axis (a cylinder, a circle or a straight edge).";
+                break;
+            }
+            QJsonObject mate{{"kind", assembly::kindId(assembly::Kind::Belt)}, {"a", shapeRef(a, wheel)},
+                             {"b", shapeRef(b, b->shape)}, {"path", shapeRef(pathPart, along)}, {"value", p->number("value")}};
+            QString why;
+            const auto path = beltPath(mate["path"].toObject(), &why);
+            if (!path) {
+                error = why;
+                break;
+            }
+            // The piece's point (its box's center, in its own coordinates) and its place relative to the path's frame.
+            Bnd_Box bb;
+            BRepBndLib::Add(b->shape, bb);
+            double x0, y0, z0, x1, y1, z1;
+            bb.Get(x0, y0, z0, x1, y1, z1);
+            const gp_Pnt center((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+            const gp_Pnt own = center.Transformed(b->placement.Inverted());
+            mate["c"] = QJsonArray{own.X(), own.Y(), own.Z()};
+            const double s0 = path->project(center);
+            mate["rel"] = placementJson(path->frame(s0).Inverted() * b->placement);
+            // The way: the path where it wraps the wheel (nearest to its radius) goes as the wheel's rim turning about
+            // its axis; Other way: the other one.
+            double best = 1e300;
+            int way = 1;
+            const gp_Lin line(axis.p, axis.d);
+            for (size_t k = 0; k < path->points.size(); ++k) {
+                const double d = std::abs(line.Distance(path->points[k]) - p->number("value"));
+                if (d >= best) continue;
+                best = d;
+                const gp_Pnt foot = axis.p.Translated(gp_Vec(axis.d) * gp_Vec(axis.p, path->points[k]).Dot(gp_Vec(axis.d)));
+                const gp_Vec rim = gp_Vec(axis.d).Crossed(gp_Vec(foot, path->points[k]));
+                way = rim.Dot(gp_Vec(path->tangents[k])) >= 0 ? 1 : -1;
+            }
+            mate["flip"] = (way < 0) != p->option("flip");
+            QString report;
+            const bool holds = solveMates(&report, &mate, false);
+            custom = std::make_unique<Part>();
+            custom->kind = PrimKind::Mate;
+            custom->mate = mate;
+            TopoDS_Compound none;
+            BRep_Builder().MakeCompound(none);
+            custom->setShape(none);
+            custom->kind = PrimKind::Mate;
+            if (!holds) myOpWarning = report;
+            else analysisNote = report;
+            break;
+        }
         case Op::Touch: {  // where the part touches (shown there; OK: it stays)
             QString why;
             const bool ok = updateTouch(p->shape("shape"), p->shape("target"), why);

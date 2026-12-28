@@ -1,6 +1,13 @@
 #include "Assembly.h"
 
+#include <BRepAdaptor_CompCurve.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <GCPnts_UniformAbscissa.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS_Wire.hxx>
+#include <gp_Ax3.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
 #include <TopoDS.hxx>
@@ -96,6 +103,107 @@ gp_Trsf moveOf(const double* x, double size) {
     return t * r;
 }
 
+}  // namespace
+
+double Path::wrap(double s) const {
+    if (!closed || length <= 0) return std::clamp(s, 0.0, length);
+    s = std::fmod(s, length);
+    return s < 0 ? s + length : s;
+}
+
+gp_Trsf Path::frame(double s) const {
+    gp_Trsf t;
+    if (points.size() < 2) return t;
+    s = wrap(s);
+    const auto it = std::upper_bound(lengths.begin(), lengths.end(), s);
+    const size_t i = std::min<size_t>(size_t(std::max<std::ptrdiff_t>(it - lengths.begin(), 1)) - 1, points.size() - 2);
+    const double span = lengths[i + 1] - lengths[i];
+    const double u = span > 0 ? std::clamp((s - lengths[i]) / span, 0.0, 1.0) : 0;
+    const gp_Pnt p(points[i].XYZ() * (1 - u) + points[i + 1].XYZ() * u);
+    gp_Vec x = gp_Vec(tangents[i]) * (1 - u) + gp_Vec(tangents[i + 1]) * u;
+    x -= gp_Vec(normal) * x.Dot(gp_Vec(normal));  // (in the plane)
+    if (x.Magnitude() < 1e-12) x = gp_Vec(tangents[i]);
+    t.SetTransformation(gp_Ax3(p, normal, gp_Dir(x)), gp_Ax3());
+    return t;
+}
+
+double Path::project(const gp_Pnt& p) const {
+    double best = 1e300, at = 0;
+    for (size_t i = 0; i + 1 < points.size(); ++i) {
+        const gp_Vec seg(points[i], points[i + 1]);
+        const double l2 = seg.SquareMagnitude();
+        const double u = l2 > 0 ? std::clamp(gp_Vec(points[i], p).Dot(seg) / l2, 0.0, 1.0) : 0;
+        const gp_Pnt q(points[i].XYZ() + seg.XYZ() * u);
+        const double d = q.SquareDistance(p);
+        if (d < best) {
+            best = d;
+            at = lengths[i] + (lengths[i + 1] - lengths[i]) * u;
+        }
+    }
+    return at;
+}
+
+std::shared_ptr<const Path> pathOf(const TopoDS_Shape& shape, QString* why) {
+    auto fail = [&](const QString& w) {
+        if (why) *why = w;
+        return std::shared_ptr<const Path>();
+    };
+    TopoDS_Wire wire;
+    TopExp_Explorer wires(shape, TopAbs_WIRE);
+    if (wires.More()) {
+        wire = TopoDS::Wire(wires.Current());
+    } else {
+        BRepBuilderAPI_MakeWire mw;
+        for (TopExp_Explorer e(shape, TopAbs_EDGE); e.More(); e.Next()) mw.Add(TopoDS::Edge(e.Current()));
+        if (!mw.IsDone()) return fail("The path: a wire or an edge.");
+        wire = mw.Wire();
+    }
+    auto path = std::make_shared<Path>();
+    try {
+        BRepAdaptor_CompCurve curve(wire);
+        const double length = GCPnts_AbscissaPoint::Length(curve);
+        if (length <= 0) return fail("The path has no length.");
+        GCPnts_UniformAbscissa sampler(curve, 2001);
+        if (!sampler.IsDone() || sampler.NbPoints() < 3) return fail("The path cannot be followed.");
+        for (int i = 1; i <= sampler.NbPoints(); ++i) path->points.push_back(curve.Value(sampler.Parameter(i)));
+        path->closed = path->points.front().Distance(path->points.back()) < length * 1e-6;
+        if (path->closed) path->points.back() = path->points.front();
+    } catch (const Standard_Failure&) {
+        return fail("The path cannot be followed.");
+    }
+    const size_t n = path->points.size();
+    path->lengths.assign(n, 0);
+    for (size_t i = 1; i < n; ++i) path->lengths[i] = path->lengths[i - 1] + path->points[i - 1].Distance(path->points[i]);
+    path->length = path->lengths.back();
+    // Its plane: Newell's normal; every point in it.
+    gp_XYZ normal(0, 0, 0), mean(0, 0, 0);
+    for (size_t i = 0; i < n; ++i) {
+        const gp_XYZ a = path->points[i].XYZ(), b = path->points[(i + 1) % n].XYZ();
+        normal += gp_XYZ((a.Y() - b.Y()) * (a.Z() + b.Z()), (a.Z() - b.Z()) * (a.X() + b.X()), (a.X() - b.X()) * (a.Y() + b.Y()));
+        mean += a;
+    }
+    mean /= double(n);
+    if (normal.Modulus() < 1e-12 * path->length * path->length) {  // (a straight path: any plane through it)
+        const gp_Vec along(path->points.front(), path->points.back());
+        const gp_Vec other = std::abs(along.Normalized().Z()) < 0.9 ? gp_Vec(0, 0, 1) : gp_Vec(1, 0, 0);
+        normal = along.Crossed(other).XYZ();
+    }
+    path->normal = gp_Dir(normal);
+    for (const gp_Pnt& p : path->points)
+        if (std::abs(gp_Vec(gp_Pnt(mean), p).Dot(gp_Vec(path->normal))) > path->length * 1e-6)
+            return fail("The path must be planar.");
+    path->tangents.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        const size_t a = i == 0 ? (path->closed ? n - 2 : 0) : i - 1;
+        const size_t b = i == n - 1 ? (path->closed ? 1 : n - 1) : i + 1;
+        const gp_Vec t(path->points[a], path->points[b]);
+        path->tangents[i] = t.Magnitude() > 1e-15 ? gp_Dir(t) : (i > 0 ? path->tangents[i - 1] : gp_Dir(1, 0, 0));
+    }
+    return path;
+}
+
+namespace {
+
 Geom placed(const Geom& g, const gp_Trsf& t) {
     Geom out = g;
     out.p = g.p.Transformed(t);
@@ -103,22 +211,34 @@ Geom placed(const Geom& g, const gp_Trsf& t) {
     return out;
 }
 
+/// A part's whole move: its own (its unknowns), after the move of the part it turns on (its parent: a lever turns with
+/// its handlebar unless it turns on it), so that the smallest moves keep each part where its parent takes it.
+gp_Trsf motionOf(int part, const std::vector<int>& slot, const std::vector<int>& parent, const std::vector<double>& x,
+                 double size) {
+    gp_Trsf t;
+    for (int p = part, depth = 0; p >= 0 && depth < 1000; p = parent[size_t(p)], ++depth)
+        if (slot[size_t(p)] >= 0) t = moveOf(&x[size_t(slot[size_t(p)])], size) * t;
+    return t;
+}
+
 void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& placements, const std::vector<int>& slot,
-               const std::vector<double>& x, double size, std::vector<double>& f, const std::vector<gp_Trsf>& previous) {
+               const std::vector<int>& parent, const std::vector<double>& x, double size, std::vector<double>& f,
+               const std::vector<gp_Trsf>& previous) {
     f.clear();
-    auto placementOf = [&](int part) {
-        gp_Trsf t = placements[size_t(part)];
-        if (slot[size_t(part)] >= 0) t = moveOf(&x[size_t(slot[size_t(part)])], size) * t;
-        return t;
-    };
+    auto placementOf = [&](int part) { return motionOf(part, slot, parent, x, size) * placements[size_t(part)]; };
     auto where = [&](int part, const Geom& g) { return placed(g, placementOf(part)); };
     // A part's motion since before: its turn about an axis (radians), its slide along a direction.
-    auto motion = [&](int part) {
-        const gp_Trsf before = part < int(previous.size()) ? previous[size_t(part)] : placements[size_t(part)];
-        return placementOf(part) * before.Inverted();
+    // A part's motion since before, relative to the part it turns on (ref, if any: a lever on a handlebar turning with
+    // it has not turned on it), expressed in the world.
+    auto beforeOf = [&](int part) { return part < int(previous.size()) ? previous[size_t(part)] : placements[size_t(part)]; };
+    auto motion = [&](int part, int ref = -1) {
+        if (ref < 0) return placementOf(part) * beforeOf(part).Inverted();
+        const gp_Trsf r = placementOf(ref);
+        const gp_Trsf now = r.Inverted() * placementOf(part), before = beforeOf(ref).Inverted() * beforeOf(part);
+        return r * now * before.Inverted() * r.Inverted();
     };
-    auto turn = [&](int part, const gp_Dir& axis) {
-        const gp_Quaternion q = motion(part).GetRotation();
+    auto turn = [&](int part, const gp_Dir& axis, int ref = -1) {
+        const gp_Quaternion q = motion(part, ref).GetRotation();
         return 2 * std::atan2(q.X() * axis.X() + q.Y() * axis.Y() + q.Z() * axis.Z(), q.W());
     };
     for (const Mate& m : mates) {
@@ -132,6 +252,16 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
         };
         using T = Geom::Type;
         const bool planes = A.type == T::Plane && B.type == T::Plane, axes = A.type == T::Axis && B.type == T::Axis;
+        if (m.kind == Kind::Belt) {  // the piece where the path's frame puts it, carried by the wheel's turn
+            if (!m.path) continue;
+            const double s = m.sPrev + (m.flip ? -1 : 1) * m.value * turn(m.a, A.d, m.refA);
+            const gp_Trsf D = (m.path->frame(s) * m.rel).Inverted() * placementOf(m.b);
+            const gp_Quaternion q = D.GetRotation();
+            const double sc = q.W() < 0 ? -2 * size : 2 * size;
+            push3(gp_Vec(q.X() * sc, q.Y() * sc, q.Z() * sc));
+            push3(gp_Vec(D.TranslationPart()));
+            continue;
+        }
         // A joint: the second part's motion relative to the first (in its coordinates) is only the joint's.
         if (m.hasRel || m.kind == Kind::Rigid || m.kind == Kind::Slider) {
             if (m.kind == Kind::Rigid || m.kind == Kind::Slider || m.kind == Kind::Revolute || m.kind == Kind::Cylindrical ||
@@ -262,12 +392,12 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
                 push3(ab);
                 break;
             case Kind::Gear:  // turns linked (external gears: the other way round; flip: the same way)
-                f.push_back((turn(m.b, B.d) + (m.flip ? -1 : 1) * m.value * turn(m.a, A.d)) * size);
+                f.push_back((turn(m.b, B.d, m.refB) + (m.flip ? -1 : 1) * m.value * turn(m.a, A.d, m.refA)) * size);
                 break;
             case Kind::Rack: {  // the rack's slide linked to the gear's turn
-                const gp_Trsf rackMotion = motion(m.b);
+                const gp_Trsf rackMotion = motion(m.b, m.refB);
                 const double slide = rackMotion.TranslationPart().Dot(gp_XYZ(B.d.X(), B.d.Y(), B.d.Z()));
-                f.push_back(slide - (m.flip ? -1 : 1) * m.value * turn(m.a, A.d));
+                f.push_back(slide - (m.flip ? -1 : 1) * m.value * turn(m.a, A.d, m.refA));
                 break;
             }
         }
@@ -308,8 +438,56 @@ bool cholesky(std::vector<double>& a, std::vector<double>& b, size_t n) {
 
 }  // namespace
 
+namespace {
+Result solveMates(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
+                  const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous, const Target* target);
+}  // namespace
+
 Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
-             const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous, const Target* target) {
+             const std::vector<Mate>& given, double size, const std::vector<gp_Trsf>& previous, const Target* target) {
+    // A belt's piece: where it was along its path just before (it goes on from there).
+    std::vector<Mate> mates = given;
+    for (Mate& m : mates)
+        if (m.kind == Kind::Belt && m.path && m.b >= 0) {
+            const gp_Trsf before = size_t(m.b) < previous.size() ? previous[size_t(m.b)] : placements[size_t(m.b)];
+            m.sPrev = m.path->project(gp_Pnt((before * m.rel.Inverted()).TranslationPart()));
+        }
+    // A belt's piece in no other mate (not pulled, not fixed) follows its wheel: placed once the others are solved
+    // (exactly where its path puts it), not an unknown (a chain of a hundred links stays fast).
+    std::vector<int> uses(placements.size(), 0);
+    for (const Mate& m : mates) {
+        if (m.a >= 0) ++uses[size_t(m.a)];
+        if (m.b >= 0) ++uses[size_t(m.b)];
+    }
+    std::vector<Mate> rest, followers;
+    for (const Mate& m : mates) {
+        const bool follower = m.kind == Kind::Belt && m.path && m.a >= 0 && m.b >= 0 && uses[size_t(m.b)] == 1 &&
+                              !fixed[size_t(m.b)] && !(target && target->part == m.b);
+        (follower ? followers : rest).push_back(m);
+    }
+    Result result = solveMates(placements, fixed, weights, rest, size, previous, target);
+    if (!result.ok) return result;
+    auto after = [&](int part) { return result.moves[size_t(part)] * placements[size_t(part)]; };
+    auto before = [&](int part) { return size_t(part) < previous.size() ? previous[size_t(part)] : placements[size_t(part)]; };
+    for (const Mate& m : followers) {
+        const gp_Trsf now = after(m.a);
+        const gp_Dir axis = placed(m.ga, now).d;
+        gp_Trsf motion = now * before(m.a).Inverted();
+        if (m.refA >= 0) {  // (relative to the part it turns on)
+            const gp_Trsf r = after(m.refA);
+            motion = r * (r.Inverted() * now) * (before(m.refA).Inverted() * before(m.a)).Inverted() * r.Inverted();
+        }
+        const gp_Quaternion q = motion.GetRotation();
+        const double turn = 2 * std::atan2(q.X() * axis.X() + q.Y() * axis.Y() + q.Z() * axis.Z(), q.W());
+        const double s = m.sPrev + (m.flip ? -1 : 1) * m.value * turn;
+        result.moves[size_t(m.b)] = m.path->frame(s) * m.rel * placements[size_t(m.b)].Inverted();
+    }
+    return result;
+}
+
+namespace {
+Result solveMates(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
+                  const std::vector<Mate>& mates, double size, const std::vector<gp_Trsf>& previous, const Target* target) {
     Result result;
     const size_t parts = placements.size();
     result.moves.assign(parts, gp_Trsf());
@@ -317,7 +495,7 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
     for (const Mate& m : mates) {
         if (m.kind == Kind::Fix && m.a >= 0) fixed[size_t(m.a)] = true;
         const bool needsA = m.kind != Kind::Fix && m.kind != Kind::Rigid;  // (a joint: what it moves about only)
-        const bool needsB = needsA && m.kind != Kind::Slider && !m.hasRel;
+        const bool needsB = needsA && m.kind != Kind::Slider && !m.hasRel && m.kind != Kind::Belt;
         if ((needsA && m.ga.type == Geom::Type::None) || (needsB && m.gb.type == Geom::Type::None)) {
             result.message = "A mate refers to something it cannot use (a plane, an axis or a point is needed).";
             return result;
@@ -340,8 +518,29 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
             for (int k = 0; k < 6; ++k) w.push_back(i < weights.size() ? weights[i] : 1.0);
             n += 6;
         }
+    // Each part's parent: the part it turns (slides...) on through a joint, if that makes no loop.
+    std::vector<int> parent(parts, -1);
+    auto above = [&](int p, int q) {  // q is p or one of its parents
+        for (int depth = 0; p >= 0 && depth < 1000; p = parent[size_t(p)], ++depth)
+            if (p == q) return true;
+        return false;
+    };
+    for (const Mate& j : mates) {
+        const bool joint = j.kind == Kind::Rigid || j.kind == Kind::Revolute || j.kind == Kind::Slider ||
+                           j.kind == Kind::Cylindrical || j.kind == Kind::Planar || j.kind == Kind::Ball ||
+                           j.kind == Kind::Helical || j.kind == Kind::PointContact || j.kind == Kind::SphereCylinder ||
+                           j.kind == Kind::LineContact || j.kind == Kind::PinSphere;
+        if (!joint || j.a < 0 || j.b < 0 || j.a == j.b || slot[size_t(j.b)] < 0 || parent[size_t(j.b)] >= 0) continue;
+        if (!above(j.a, j.b)) parent[size_t(j.b)] = j.a;
+    }
+    // A part pulled moves first: what it hangs on (its parents) only if it must (a brake lever pulled, the handlebar
+    // held).
+    if (target && target->part >= 0)
+        for (int p = parent[size_t(target->part)], depth = 0; p >= 0 && depth < 1000; p = parent[size_t(p)], ++depth)
+            if (slot[size_t(p)] >= 0)
+                for (int k = 0; k < 6; ++k) w[size_t(slot[size_t(p)] + k)] *= 1e-9;
     std::vector<double> x(size_t(n), 0.0), f, trial;
-    residuals(mates, placements, slot, x, size, f, previous);
+    residuals(mates, placements, slot, parent, x, size, f, previous);
     const size_t m = f.size();
     if (n == 0 || m == 0) {
         result.ok = largest(f) < 1e-7 * size;
@@ -354,12 +553,12 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
     std::vector<double> J(m * size_t(n));
     auto jacobian = [&]() {
         std::vector<double> f0, f1;
-        residuals(mates, placements, slot, x, size, f0, previous);
+        residuals(mates, placements, slot, parent, x, size, f0, previous);
         for (int k = 0; k < n; ++k) {
             const double h = 1e-7 * size;
             std::vector<double> xh = x;
             xh[size_t(k)] += h;
-            residuals(mates, placements, slot, xh, size, f1, previous);
+            residuals(mates, placements, slot, parent, xh, size, f1, previous);
             for (size_t i = 0; i < m; ++i) J[i * size_t(n) + size_t(k)] = (f1[i] - f0[i]) / h;
         }
     };
@@ -388,7 +587,7 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
         for (int k = 0; k < 20; ++k, t /= 2) {
             trial = x;
             for (int i = 0; i < n; ++i) trial[size_t(i)] += t * dx[size_t(i)];
-            residuals(mates, placements, slot, trial, size, f, previous);
+            residuals(mates, placements, slot, parent, trial, size, f, previous);
             if (largest(f) < error) break;
         }
         x = trial;
@@ -397,13 +596,13 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
     // The pulled point: the smallest motions keeping the mates (their Jacobian's null space) bringing it nearest.
     if (target && target->part >= 0 && slot[size_t(target->part)] >= 0 && error <= 1e-7 * size) {
         auto pointAt = [&](const std::vector<double>& xs) {
-            const gp_Trsf t = moveOf(&xs[size_t(slot[size_t(target->part)])], size) * placements[size_t(target->part)];
+            const gp_Trsf t = motionOf(target->part, slot, parent, xs, size) * placements[size_t(target->part)];
             return target->local.Transformed(t);
         };
         auto pull = [&](const std::vector<double>& xs) { return pointAt(xs).Distance(target->place); };
         for (int iteration = 0; iteration < 40; ++iteration) {
             jacobian();
-            residuals(mates, placements, slot, x, size, f, previous);
+            residuals(mates, placements, slot, parent, x, size, f, previous);
             const gp_Pnt now = pointAt(x);
             const double r[3] = {now.X() - target->place.X(), now.Y() - target->place.Y(), now.Z() - target->place.Z()};
             if (std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]) < 1e-9 * size) break;
@@ -472,7 +671,7 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
                 for (int k = 0; k < n; ++k) trial[size_t(k)] += t * dx[size_t(k)];
                 for (int fix = 0; fix < 10; ++fix) {  // back onto the mates (small corrections)
                     std::vector<double> ft;
-                    residuals(mates, placements, slot, trial, size, ft, previous);
+                    residuals(mates, placements, slot, parent, trial, size, ft, previous);
                     if (largest(ft) <= 1e-9 * size) break;
                     std::vector<double> xs = x;
                     x = trial;
@@ -493,19 +692,19 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
                     }
                 }
                 std::vector<double> ft;
-                residuals(mates, placements, slot, trial, size, ft, previous);
+                residuals(mates, placements, slot, parent, trial, size, ft, previous);
                 if (largest(ft) <= 1e-7 * size && pull(trial) < before - 1e-12 * size) better = true;
             }
             if (!better) break;
             x = trial;
         }
-        residuals(mates, placements, slot, x, size, f, previous);
+        residuals(mates, placements, slot, parent, x, size, f, previous);
         error = largest(f);
     }
     result.residual = error;
     result.ok = error <= 1e-7 * size;
     for (size_t i = 0; i < parts; ++i)
-        if (slot[i] >= 0) result.moves[i] = moveOf(&x[size_t(slot[i])], size);
+        result.moves[i] = motionOf(int(i), slot, parent, x, size);
     // Degrees of freedom left: unknowns minus the rank of the mates' Jacobian there.
     jacobian();
     {
@@ -532,6 +731,7 @@ Result solve(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, co
     if (!result.ok) result.message = "The mates cannot all hold together (conflicting, or a value out of reach).";
     return result;
 }
+}  // namespace
 
 QString kindName(Kind k) {
     switch (k) {
@@ -555,6 +755,7 @@ QString kindName(Kind k) {
         case Kind::SphereCylinder: return "SphereCylinder";
         case Kind::LineContact: return "LineContact";
         case Kind::PinSphere: return "PinSphere";
+        case Kind::Belt: return "Belt";
     }
     return {};
 }
@@ -567,7 +768,7 @@ bool kindFromId(const QString& id, Kind& k) {
     for (Kind c : {Kind::Coincident, Kind::Parallel, Kind::Perpendicular, Kind::Concentric, Kind::Distance, Kind::Angle,
                    Kind::Fix, Kind::Gear, Kind::Rack, Kind::Rigid, Kind::Revolute, Kind::Slider, Kind::Cylindrical,
                    Kind::Planar, Kind::Ball, Kind::Helical, Kind::PointContact, Kind::SphereCylinder, Kind::LineContact,
-                   Kind::PinSphere})
+                   Kind::PinSphere, Kind::Belt})
         if (kindId(c) == id) {
             k = c;
             return true;

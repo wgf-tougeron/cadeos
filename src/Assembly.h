@@ -7,6 +7,7 @@
 
 #include <QString>
 
+#include <memory>
 #include <vector>
 
 /// Assemblies: mates between parts (coincident, parallel, concentric, distance...) and a solver moving the parts
@@ -23,6 +24,22 @@ struct Geom {
 };
 Geom geomOf(const TopoDS_Shape& sub);
 
+/// A planar path (a wire or an edge) sampled along its length: its points, the frame sliding along it (X: the
+/// tangent, Z: the plane's normal), the length where a point is nearest.
+struct Path {
+    std::vector<gp_Pnt> points;
+    std::vector<gp_Dir> tangents;
+    std::vector<double> lengths;  // from the start, at each point
+    bool closed = false;
+    gp_Dir normal;
+    double length = 0;
+    double wrap(double s) const;               // a closed path: s brought into [0, length)
+    gp_Trsf frame(double s) const;             // from the frame at s to the world
+    double project(const gp_Pnt& p) const;     // the length along it of its point nearest to p
+};
+/// Null and why if it is not a planar wire or edge.
+std::shared_ptr<const Path> pathOf(const TopoDS_Shape& shape, QString* why = nullptr);
+
 /// Gear: the second part turns about its axis by -value x what the first turns about its own (flip: the same way);
 /// Rack: the second part slides along its direction by value (a radius) x what the first turns. Both link motions,
 /// not positions: from the placements before (see solve's `previous`).
@@ -31,10 +48,12 @@ Geom geomOf(const TopoDS_Shape& sub);
 /// Slider keep the parts' relative position from when the joint was made (`rel`, `value`).
 /// Helical (turning about the axis, sliding by value = the pitch per turn), PointContact (a point of the second part
 /// on the plane: `c`), SphereCylinder (a point of the second part on the axis: `c`), LineContact (a line of the
-/// second part in the plane: `c`, `v`), PinSphere (the ball joint, the turning about `v` held).
+/// second part in the plane: `c`, `v`), PinSphere (the ball joint, the turning about `v` held); Belt: the second part (a belt's
+/// or a chain's piece) carried along `path` by the first part's turn about its axis (value: the radius; flip: the other
+/// way), its placement relative to the path's frame kept (`rel`, from its point `c`, in its own coordinates).
 enum class Kind { Coincident, Parallel, Perpendicular, Concentric, Distance, Angle, Fix, Gear, Rack,
                   Rigid, Revolute, Slider, Cylindrical, Planar, Ball, Helical, PointContact, SphereCylinder, LineContact,
-                  PinSphere };
+                  PinSphere, Belt };
 struct Mate {
     Kind kind = Kind::Coincident;
     int a = -1, b = -1;  // parts (indices); Fix: a only
@@ -45,6 +64,9 @@ struct Mate {
     bool hasRel = false; // (joints made before 2026-12-28 but Rigid / Slider: none, two sub-shapes instead)
     gp_Pnt c;            // a point of the second part when made (in the first part's coordinates)
     gp_Dir v;            // a direction of the second part when made (same)
+    std::shared_ptr<const Path> path;  // Belt: the path
+    double sPrev = 0;    // Belt: where its piece was along the path just before (set by solve)
+    int refA = -1, refB = -1;  // couplings: the part each one turns on (its joint's other part), its turn taken from it
 };
 
 struct Result {

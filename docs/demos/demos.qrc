@@ -5,5 +5,7 @@
     <file>surfaces.json</file>
     <file>surfaces.cdos</file>
     <file>surfaces.png</file>
+    <file>bicycle.cdos</file>
+    <file>bicycle.png</file>
   </qresource>
 </RCC>

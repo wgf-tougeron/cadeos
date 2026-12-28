@@ -8769,5 +8769,22 @@
    "pin": "The pin's direction: a straight edge, a circle or a cylinder."
   },
   "values": {}
+ },
+ "Belt": {
+  "about": "A belt or a chain: the piece (a link) is carried along the path by the wheel's turn: it goes the radius times the angle the wheel turns, its place relative to the path's frame (the path's tangent, the normal to its plane) kept as it is when made. The path: a planar wire or edge (a closed one for a whole belt). The way is found from where the path wraps the wheel; Other way turns it round. A piece in no other mate is placed after the others are solved: a chain of a hundred links stays fast.",
+  "tabs": {
+   "": {
+    "text": "Click the piece, the wheel's axis, then the path; give the wheel's radius (its pitch radius)."
+   }
+  },
+  "fields": {
+   "second": "The piece: a link of the chain, a tooth of the belt.",
+   "first": "The wheel's axis: a cylinder, a circle or a straight edge of the part that drives it.",
+   "path": "The path: a planar wire or edge (the belt's line)."
+  },
+  "values": {
+   "value": "The wheel's radius where the belt runs on it (a sprocket's pitch radius).",
+   "flip": "The other way round."
+  }
  }
 }
