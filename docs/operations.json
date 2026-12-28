@@ -8519,7 +8519,7 @@
    }
   },
   "fields": {
-   "first": "The part."
+   "first": "The parts that never move (one or more)."
   },
   "values": {}
  },
@@ -8618,8 +8618,8 @@
    }
   },
   "fields": {
-   "second": "The part.",
-   "first": "The other part."
+   "second": "The parts (one or more: each one held so, by the same reference).",
+   "first": "The other part; empty: the parts are held together (to the first one)."
   },
   "values": {}
  },
@@ -8631,7 +8631,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The axis it turns about, of another part: a cylinder, a circle or a straight edge."
   },
   "values": {}
@@ -8644,7 +8644,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "A straight edge of another part along the motion."
   },
   "values": {}
@@ -8657,7 +8657,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The axis it turns about and slides along, of another part."
   },
   "values": {}
@@ -8670,7 +8670,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The planar face of another part it slides on."
   },
   "values": {}
@@ -8683,7 +8683,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The vertex (or sphere) of another part it turns about."
   },
   "values": {}
@@ -8709,7 +8709,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The axis, of another part: a cylinder, a circle or a straight edge."
   },
   "values": {
@@ -8724,7 +8724,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The plane, a planar face of another part."
   },
   "values": {}
@@ -8737,7 +8737,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The axis, of another part: a cylinder, a circle or a straight edge."
   },
   "values": {}
@@ -8750,7 +8750,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The plane, a planar face of another part.",
    "line": "The line: a straight edge of the part, the one lying on the plane."
   },
@@ -8764,7 +8764,7 @@
    }
   },
   "fields": {
-   "second": "The part.",
+   "second": "The parts (one or more: each one held so, by the same reference).",
    "first": "The point, of another part: a vertex or a sphere.",
    "pin": "The pin's direction: a straight edge, a circle or a cylinder."
   },
@@ -8778,7 +8778,7 @@
    }
   },
   "fields": {
-   "second": "The piece: a link of the chain, a tooth of the belt.",
+   "second": "The pieces: the links of the chain, the teeth of the belt (as many as wanted).",
    "first": "The wheel's axis: a cylinder, a circle or a straight edge of the part that drives it.",
    "path": "The path: a planar wire or edge (the belt's line)."
   },
