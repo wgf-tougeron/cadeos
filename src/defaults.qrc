@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file>defaults.ini</file>
+    </qresource>
+</RCC>

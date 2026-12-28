@@ -3,4 +3,5 @@ build-release/
 CLAUDE.md
 build-dev/
 dev.sh
+fresh.sh
 tools/

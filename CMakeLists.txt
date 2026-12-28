@@ -29,6 +29,7 @@ endforeach()
 
 add_executable(cadeos
   fonts/fonts.qrc
+  src/defaults.qrc
   src/main.cpp
   src/MainWindow.cpp src/MainWindow.h
   src/MainWindowUndo.cpp
