@@ -2153,7 +2153,7 @@ QImage icon(Icon which) {
                 ".....bb..........bb.....",
                 "......bb........bb......",
                 ".......bbbbbbbbbb.......",
-                ".......bbbbbbbbbb.......",
+                "........bbbbbbbb........",
                 ".gggggggggggggggggggggg.",
                 ".gggggggggggggggggggggg.",
                 "...........gg...........",
