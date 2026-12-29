@@ -1106,11 +1106,7 @@ private:
     class QTableWidget* myPullTable = nullptr;
     QString myPullTableKey;
     class QTableWidget* myPathTable = nullptr;
-    class QPushButton* myPathEdgeButton = nullptr;  // Tangent to an edge / a face, Free: enabled with a node chosen
-    class QPushButton* myPathFaceButton = nullptr;
-    class QPushButton* myPathNormalButton = nullptr;
     bool myPathPickNormal = false;
-    class QPushButton* myPathFreeButton = nullptr;
     int myPathPickRow = -1;  // the node waiting for its tangent shape
     QString myPathTableKey;
     void updatePathTable(const QStringList& nodeNames, const QStringList& tangentNames);
@@ -1136,7 +1132,6 @@ private:
     bool myGrabIso = false;  // New edge from a face: the mouse mode moves the iso-line (issue 225)
     void updateIsoGrab(const QPoint& pixel);
     bool myGrabStarted = false;    // the cursor moved in the view since the mode started
-    bool myGrabRevolve = false;    // the revolution's angle
     bool myGrabViewTurn = false;   // a right drag turning the view during the mouse mode
     bool myGrabPassClick = false;  // a Shift + click let through (a shape added / removed)
     bool myGrabHasAngle = false;   // rotation: the first angle read
@@ -1238,8 +1233,6 @@ private:
     QJsonObject myRemakeResolved;  // the last remake's inputs as found (numbers and looks now)
     /// Whether a parametric object (or a ghost needed by one) is made from this uid.
     bool isRemakeInput(qint64 uid) const;
-    /// A ghost's shape (made again once per Update when parametric). False: no such ghost.
-    bool ghostShape(qint64 uid, TopoDS_Shape& shape, QString& error);
     void pruneGhosts();
     void readGhosts(const QJsonArray& ghosts);
     // The study's parameters (Parameters panel): a name and an expression (numbers, other parameters,
@@ -1701,7 +1694,6 @@ private:
     bool myNavZooming = false;
     bool myNavShowingZone = false;  // rotation zone circle shown by the keyboard orbit
     bool myNavZoomFollowsCursor = false;  // the zoom started with the cursor in the 3D view
-    std::map<QAction*, QKeySequence> myOriginalShortcuts;
 
     struct KeypadView {
         Qt::Key key, keyNoLock;
@@ -1814,7 +1806,6 @@ private:
     void clearOpMarks();
     std::map<Part*, std::map<int, quint32>> myDraftFaceColors;  // Draft analysis: per object, its faces' colors
     void applyDraftColors();
-    void showOperationError(const QString& text);
     void selectByName(const QString& name);  // a shape named in a result (Box_1:edge_3): selected  // an operation panel's error, in the popup too
     qint64 myExampleEdit = 0;
     int myMateKind = -1;  // Assembly: the mate kind of the button clicked (Mate: the panel's choice)  // Try it: the result to open by Edit once the example is made

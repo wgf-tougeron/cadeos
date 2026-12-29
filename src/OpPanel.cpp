@@ -584,22 +584,6 @@ void OpPanel::addToField(const QString& name,
     emitAllChanged();
 }
 
-void OpPanel::removeFromField(const QString& name, const std::vector<TopoDS_Shape>& shapes) {
-    Field* f = field(name);
-    if (!f) return;
-    for (const TopoDS_Shape& shape : shapes) {
-        auto it = std::find_if(f->shapes.begin(), f->shapes.end(),
-                               [&](const TopoDS_Shape& s) { return s.IsSame(shape); });
-        if (it == f->shapes.end()) continue;
-        const auto i = it - f->shapes.begin();
-        f->shapes.erase(it);
-        f->names.removeAt(int(i));
-        f->ids.erase(f->ids.begin() + i);
-    }
-    refresh();
-    emitAllChanged();
-}
-
 QString OpPanel::activeField() const {
     return myActive ? myActive->spec.name : QString();
 }
@@ -1105,16 +1089,6 @@ void OpPanel::setWarning(const QString& text) {
 // Fields
 // ---------------------------------------------------------------------------
 
-bool OpPanel::fillField(int index, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes) {
-    const auto fields = visibleFields();
-    if (index < 0 || index >= int(fields.size()) || shapes.empty()) return false;
-    activate(fields[size_t(index)]);
-    myPicksOverride = shapes;  // taken like clicks (types, sub-shapes of bigger shapes...)
-    const Pick pick = takeSelection();
-    myPicksOverride.reset();
-    return pick != Pick::None;
-}
-
 bool OpPanel::fillActive(const std::vector<std::pair<TopoDS_Shape, QString>>& shapes) {
     if (!myActive || myActive->spec.manual || shapes.empty()) return false;
     myPicksOverride = shapes;
@@ -1256,16 +1230,6 @@ void OpPanel::updateTabOrder() {
     chain.insert(chain.end(), common.begin(), common.end());
     chain.insert(chain.end(), secondary.begin(), secondary.end());
     for (size_t i = 1; i < chain.size(); ++i) QWidget::setTabOrder(chain[i - 1], chain[i]);
-}
-
-void OpPanel::freezeFields() {
-    myFieldsFrozen = true;
-    for (auto& f : myFields) {
-        for (QWidget* w : {static_cast<QWidget*>(f->line), static_cast<QWidget*>(f->list), static_cast<QWidget*>(f->button)})
-            if (w) w->setEnabled(false);
-        for (QToolButton* b : f->channelButtons) b->setEnabled(false);
-    }
-    activate(nullptr);
 }
 
 void OpPanel::activate(Field* f) {

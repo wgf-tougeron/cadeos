@@ -7581,7 +7581,7 @@ void MainWindow::tryStartMouseMode() {
         myPathNodesAtGrab = myPathNodes;
         myGrabNormal = gp::DZ();
         myGrabAxis = -1;
-        myGrabRotation = myGrabRevolve = myGrabExtrude = myGrabScale = myGrabIso = false;
+        myGrabRotation = myGrabExtrude = myGrabScale = myGrabIso = false;
         myGrabStarted = false;
         myGrabHasAngle = false;
         myGrabPassClick = false;
@@ -7597,7 +7597,7 @@ void MainWindow::tryStartMouseMode() {
         if (!cutPlaneStart(myOpPanel->shape("plane"), myOpPanel->shape("point"), myGrabCenter, frame, half)) return;
         myGrabNormal = frame.Direction();
         myGrabAxis = -1;
-        myGrabRotation = myGrabRevolve = myGrabExtrude = myGrabScale = myGrabIso = false;
+        myGrabRotation = myGrabExtrude = myGrabScale = myGrabIso = false;
         myGrabStarted = false;
         myGrabHasAngle = false;
         myGrabPassClick = false;
@@ -7631,7 +7631,6 @@ void MainWindow::tryStartMouseMode() {
     myGrabCenter = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     myGrabAxis = -1;
     myGrabRotation = op == Op::Rotation || op == Op::Revolution;
-    myGrabRevolve = op == Op::Revolution;
     myGrabExtrude = op == Op::Extrusion;
     myGrabScale = op == Op::Scale;
     myGrabIso = iso;
@@ -18510,24 +18509,6 @@ void MainWindow::selectByName(const QString& name) {
     else c.subShapes.push_back({owner->id, shape.first, shape.second});
     restoreSelection(c);
     noteChange();
-}
-
-void MainWindow::showOperationError(const QString& text) {
-    // An operation's error (its panel's status): in the error popup too, without taking the focus (a value being
-    // typed keeps it).
-    if (myAgentStart || myDescribing || unseenOperation()) return;
-    dlog::write("error", text);
-    if (!myErrorBox) {
-        myErrorBox = new QMessageBox(QMessageBox::Warning, "Cadeos", text, QMessageBox::Ok, this);
-        myErrorBox->setWindowModality(Qt::NonModal);
-    }
-    myErrorBox->setText(text);
-    myErrorBox->setAttribute(Qt::WA_ShowWithoutActivating, true);
-    QTimer::singleShot(0, myErrorBox, [box = myErrorBox] {
-        box->show();
-        box->raise();
-        box->setAttribute(Qt::WA_ShowWithoutActivating, false);  // (showError's own: activated as before)
-    });
 }
 
 void MainWindow::showError(const QString& text) {

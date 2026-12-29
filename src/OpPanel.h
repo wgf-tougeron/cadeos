@@ -126,10 +126,6 @@ public:
     void setFolderName(const QString& name);  // (an agent's choice; the caller knows the folder)
     /// Adds / removes shapes to / from a Set or List field (programmatically).
     void addToField(const QString& field, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
-    void removeFromField(const QString& field, const std::vector<TopoDS_Shape>& shapes);
-    /// Fills the index-th visible field (common ones first) with these shapes,
-    /// as if they were clicked; false if there is no such field.
-    bool fillField(int index, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
     /// The active field takes these shapes, as if they were clicked.
     bool fillActive(const std::vector<std::pair<TopoDS_Shape, QString>>& shapes);
     /// Del: the active field emptied when it holds one shape (a Single field: no list to pick an item in).
@@ -221,8 +217,6 @@ public:
     void activateField(const QString& name);
     /// The main field (the shapes processed): the first visible one not secondary; empty: none.
     QString mainFieldName() const;
-    /// The fields shown but not changeable (greyed, none active): only the values and tabs change.
-    void freezeFields();
     /// Tab: the primary fields and values first (required fields, main values), then the general ones (name,
     /// target, options), the secondary ones last.
     void updateTabOrder();

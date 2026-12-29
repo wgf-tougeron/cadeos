@@ -279,7 +279,6 @@ void MainWindow::setupOpPath(OpSetup& os) {  // Path
         myPathPickRow = -1;
         myPathTableKey.clear();
         myPathDragRow = -1;
-        myPathEdgeButton = myPathFaceButton = myPathNormalButton = myPathFreeButton = nullptr;
         myPathTable = new QTableWidget(0, 3);
         myPathTable->setObjectName("pathNodes");
         myPathTable->setHorizontalHeaderLabels({"Node", "Symmetric", "Tangent to"});

@@ -956,13 +956,6 @@ bool MainWindow::isRemakeInput(qint64 uid) const {
     return false;
 }
 
-bool MainWindow::ghostShape(qint64 uid, TopoDS_Shape& shape, QString& error) {
-    const Part* g = partByUid(uid);
-    error.clear();
-    shape = g ? g->shape : TopoDS_Shape();
-    return !shape.IsNull();
-}
-
 /// The ghosts nothing visible is made from any more are forgotten (really deleted).
 void MainWindow::pruneGhosts() {
     std::set<qint64> needed;  // what objects (not ghosts) are made from, all the way up
