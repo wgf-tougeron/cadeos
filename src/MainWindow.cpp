@@ -1100,6 +1100,7 @@ const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/New/New ellipse", "Ellipse"},
     {"menu/New/New ellipse arc", "Ell. Arc"},
     {"menu/Generate/Filling", "Filling"},
+    {"menu/Generate/Loft from outlines", "Loft outl."},
     {"menu/Edit/Edit sketch", "Sketch"},
     {"menu/New/New compound", "Comp."},
     {"menu/New/New compsolid", "Comps."},

@@ -2560,66 +2560,18 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
-        case Icon::Ruled: {
-            static const char* const rows[kSize] = {
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "..kkkkkkkkkkkkkkkkkkkk..",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..bcccb...b...b...b.....",
-                "..kkkkkkkkkkkkkkkkkkkk..",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-            };
-            ascii(im, rows);
-            break;
-        }
-        case Icon::Blend: {
-            static const char* const rows[kSize] = {
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "................kkkkkkk.",
-                "...............k........",
-                "...............kbbbbbbb.",
-                "..............k.........",
-                "..............k.........",
-                ".............k..b.......",
-                "............k..b........",
-                "...........k..b.........",
-                "..........k..b..........",
-                "..........k.b...........",
-                ".........k.b............",
-                ".kkkkkkkk.b.............",
-                ".........b..............",
-                ".bbbbbbbb...............",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-            };
-            ascii(im, rows);
-            break;
-        }
+        case Icon::LoftOutlines:  // (the ones below: drawn by hand, tools/png_to_icon_pixels.py)
+            return handDrawn(iconpixels::kLoftOutlines);
+        case Icon::MotorRotation:
+            return handDrawn(iconpixels::kMotorRotation);
+        case Icon::MotorTranslation:
+            return handDrawn(iconpixels::kMotorTranslation);
+        case Icon::GearTooth:
+            return handDrawn(iconpixels::kGearTooth);
+        case Icon::Ruled:  // drawn by hand (tools/png_to_icon_pixels.py)
+            return handDrawn(iconpixels::kRuled);
+        case Icon::Blend:  // drawn by hand (tools/png_to_icon_pixels.py)
+            return handDrawn(iconpixels::kBlend);
         case Icon::Deform: {
             static const char* const rows[kSize] = {
                 "........................",
@@ -2650,36 +2602,8 @@ QImage icon(Icon which) {
             ascii(im, rows);
             break;
         }
-        case Icon::FitSurface: {
-            static const char* const rows[kSize] = {
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "....................rrr.",
-                "....................rrr.",
-                "..........rrr.......rrr.",
-                "..........rrr........b..",
-                "..........rbbb.rrr..b...",
-                ".....rrr.bb...bbrr.b....",
-                ".....rrbb......rbbb.....",
-                ".....rbr................",
-                ".....b..................",
-                "....b...................",
-                ".rrb....................",
-                ".rbr....................",
-                ".brr....................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-            };
-            ascii(im, rows);
-            break;
-        }
+        case Icon::FitSurface:  // drawn by hand (tools/png_to_icon_pixels.py)
+            return handDrawn(iconpixels::kFitSurface);
         case Icon::ExtendFace: {
             static const char* const rows[kSize] = {
                 "........................",

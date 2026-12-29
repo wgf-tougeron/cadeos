@@ -451,7 +451,7 @@ void MainWindow::createActions() {
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
-    generateActs.push_back(generateMenu->addAction(icons::filling(), "Loft from outlines", this, [this] { startOp(Op::LoftOutlines); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::LoftOutlines)), "Loft from outlines", this, [this] { startOp(Op::LoftOutlines); }));
     generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Ruled)), "Ruled surface", this, [this] { startOp(Op::Ruled); }));
@@ -473,7 +473,7 @@ void MainWindow::createActions() {
     modifyActs.push_back(modifyMenu->addAction(icons::sew(), "Sewing", this, [this] { startOp(Op::Sew); }));
     modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Hollow)), "Hollow", this, [this] { startOp(Op::Hollow); }));
     modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Thread)), "Thread", this, [this] { startOp(Op::Thread); }));
-    modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Gear)), "Gear teeth", this, [this] { startOp(Op::Gear); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::GearTooth)), "Gear teeth", this, [this] { startOp(Op::Gear); }));
     modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Taper)), "Taper faces", this, [this] { startOp(Op::Taper); }));
     modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Holes)), "Holes", this, [this] { startOp(Op::Hole); }));
     modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
@@ -587,8 +587,8 @@ void MainWindow::createActions() {
     assemblyAct(assemblyMenu, PI::Gear, "Gear mate", Op::MateGear);
     assemblyAct(assemblyMenu, PI::Rack, "Rack mate", Op::MateRack);
     assemblyAct(assemblyMenu, PI::Belt, "Belt", Op::MateBelt);
-    assemblyAct(assemblyMenu, PI::ConstraintAngle, "Rotation motor", Op::MotorRotation);
-    assemblyAct(assemblyMenu, PI::ConstraintDistance, "Translation motor", Op::MotorTranslation);
+    assemblyAct(assemblyMenu, PI::MotorRotation, "Rotation motor", Op::MotorRotation);
+    assemblyAct(assemblyMenu, PI::MotorTranslation, "Translation motor", Op::MotorTranslation);
     assemblyMenu->addSeparator();
     {
         QMenu* geometric = assemblyMenu->addMenu("Geometric");
@@ -1088,7 +1088,9 @@ void MainWindow::editToolbarLabels(QWidget* parent, const QString& focusId) {
     table->verticalHeader()->hide();
     const auto s = openSettings();
     std::vector<QString> ids;
-    for (QToolBar* bar : allToolbars())
+    std::vector<QToolBar*> bars = allToolbars();  // the buttons shown, then every one the palette offers
+    bars.insert(bars.end(), myCatalogBars.begin(), myCatalogBars.end());
+    for (QToolBar* bar : bars)
         for (QAction* a : bar->actions()) {
             if (a->isSeparator() || a->text().isEmpty()) continue;
             const QString id = toolbarActionId(a);
