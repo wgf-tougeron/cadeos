@@ -1047,7 +1047,11 @@ private:
     qint64 myHoveredMate = 0;             // the mate under the cursor in the tree (pre-selection on)
     bool myMateMarkerQueued = false;
     void updateMateMarker();
-    QJsonArray jointReference(const Part* a, const Part* b) const;  // b's placement relative to a's
+    QJsonArray jointReference(const Part* a, const Part* b) const;
+    bool jointValue(const QString& text, double& value, QString* error = nullptr) const;
+    bool anyDrivenJoint() const;
+    qint64 myRemaking = 0;  // the object being made again (Update, Live): its uid
+    bool readMate(const QJsonObject& m, assembly::Mate& mate, Part*& a, Part*& b) const;  // b's placement relative to a's
     void scheduleMateMarker();  // (once the selection has settled)
     QString myOpBaseName;  // name prefix of the result (empty: the kind's name)
 
@@ -1253,6 +1257,7 @@ private:
         QString name, expression;
         double value = 0;
         QString error;
+        bool empty = false;    // no value (its expression empty, or it uses an empty one): what uses it is empty too
         bool isPublic = true;  // shown when the study is a library entry being imported
     };
     std::vector<Parameter> myParameters;
@@ -1877,7 +1882,7 @@ private:
                          std::vector<QString>* expressions = nullptr);
     /// Sketch dimensions given by parameters: their values again, the sketches solved and rebuilt (their
     /// parametric children out of date).
-    void updateSketchesFromParameters();
+    void followParameters();
     bool sketchPlaneFrom(const TopoDS_Shape& face, const TopoDS_Shape& origin, const TopoDS_Shape& xEdge,
                          const TopoDS_Shape& yEdge, gp_Ax3& plane, QString& error);
     QJsonObject myPendingPlaneSource;  // New sketch: where its plane comes from (given to the sketch drawn)

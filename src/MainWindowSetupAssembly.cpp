@@ -4,6 +4,13 @@
 
 using namespace setup;
 
+namespace {
+/// A joint's values: empty, free (its value now in gray); a number or an expression (of the parameters), held there.
+void addJointValues(OpPanel* p, const std::vector<std::pair<const char*, const char*>>& values) {
+    for (const auto& [name, label] : values) p->addText(-1, name, label, QString());
+}
+}  // namespace
+
 /// a mate between two parts (sub-shapes of each); Fix: one part
 void MainWindow::setupOpMate(OpSetup& os) {  // Mate
     [[maybe_unused]] OpPanel* const p = os.p;
@@ -57,9 +64,12 @@ void MainWindow::setupOpJointRigid(OpSetup& os) {  // JointRigid
 
 void MainWindow::setupOpJointRevolute(OpSetup& os) {  // JointRevolute, JointCylindrical
     [[maybe_unused]] OpPanel* const p = os.p;
+    [[maybe_unused]] const Op op = os.op;
     do {  // (break: set up)
         p->addField(-1, partsField("second", "Shape"));
         p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+        if (op == Op::JointCylindrical) addJointValues(p, {{"angle", "Angle (\u00b0)"}, {"slide", "Distance"}});
+        else addJointValues(p, {{"angle", "Angle (\u00b0)"}});
         break;
     } while (false);
 }
@@ -69,6 +79,7 @@ void MainWindow::setupOpJointSlider(OpSetup& os) {  // JointSlider
     do {  // (break: set up)
         p->addField(-1, partsField("second", "Shape"));
         p->addField(-1, single("first", "Direction", "straight edge", TopAbs_EDGE));
+        addJointValues(p, {{"slide", "Distance"}});
         break;
     } while (false);
 }
@@ -78,6 +89,7 @@ void MainWindow::setupOpJointPlanar(OpSetup& os) {  // JointPlanar
     do {  // (break: set up)
         p->addField(-1, partsField("second", "Shape"));
         p->addField(-1, single("first", "Plane", "planar face", TopAbs_FACE));
+        addJointValues(p, {{"u", "U"}, {"v", "V"}, {"angle", "Angle (\u00b0)"}});
         break;
     } while (false);
 }
@@ -101,6 +113,7 @@ void MainWindow::setupOpJointHelical(OpSetup& os) {  // JointHelical
         p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
         p->addNumber(-1, "value", "Pitch", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
         p->setPrimary({"value"});
+        addJointValues(p, {{"angle", "Angle (\u00b0)"}});
         break;
     } while (false);
 }

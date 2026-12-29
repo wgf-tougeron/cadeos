@@ -404,6 +404,7 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
         return ok;
     };
     const QScopedValueRollback quiet(myQuietRemake, true);  // nothing of the operation drawn
+    const QScopedValueRollback remaking(myRemaking, part->uid);
     if (!openRemakePanel(part, error)) return done(false);
     OpPanel* p = myOpPanel;
     myComputeOnOk = p->hasOption("preview") && !p->option("preview");

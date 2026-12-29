@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <TopoDS_Shape.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
@@ -71,7 +73,16 @@ struct Mate {
     std::shared_ptr<const Path> path;  // Belt: the path
     double sPrev = 0;    // Belt: where its piece was along the path just before (set by solve)
     int refA = -1, refB = -1;  // couplings: the part each one turns on (its joint's other part), its turn taken from it
+    // A joint's values held (typed in it: a number, an expression), from where it was made (`rel`): its angle about its
+    // axis (radians), its slide along it, its shift in its plane (u, v); unset: free.
+    std::optional<double> driveAngle, driveSlide, driveU, driveV;
 };
+
+/// A joint's values now: from where it was made (`rel`), with its parts placed at A and B (angle in radians).
+struct JointValues {
+    double angle = 0, slide = 0, u = 0, v = 0;
+};
+JointValues jointValues(const Mate& m, const gp_Trsf& A, const gp_Trsf& B);
 
 struct Result {
     bool ok = false;

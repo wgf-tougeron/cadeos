@@ -419,6 +419,18 @@ void OpPanel::hideValue(const QString& name) {
             if (auto* form = qobject_cast<QFormLayout*>(v.widget->parentWidget()->layout())) form->setRowVisible(v.widget, false);
 }
 
+bool OpPanel::hasText(const QString& name) const {
+    for (const Value& v : myValues)
+        if (v.name == name && qobject_cast<QLineEdit*>(v.widget)) return true;
+    return false;
+}
+
+void OpPanel::setPlaceholder(const QString& name, const QString& text) {
+    for (const Value& v : myValues)
+        if (v.name == name)
+            if (auto* line = qobject_cast<QLineEdit*>(v.widget); line && line->placeholderText() != text) line->setPlaceholderText(text);
+}
+
 QString OpPanel::text(const QString& name) const {
     for (const Value& v : myValues)
         if (v.name == name)

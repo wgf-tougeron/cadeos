@@ -805,6 +805,9 @@ void MainWindow::createSidePanel() {
     tabifyDockWidget(myOperationDock, myInfoDock);
     createParametersPanel(features);  // the study's parameters, a tab next to Info
     // Number fields read and set them (references kept when parametric).
+    expr::setEmptyNames([this](const QString& name) {  // (an empty parameter: "psi is empty")
+        return std::any_of(myParameters.begin(), myParameters.end(), [&](const Parameter& p) { return p.name == name && p.empty; });
+    });
     NumberEdit::setParameters([this](const QString& name, double& value) { return parameterValue(name, value); },
                               [this](const QString& name, const QString& expression) { setParameter(name, expression); },
                               [this] { return parametricMode() || myRemakeEdited != 0 || myKeepReferences; });

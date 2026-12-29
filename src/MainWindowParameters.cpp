@@ -120,7 +120,7 @@ void MainWindow::createParametersPanel(QDockWidget::DockWidgetFeatures features)
 
 bool MainWindow::parameterValue(const QString& name, double& value) const {
     for (const Parameter& p : myParameters)
-        if (p.name == name && p.error.isEmpty()) {
+        if (p.name == name && p.error.isEmpty() && !p.empty) {
             value = p.value;
             return true;
         }
@@ -140,11 +140,13 @@ void MainWindow::recomputeParameters() {
         state[p.name] = 1;
         double v = 0;
         QString why, used;  // used: a parameter it uses that has an error (a loop...)
-        const bool ok = expr::evaluate(p.expression, [&](const QString& name, double& out) {
+        bool usesEmpty = p.expression.trimmed().isEmpty();  // (no value: empty, not an error)
+        const bool ok = !usesEmpty && expr::evaluate(p.expression, [&](const QString& name, double& out) {
             for (size_t j = 0; j < myParameters.size(); ++j)
                 if (myParameters[j].name == name) {
                     if (!compute(j)) {
-                        if (used.isEmpty()) used = name;
+                        if (myParameters[j].empty) usesEmpty = true;
+                        else if (used.isEmpty()) used = name;
                         return false;
                     }
                     out = myParameters[j].value;
@@ -152,9 +154,10 @@ void MainWindow::recomputeParameters() {
                 }
             return false;
         }, v, &why);
-        p.value = ok ? v : 0;
         Parameter& self = myParameters[i];  // (the vector is not resized meanwhile)
-        self.error = ok ? QString() : used.isEmpty() ? why : QString("Uses %1, which has an error (a loop?)").arg(used);
+        self.value = ok ? v : 0;
+        self.empty = !ok && usesEmpty && used.isEmpty();
+        self.error = ok || self.empty ? QString() : used.isEmpty() ? why : QString("Uses %1, which has an error (a loop?)").arg(used);
         state[p.name] = 2;
         return ok;
     };
@@ -181,7 +184,7 @@ void MainWindow::refreshParametersTable() {
         };
         cell(kColParamName, p.name, true);
         cell(kColParamExpression, p.expression, true);
-        QTableWidgetItem* value = cell(kColParamValue, p.error.isEmpty() ? QString::number(p.value, 'g', 12) : "error", false);
+        QTableWidgetItem* value = cell(kColParamValue, p.empty ? QString() : p.error.isEmpty() ? QString::number(p.value, 'g', 12) : "error", false);
         value->setForeground(p.error.isEmpty() ? QBrush() : QBrush(QColor(0xd0, 0, 0)));
         value->setToolTip(p.error);
         QTableWidgetItem* pub = cell(kColParamPublic, QString(), false);
@@ -232,7 +235,7 @@ void MainWindow::parameterCellChanged(int row, int column) {
     }
     recomputeParameters();
     markParameterUsersStale(p.name);
-    updateSketchesFromParameters();
+    followParameters();
     setModified(true);
 }
 
@@ -315,12 +318,12 @@ void MainWindow::setParameter(const QString& name, const QString& expression) {
     else it->expression = expression;
     recomputeParameters();
     markParameterUsersStale(name);
-    updateSketchesFromParameters();
+    followParameters();
     setModified(true);
 }
 
-void MainWindow::updateSketchesFromParameters() {
-    DLOG_SLOW("MainWindow::updateSketchesFromParameters");
+void MainWindow::followParameters() {
+    DLOG_SLOW("MainWindow::followParameters");
     QStringList failed;
     for (const auto& up : myParts) {
         Part* part = up.get();
@@ -348,6 +351,12 @@ void MainWindow::updateSketchesFromParameters() {
         updateSketchObject(part, s, shape, auxiliary);  // (its parametric children out of date)
     }
     if (!failed.isEmpty()) showError("Not solved with the new values (unchanged): " + failed.join(", "));
+    // The joints' values typed (a parameter in them): the assembly takes them.
+    if (anyDrivenJoint()) {
+        QString report;
+        solveMates(&report);
+        statusBar()->showMessage("Joints: " + report, 6000);
+    }
 }
 
 void MainWindow::markInTree(const std::vector<Part*>& parts) {

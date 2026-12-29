@@ -60,6 +60,7 @@ const std::map<QString, double>& constants() {
 /// unary = (- | +) unary | primary; primary = number | name | name ( args ) | ( expression ).
 class Parser {
 public:
+    static inline std::function<bool(const QString&)> gIsEmpty;
     Parser(const QString& text, const Lookup& lookup, QStringList* names)
         : myText(text), myLookup(lookup), myNames(names) {}
 
@@ -198,7 +199,8 @@ private:
                 return true;
             }
             if (myNames && !myNames->contains(name)) myNames->append(name);
-            if (!myLookup || !myLookup(name, v)) return fail(QString("%1 is not defined").arg(name));
+            if (!myLookup || !myLookup(name, v))
+                return fail(QString(gIsEmpty && gIsEmpty(name) ? "%1 is empty" : "%1 is not defined").arg(name));
             return true;
         }
         return fail(QString("Unexpected \"%1\"").arg(c));
@@ -212,6 +214,8 @@ private:
 };
 
 }  // namespace
+
+void setEmptyNames(std::function<bool(const QString&)> isEmpty) { Parser::gIsEmpty = std::move(isEmpty); }
 
 bool evaluate(const QString& text, const Lookup& lookup, double& value, QString* error, QStringList* names) {
     QString why;

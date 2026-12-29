@@ -101,6 +101,8 @@ public:
     /// A line of free text (a text to write...); text(name) reads it.
     void addText(int tab, const QString& name, const QString& label, const QString& value);
     QString text(const QString& name) const;
+    bool hasText(const QString& name) const;
+    void setPlaceholder(const QString& name, const QString& text);  // a text field's gray text while it is empty
     void setText(const QString& name, const QString& value);  // (no signal)
     void hideValue(const QString& name);  // a value kept out of sight (filled by the code: journal, Update)
     void addOption(int tab, const QString& name, const QString& text, bool checked = false);

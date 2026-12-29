@@ -22,6 +22,8 @@ bool isAssignment(const QString& text, QString& name, QString& expression);
 bool isName(const QString& text);
 /// Every parameter name an expression mentions (a reference: "h", "l/2"...).
 QStringList namesIn(const QString& text);
+/// The names that are known but have no value now (an empty parameter): said "empty", not "not defined".
+void setEmptyNames(std::function<bool(const QString&)> isEmpty);
 /// What can be written (the [?] of the Parameters panel), as HTML.
 QString help();
 

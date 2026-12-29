@@ -1381,6 +1381,8 @@ void MainWindow::finishOperation(bool accept) {
     showStartGhosts({});
     myPropsScroll->show();
     refreshProperties();
+    // A joint with values typed: the assembly takes them (its parts where they say).
+    if (accept && !myQuietRemake && isMateOp(myOp) && anyDrivenJoint()) solveMates(nullptr);
     if (accept) myNextUndoLabel = myOpTitle;  // "Undo Translation"...
     endUndoGroup();
     myNextUndoLabel.clear();

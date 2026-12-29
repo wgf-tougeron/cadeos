@@ -63,6 +63,10 @@ bool MainWindow::computeOpMate(OpCompute& oc) {  // Mate, MateCoincident, MatePa
             error = "The first one is not of a part.";
             break;
         }
+        // Made again (Edit, Update): where its parts were relative to each other when it was first made is kept (its
+        // values count from there).
+        const Part* existing = partByUid(myRemakeEdited ? myRemakeEdited : myRemaking);
+        if (existing && existing->kind != PrimKind::Mate) existing = nullptr;
         QJsonObject mate{{"kind", assembly::kindId(assembly::Kind(mk))}, {"a", shapeRef(a, first)},
                          {"value", p->number("value")}, {"flip", p->option("flip")}};
         if (!fix) {
@@ -96,6 +100,11 @@ bool MainWindow::computeOpMate(OpCompute& oc) {  // Mate, MateCoincident, MatePa
                     break;
                 }
                 piece["rel"] = jointReference(a, b);
+                if (existing)
+                    for (const QJsonObject& old : matePieces(existing->mate))
+                        if (old.contains("rel") && old["a"].toObject()["uid"] == mate["a"].toObject()["uid"] &&
+                            old["b"].toObject()["uid"] == piece["b"].toObject()["uid"])
+                            piece["rel"] = old["rel"];
                 // What of the part it holds (in the first part's coordinates, as the solver reads them).
                 const gp_Trsf toA = a->placement.Inverted();
                 const assembly::Geom ref = assembly::geomOf(first);
@@ -161,6 +170,34 @@ bool MainWindow::computeOpMate(OpCompute& oc) {  // Mate, MateCoincident, MatePa
             }
             if (!error.isEmpty() || !need.isEmpty()) break;
             if (!more.isEmpty()) mate["more"] = more;
+            if (joint) {
+                // Its values typed (held there); empty: free, its value now in gray.
+                QJsonObject drive;
+                for (const auto& [key, label] : {std::pair{"angle", "Angle"}, {"slide", "Distance"}, {"u", "U"}, {"v", "V"}}) {
+                    const QString text = p->hasText(key) ? p->text(key).trimmed() : QString();
+                    if (text.isEmpty()) continue;
+                    double x = 0;
+                    QString why;
+                    jointValue(text, x, &why);
+                    if (!why.isEmpty()) {
+                        error = QString("%1: %2").arg(label, why);
+                        break;
+                    }
+                    drive[key] = text;
+                }
+                if (!error.isEmpty()) break;
+                if (!drive.isEmpty()) mate["drive"] = drive;
+                assembly::Mate now;
+                Part* pa = nullptr;
+                Part* pb = nullptr;
+                if (readMate(matePieces(mate).front(), now, pa, pb) && pb) {
+                    const assembly::JointValues j = assembly::jointValues(now, pa->placement, pb->placement);
+                    p->setPlaceholder("angle", QString::number(j.angle * 180 / M_PI, 'f', 4));
+                    p->setPlaceholder("slide", QString::number(j.slide, 'f', 4));
+                    p->setPlaceholder("u", QString::number(j.u, 'f', 4));
+                    p->setPlaceholder("v", QString::number(j.v, 'f', 4));
+                }
+            }
         } else {  // Fix: several parts
             const auto firsts = p->shapes("first");
             QJsonArray more;

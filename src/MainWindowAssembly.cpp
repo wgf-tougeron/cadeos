@@ -60,6 +60,58 @@ QJsonArray MainWindow::jointReference(const Part* a, const Part* b) const {
     return trsfToJson(a->placement.Inverted() * b->placement);
 }
 
+/// Some joint has values typed (driven).
+bool MainWindow::anyDrivenJoint() const {
+    return std::any_of(myParts.begin(), myParts.end(), [](const auto& up) {
+        return up->kind == PrimKind::Mate && !up->ghost && !up->mate["drive"].toObject().isEmpty();
+    });
+}
+
+/// A joint's value typed: a number or an expression of the parameters; false: free (empty, or of an empty parameter,
+/// or wrong: `error` says why).
+bool MainWindow::jointValue(const QString& text, double& value, QString* error) const {
+    if (text.trimmed().isEmpty()) return false;
+    QString why;
+    if (expr::evaluate(text, [this](const QString& n, double& x) { return parameterValue(n, x); }, value, &why)) return true;
+    const bool emptyParameter = std::any_of(myParameters.begin(), myParameters.end(), [&](const Parameter& p) {
+        return p.empty && expr::namesIn(text).contains(p.name);
+    });
+    if (error && !emptyParameter) *error = why;
+    return false;
+}
+
+/// One mate (or one piece of a joint) as the solver sees it: its kind, its geometry in its parts' own coordinates (the
+/// placed sub-shapes taken back by the placements), its values; its parts `a` and `b` (b: none for Fix). False if it
+/// cannot be read (a part gone).
+bool MainWindow::readMate(const QJsonObject& m, assembly::Mate& mate, Part*& a, Part*& b) const {
+    if (!assembly::kindFromId(m["kind"].toString(), mate.kind)) return false;
+    if (mate.kind == assembly::Kind::Belt && !(mate.path = beltPath(m["path"].toObject()))) return false;
+    a = nullptr;
+    b = nullptr;
+    const TopoDS_Shape subA = mateSubShape(m["a"].toObject(), &a);
+    if (!a) return false;
+    mate.ga = assembly::geomOf(subA.Moved(TopLoc_Location(a->placement.Inverted())));
+    if (mate.kind != assembly::Kind::Fix) {
+        const TopoDS_Shape subB = mateSubShape(m["b"].toObject(), &b);
+        if (!b) return false;
+        mate.gb = assembly::geomOf(subB.Moved(TopLoc_Location(b->placement.Inverted())));
+    }
+    mate.value = m["value"].toDouble();
+    mate.flip = m["flip"].toBool();
+    mate.rel = trsfFromJson(m["rel"].toArray());
+    mate.hasRel = !m["rel"].toArray().isEmpty();
+    const QJsonArray c = m["c"].toArray(), v = m["v"].toArray();
+    if (c.size() == 3) mate.c = gp_Pnt(c[0].toDouble(), c[1].toDouble(), c[2].toDouble());
+    if (v.size() == 3 && gp_Vec(v[0].toDouble(), v[1].toDouble(), v[2].toDouble()).Magnitude() > 1e-12)
+        mate.v = gp_Dir(v[0].toDouble(), v[1].toDouble(), v[2].toDouble());
+    // Its values typed (driven); empty, or of an empty parameter: free.
+    const QJsonObject drive = m["drive"].toObject();
+    for (auto [key, value, scale] : {std::tuple{"angle", &mate.driveAngle, M_PI / 180}, std::tuple{"slide", &mate.driveSlide, 1.0},
+                                     std::tuple{"u", &mate.driveU, 1.0}, std::tuple{"v", &mate.driveV, 1.0}})
+        if (double x = 0; jointValue(drive[key].toString(), x)) *value = x * scale;
+    return true;
+}
+
 /// The study's mates as the solver sees them: the parts in them, each mate's geometry in its part's own coordinates
 /// (the placed sub-shape taken back by the placement), their box. `extra`: one more (being made); `couplings`: the
 /// Gear and Rack mates too (they link motions, not positions).
@@ -67,8 +119,8 @@ void MainWindow::readMates(const QJsonObject* extra, bool couplings, std::vector
                            std::vector<assembly::Mate>& solved, Bnd_Box& box) const {
     std::vector<QJsonObject> mates;
     for (const auto& up : myParts)
-        if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty())
-            for (const QJsonObject& m : matePieces(up->mate)) mates.push_back(m);
+        if (up->kind == PrimKind::Mate && !up->ghost && !up->mate.isEmpty() && !(extra && up->uid == myRemakeEdited))
+            for (const QJsonObject& m : matePieces(up->mate)) mates.push_back(m);  // (the one edited: as it is made now)
     if (extra)
         for (const QJsonObject& m : matePieces(*extra)) mates.push_back(m);
     auto indexOf = [&](Part* p) {  // (its box added once)
@@ -80,31 +132,14 @@ void MainWindow::readMates(const QJsonObject* extra, bool couplings, std::vector
     };
     for (const QJsonObject& m : mates) {
         assembly::Mate mate;
-        if (!assembly::kindFromId(m["kind"].toString(), mate.kind)) continue;
+        Part* a = nullptr;
+        Part* b = nullptr;
+        if (!readMate(m, mate, a, b)) continue;
         if (!couplings && (mate.kind == assembly::Kind::Gear || mate.kind == assembly::Kind::Rack ||
                            mate.kind == assembly::Kind::Belt))
             continue;
-        if (mate.kind == assembly::Kind::Belt && !(mate.path = beltPath(m["path"].toObject()))) continue;
-        Part* a = nullptr;
-        const TopoDS_Shape subA = mateSubShape(m["a"].toObject(), &a);
-        if (!a) continue;
         mate.a = indexOf(a);
-        mate.ga = assembly::geomOf(subA.Moved(TopLoc_Location(a->placement.Inverted())));
-        if (mate.kind != assembly::Kind::Fix) {
-            Part* b = nullptr;
-            const TopoDS_Shape subB = mateSubShape(m["b"].toObject(), &b);
-            if (!b) continue;
-            mate.b = indexOf(b);
-            mate.gb = assembly::geomOf(subB.Moved(TopLoc_Location(b->placement.Inverted())));
-        }
-        mate.value = m["value"].toDouble();
-        mate.flip = m["flip"].toBool();
-        mate.rel = trsfFromJson(m["rel"].toArray());
-        mate.hasRel = !m["rel"].toArray().isEmpty();
-        const QJsonArray c = m["c"].toArray(), v = m["v"].toArray();
-        if (c.size() == 3) mate.c = gp_Pnt(c[0].toDouble(), c[1].toDouble(), c[2].toDouble());
-        if (v.size() == 3 && gp_Vec(v[0].toDouble(), v[1].toDouble(), v[2].toDouble()).Magnitude() > 1e-12)
-            mate.v = gp_Dir(v[0].toDouble(), v[1].toDouble(), v[2].toDouble());
+        if (b) mate.b = indexOf(b);
         solved.push_back(mate);
     }
     // The couplings' parts: the part each one turns on (its revolute, cylindrical, helical or slider joint's other part).
@@ -482,26 +517,29 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
                        : r.message;
     }
     if (!apply || !r.ok) return r.ok;
-    bool moved = false;
+    std::set<qint64> moved;
+    QJsonArray changed;
     for (size_t i = 0; i < parts.size(); ++i) {
-        if (r.moves[i].Form() == gp_Identity) continue;
-        const gp_Trsf move = r.moves[i];
         Part* p = parts[i];
-        const gp_Trsf before = p->placement;
-        gp_Trsf after = assembly::rigid(move * before);
-        if (after.TranslationPart().IsEqual(before.TranslationPart(), 1e-12) &&
-            after.GetRotation().IsEqual(before.GetRotation()))
-            continue;
+        const gp_Trsf after = assembly::rigid(r.moves[i] * p->placement);
+        if (samePlacement(after, p->placement)) continue;
         refreshGeometry(p, [p, after] {
             p->placement = after;
             p->updatePlacedShape();
         });
-        moved = true;
+        moved.insert(p->uid);
+        changed.append(journalRef(p));
     }
-    if (moved) {
-        updateVisibility();
-        setModified(true);
-    }
+    if (moved.empty()) return true;
+    addJournal({{"kind", "edit"}, {"title", "Solve assembly"}, {"changed", changed}});
+    // What is made from the parts moved: out of date; the Live objects among it made again at once.
+    markDescendantsStale(moved);
+    std::vector<Part*> live;
+    for (const auto& up : myParts)
+        if (up->live && up->stale && up->hasRemake() && !up->ghost) live.push_back(up.get());
+    if (!live.empty()) remakeInOrder(live);
+    updateVisibility();
+    setModified(true);
     return true;
 }
 
@@ -884,8 +922,14 @@ void MainWindow::dragTo(const QPoint& pixel) {
     if (solveMatesFor(p, placements, &report, nullptr, &grabbed, &at, &sight)) {
         // The cursor goes on, the part no longer follows: at its limit (said).
         const double cursorMoved = myDragLastCursor.Distance(at), partMoved = pointBefore.Distance(grabbed.Transformed(placements[p->id]));
-        if (myDragHasLast && cursorMoved > 1e-9 && partMoved < 0.02 * cursorMoved)
+        if (myDragHasLast && cursorMoved > 1e-9 && partMoved < 0.02 * cursorMoved) {
             report = p->name + " is at its limit (its joints hold it there).";
+            for (const auto& up : myParts)  // (a joint of it with values typed: that one)
+                if (up->kind == PrimKind::Mate && !up->ghost && !up->mate["drive"].toObject().isEmpty())
+                    for (const QJsonObject& m : matePieces(up->mate))
+                        if (m["b"].toObject()["uid"].toInteger() == p->uid || m["a"].toObject()["uid"].toInteger() == p->uid)
+                            report = p->name + " is held by " + up->name + " (its values typed: empty them to free it).";
+        }
         for (const auto& [id, t] : placements)
             if (!myDragStart.count(id))
                 for (const auto& up : myParts)

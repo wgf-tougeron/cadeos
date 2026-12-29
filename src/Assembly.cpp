@@ -230,6 +230,20 @@ gp_Trsf motionOf(int part, const std::vector<int>& slot, const std::vector<int>&
     return t;
 }
 
+/// A joint's values for its motion D since it was made (in its first part's coordinates).
+JointValues valuesOf(const Mate& m, const gp_Trsf& D) {
+    const gp_Quaternion q = D.GetRotation();
+    const gp_Vec u(m.ga.d);
+    JointValues j;
+    j.angle = std::remainder(2 * std::atan2(q.X() * u.X() + q.Y() * u.Y() + q.Z() * u.Z(), q.W()), 2 * M_PI);
+    const gp_Vec moved(m.ga.p, m.ga.p.Transformed(D));
+    const gp_Ax3 frame(m.ga.p, m.ga.d);  // (the plane's own U, V)
+    j.slide = moved.Dot(u);
+    j.u = moved.Dot(gp_Vec(frame.XDirection()));
+    j.v = moved.Dot(gp_Vec(frame.YDirection()));
+    return j;
+}
+
 void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& placements, const std::vector<int>& slot,
                const std::vector<int>& parent, const std::vector<double>& x, double size, std::vector<double>& f,
                const std::vector<gp_Trsf>& previous) {
@@ -314,6 +328,14 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
                         f.push_back(turn.Dot(gp_Vec(m.v)));
                         break;
                     default: push3(moved); break;  // Ball
+                }
+                // Its values typed (driven): held there.
+                if (m.driveAngle || m.driveSlide || m.driveU || m.driveV) {
+                    const JointValues j = valuesOf(m, D);
+                    if (m.driveAngle) f.push_back(size * std::remainder(j.angle - *m.driveAngle, 2 * M_PI));
+                    if (m.driveSlide) f.push_back(j.slide - *m.driveSlide);
+                    if (m.driveU) f.push_back(j.u - *m.driveU);
+                    if (m.driveV) f.push_back(j.v - *m.driveV);
                 }
                 continue;
             }
@@ -448,6 +470,10 @@ bool cholesky(std::vector<double>& a, std::vector<double>& b, size_t n) {
 }
 
 }  // namespace
+
+JointValues jointValues(const Mate& m, const gp_Trsf& A, const gp_Trsf& B) {
+    return valuesOf(m, A.Inverted() * B * m.rel.Inverted());
+}
 
 /// J W J^T (m x m, J: m x n, W: the weights' diagonal), slightly damped (the step's system, solved by Cholesky).
 static std::vector<double> weightedNormal(const std::vector<double>& J, const std::vector<double>& w, size_t m, int n) {
