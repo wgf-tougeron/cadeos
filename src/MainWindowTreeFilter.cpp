@@ -183,6 +183,17 @@ void MainWindow::resetTreeFilter() {
     if (QTreeWidgetItem* it = myTree->currentItem(); it && it->isSelected()) myTree->scrollToItem(it);
 }
 
+/// The objects selected, in the tree or in a 3D view (a sub-shape: its object), once each.
+std::vector<qint64> MainWindow::selectedUids() {
+    std::vector<qint64> uids;
+    const auto add = [&uids](const Part* p) {
+        if (p && std::find(uids.begin(), uids.end(), p->uid) == uids.end()) uids.push_back(p->uid);
+    };
+    for (const Part* p : selectedObjects()) add(p);
+    for (const SubShape& sub : selectedSubShapes()) add(sub.part);
+    return uids;
+}
+
 void MainWindow::filterLineage(const std::vector<qint64>& uids) {
     if (uids.empty()) return;
     if (myTreeFilterDialog) myTreeFilterDialog->close();
@@ -337,8 +348,7 @@ void MainWindow::editTreeFilter() {
             TreeFilterRule r;
             r.type = type;
             if (r.type == "Lineage") {  // (the selection, if any; then the field that takes the next one)
-                for (QTreeWidgetItem* it : myTree->selectedItems())
-                    if (const Part* p = partOf(it)) r.uids.push_back(p->uid);
+                r.uids = selectedUids();
                 *active = int(rules->size());
             }
             rules->push_back(r);
@@ -356,11 +366,9 @@ void MainWindow::editTreeFilter() {
     QObject::connect(box, &QDialogButtonBox::rejected, dialog, &QDialog::close);
 
     (*rebuild)();
-    QObject::connect(myTree, &QTreeWidget::itemSelectionChanged, dialog, [=, this] {
+    QObject::connect(this, &MainWindow::userSelectionChanged, dialog, [=, this] {
         if (*active < 0 || *active >= int(rules->size()) || !fields->count(*active)) return;
-        std::vector<qint64> uids;
-        for (QTreeWidgetItem* it : myTree->selectedItems())
-            if (const Part* p = partOf(it)) uids.push_back(p->uid);
+        const std::vector<qint64> uids = selectedUids();
         (*rules)[size_t(*active)].uids = uids;
         (*fields)[*active]->setText(namesOf(uids));
     });

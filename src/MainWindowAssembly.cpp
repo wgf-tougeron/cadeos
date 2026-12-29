@@ -1039,39 +1039,46 @@ void MainWindow::scheduleMateMarker() {
 }
 
 /// The selected mates and motors (and the one under the cursor in the tree): the faces, edges, vertices they hold,
-/// in fluorescent yellow wireframe (hidden objects' too; above everything when the mate is in front), active view.
+/// in fluorescent wireframe, yellow what it holds, orange what holds it (hidden objects' too; above everything when
+/// the mate is in front), active view.
 void MainWindow::updateMateMarker() {
     const auto& ctx = myViewer->context();
-    if (!myMateMarker.IsNull()) {
-        ctx->Remove(myMateMarker, Standard_False);
-        myMateMarker.Nullify();
-    }
-    TopoDS_Compound held;
+    for (Handle(AIS_Shape)* marker : {&myMateMarker, &myMateMarkerSource})
+        if (!marker->IsNull()) {
+            ctx->Remove(*marker, Standard_False);
+            marker->Nullify();
+        }
+    // What each mate holds (its shape: fluorescent yellow) and what holds it (its reference: fluorescent orange).
+    TopoDS_Compound held[2];
     BRep_Builder builder;
-    builder.MakeCompound(held);
-    bool any = false, front = false;
+    bool any[2] = {false, false}, front = false;
+    for (TopoDS_Compound& c : held) builder.MakeCompound(c);
     std::vector<Part*> mates = selectedParts();
     if (Part* hovered = myHoveredMate ? partByUid(myHoveredMate) : nullptr) mates.push_back(hovered);
     for (const Part* p : mates) {
         if (p->kind != PrimKind::Mate || p->mate.isEmpty()) continue;
         front = front || p->front || p->lookIn(activeViewId()).front;  // (above all only when the mate is)
         for (const QJsonObject& m : matePieces(p->mate))
-            for (const char* key : {"a", "b"}) {
+            for (int side : {0, 1}) {  // 0: "b", the shape held; 1: "a", its reference
+                const char* key = side == 0 ? "b" : "a";
                 if (!m.contains(key)) continue;
                 const TopoDS_Shape s = mateSubShape(m[key].toObject(), nullptr);
                 if (s.IsNull()) continue;
-                builder.Add(held, s);
-                any = true;
+                builder.Add(held[side], s);
+                any[side] = true;
             }
     }
-    if (any) {
-        const Quantity_Color fluo(0.85, 1.0, 0.0, Quantity_TOC_sRGB);
-        myMateMarker = new AIS_Shape(held);
-        myMateMarker->SetColor(fluo);
-        myMateMarker->SetWidth(4.0);
-        ctx->Display(myMateMarker, AIS_WireFrame, -1, Standard_False);  // (not selectable)
-        ctx->SetZLayer(myMateMarker, front ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Top);
-        myViewer->showOnlyHere(myMateMarker);
+    const Quantity_Color colors[2] = {Quantity_Color(0.85, 1.0, 0.0, Quantity_TOC_sRGB), Quantity_Color(1.0, 0.55, 0.0, Quantity_TOC_sRGB)};
+    Handle(AIS_Shape)* markers[2] = {&myMateMarker, &myMateMarkerSource};
+    for (int side : {0, 1}) {
+        if (!any[side]) continue;
+        Handle(AIS_Shape)& marker = *markers[side];
+        marker = new AIS_Shape(held[side]);
+        marker->SetColor(colors[side]);
+        marker->SetWidth(4.0);
+        ctx->Display(marker, AIS_WireFrame, -1, Standard_False);  // (not selectable)
+        ctx->SetZLayer(marker, front ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Top);
+        myViewer->showOnlyHere(marker);
     }
     ctx->UpdateCurrentViewer();
 }

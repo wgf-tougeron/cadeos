@@ -135,6 +135,11 @@ const char* typeName(TopAbs_ShapeEnum type);
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
+
+signals:
+    /// The user's selection changed (in the tree or in a 3D view).
+    void userSelectionChanged();
+
 public:
     /// A study file read without opening it (read_study_file, cadeos --read): its objects, its journal (args: path,
     /// uid: that object's history, journal: the whole journal). Empty with `error` if it cannot be read.
@@ -687,6 +692,194 @@ private:
     void startOp(Op op);
     void updateOp();
     void updateOpNow();  // (updateOp's computation, which Stop can interrupt)
+    // An operation's panel being built (startOp): what its setupOp... fills.
+    struct OpSetup {
+        OpPanel* p;
+        Op op;
+        TopAbs_ShapeEnum selectedType;  // what is selected (the tab it suggests)
+        QString title;
+    };
+    void setupOpPoint(OpSetup& os);
+    void setupOpEdge(OpSetup& os);
+    void setupOpWire(OpSetup& os);
+    void setupOpPath(OpSetup& os);
+    void setupOpFace(OpSetup& os);
+    void setupOpShell(OpSetup& os);
+    void setupOpCompSolid(OpSetup& os);
+    void setupOpCompound(OpSetup& os);
+    void setupOpBlock(OpSetup& os);
+    void setupOpFilling(OpSetup& os);
+    void setupOpRevolution(OpSetup& os);
+    void setupOpExtrusion(OpSetup& os);
+    void setupOpFillet(OpSetup& os);
+    void setupOpChamfer(OpSetup& os);
+    void setupOpCurvature(OpSetup& os);
+    void setupOpFlange(OpSetup& os);
+    void setupOpHole(OpSetup& os);
+    void setupOpText(OpSetup& os);
+    void setupOpTaper(OpSetup& os);
+    void setupOpThread(OpSetup& os);
+    void setupOpGear(OpSetup& os);
+    void setupOpHollow(OpSetup& os);
+    void setupOpBend(OpSetup& os);
+    void setupOpUnfold(OpSetup& os);
+    void setupOpMate(OpSetup& os);
+    void setupOpMateCoincident(OpSetup& os);
+    void setupOpMateFix(OpSetup& os);
+    void setupOpJointRigid(OpSetup& os);
+    void setupOpJointRevolute(OpSetup& os);
+    void setupOpJointSlider(OpSetup& os);
+    void setupOpJointPlanar(OpSetup& os);
+    void setupOpJointBall(OpSetup& os);
+    void setupOpJointHelical(OpSetup& os);
+    void setupOpJointPoint(OpSetup& os);
+    void setupOpJointSphereCylinder(OpSetup& os);
+    void setupOpMateGear(OpSetup& os);
+    void setupOpMateRack(OpSetup& os);
+    void setupOpTouch(OpSetup& os);
+    void setupOpMateBelt(OpSetup& os);
+    void setupOpAssemblyDrag(OpSetup& os);
+    void setupOpMotorRotation(OpSetup& os);
+    void setupOpAssemblyPlay(OpSetup& os);
+    void setupOpExtend(OpSetup& os);
+    void setupOpFitSurface(OpSetup& os);
+    void setupOpDeform(OpSetup& os);
+    void setupOpBlend(OpSetup& os);
+    void setupOpRuled(OpSetup& os);
+    void setupOpDraft(OpSetup& os);
+    void setupOpExplode(OpSetup& os);
+    void setupOpMassProps(OpSetup& os);
+    void setupOpInterference(OpSetup& os);
+    void setupOpContinuity(OpSetup& os);
+    void setupOpMergeFaces(OpSetup& os);
+    void setupOpSew(OpSetup& os);
+    void setupOpSplit(OpSetup& os);
+    void setupOpMergeEdges(OpSetup& os);
+    void setupOpBoundary(OpSetup& os);
+    void setupOpReverseEdges(OpSetup& os);
+    void setupOpRestore(OpSetup& os);
+    void setupOpProjection(OpSetup& os);
+    void setupOpSketch(OpSetup& os);
+    void setupOpCutPlane(OpSetup& os);
+    void setupOpTangent(OpSetup& os);
+    void setupOpNormal(OpSetup& os);
+    void setupOpPrimitive(OpSetup& os);
+    void setupOpCircle(OpSetup& os);
+    void setupOpArc(OpSetup& os);
+    void setupOpLibraryImport(OpSetup& os);
+    void setupOpCurve(OpSetup& os);
+    void setupOpEllipse(OpSetup& os);
+    void setupOpOffset(OpSetup& os);
+    void setupOpSweep(OpSetup& os);
+    void setupOpHelix(OpSetup& os);
+    void setupOpPlane(OpSetup& os);
+    void setupOpRectangle(OpSetup& os);
+    void setupOpMeasureDistance(OpSetup& os);
+    void setupOpMeasureAngle(OpSetup& os);
+    void setupOpMeasureRadius(OpSetup& os);
+    void setupOpClosestPoints(OpSetup& os);
+    void setupOpRemoveSubShapes(OpSetup& os);
+    void setupOpAddSubShapes(OpSetup& os);
+    void setupOpFuse(OpSetup& os);
+    void setupOpCut(OpSetup& os);
+    void setupOpScale(OpSetup& os);
+    void setupOpMirror(OpSetup& os);
+    void setupOpTranslation(OpSetup& os);
+    void setupOpMoveTo(OpSetup& os);
+    void setupOpRotation(OpSetup& os);
+    void setupOpDuplicate(OpSetup& os);
+    void setupOpTransparency(OpSetup& os);
+    void setupOpTriangulate(OpSetup& os);
+    void setupOpChangeColor(OpSetup& os);
+    // An operation's result being computed (updateOpNow): what its computeOp... gives (false: updateOpNow stops there,
+    // the panel said why).
+    struct OpCompute {
+        OpPanel* p = nullptr;
+        int tab = 0;
+        QString need, error, baseName;
+        QString analysis;      // an analysis's result (Curvature, Continuity): shown as a measured value, nothing made
+        QString analysisNote;  // a result's note (a mate: the freedom left), shown with it
+        QList<QPair<QString, QString>> analysisLines;  // an analysis's values, one line each (copy buttons)
+        bool analysisQuiet = false;                    // an analysis drawn, nothing to say
+        QString resultCopy;    // a measured value, every digit (the result's copy button)
+        QStringList extra;
+        TopoDS_Shape shape;
+        PrimKind kind = PrimKind::Compound;
+        std::unique_ptr<Part> custom;  // results that are not plain shapes (point, duplicate)
+        /// The same operation on each source shape: one result, or a compound (null: one failed).
+        TopoDS_Shape eachSource(const std::function<TopoDS_Shape(const TopoDS_Shape&)>& make) const;
+    };
+    bool computeOpPoint(OpCompute& oc);
+    bool computeOpEdge(OpCompute& oc);
+    bool computeOpWire(OpCompute& oc);
+    bool computeOpPath(OpCompute& oc);
+    bool computeOpFace(OpCompute& oc);
+    bool computeOpShell(OpCompute& oc);
+    bool computeOpCompSolid(OpCompute& oc);
+    bool computeOpCompound(OpCompute& oc);
+    bool computeOpBlock(OpCompute& oc);
+    bool computeOpFilling(OpCompute& oc);
+    bool computeOpRevolution(OpCompute& oc);
+    bool computeOpExtrusion(OpCompute& oc);
+    bool computeOpScale(OpCompute& oc);
+    bool computeOpMirror(OpCompute& oc);
+    bool computeOpRestore(OpCompute& oc);
+    bool computeOpProjection(OpCompute& oc);
+    bool computeOpSketch(OpCompute& oc);
+    bool computeOpCutPlane(OpCompute& oc);
+    bool computeOpFlange(OpCompute& oc);
+    bool computeOpHole(OpCompute& oc);
+    bool computeOpText(OpCompute& oc);
+    bool computeOpTaper(OpCompute& oc);
+    bool computeOpThread(OpCompute& oc);
+    bool computeOpGear(OpCompute& oc);
+    bool computeOpHollow(OpCompute& oc);
+    bool computeOpBend(OpCompute& oc);
+    bool computeOpUnfold(OpCompute& oc);
+    bool computeOpMate(OpCompute& oc);
+    bool computeOpExtend(OpCompute& oc);
+    bool computeOpFitSurface(OpCompute& oc);
+    bool computeOpDeform(OpCompute& oc);
+    bool computeOpBlend(OpCompute& oc);
+    bool computeOpRuled(OpCompute& oc);
+    bool computeOpDraft(OpCompute& oc);
+    bool computeOpExplode(OpCompute& oc);
+    bool computeOpMassProps(OpCompute& oc);
+    bool computeOpInterference(OpCompute& oc);
+    bool computeOpContinuity(OpCompute& oc);
+    bool computeOpCurvature(OpCompute& oc);
+    bool computeOpTangent(OpCompute& oc);
+    bool computeOpNormal(OpCompute& oc);
+    bool computeOpPrimitive(OpCompute& oc);
+    bool computeOpCircle(OpCompute& oc);
+    bool computeOpArc(OpCompute& oc);
+    bool computeOpLibraryImport(OpCompute& oc);
+    bool computeOpAssemblyDrag(OpCompute& oc);
+    bool computeOpMateBelt(OpCompute& oc);
+    bool computeOpTouch(OpCompute& oc);
+    bool computeOpAssemblyPlay(OpCompute& oc);
+    bool computeOpMotorRotation(OpCompute& oc);
+    bool computeOpCurve(OpCompute& oc);
+    bool computeOpEllipse(OpCompute& oc);
+    bool computeOpOffset(OpCompute& oc);
+    bool computeOpSweep(OpCompute& oc);
+    bool computeOpPlane(OpCompute& oc);
+    bool computeOpRectangle(OpCompute& oc);
+    bool computeOpMeasureDistance(OpCompute& oc);
+    bool computeOpClosestPoints(OpCompute& oc);
+    bool computeOpRemoveSubShapes(OpCompute& oc);
+    bool computeOpAddSubShapes(OpCompute& oc);
+    bool computeOpChamfer(OpCompute& oc);
+    bool computeOpFillet(OpCompute& oc);
+    bool computeOpMergeEdges(OpCompute& oc);
+    bool computeOpBoundary(OpCompute& oc);
+    bool computeOpReverseEdges(OpCompute& oc);
+    bool computeOpMergeFaces(OpCompute& oc);
+    bool computeOpSew(OpCompute& oc);
+    bool computeOpSplit(OpCompute& oc);
+    bool computeOpFuse(OpCompute& oc);
+    bool computeOpDuplicate(OpCompute& oc);
+    bool computeOpTranslation(OpCompute& oc);
     // Commands standing for options of the panel: Above all (onTop) in the preview's row, Hide parents under OK.
     QPointer<QToolButton> myPreviewAboveAll;
     QPointer<QCheckBox> myHideParentsBox, myDeleteParentsBox;
@@ -839,6 +1032,7 @@ private:
     std::unique_ptr<Part> myOpResult;
     Handle(AIS_Shape) myHighlightMarker;  // inputs selected in the panel's lists (magenta)
     Handle(AIS_Shape) myMateMarker;       // what the selected mates hold (fluorescent wireframe, hidden ones too)
+    Handle(AIS_Shape) myMateMarkerSource;  // (what holds it: its reference)
     qint64 myHoveredMate = 0;             // the mate under the cursor in the tree (pre-selection on)
     bool myMateMarkerQueued = false;
     void updateMateMarker();
@@ -1015,6 +1209,7 @@ private:
     void editTreeFilter();
     void applyTreeFilter();
     void resetTreeFilter();
+    std::vector<qint64> selectedUids();  // the objects selected, in the tree or in a view (a sub-shape: its object)
     void filterLineage(const std::vector<qint64>& uids);
     /// The objects these are made from (ancestors) and / or made from them (descendants), these included.
     std::set<qint64> lineageOf(const std::vector<qint64>& uids, bool ancestors, bool descendants) const;
@@ -1135,6 +1330,7 @@ private:
     /// Why these cannot be changed (moving: moved) here, or empty: a Part or its pieces (changed in its own study,
     /// only moved here), a ghost (a state kept for what is made from it: restored first).
     QString sealedRefusal(const std::vector<Part*>& parts, bool moving = false) const;
+    std::unique_ptr<class QLockFile> myLogLock;  // the log file held (another Cadeos takes another one)
     bool myHeadless = false;  // --library-build: no window, errors on the error output
     void createLibraryPanel(QDockWidget::DockWidgetFeatures features);
     QString libraryPlace() const;

@@ -109,6 +109,7 @@ OpPanel::OpPanel(const QString& title, InputsPicker pick, QWidget* parent)
         QToolTip::showText(QCursor::pos(), "Copied: " + link.mid(5), myStatus);
     });
     myStatus->setWordWrap(true);
+    myStatus->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);  // (copied: an error to quote)
     myLayout->addWidget(myStatus);
 
     myLayout->addStretch();

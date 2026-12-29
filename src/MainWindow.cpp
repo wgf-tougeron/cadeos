@@ -13,7 +13,9 @@
 #include <QJsonDocument>
 #include "CadeosVersion.h"
 #include "MainWindow.h"
+#include <QLockFile>
 #include "MainWindowShared.h"
+#include "MainWindowSetup.h"
 #include "Expression.h"
 #include "AgentServer.h"
 #include "LineageGutter.h"
@@ -446,15 +448,7 @@ QIcon treeIcon(const Part& part, int state = 0) {
     return iconVariant(it->second, empty || state == 2 ? 3 : state == 1 ? (stale ? 5 : 1) : 0);
 }
 
-Quantity_Color occColor(const QColor& c) {
-    return Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB);
-}
 
-Quantity_Color defaultColor(PrimKind kind) {
-    const bool pointOrLine = kind == PrimKind::Point || kind == PrimKind::Vector ||
-                             kind == PrimKind::Edge || kind == PrimKind::Wire || kind == PrimKind::Sketch;
-    return occColor(pointOrLine ? gTheme.lines : gTheme.object);
-}
 
 TopoDS_Shape emptyCompound() {
     TopoDS_Compound empty;
@@ -497,9 +491,6 @@ double gIsoWidth = 1.0;
 double gMeshEdgeWidth = 0.5;
 double gArrowPixels = 10;          // preference "Measure arrow size": arrows of measures and sketch dimensions (pixels)
 double gMeasureArrowLength = 0;    // the measures' arrows in model units for the active view (0: not known yet)  // preference "Mesh edge width": the triangles' edges (Mesh > Triangle edges)
-double gSnapPixels = 10;
-/// Display precision of the objects without their own (preference, level n: 10^-n).
-double gDefaultDeflection = 0.001;  // preference "Snap distance": New point "On click"
 double gPreviewLimit = 20000;  // preference "Preview limit": inputs with more vertices get no automatic preview
 // Preferences > Operations: how the options of the operation panels start.
 struct OperationOptions {
@@ -568,10 +559,6 @@ Quantity_Color edgeColor(const Part& part) {
     return Quantity_Color(r * 0.3, g * 0.3, b * 0.3, Quantity_TOC_RGB);
 }
 
-Quantity_Color fromRgb(quint32 c) {
-    return Quantity_Color(((c >> 16) & 0xFF) / 255.0, ((c >> 8) & 0xFF) / 255.0, (c & 0xFF) / 255.0,
-                          Quantity_TOC_sRGB);
-}
 
 /// Colors of sub-shapes (faces, edges, vertices, solids) on the object's
 /// presentation; faces in wireframe while the object is shaded: invisible
@@ -725,11 +712,6 @@ void meshForDisplay(Part& part) {
 
 void tintWith(Part& part, const Quantity_Color& c);
 
-/// The material of an object (set again at each drawing: a tint never stays), its color doing the rest:
-/// drawn color x (ambient + diffuse x lighting) + reflection. By default a little reflection (not white
-/// when facing the light, not flat black either).
-double gDefaultMaterial[3] = {0.06, 0.3, 0.7};  // reflection, ambient, diffuse (preferences)
-double materialValue(const Part& part, int i) { return part.material[i] >= 0 ? part.material[i] : gDefaultMaterial[i]; }
 Graphic3d_MaterialAspect objectMaterial(const Part& part) {
     Graphic3d_MaterialAspect m(Graphic3d_NameOfMaterial_Plastified);
     const double r = materialValue(part, 0), a = materialValue(part, 1), d = materialValue(part, 2);
@@ -811,11 +793,6 @@ void applyAppearance(Part& part) {
     // (out of date: drawn as usual; the tree's orange icon says it)
 }
 
-/// Color of what an operation is making (preview, moved objects) and of the
-/// inputs selected in the panel's lists.
-Quantity_Color previewColor() {
-    return occColor(gTheme.preview);
-}
 
 void tint(Part& part, bool preview) {
     if (!preview) {
@@ -876,44 +853,6 @@ bool anglePoints(const TopoDS_Shape& e1, const TopoDS_Shape& e2, gp_Pnt& first, 
     return corner.Distance(first) > 1e-12 && corner.Distance(second) > 1e-12;
 }
 
-/// The value a measure shows (length, angle in degrees, radius); false if its
-/// shape does not fit.
-bool measureValue(const Part& part, double& value) {
-    std::vector<TopoDS_Shape> items;
-    for (TopoDS_Iterator it(part.shape); it.More(); it.Next()) items.push_back(it.Value());
-    using T = Part::MeasureType;
-    switch (part.measureType) {
-        case T::Distance:
-        case T::DX:
-        case T::DY:
-        case T::DZ: {
-            if (items.size() != 2 || items[0].ShapeType() != TopAbs_VERTEX ||
-                items[1].ShapeType() != TopAbs_VERTEX)
-                return false;
-            const gp_Pnt p1 = BRep_Tool::Pnt(TopoDS::Vertex(items[0]));
-            const gp_Pnt p2 = BRep_Tool::Pnt(TopoDS::Vertex(items[1]));
-            value = part.measureType == T::Distance ? p1.Distance(p2)
-                    : part.measureType == T::DX   ? std::abs(p2.X() - p1.X())
-                    : part.measureType == T::DY   ? std::abs(p2.Y() - p1.Y())
-                                                  : std::abs(p2.Z() - p1.Z());
-            return true;
-        }
-        case T::Angle: {
-            gp_Pnt first, corner, second;
-            if (items.size() != 2 || !anglePoints(items[0], items[1], first, corner, second)) return false;
-            value = gp_Vec(corner, first).Angle(gp_Vec(corner, second)) * 180.0 / M_PI;
-            return true;
-        }
-        case T::Radius: {
-            if (items.size() != 1 || items[0].ShapeType() != TopAbs_EDGE) return false;
-            BRepAdaptor_Curve c(TopoDS::Edge(items[0]));
-            if (c.GetType() != GeomAbs_Circle) return false;
-            value = c.Circle().Radius();
-            return true;
-        }
-    }
-    return false;
-}
 
 /// The dimension (PrsDim) showing a measure: lines and arrows in the model,
 /// its value as 2D text on the screen (constant size), at the position the
@@ -995,79 +934,6 @@ void updateDimension(Part& part, const Quantity_Color& color) {
     part.dimension = dim;
 }
 
-/// Orientation: an arrow head (like a vector's: 8 lines and a circle) at the end of every edge, along its
-/// direction as it lies in the shape (its orientation counted); 10 % of the edge's length, at most 5 % of the
-/// shape's size. Every face: its normal as a vector from its parametric center (its orientation counted),
-/// 10 % of the shape's size long.
-TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
-    TopoDS_Compound arrows;
-    BRep_Builder builder;
-    builder.MakeCompound(arrows);
-    if (shape.IsNull()) return arrows;
-    Bnd_Box box;
-    BRepBndLib::Add(shape, box);
-    const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
-    TopTools_IndexedMapOfShape edges;
-    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
-    for (int i = 1; i <= edges.Extent(); ++i) {
-        const TopoDS_Edge& e = TopoDS::Edge(edges(i));
-        if (BRep_Tool::Degenerated(e)) continue;
-        try {
-            BRepAdaptor_Curve c(e);
-            const double length = GCPnts_AbscissaPoint::Length(c);
-            if (length < 1e-12) continue;
-            // The edge's own sense (its curve's), whatever way a face or a wire uses it:
-            // a face's side is shown by its normal.
-            gp_Pnt tip;
-            gp_Vec d;
-            c.D1(c.LastParameter(), tip, d);
-            if (d.Magnitude() < 1e-12) continue;
-            const gp_Dir dir(d);
-            const double headLength = std::min(0.1 * length, 0.05 * size);
-            const double headRadius = 0.175 * headLength;
-            const gp_Ax2 axis(tip.Translated(-gp_Vec(dir) * headLength), dir);
-            for (int k = 0; k < 8; ++k) {
-                const double angle = 2 * M_PI * k / 8;
-                const gp_Pnt rim = axis.Location()
-                                       .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
-                                       .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
-                builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
-            }
-            builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
-        } catch (const Standard_Failure&) {
-        }
-    }
-    TopTools_IndexedMapOfShape faces;
-    TopExp::MapShapes(shape, TopAbs_FACE, faces);
-    for (int i = 1; i <= faces.Extent(); ++i) {
-        const TopoDS_Face& f = TopoDS::Face(faces(i));
-        try {
-            BRepAdaptor_Surface surface(f);
-            double u0, u1, v0, v1;
-            BRepTools::UVBounds(f, u0, u1, v0, v1);
-            BRepLProp_SLProps props(surface, (u0 + u1) / 2, (v0 + v1) / 2, 1, 1e-9);
-            if (!props.IsNormalDefined()) continue;
-            gp_Dir n = props.Normal();
-            if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
-            const gp_Pnt from = props.Value();
-            const double length = 0.1 * size;
-            const gp_Pnt tip = from.Translated(gp_Vec(n) * length);
-            builder.Add(arrows, BRepBuilderAPI_MakeEdge(from, tip).Shape());
-            const double headLength = 0.2 * length, headRadius = 0.175 * headLength;
-            const gp_Ax2 axis(tip.Translated(-gp_Vec(n) * headLength), n);
-            for (int k = 0; k < 8; ++k) {
-                const double angle = 2 * M_PI * k / 8;
-                const gp_Pnt rim = axis.Location()
-                                       .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
-                                       .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
-                builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
-            }
-            builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
-        } catch (const Standard_Failure&) {
-        }
-    }
-    return arrows;
-}
 
 void updatePresentation(Part& part) {
     DLOG_SLOW("updatePresentation");
@@ -1248,11 +1114,6 @@ void updatePresentation(Part& part) {
     if (part.kind == PrimKind::Analysis && part.marks.empty()) MainWindow::analysisMarks(part, part.color);
 }
 
-QColor toQColor(const Quantity_Color& c) {
-    Standard_Real r, g, b;
-    c.Values(r, g, b, Quantity_TOC_sRGB);
-    return QColor::fromRgbF(float(r), float(g), float(b));
-}
 
 // Standard views and their numeric keypad shortcuts (Blender-like): 1 front,
 // 3 right, 7 top, 0 iso; Ctrl + the same key looks from the opposite side.
@@ -1286,6 +1147,160 @@ const PrimKind kPrimitives[] = {PrimKind::Point, PrimKind::Vector, PrimKind::Box
 constexpr int kLayoutVersion = 3;  // 2: separate Scene and Parameters docks; 3: menus regrouped
 }  // namespace
 
+/// Display precision of the objects without their own (preference, level n: 10^-n).
+double gDefaultDeflection = 0.001;  // preference "Snap distance": New point "On click"
+
+Quantity_Color fromRgb(quint32 c) {
+    return Quantity_Color(((c >> 16) & 0xFF) / 255.0, ((c >> 8) & 0xFF) / 255.0, (c & 0xFF) / 255.0,
+                          Quantity_TOC_sRGB);
+}
+
+/// The material of an object (set again at each drawing: a tint never stays), its color doing the rest:
+/// drawn color x (ambient + diffuse x lighting) + reflection. By default a little reflection (not white
+/// when facing the light, not flat black either).
+double gDefaultMaterial[3] = {0.06, 0.3, 0.7};  // reflection, ambient, diffuse (preferences)
+
+double materialValue(const Part& part, int i) { return part.material[i] >= 0 ? part.material[i] : gDefaultMaterial[i]; }
+
+QColor toQColor(const Quantity_Color& c) {
+    Standard_Real r, g, b;
+    c.Values(r, g, b, Quantity_TOC_sRGB);
+    return QColor::fromRgbF(float(r), float(g), float(b));
+}
+
+
+/// The value a measure shows (length, angle in degrees, radius); false if its
+/// shape does not fit.
+bool measureValue(const Part& part, double& value) {
+    std::vector<TopoDS_Shape> items;
+    for (TopoDS_Iterator it(part.shape); it.More(); it.Next()) items.push_back(it.Value());
+    using T = Part::MeasureType;
+    switch (part.measureType) {
+        case T::Distance:
+        case T::DX:
+        case T::DY:
+        case T::DZ: {
+            if (items.size() != 2 || items[0].ShapeType() != TopAbs_VERTEX ||
+                items[1].ShapeType() != TopAbs_VERTEX)
+                return false;
+            const gp_Pnt p1 = BRep_Tool::Pnt(TopoDS::Vertex(items[0]));
+            const gp_Pnt p2 = BRep_Tool::Pnt(TopoDS::Vertex(items[1]));
+            value = part.measureType == T::Distance ? p1.Distance(p2)
+                    : part.measureType == T::DX   ? std::abs(p2.X() - p1.X())
+                    : part.measureType == T::DY   ? std::abs(p2.Y() - p1.Y())
+                                                  : std::abs(p2.Z() - p1.Z());
+            return true;
+        }
+        case T::Angle: {
+            gp_Pnt first, corner, second;
+            if (items.size() != 2 || !anglePoints(items[0], items[1], first, corner, second)) return false;
+            value = gp_Vec(corner, first).Angle(gp_Vec(corner, second)) * 180.0 / M_PI;
+            return true;
+        }
+        case T::Radius: {
+            if (items.size() != 1 || items[0].ShapeType() != TopAbs_EDGE) return false;
+            BRepAdaptor_Curve c(TopoDS::Edge(items[0]));
+            if (c.GetType() != GeomAbs_Circle) return false;
+            value = c.Circle().Radius();
+            return true;
+        }
+    }
+    return false;
+}
+
+Quantity_Color occColor(const QColor& c) {
+    return Quantity_Color(c.redF(), c.greenF(), c.blueF(), Quantity_TOC_sRGB);
+}
+
+Quantity_Color defaultColor(PrimKind kind) {
+    const bool pointOrLine = kind == PrimKind::Point || kind == PrimKind::Vector ||
+                             kind == PrimKind::Edge || kind == PrimKind::Wire || kind == PrimKind::Sketch;
+    return occColor(pointOrLine ? gTheme.lines : gTheme.object);
+}
+
+double gSnapPixels = 10;
+
+/// Color of what an operation is making (preview, moved objects) and of the
+/// inputs selected in the panel's lists.
+Quantity_Color previewColor() {
+    return occColor(gTheme.preview);
+}
+
+/// Orientation: an arrow head (like a vector's: 8 lines and a circle) at the end of every edge, along its
+/// direction as it lies in the shape (its orientation counted); 10 % of the edge's length, at most 5 % of the
+/// shape's size. Every face: its normal as a vector from its parametric center (its orientation counted),
+/// 10 % of the shape's size long.
+TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
+    TopoDS_Compound arrows;
+    BRep_Builder builder;
+    builder.MakeCompound(arrows);
+    if (shape.IsNull()) return arrows;
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+        if (BRep_Tool::Degenerated(e)) continue;
+        try {
+            BRepAdaptor_Curve c(e);
+            const double length = GCPnts_AbscissaPoint::Length(c);
+            if (length < 1e-12) continue;
+            // The edge's own sense (its curve's), whatever way a face or a wire uses it:
+            // a face's side is shown by its normal.
+            gp_Pnt tip;
+            gp_Vec d;
+            c.D1(c.LastParameter(), tip, d);
+            if (d.Magnitude() < 1e-12) continue;
+            const gp_Dir dir(d);
+            const double headLength = std::min(0.1 * length, 0.05 * size);
+            const double headRadius = 0.175 * headLength;
+            const gp_Ax2 axis(tip.Translated(-gp_Vec(dir) * headLength), dir);
+            for (int k = 0; k < 8; ++k) {
+                const double angle = 2 * M_PI * k / 8;
+                const gp_Pnt rim = axis.Location()
+                                       .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
+                                       .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
+                builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
+            }
+            builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
+        } catch (const Standard_Failure&) {
+        }
+    }
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Face& f = TopoDS::Face(faces(i));
+        try {
+            BRepAdaptor_Surface surface(f);
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(f, u0, u1, v0, v1);
+            BRepLProp_SLProps props(surface, (u0 + u1) / 2, (v0 + v1) / 2, 1, 1e-9);
+            if (!props.IsNormalDefined()) continue;
+            gp_Dir n = props.Normal();
+            if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+            const gp_Pnt from = props.Value();
+            const double length = 0.1 * size;
+            const gp_Pnt tip = from.Translated(gp_Vec(n) * length);
+            builder.Add(arrows, BRepBuilderAPI_MakeEdge(from, tip).Shape());
+            const double headLength = 0.2 * length, headRadius = 0.175 * headLength;
+            const gp_Ax2 axis(tip.Translated(-gp_Vec(n) * headLength), n);
+            for (int k = 0; k < 8; ++k) {
+                const double angle = 2 * M_PI * k / 8;
+                const gp_Pnt rim = axis.Location()
+                                       .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
+                                       .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
+                builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
+            }
+            builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
+        } catch (const Standard_Failure&) {
+        }
+    }
+    return arrows;
+}
+
+
 /// User preferences: ~/.config/cadeos/cadeos.ini (INI text file).
 std::unique_ptr<QSettings> openSettings() {
     return std::make_unique<QSettings>(QSettings::IniFormat, QSettings::UserScope, "cadeos", "cadeos");
@@ -1313,6 +1328,18 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
                 const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
                 QDir().mkpath(cache);
                 logPath = QDir(cache).filePath("cadeos.log");
+            }
+        }
+        // Another Cadeos writing there (a Part opened beside, from the same folder): this one's log is cadeos-2.log...
+        const QString base = logPath.chopped(4);
+        for (int k = 1; k < 100; ++k) {
+            const QString path = k == 1 ? logPath : QString("%1-%2.log").arg(base).arg(k);
+            auto lock = std::make_unique<QLockFile>(path + ".lock");
+            lock->setStaleLockTime(0);  // (a crashed Cadeos's lock: taken over)
+            if (lock->tryLock(0)) {
+                myLogLock = std::move(lock);
+                logPath = path;
+                break;
             }
         }
         dlog::capture(logPath);
@@ -1403,7 +1430,10 @@ MainWindow::MainWindow(const QString& devStudyPath) : myDevStudyPath(devStudyPat
     connect(myStatusTimer, &QTimer::timeout, this, &MainWindow::updateStatusCounts);
     // AI agents (preference): the MCP server on this computer.
     if (openSettings()->value("agent/enabled", false).toBool())
-        QTimer::singleShot(0, this, [this] { startAgentServer(openSettings()->value("agent/port", 8765).toInt()); });
+        QTimer::singleShot(0, this, [this] {
+            if (myAgentServer && myAgentServer->running()) return;  // (--agent-port's, for this run: kept)
+            startAgentServer(openSettings()->value("agent/port", 8765).toInt());
+        });
     else
         QTimer::singleShot(0, this, [this] { updateAgentLabel(); });  // "MCP (empty)"
 
@@ -5784,6 +5814,8 @@ void MainWindow::addSelectionActions(QMenu& menu) {
     if (!parts.empty())
         menu.addAction(icons::eye(ES::Visible), "Show only", this, &MainWindow::showOnlySelection)
             ->setShortcut(myShowOnlyAct->shortcut());
+    if (const std::vector<qint64> uids = selectedUids(); !uids.empty())  // (as in the tree's menu)
+        menu.addAction(icons::treeFilter(0), "Filter lineage", this, [this, uids] { filterLineage(uids); });
     if (!parts.empty()) {  // their meshes in the active view (issue 126)
         menu.addAction(icons::meshState(3), "Show mesh", this, [this] { setMeshesShown(selectedObjects(), true); });
         menu.addAction(icons::meshState(2), "Hide mesh", this, [this] { setMeshesShown(selectedObjects(), false); });
@@ -6070,7 +6102,7 @@ static std::vector<std::vector<int>> subShapeNeighbors(const TopoDS_Shape& shape
 }
 
 /// The colors of the fillet contours (tables and marks).
-static QColor filletColor(int i) {
+QColor filletColor(int i) {
     static const QColor colors[] = {QColor("#E0301E"), QColor("#1E8E3E"), QColor("#1F5FD6"), QColor("#E08A00"),
                                     QColor("#9B30C8"), QColor("#00939C"), QColor("#C2185B"), QColor("#6D8B00")};
     return colors[i % 8];
@@ -7463,6 +7495,7 @@ void MainWindow::applyPanelSelectionMode() {
 /// one undo step).
 void MainWindow::onUserSelectionChanged() {
     DLOG_SLOW("MainWindow::onUserSelectionChanged");
+    emit userSelectionChanged();
     if (!myPanel || (myGrabbing && !myGrabPassClick)) return;
     // New point, Coordinates, not live: a point clicked gives its X, Y, Z (issue 164).
     if (myOp == Op::Point && myOpPanel && !myAgentStart && !mySyncingPanel && myOpPanel->currentTab() == 0 && !myPointLive) {
@@ -7529,9 +7562,6 @@ void MainWindow::onUserSelectionChanged() {
 // ---------------------------------------------------------------------------
 // Interactive translation ("grab")
 // ---------------------------------------------------------------------------
-
-static bool cutPlaneStart(const TopoDS_Shape& planeShape, const TopoDS_Shape& point, gp_Pnt& at, gp_Ax3& frame,
-                          double& half);
 
 void MainWindow::tryStartMouseMode() {
     DLOG_SLOW("MainWindow::tryStartMouseMode");
@@ -8884,7 +8914,7 @@ void MainWindow::updateVisibility() {
 
 /// Where a cutting plane starts (before its shift and rotations): the point (by default the face's center, at the
 /// middle of its parameters), the face's frame (its normal: its outer side), half the face's size.
-static bool cutPlaneStart(const TopoDS_Shape& planeShape, const TopoDS_Shape& point, gp_Pnt& at, gp_Ax3& frame, double& half) {
+bool cutPlaneStart(const TopoDS_Shape& planeShape, const TopoDS_Shape& point, gp_Pnt& at, gp_Ax3& frame, double& half) {
     TopExp_Explorer faces(planeShape, TopAbs_FACE);
     if (!faces.More()) return false;
     const TopoDS_Face face = TopoDS::Face(faces.Current());
@@ -10087,58 +10117,7 @@ void MainWindow::startOp(Op op) {
         }
     }
     const TopAbs_ShapeEnum selectedType = selectedInputType();
-    using F = OpPanel::FieldSpec;
-    using K = OpPanel::FieldKind;
-    const TopAbs_ShapeEnum userMode = OperationPanel::kUserSelectionMode;
-    // The shapes an operation processes (common to its tabs, kept by Ctrl+Z).
-    // Whole parts, one or more (a joint's, a belt's, Fix's): never their sub-shapes.
-    auto partsField = [](const QString& name, const QString& label) {
-        F f{name, label, "click the parts", K::Set, {}, TopAbs_SHAPE};
-        f.explode = false;
-        return f;
-    };
-    auto shapesField = [userMode](const QString& placeholder) {
-        return F{"shapes", "Shapes", placeholder, K::Set, {}, userMode, true};
-    };
-    const F pointsList{"points", "Points", "click points (in order)", K::List, {TopAbs_VERTEX},
-                       TopAbs_VERTEX};
-    // Fillet / chamfer given a whole object, a face or a wire: "2D" (no face, or one) = its corners (the vertices
-    // where two edges meet), otherwise its edges (3D).
-    const auto cornersOrEdges = [](const TopoDS_Shape& shape) {
-        std::vector<TopoDS_Shape> result;
-        TopTools_IndexedMapOfShape faces;
-        TopExp::MapShapes(shape, TopAbs_FACE, faces);
-        if (faces.Extent() <= 1) {
-            TopTools_IndexedDataMapOfShapeListOfShape edgesOf;
-            TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, edgesOf);
-            for (int i = 1; i <= edgesOf.Extent(); ++i)
-                if (edgesOf(i).Extent() >= 2) result.push_back(edgesOf.FindKey(i));
-            if (!result.empty()) return result;
-        }
-        TopTools_IndexedMapOfShape edges;
-        TopExp::MapShapes(shape, TopAbs_EDGE, edges);
-        for (int i = 1; i <= edges.Extent(); ++i) result.push_back(edges(i));
-        return result;
-    };
-    const F edgesList{"edges", "Edges", "click edges", K::List, {TopAbs_EDGE, TopAbs_WIRE},
-                      TopAbs_EDGE};
-    auto single = [](const QString& name, const QString& label, const QString& placeholder,
-                     TopAbs_ShapeEnum type) {
-        return F{name, label, placeholder, K::Single, {type}, type};
-    };
-    // Vector tabs shared by extrusion and translation.
-    auto vectorTabs = [&](OpPanel* p) {
-        const int components = p->addTab("Components");
-        p->addNumber(components, "dx", "DX", 0, -1e6, 1e6, 3, 1);
-        p->addNumber(components, "dy", "DY", 0, -1e6, 1e6, 3, 1);
-        p->addNumber(components, "dz", "DZ", 0, -1e6, 1e6, 3, 1);
-        const int vector = p->addTab("Vector");
-        p->addField(vector, single("vector", "Vector", "click a straight edge", TopAbs_EDGE));
-        p->addNumber(vector, "distance", "Distance (0: its length)", 0, -1e6, 1e6, 3, 1);
-        const int points = p->addTab("Two points");
-        p->addField(points, single("from", "From", "click a point", TopAbs_VERTEX));
-        p->addField(points, single("to", "To", "click a point", TopAbs_VERTEX));
-    };
+    using namespace setup;  // (the common fields and tabs: MainWindowSetup.h)
 
     const auto& titles = opTitles();
     const QString title = op == Op::Primitive ? "New " + prim::kindName(myPrimKind).toLower() : titles.at(op);
@@ -10153,1197 +10132,300 @@ void MainWindow::startOp(Op op) {
         for (const SubShape& s : selectionInOrder()) inputs.emplace_back(s.shape, s.name);
         return inputs;
     });
+    // Each operation's tabs, fields and options (MainWindowSetup*.cpp).
+    OpSetup os{p, op, selectedType, title};
     switch (op) {
-        case Op::Point: {
-            const int coords = p->addTab("Coordinates");
-            p->addNumber(coords, "x", "X", 0, -1e6, 1e6, 3, 1);
-            p->addNumber(coords, "y", "Y", 0, -1e6, 1e6, 3, 1);
-            p->addNumber(coords, "z", "Z", 0, -1e6, 1e6, 3, 1);
-            // Live (G only, issue 224: never by itself): the point under the cursor fills X, Y, Z until a click
-            // fixes it (or a value is typed).
-            myPointLive = false;
-            for (const char* name : {"x", "y", "z"})
-                if (auto* edit = p->findChild<NumberEdit*>(name))
-                    connect(edit, &NumberEdit::edited, this, [this] {
-                        if (!myPointLive || myProbeFilling) return;  // typed by the user: no longer live
-                        myPointLive = false;
-                        mySnapRefs = QJsonArray();
-                        for (Viewer* v : myViews) v->setPointProbe(false);
-                    });
-            const int onEdge = p->addTab("On edge");
-            p->addField(onEdge, {"edges", "Edges", "click connected edges (in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
-                                 TopAbs_EDGE});
-            p->addNumber(onEdge, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
-            const int onFace = p->addTab("On face");
-            p->addField(onFace, single("face", "Face", "click a face", TopAbs_FACE));
-            p->addNumber(onFace, "u", "U (0..1)", 0.5, 0, 1, 4, 0.05);
-            p->addNumber(onFace, "v", "V (0..1)", 0.5, 0, 1, 4, 0.05);
-            myProbeFound = false;
-            myProbePoint = gp::Origin();
-            // A point selected before: its coordinates in X, Y, Z, not live (issue 120).
-            {
-                std::optional<gp_Pnt> start;
-                for (const SubShape& sub : selectedSubShapes())
-                    if (!start && sub.shape.ShapeType() == TopAbs_VERTEX) start = BRep_Tool::Pnt(TopoDS::Vertex(sub.shape));
-                for (Part* q : selectedObjects())
-                    if (!start && !q->shape.IsNull() && q->shape.ShapeType() == TopAbs_VERTEX)
-                        start = BRep_Tool::Pnt(TopoDS::Vertex(q->shape));
-                if (start) {
-                    QString ignored;
-                    p->setValues(QJsonObject{{"x", start->X()}, {"y", start->Y()}, {"z", start->Z()}}, &ignored);
-                    myPointLive = false;
-                }
-            }
+        case Op::Point:
+            setupOpPoint(os);
             break;
-        }
-        case Op::Edge: {
-            p->addField(p->addTab("Points"), pointsList);
-            const int fromFace = p->addTab("From face");
-            p->addField(fromFace, {"faces", "Faces", "click faces", K::Set, {TopAbs_FACE}, TopAbs_FACE});
-            p->addField(fromFace, single("through", "Through point", "optional", TopAbs_VERTEX));
-            p->addChoice(fromFace, "iso", "Iso-line", {"U constant", "V constant"});
-            p->addNumber(fromFace, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
-            p->addOption(fromFace, "trim", "Trim to the face", true);
-            // Offset on a face: a curve at a constant distance from an edge, measured on the surface.
-            const int offset = p->addTab("Offset on face");
-            p->addField(offset, single("offsetEdge", "Edge", "click the edge to offset", TopAbs_EDGE));
-            p->addField(offset, single("offsetFace", "Face", "click the face it lies on", TopAbs_FACE));
-            p->addNumber(offset, "offsetDistance", "Distance (on the surface)", prim::baseSize() / 10, -1e12, 1e12, 6,
-                         prim::baseSize() / 50);
-            p->addOption(offset, "offsetFlip", "The other side");
-            // Silhouette: the parting lines of faces for a direction (where the surface is parallel to it).
-            const int outline = p->addTab("Silhouette");
-            p->addField(outline, {"silhouetteShapes", "Shapes", "click the faces (or objects)", K::Set, {}, userMode, true, false});
-            p->addNumber(outline, "silX", "DX", 0, -1e12, 1e12, 6, 1);
-            p->addNumber(outline, "silY", "DY", 0, -1e12, 1e12, 6, 1);
-            p->addNumber(outline, "silZ", "DZ", 1, -1e12, 1e12, 6, 1);
-            p->addInteger(outline, "silGrid", "Grid (per face, each way)", 60);
+        case Op::Edge:
+            setupOpEdge(os);
             break;
-        }
-        case Op::Wire: {
-            const int edges = p->addTab("Edges");
-            p->addField(edges, edgesList);
-            p->addNumber(edges, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
-            p->addNote(-1, "pieces");
-            const int points = p->addTab("Points");
-            p->addField(points, pointsList);
-            p->addOption(points, "closed", "Closed (back to the first point)");
+        case Op::Wire:
+            setupOpWire(os);
             break;
-        }
-        case Op::Path: {  // a 3D path: nodes (points), their handles dragged in the view, symmetric or not, tangencies
-            p->addField(-1, {"points", "Nodes", "click the nodes (points, in order; G: made on the fly)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
-            for (F f : {F{"tangents", "Tangent to", "", K::List, {TopAbs_EDGE, TopAbs_FACE}, TopAbs_EDGE},
-                        single("edgePick", "Edge", "", TopAbs_EDGE), single("facePick", "Face", "", TopAbs_FACE)}) {
-                f.secondary = true;
-                f.hidden = true;  // (the table's: journal, Update)
-                p->addField(-1, f);
-            }
-            p->addOption(-1, "closed", "Closed (back to the first node)");
-            myPathNodes.clear();
-            myPathPickRow = -1;
-            myPathTableKey.clear();
-            myPathDragRow = -1;
-            myPathEdgeButton = myPathFaceButton = myPathNormalButton = myPathFreeButton = nullptr;
-            myPathTable = new QTableWidget(0, 3);
-            myPathTable->setObjectName("pathNodes");
-            myPathTable->setHorizontalHeaderLabels({"Node", "Symmetric", "Tangent to"});
-            myPathTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-            myPathTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-            myPathTable->verticalHeader()->hide();
-            myPathTable->setSelectionMode(QAbstractItemView::NoSelection);
-            myPathTable->setMinimumHeight(myPathTable->verticalHeader()->defaultSectionSize() * 6);
-            p->addRow(-1, QString(), myPathTable, "pathTable");
+        case Op::Path:
+            setupOpPath(os);
             break;
-        }
-        case Op::Face: {
-            p->addField(p->addTab("Edges"), edgesList);
-            // Tangent: a closed contour of edges (any number), each edge tangent to the face picked for it in the
-            // table (none by default; the hidden "supports" field holds the choices: journal, Update, agents).
-            const int tangent = p->addTab("Tangent");
-            p->addField(tangent, {"contour", "Edges", "click the edges (a closed contour)", K::List, {TopAbs_EDGE}, TopAbs_EDGE});
-            OpPanel::FieldSpec supports{"supports", "Tangent to", "optional", K::Set, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE};
-            supports.secondary = true;
-            supports.hidden = true;
-            p->addField(tangent, supports);
-            OpPanel::FieldSpec tangentPick{"tangentPick", "Tangent to", "", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE};
-            tangentPick.secondary = true;
-            tangentPick.hidden = true;  // (a row's pick: the next face or edge clicked)
-            p->addField(tangent, tangentPick);
-            // Per contour edge, "support index:strength" (-1: none): the table's rows (journal, Update, agents).
-            p->addText(tangent, "tangentRows", "Rows", "");
-            p->hideValue("tangentRows");
-            p->addField(p->addTab("Points"), pointsList);
-            p->setTabCarry({"edges", "contour"});  // (Edges <-> Tangent: the same edges kept)
-            myTangentChoices.clear();
-            myTangentRowsWritten.clear();
-            myTangentSupportsWritten.clear();
-            myTangentRowKeys.clear();
-            myTangentGlow.Nullify();
-            myTangentPickRow = -1;
-            myTangentPickError.clear();
-            myTangentTable = new QTableWidget(0, 3);
-            myTangentTable->setObjectName("tangentTo");
-            myTangentTable->setHorizontalHeaderLabels({"Edge", "Tangent to", "Strength"});
-            myTangentTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-            myTangentTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-            myTangentTable->setSelectionMode(QAbstractItemView::NoSelection);
-            myTangentTable->verticalHeader()->hide();
-            myTangentTable->setMinimumHeight(myTangentTable->verticalHeader()->defaultSectionSize() * 5);
-            p->addRow(tangent, QString(), myTangentTable);
-            // On a face (issue 119): its surface, bounded by new contours (edges / wires; not exactly on it: projected).
-            const int onFace = p->addTab("On a face");
-            p->addField(onFace, single("surfaceFace", "Face", "click the face (its surface)", TopAbs_FACE));
-            p->addField(onFace, {"boundary", "Contour", "click edges or wires (closed; several: holes)", K::List,
-                                 {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+        case Op::Face:
+            setupOpFace(os);
             break;
-        }
         case Op::Shell:
         case Op::Solid:
-            p->addField(-1, {"faces", "Faces", "click faces", K::List, {TopAbs_FACE, TopAbs_SHELL},
-                             TopAbs_FACE});
-            if (op == Op::Shell) {
-                p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
-                p->addNote(-1, "pieces");
-            }
+            setupOpShell(os);
             break;
         case Op::CompSolid:
-            p->addField(-1, {"solids", "Solids", "click solids", K::List, {TopAbs_SOLID, TopAbs_COMPSOLID},
-                             TopAbs_SOLID});
-            p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
-            p->addNote(-1, "pieces");
+            setupOpCompSolid(os);
             break;
         case Op::Compound:
-            p->addField(-1, {"shapes", "Shapes", "click the shapes", K::List, {}, userMode, true});
+            setupOpCompound(os);
             break;
         case Op::Block:
-            p->addField(-1, single("bottom", "Bottom", "click a quadrangular face", TopAbs_FACE));
-            p->addField(-1, single("top", "Top", "click the facing quadrangle", TopAbs_FACE));
+            setupOpBlock(os);
             break;
         case Op::Filling:
-            // Only edges / wires themselves: a bigger shape (a solid, a shell...) never gives all its edges (issue 170).
-            p->addField(p->addTab("Edges"), {"edges", "Profiles", "click edges (in order)", K::List,
-                                             {TopAbs_EDGE}, TopAbs_EDGE, false, false});
-            p->addField(p->addTab("Wires"), {"wires", "Profiles", "click wires (in order)", K::List,
-                                             {TopAbs_WIRE}, TopAbs_SHAPE, false, false});
-            p->addOption(-1, "broken",
-                         "A surface between each pair of profiles (otherwise one surface "
-                         "through all of them)");
-            {  // Guides (a surface loft): curves the surface follows, from profile to profile
-                F guides{"guides", "Guides", "optional: curves the surface follows", K::List, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE};
-                guides.secondary = true;
-                p->addField(-1, guides);
-            }
-            for (F f : {single("startTangent", "Tangent at start", "optional: a face along the first profile", TopAbs_FACE),
-                        single("endTangent", "Tangent at end", "optional: a face along the last profile", TopAbs_FACE)}) {
-                f.secondary = true;
-                p->addField(-1, f);
-            }
+            setupOpFilling(os);
             break;
         case Op::Revolution:
-            p->addField(-1, shapesField("click the shapes to revolve"));
-            {  // the same two tabs as the rotation (wheel: 1°, Ctrl: 10°)
-                const int axis = p->addTab("Axis");
-                p->addField(axis, single("axis", "Axis", "click a straight edge", TopAbs_EDGE));
-                p->addNumber(axis, "axisAngle", "Angle (°)", 0, -360, 360, 3, 1);
-                const int typed = p->addTab("Point + direction");
-                p->addField(typed, single("point", "Point", "click a point", TopAbs_VERTEX));
-                p->addNumber(typed, "dirX", "DX", 0, -1e6, 1e6, 3, 1);
-                p->addNumber(typed, "dirY", "DY", 0, -1e6, 1e6, 3, 1);
-                p->addNumber(typed, "dirZ", "DZ", 1, -1e6, 1e6, 3, 1);
-                p->addNumber(typed, "dirAngle", "Angle (°)", 0, -360, 360, 3, 1);
-            }
-            p->addOption(-1, "bothSides", "Both sides");
-            // Pitch: the distance along the axis per turn (0: a plain revolution); the angle gives the
-            // turns (720: two), its sign the hand (the former Helical extrusion).
-            p->addNumber(-1, "pitch", "Pitch (per turn)", 0, -1e9, 1e9, 4, prim::baseSize() / 20);
-            // Like the extrusion: the section scaled to this factor at the end, and turning about its own
-            // center by this angle in all (both linear along the revolution).
-            p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
-            p->addNumber(-1, "turn", "Turning (°)", 0, -1e9, 1e9, 3, 5);
+            setupOpRevolution(os);
             break;
         case Op::Extrusion:
-            p->addField(-1, shapesField("click the shapes to extrude"));
-            p->addOption(-1, "bothSides", "Both sides");
-            // The section scaled along the way: the factor reached at the end of the extrusion
-            // (1: straight, below 1: narrowing, above 1: widening), linear in between.
-            p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
-            // Turning about the extrusion axis by this angle in all: by default the end section turned and
-            // joined to the start by straight lines (issue 145); "Continuous" = at a constant rate (720: two turns).
-            p->addNumberAndOption(-1, "turn", "Turning (°)", 0, 5, "continuousTurn", "Continuous");
-            vectorTabs(p);
-            {  // each face along its own normal (no vector to pick)
-                const int normal = p->addTab("Normal");
-                p->addNumber(normal, "normalDistance", "Distance", 0, -1e6, 1e6, 3, 1);
-            }
-            {  // along a path of edges (the former Sweep); the section turns with it unless kept
-                const int path = p->addTab("Along path");
-                p->addField(path, {"path", "Path", "click the path (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
-                                   TopAbs_EDGE});
-                p->addOption(path, "keepOrientation", "Keep orientation");
-                {  // a guide (optional): the section follows it, and touches it all along (scaled) if asked
-                    F guide{"guide", "Guide", "optional: a curve the section follows", K::Single, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE};
-                    guide.secondary = true;
-                    p->addField(path, guide);
-                }
-                p->addOption(path, "scaleToGuide", "The section touches the guide (scaled)");
-            }
+            setupOpExtrusion(os);
             break;
-        case Op::Fillet: {  // in place; a radius for all, or along each contour
-            // (points too: a planar face's corners, a planar wire's junctions, rounded in 2D)
-            p->addField(-1, F{"shape", "Shape", "click the object", K::Single, {}, TopAbs_SHAPE, false, false, true});  // the object first
-            {
-                OpPanel::FieldSpec edges{"edges", "Edges", "click the edges (or points) to round", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true};
-                edges.explodeInto = cornersOrEdges;  // (a flat object: its corners, 2D; otherwise its edges)
-                p->addField(-1, edges);
-            }
-            const int uniform = p->addTab("Uniform radius");
-            p->addNumber(uniform, "radius", "Radius", prim::baseSize() / 10, 1e-9, 1e9, 4, prim::baseSize() / 100);
-            const int variable = p->addTab("Variable radius");
-            p->addNumber(-1, "scale", "OCC factor", filletScale(), 1e-9, 1e9, 4, 10);
-            myFilletTables = new QWidget;
-            new QVBoxLayout(myFilletTables);
-            myFilletTables->layout()->setContentsMargins(0, 0, 0, 0);
-            p->addWidget(variable, myFilletTables);
-            myFilletKeys.clear();
-            myFilletRows.clear();
-            myFilletEdited.clear();
-            myContourRestore = QJsonArray();
+        case Op::Fillet:
+            setupOpFillet(os);
             break;
-        }
-        case Op::Chamfer: {  // in place; a table per contour: one distance, two, or distance and angle
-            p->addField(-1, F{"shape", "Shape", "click the object", K::Single, {}, TopAbs_SHAPE, false, false, true});  // the object first
-            {
-                OpPanel::FieldSpec edges{"edges", "Edges", "click the edges (or points) to chamfer", K::Set, {TopAbs_EDGE, TopAbs_VERTEX}, TopAbs_EDGE, true};
-                edges.explodeInto = cornersOrEdges;  // (a flat object: its corners, 2D; otherwise its edges)
-                p->addField(-1, edges);
-            }
-            const int tabs[3] = {p->addTab("Symmetric"), p->addTab("Two distances"), p->addTab("Distance and angle")};
-            for (int k = 0; k < 3; ++k) {
-                myChamferSides[k] = new QWidget;
-                new QVBoxLayout(myChamferSides[k]);
-                myChamferSides[k]->layout()->setContentsMargins(0, 0, 0, 0);
-                p->addWidget(tabs[k], myChamferSides[k]);
-            }
-            const QString d = NumberEdit::format(prim::baseSize() / 10), half = NumberEdit::format(prim::baseSize() / 20);
-            myChamferLast = {d, d, half, d, "45", false};
-            p->addNumber(-1, "scale", "OCC factor", filletScale(), 1e-9, 1e9, 4, 10);
-            myFilletKeys.clear();
-            myChamferValues.clear();
-            myContourRestore = QJsonArray();
+        case Op::Chamfer:
+            setupOpChamfer(os);
             break;
-        }
-        case Op::Curvature: {  // an analysis, drawn while the panel is open: combs, normals, a color map
-            p->addField(-1, {"shapes", "Shapes", "click the edges / faces (or objects)", K::Set, {}, userMode, true, false});
-            const int combs = p->addTab("Combs");
-            p->addInteger(combs, "teeth", "Nb. teeth", 40);
-            p->addNumber(combs, "combScale", "Size", 1, 0, 1e9, 3, 0.1);
-            p->addInteger(combs, "isoU", "Nb. U", 0);  // faces: combs on that many isolines too
-            p->addInteger(combs, "isoV", "Nb. V", 0);
-            const int normals = p->addTab("Normals");
-            p->addInteger(normals, "normalCount", "Per face", 8);
-            p->addNumber(normals, "normalLength", "Size", 0.05, 0, 1e9, 3, 0.01);
-            const int colors = p->addTab("Color map");
-            p->addChoice(colors, "measure", "Curvature", {"Mean", "Gaussian", "Largest", "Smallest radius"});
-            p->addChoice(colors, "colormap", "Colors", {"Cool to warm", "Rainbow", "Viridis"});
+        case Op::Curvature:
+            setupOpCurvature(os);
             break;
-        }
-        case Op::Flange:  // in place: a flange bent along a straight edge of a plate
-            p->addField(-1, single("edge", "Edge", "click a straight edge of a plate's face", TopAbs_EDGE));
-            p->addNumber(-1, "length", "Length", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
-            p->addNumber(-1, "angle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
-            p->addNumber(-1, "radius", "Radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addOption(-1, "down", "Reverse");
+        case Op::Flange:
+            setupOpFlange(os);
             break;
-        case Op::Hole: {  // in place: holes drilled into a planar face (simple, counterbore, countersink)
-            p->addField(-1, single("face", "Face", "click the planar face to drill", TopAbs_FACE));
-            p->addField(-1, F{"points", "Points", "click the points (vertices) where the holes go", K::Set, {TopAbs_VERTEX}, TopAbs_VERTEX});
-            const int simple = p->addTab("Simple");
-            (void)simple;
-            const int counterbore = p->addTab("Counterbore");
-            p->addNumber(counterbore, "cbDiameter", "Head diameter", prim::baseSize() / 5, -1e12, 1e12, 6, prim::baseSize() / 50);
-            p->addNumber(counterbore, "cbDepth", "Head depth", prim::baseSize() / 20, -1e12, 1e12, 6, prim::baseSize() / 100);
-            const int countersink = p->addTab("Countersink");
-            p->addNumber(countersink, "csDiameter", "Head diameter", prim::baseSize() / 5, -1e12, 1e12, 6, prim::baseSize() / 50);
-            p->addNumber(countersink, "csAngle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
-            p->addNumber(-1, "diameter", "Diameter", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "depth", "Depth", 0, -1e12, 1e12, 6, prim::baseSize() / 20);
+        case Op::Hole:
+            setupOpHole(os);
             break;
-        }
-        case Op::Text:  // a text's letters (faces or outlines) on a plane
-            p->addText(-1, "text", "Text", "Cadeos");
-            p->addChoice(-1, "font", "Font", {"Liberation Sans", "Liberation Sans Bold", "Liberation Serif", "Liberation Serif Bold",
-                                              "Liberation Mono", "Liberation Mono Bold", "DejaVu Sans", "DejaVu Sans Bold"});
-            p->addNumber(-1, "size", "Size", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
-            p->addField(-1, single("at", "Position", "origin", TopAbs_VERTEX));
-            p->addField(-1, single("plane", "Plane", "XY", TopAbs_FACE));
-            p->addOption(-1, "filled", "Filled", true);
-            p->setPrimary({"text"});
+        case Op::Text:
+            setupOpText(os);
             break;
-        case Op::Taper:  // in place: faces tapered about a neutral plane (a draft for molds)
-            p->addField(-1, F{"shape", "Shape", "click the object", K::Single, {}, TopAbs_SHAPE, false, false, true});
-            {
-                F neutral = single("neutral", "Neutral plane", "click a planar face", TopAbs_FACE);
-                neutral.primary = true;
-                p->addField(-1, neutral);
-            }
-            p->addField(-1, F{"faces", "Faces", "click the faces to taper", K::Set, {TopAbs_FACE}, TopAbs_FACE, false, false, true});
-            p->addField(-1, single("pull", "Pull direction", "Z", TopAbs_EDGE));
-            p->addNumber(-1, "angle", "Angle (\u00b0)", 3, -1e12, 1e12, 6, 0.5);
+        case Op::Taper:
+            setupOpTaper(os);
             break;
-        case Op::Thread:  // in place: a real thread cut into a shaft or a hole
-            p->addField(-1, single("face", "Face", "click a cylindrical face (a shaft or a hole)", TopAbs_FACE));
-            p->addNumber(-1, "pitch", "Pitch", prim::baseSize() / 20, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "depth", "Depth (0: ISO)", 0, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "angle", "Angle (\u00b0)", 60, -1e12, 1e12, 6, 5);
-            p->addNumber(-1, "width", "Width", 0, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "length", "Length", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
-            p->addOption(-1, "leftHanded", "Left-handed");
+        case Op::Thread:
+            setupOpThread(os);
             break;
-        case Op::Gear: {  // involute teeth on a pitch circle (Gear) or on a planar face (Rack)
-            const int gearTab = p->addTab("Gear");
-            p->addField(gearTab, F{"face", "Circle", "click a circle, a disk or a cylindrical face (its pitch circle)", K::Single,
-                                   {TopAbs_EDGE, TopAbs_FACE}, TopAbs_FACE});
-            p->addInteger(gearTab, "teeth", "Teeth", 20);
-            p->addNumber(gearTab, "helix", "Helix angle (\u00b0)", 0, -1e12, 1e12, 6, 5);
-            p->addNumber(gearTab, "length", "Length", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
-            const int rackTab = p->addTab("Rack");
-            p->addField(rackTab, single("rackFace", "Face", "click the planar face (its pitch line)", TopAbs_FACE));
-            p->addField(rackTab, F{"along", "Direction", "optional: a straight edge along the teeth row", K::Single, {TopAbs_EDGE}, TopAbs_EDGE});
-            p->addNumber(rackTab, "module", "Module", prim::baseSize() / 20, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "pressure", "Pressure angle (\u00b0)", 20, -1e12, 1e12, 6, 1);
-            p->addNumber(-1, "addendum", "Addendum", 1, -1e12, 1e12, 6, 0.05);
-            p->addNumber(-1, "dedendum", "Dedendum", 1.25, -1e12, 1e12, 6, 0.05);
-            p->addNumber(-1, "shift", "Profile shift", 0, -1e12, 1e12, 6, 0.05);
-            p->addNumber(-1, "backlash", "Backlash", 0, -1e12, 1e12, 6, prim::baseSize() / 1000);
+        case Op::Gear:
+            setupOpGear(os);
             break;
-        }
-        case Op::Hollow:  // in place: a solid hollowed out, faces left open
-            p->addField(-1, single("solid", "Solid", "click the solid", TopAbs_SOLID));
-            p->addField(-1, F{"open", "Open faces", "optional: click the faces to leave open", K::Set, {TopAbs_FACE}, TopAbs_FACE});
-            p->addNumber(-1, "thickness", "Thickness", prim::baseSize() / 20, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addOption(-1, "outward", "Outward");
+        case Op::Hollow:
+            setupOpHollow(os);
             break;
-        case Op::Bend:  // in place: the plate bent along a line lying on its face
-            p->addField(-1, single("plate", "Plate", "click the plate", TopAbs_SOLID));
-            p->addField(-1, single("line", "Line", "click a straight line on the plate's face (a sketch's...)", TopAbs_EDGE));
-            p->addNumber(-1, "angle", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
-            p->addNumber(-1, "radius", "Radius", prim::baseSize() / 50, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "k", "K-factor", 0.5, -1e12, 1e12, 6, 0.05);
-            p->addOption(-1, "down", "Reverse");
-            p->addOption(-1, "otherSide", "Other side");
+        case Op::Bend:
+            setupOpBend(os);
             break;
-        case Op::Unfold:  // a new object: the plate laid flat
-            p->addField(-1, single("base", "Fixed face", "click the planar face that stays in place", TopAbs_FACE));
-            p->addNumber(-1, "k", "K-factor", 0.5, -1e12, 1e12, 6, 0.05);
+        case Op::Unfold:
+            setupOpUnfold(os);
             break;
-        case Op::Mate: {  // a mate between two parts (sub-shapes of each); Fix: one part
-            // Any sub-shape (a face, an edge, a vertex: the selection modes), or a whole part (Fix).
-            p->addField(-1, F{"first", "First", "click a face, an edge or a vertex of a part (it stays)", K::Single, {}, TopAbs_FACE});
-            p->addField(-1, F{"second", "Second", "click one of another part (it moves)", K::Single, {}, TopAbs_FACE});
-            p->addChoice(-1, "kind", "Mate", {"Coincident", "Parallel", "Perpendicular", "Concentric", "Distance", "Angle", "Fix"});
-            if (myMateKind >= 0) {  // (a mate kind's own button)
-                QString ignored;
-                p->setValues(QJsonObject{{"kind", myMateKind}}, &ignored);
-                myMateKind = -1;
-            }
-            p->addNumber(-1, "value", "Value", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
-            p->addOption(-1, "flip", "Flip (aligned / the other side)");
+        case Op::Mate:
+            setupOpMate(os);
             break;
-        }
-        // A mate's own operation: only what that kind asks (the fields keep the names first, second, value, flip).
         case Op::MateCoincident:
         case Op::MateParallel:
         case Op::MatePerpendicular:
         case Op::MateConcentric:
         case Op::MateDistance:
         case Op::MateAngle:
-            // (first the shape placed, then what places it; saved as before: "first" = the reference)
-            p->addField(-1, F{"second", "Shape", "face, edge or vertex", K::Single, {}, TopAbs_FACE});
-            p->addField(-1, F{"first", "Reference", "face, edge or vertex of another part", K::Single, {}, TopAbs_FACE});
-            if (op == Op::MateDistance) p->addNumber(-1, "value", "Distance", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 10);
-            if (op == Op::MateAngle) p->addNumber(-1, "value", "Angle (\u00b0)", 90, -1e12, 1e12, 6, 5);
-            if (op != Op::MatePerpendicular) p->addOption(-1, "flip", op == Op::MateDistance ? "Other side" : "Flip");
-            p->setPrimary({"value"});
+            setupOpMateCoincident(os);
             break;
         case Op::MateFix:
-            p->addField(-1, partsField("first", "Part"));
+            setupOpMateFix(os);
             break;
-        // Joints: the part (whole), then what of another part it moves about (an axis, a direction, a plane, a point);
-        // the position between them when made is kept, but for the joint's motion.
         case Op::JointRigid:
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, F{"first", "Reference", "optional: the first one", K::Single, {}, TopAbs_SHAPE});
+            setupOpJointRigid(os);
             break;
         case Op::JointRevolute:
         case Op::JointCylindrical:
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            setupOpJointRevolute(os);
             break;
         case Op::JointSlider:
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, single("first", "Direction", "straight edge", TopAbs_EDGE));
+            setupOpJointSlider(os);
             break;
         case Op::JointPlanar:
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, single("first", "Plane", "planar face", TopAbs_FACE));
+            setupOpJointPlanar(os);
             break;
         case Op::JointBall:
         case Op::JointPin:
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, F{"first", "Point", "vertex or sphere", K::Single, {TopAbs_VERTEX, TopAbs_FACE}, TopAbs_VERTEX});
-            if (op == Op::JointPin)
-                p->addField(-1, F{"pin", "Pin", "straight edge, circle or cylinder", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_EDGE});
+            setupOpJointBall(os);
             break;
         case Op::JointHelical:
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
-            p->addNumber(-1, "value", "Pitch", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->setPrimary({"value"});
+            setupOpJointHelical(os);
             break;
         case Op::JointPoint:
         case Op::JointLine:
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, single("first", "Plane", "planar face", TopAbs_FACE));
-            if (op == Op::JointLine) p->addField(-1, single("line", "Line", "straight edge of the part", TopAbs_EDGE));
+            setupOpJointPoint(os);
             break;
         case Op::JointSphereCylinder:
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, F{"first", "Axis", "cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
+            setupOpJointSphereCylinder(os);
             break;
-        case Op::MateGear:  // two gears: the second turns by -ratio x the first's turn
-            p->addField(-1, F{"first", "Gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
-            p->addField(-1, F{"second", "Other gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
-            p->addNumber(-1, "value", "Ratio", 1, -1e12, 1e12, 6, 0.1);
-            p->addOption(-1, "flip", "Same way");
-            p->setPrimary({"value"});
+        case Op::MateGear:
+            setupOpMateGear(os);
             break;
-        case Op::MateRack:  // a gear and a rack: the rack slides by radius x the gear's turn
-            p->addField(-1, F{"first", "Gear", "click its axis: a cylinder, a circle or a straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
-            p->addField(-1, single("second", "Rack", "click a straight edge of the rack along its motion", TopAbs_EDGE));
-            p->addNumber(-1, "value", "Radius", prim::baseSize() / 2, -1e12, 1e12, 6, prim::baseSize() / 20);
-            p->addOption(-1, "flip", "Other way");
-            p->setPrimary({"value"});
+        case Op::MateRack:
+            setupOpMateRack(os);
             break;
-        case Op::Touch:  // a part along its only freedom until its shape touches another's
-            myDragNow.clear();
-            myDragStart.clear();
-            p->addField(-1, F{"shape", "Shape", "face, edge or vertex of the part to move", K::Single, {}, TopAbs_FACE});
-            p->addField(-1, F{"target", "Target", "face, edge or vertex of another part", K::Single, {}, TopAbs_FACE});
+        case Op::Touch:
+            setupOpTouch(os);
             break;
-        case Op::MateBelt:  // a piece carried along a path by a wheel (a belt, a chain)
-            p->addField(-1, partsField("second", "Shape"));
-            p->addField(-1, F{"first", "Wheel", "its axis: cylinder, circle or straight edge", K::Single, {TopAbs_FACE, TopAbs_EDGE}, TopAbs_FACE});
-            p->addField(-1, F{"path", "Path", "wire or edge", K::Single, {TopAbs_WIRE, TopAbs_EDGE}, TopAbs_SHAPE});
-            p->addNumber(-1, "value", "Radius", prim::baseSize() / 10, -1e12, 1e12, 6, prim::baseSize() / 100);
-            p->addOption(-1, "flip", "Other way");
-            p->setPrimary({"value"});
+        case Op::MateBelt:
+            setupOpMateBelt(os);
             break;
-        case Op::AssemblyDrag:  // parts dragged with the mouse, the assembly following (nothing to fill)
-            myDragStart.clear();
-            myDragNow.clear();
-            myDragPart = 0;
+        case Op::AssemblyDrag:
+            setupOpAssemblyDrag(os);
             break;
         case Op::MotorRotation:
-        case Op::MotorTranslation:  // a motion imposed on a part, a function of the time t (seconds)
-            p->addField(-1, F{"first", "Part", "optional with a joint: the part it moves", K::Single, {}, TopAbs_FACE});
-            if (op == Op::MotorRotation) {
-                p->addField(-1, F{"axis", "Axis", "click a revolute joint (tree), or a straight edge, a circle, a cylinder", K::Single,
-                                  {TopAbs_EDGE, TopAbs_FACE, TopAbs_COMPOUND}, TopAbs_EDGE});
-                p->addText(-1, "law", "Angle(t) (\u00b0)", "36*t");
-            } else {
-                p->addField(-1, F{"axis", "Direction", "click a slider joint (tree), or a straight edge", K::Single,
-                                  {TopAbs_EDGE, TopAbs_COMPOUND}, TopAbs_EDGE});
-                p->addText(-1, "law", "Distance(t)", QString::number(prim::baseSize() / 10) + "*t");
-            }
-            p->addOption(-1, "active", "Active", true);
+        case Op::MotorTranslation:
+            setupOpMotorRotation(os);
             break;
-        case Op::AssemblyPlay: {  // the motors along time: Time, Speed, Reset / Backward / Pause / Play
-            myDragNow.clear();
-            myDragStart.clear();
-            myPlayDirection = 0;
-            p->addNumber(-1, "time", "Time (s)", 0, -1e12, 1e12, 6, 0.1);
-            p->addNumber(-1, "speed", "Speed", 1, -1e12, 1e12, 6, 0.1);
-            p->setPrimary({"time"});
-            auto* row = new QWidget;
-            auto* h = new QHBoxLayout(row);
-            h->setContentsMargins(0, 0, 0, 0);
-            auto button = [&](pixelicons::Icon icon, const QString& tip, int direction, bool reset) {
-                auto* b = new QToolButton;
-                b->setIcon(icons::pixel(int(icon)));
-                b->setToolTip(tip);
-                b->setIconSize(QSize(22, 22));
-                connect(b, &QToolButton::clicked, this, [this, direction, reset] {
-                    if (!myOpPanel) return;
-                    if (reset) {
-                        myPlayDirection = 0;
-                        QString ignored;
-                        myOpPanel->setValues(QJsonObject{{"time", 0}}, &ignored);
-                        updateOp();
-                        return;
-                    }
-                    myPlayDirection = direction;
-                    myPlayClock.restart();
-                    if (!myPlayTimer) {
-                        myPlayTimer = new QTimer(this);
-                        myPlayTimer->setInterval(30);
-                        connect(myPlayTimer, &QTimer::timeout, this, [this] {
-                            if (myOp != Op::AssemblyPlay || !myOpPanel || myPlayDirection == 0) {
-                                myPlayTimer->stop();
-                                return;
-                            }
-                            const double dt = myPlayClock.restart() / 1000.0;
-                            const double t = myOpPanel->number("time") + myPlayDirection * myOpPanel->number("speed") * dt;
-                            QString ignored;
-                            myOpPanel->setValues(QJsonObject{{"time", QString::number(t, 'f', 3)}}, &ignored);
-                            updateOpNow();
-                        });
-                    }
-                    if (direction != 0) myPlayTimer->start();
-                    else myPlayTimer->stop();
-                });
-                h->addWidget(b);
-            };
-            button(pixelicons::Icon::TimeReset, "Reset (time 0)", 0, true);
-            button(pixelicons::Icon::TimeBackward, "Backward", -1, false);
-            button(pixelicons::Icon::TimePause, "Pause", 0, false);
-            button(pixelicons::Icon::TimePlay, "Play", 1, false);
-            h->addStretch();
-            p->addWidget(-1, row);
+        case Op::AssemblyPlay:
+            setupOpAssemblyPlay(os);
             break;
-        }
-        case Op::Extend:  // a face extended beyond one of its sides, tangent or with its curvature
-            p->addField(-1, single("face", "Face", "click the face to extend", TopAbs_FACE));
-            p->addField(-1, single("edge", "Side", "click the edge of the side to extend", TopAbs_EDGE));
-            p->addNumber(-1, "length", "Length", prim::baseSize() / 4, 0, 1e12, 6, prim::baseSize() / 20);
-            p->addChoice(-1, "continuity", "Continuity", {"The same surface", "Curvature (G2)", "Tangent (G1)"});
+        case Op::Extend:
+            setupOpExtend(os);
             break;
-        case Op::FitSurface:  // a surface fitted to points: vertices, point clouds, imported meshes
-            p->addField(-1, {"points", "Points", "click the points, point clouds or imported meshes", K::Set, {}, userMode, true, false});
-            p->addInteger(-1, "grid", "Grid", 10);  // (20 diverged on the user's points)
-            p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-3, 0, 1e9, 6, prim::baseSize() * 1e-3);
+        case Op::FitSurface:
+            setupOpFitSurface(os);
             break;
-        case Op::Deform: {  // a face pulled at points (its control points moved as little as they can)
-            p->addField(-1, single("face", "Face", "click the face to deform", TopAbs_FACE));
-            p->addField(-1, {"points", "Pulled points", "click points on the face (G: made on the fly)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
-            p->addOption(-1, "keepBorder", "Keep its border", true);
-            p->addInteger(-1, "detail", "Detail", 4);
-            p->addNumberAndOption(-1, "radius", "Radius", 0, 0.05, "radiusRelative", "Relative", true);
-            myPulls.clear();
-            myPullTableKey.clear();
-            myPullTable = new QTableWidget(0, 5);
-            myPullTable->setObjectName("pulls");
-            myPullTable->setHorizontalHeaderLabels({"Point", "Along normal", "DX", "DY", "DZ"});
-            myPullTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-            myPullTable->verticalHeader()->hide();
-            myPullTable->setMinimumHeight(myPullTable->verticalHeader()->defaultSectionSize() * 5);
-            connect(myPullTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
-                if (!item || item->column() < 1 || item->row() >= int(myPulls.size())) return;
-                double v = 0;
-                if (!NumberEdit::evaluate(item->text(), v)) return;
-                Pull& pull = myPulls[size_t(item->row())];
-                (item->column() == 1 ? pull.normal : item->column() == 2 ? pull.dx : item->column() == 3 ? pull.dy : pull.dz) = v;
-                QTimer::singleShot(0, this, [this] {
-                    if (myOp == Op::Deform && myOpPanel) updateOp();
-                });
-            });
-            p->addRow(-1, QString(), myPullTable, "pullTable");
+        case Op::Deform:
+            setupOpDeform(os);
             break;
-        }
-        case Op::Blend:  // between an edge on a face and an edge on another: tangent (G1) or curvature-continuous (G2)
-            p->addField(-1, single("edge1", "Edge 1", "click an edge on the first face", TopAbs_EDGE));
-            p->addField(-1, single("face1", "Face 1", "click the first face", TopAbs_FACE));
-            p->addField(-1, single("edge2", "Edge 2", "click an edge on the second face", TopAbs_EDGE));
-            p->addField(-1, single("face2", "Face 2", "click the second face", TopAbs_FACE));
-            p->addChoice(-1, "continuity", "Continuity", {"Curvature (G2)", "Tangent (G1)"});
-            p->addNumber(-1, "tension1", "Tension 1", 1, 0, 1e6, 3, 0.1);
-            p->addNumber(-1, "tension2", "Tension 2", 1, 0, 1e6, 3, 0.1);
+        case Op::Blend:
+            setupOpBlend(os);
             break;
-        case Op::Ruled: {  // a band along edges on a face: normal, tangent or at an angle to it
-            p->addField(-1, {"edges", "Edges", "click the edges (on the face)", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
-            p->addField(-1, single("face", "Face", "click the face they lie on", TopAbs_FACE));
-            p->addTab("Normal");
-            p->addTab("Tangent");
-            const int angled = p->addTab("Angle");
-            p->addNumber(angled, "angle", "Angle from the face (\u00b0)", 45, -180, 180, 3, 5);
-            p->addNumber(-1, "length", "Length", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
-            p->addOption(-1, "flip", "The other side");
-            p->addOption(-1, "bothSides", "Both sides");
+        case Op::Ruled:
+            setupOpRuled(os);
             break;
-        }
-        case Op::Draft: {  // the faces colored by their draft angle for a pull direction (molds)
-            p->addField(-1, {"shapes", "Shapes", "click the faces (or objects)", K::Set, {}, userMode, true, false});
-            F direction = single("direction", "Pull direction", "optional: an edge (default: the values)", TopAbs_EDGE);
-            direction.secondary = true;
-            p->addField(-1, direction);
-            p->addNumber(-1, "dirX", "DX", 0, -1e12, 1e12, 6, 1);
-            p->addNumber(-1, "dirY", "DY", 0, -1e12, 1e12, 6, 1);
-            p->addNumber(-1, "dirZ", "DZ", 1, -1e12, 1e12, 6, 1);
-            p->addNumber(-1, "minDraft", "Draft at least (\u00b0)", 1, 0, 90, 3, 0.5);
+        case Op::Draft:
+            setupOpDraft(os);
             break;
-        }
-        case Op::Explode:  // copies of the parts moved away from the assembly's center (a folder of them)
-            p->addField(-1, {"shapes", "Shapes", "click the parts (a folder: its parts)", K::Set, {}, userMode, true, false});
-            p->addNumber(-1, "factor", "Spread", 2, -1e12, 1e12, 6, 0.25);
-            p->addField(-1, single("along", "Along", "every direction", TopAbs_EDGE));
+        case Op::Explode:
+            setupOpExplode(os);
             break;
-        case Op::MassProps:  // mass, center of mass, principal moments of inertia (the axes drawn while open)
-            p->addField(-1, {"shapes", "Shapes", "click the objects (together: one body)", K::Set, {}, userMode, true, false});
-            p->addNumber(-1, "density", "Density", 1, -1e12, 1e12, 6, 0.1);
+        case Op::MassProps:
+            setupOpMassProps(os);
             break;
-        case Op::Interference:  // the parts that overlap, two by two: their common volumes, drawn while open
-            p->addField(-1, {"shapes", "Shapes", "click the parts (a folder: its parts)", K::Set, {}, userMode, true, false});
+        case Op::Interference:
+            setupOpInterference(os);
             break;
-        case Op::Continuity:  // across the edges shared by two faces: G0, G1, G2 measured, drawn while open
-            p->addField(-1, {"shapes", "Shapes", "click the objects (all their shared edges) or edges", K::Set, {}, userMode, true, false});
-            p->addInteger(-1, "samples", "Samples per edge", 20);
-            p->addNumber(-1, "gapTolerance", "G0: gap at most", prim::baseSize() * 1e-5, 0, 1e9, 8, prim::baseSize() * 1e-5);
-            p->addNumber(-1, "angleTolerance", "G1: angle at most (\u00b0)", 0.5, 0, 180, 3, 0.1);
-            p->addNumber(-1, "curvatureTolerance", "G2: curvature jump at most (%)", 10, 0, 1e9, 2, 1);
-            p->addChoice(-1, "measure", "Colors by", {"Angle", "Curvature jump", "Gap"});
-            p->addChoice(-1, "colormap", "Colors", {"Cool to warm", "Rainbow", "Viridis"});
+        case Op::Continuity:
+            setupOpContinuity(os);
             break;
-        case Op::MergeFaces:  // each object: its faces on one surface made one (in place, or a copy)
-            p->addField(-1, {"shapes", "Shapes", "click the objects", K::Set, {}, userMode, true});
-            p->addOption(-1, "mergeEdges", "Merge edges too (those on one curve)", true);
+        case Op::MergeFaces:
+            setupOpMergeFaces(os);
             break;
-        case Op::Sew:  // one object: sewn in place (or a copy); several: a new object, the inputs kept
-            p->addField(-1, {"shapes", "Shapes", "click the objects to sew", K::Set, {}, userMode, true});
-            p->addNumber(-1, "tolerance", "Tolerance", prim::baseSize() * 1e-6, 0, 1e9, 6, prim::baseSize() * 1e-6);
-            p->addOption(-1, "nonManifold", "Non-manifold");
-            p->addNote(-1, "report");
+        case Op::Sew:
+            setupOpSew(os);
             break;
-        case Op::Split:  // whole objects, or some of their sub-shapes only
-            p->addField(-1, {"shapes", "Shapes", "click the objects (or sub-shapes) to split", K::Set, {},
-                             userMode, true});
-            p->addField(p->addTab("With tools"), {"tools", "Tools", "click the cutting shapes", K::Set, {}, userMode});
-            p->addTab("Between their parts");  // each compound: its shapes cut one another
+        case Op::Split:
+            setupOpSplit(os);
             break;
-        case Op::MergeEdges: {  // edges in a chain (or a wire: its edges) made one edge (issue 204); faces on one surface
-            const int edgesTab = p->addTab("Edges");
-            p->addField(edgesTab, {"edges", "Edges", "click the edges (or a wire)", K::Set, {TopAbs_EDGE}, TopAbs_EDGE});
-            p->addOption(edgesTab, "copyEdges", "Make a copy", false);  // (edges of one object: merged in place)
-            const int faces = p->addTab("Faces");
-            p->addField(faces, {"faces", "Faces", "click the faces (or objects: all of theirs)", K::Set, {TopAbs_FACE}, TopAbs_FACE});
-            p->addOption(faces, "mergeEdges", "Merge edges too (those on one curve)", true);
-            p->addOption(faces, "copy", "Make a copy", false);
+        case Op::MergeEdges:
+            setupOpMergeEdges(os);
             break;
-        }
-        case Op::Boundary:  // each shape: its boundary (free ends, boundary wires, boundary shells)
-            p->addField(-1, {"shapes", "Shapes", "click the wires / shells / compsolids", K::Set, {}, userMode, true, false});
+        case Op::Boundary:
+            setupOpBoundary(os);
             break;
-        case Op::ReverseEdges:  // edges, or whole objects / sub-shapes for all their edges
-            p->addField(-1, {"shapes", "Shapes", "click the edges / faces (or shapes: all of theirs)", K::Set, {},
-                             userMode, true, false});
+        case Op::ReverseEdges:
+            setupOpReverseEdges(os);
             break;
-        case Op::Restore:  // each edge / face: its curve / surface between relative bounds
-            p->addField(-1, {"shapes", "Shapes", "click the edges / faces", K::Set, {TopAbs_EDGE, TopAbs_FACE},
-                             userMode, true});
-            p->addNumber(-1, "uMin", "U min", 0, -1e6, 1e6, 4, 0.1);
-            p->addNumber(-1, "uMax", "U max", 1, -1e6, 1e6, 4, 0.1);
-            p->addNumber(-1, "vMin", "V min (faces)", 0, -1e6, 1e6, 4, 0.1);
-            p->addNumber(-1, "vMax", "V max (faces)", 1, -1e6, 1e6, 4, 0.1);
+        case Op::Restore:
+            setupOpRestore(os);
             break;
-        case Op::Projection: {
-            p->addField(-1, {"shapes", "Shapes", "click the vertices / edges to project", K::Set,
-                             {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE}, userMode, true});
-            const int onFace = p->addTab("On a face");
-            p->addField(onFace, single("face", "Face", "click the face", TopAbs_FACE));
-            const int onEdge = p->addTab("On an edge");
-            p->addField(onEdge, single("edge", "Edge", "click the edge (vertices only)", TopAbs_EDGE));
+        case Op::Projection:
+            setupOpProjection(os);
             break;
-        }
         case Op::Sketch:
-            p->addField(-1, single("plane", "Plane", "click a planar face", TopAbs_FACE));
-            // Optional: the origin (by default the face's center, at the middle of its parameters), the directions.
-            for (F f : {single("origin", "Origin", "optional: the face's center", TopAbs_VERTEX),
-                        single("xdir", "X direction", "optional", TopAbs_EDGE),
-                        single("ydir", "Y direction", "optional", TopAbs_EDGE)}) {
-                f.secondary = true;
-                p->addField(-1, f);
-            }
+            setupOpSketch(os);
             break;
-        case Op::CutPlane: {  // (issue 173) a plane cutting the views where it is shown
-            p->addField(-1, single("plane", "Plane", "click a planar face", TopAbs_FACE));
-            {
-                F point = single("point", "Point", "optional: the face's center", TopAbs_VERTEX);
-                point.secondary = true;
-                p->addField(-1, point);
-            }
-            p->addNumber(-1, "shift", "Shift", 0, -1e12, 1e12, 6, prim::baseSize() / 20);
-            p->addNumber(-1, "angleU", "Rotation U (°)", 0, -1e6, 1e6, 4, 5);
-            p->addNumber(-1, "angleV", "Rotation V (°)", 0, -1e6, 1e6, 4, 5);
-            p->addOption(-1, "reversed", "Reversed", false);
-            p->addOption(-1, "fill", "Fill", true);
-            // The caps: hatched (lines in model units: they follow the zoom), or plain.
-            p->addChoice(-1, "hatch", "Hatching", {"Lines", "Crossed", "Plain"});
-            p->addNumber(-1, "spacing", "Hatch spacing", prim::baseSize() / 20, 1e-12, 1e12, 6, prim::baseSize() / 100);
-            p->addNumber(-1, "hatchAngle", "Hatch angle (\u00b0)", 45, -1e6, 1e6, 4, 15);
-            {  // the hatching last used (a new cutting plane starts with it; Edit gives the plane's own)
-                auto settings = openSettings();
-                QString ignored;
-                if (settings->contains("cutPlane/hatch"))
-                    p->setValues(QJsonObject{{"hatch", settings->value("cutPlane/hatch").toString()}}, &ignored);
-                if (settings->contains("cutPlane/spacing")) p->setNumber("spacing", settings->value("cutPlane/spacing").toDouble());
-                if (settings->contains("cutPlane/hatchAngle")) p->setNumber("hatchAngle", settings->value("cutPlane/hatchAngle").toDouble());
-            }
-            auto* show = new QToolButton;
-            show->setObjectName("showCutPlane");
-            show->setIcon(icons::cutPlane());
-            show->setText("Show the plane");
-            show->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            show->setCheckable(true);
-            show->setChecked(myCutPlaneShown);
-            connect(show, &QToolButton::toggled, this, [this](bool on) {
-                myCutPlaneShown = on;
-                updateOp();
-            });
-            p->addRow(-1, QString(), show, "showCutPlane");
+        case Op::CutPlane:
+            setupOpCutPlane(os);
             break;
-        }
-        case Op::Tangent: {  // (issue 205) a unit vector along an edge: at a position along it, or at a point
-            p->addField(-1, single("edge", "Edge", "click an edge", TopAbs_EDGE));
-            const int along = p->addTab("At a position");
-            p->addNumber(along, "position", "Position (0 start, 1 end)", 0.5, -1e9, 1e9, 4, 0.1);
-            const int at = p->addTab("At a point");
-            p->addField(at, single("point", "Point", "click a point", TopAbs_VERTEX));
+        case Op::Tangent:
+            setupOpTangent(os);
             break;
-        }
-        case Op::Normal: {
-            p->addField(-1, single("face", "Face", "click a face", TopAbs_FACE));
-            p->addTab("At the center");
-            const int at = p->addTab("At a point");
-            p->addField(at, single("point", "Point", "click a point",
-                                   TopAbs_VERTEX));
+        case Op::Normal:
+            setupOpNormal(os);
             break;
-        }
-        case Op::Primitive: {
-            // Tabs: one way each of placing it (typed coordinates, clicked points or an edge), its sizes
-            // below them (common to the tabs); the clicked points secondary (O / OZ by default).
-            const double b = prim::baseSize();
-            const auto defs = prim::params(myPrimKind == PrimKind::Cone ? PrimKind::Cylinder : myPrimKind);
-            auto point = [&](int tab, const QString& name, const QString& label, bool secondary) {
-                OpPanel::FieldSpec f{name, label, "click a point", K::Single, {TopAbs_VERTEX}, TopAbs_VERTEX};
-                f.secondary = secondary;
-                p->addField(tab, f);
-            };
-            auto axisField = [&](int tab) {
-                OpPanel::FieldSpec f{"axis", "Axis", "click a straight edge", K::Single, {TopAbs_EDGE}, TopAbs_EDGE};
-                f.secondary = true;
-                p->addField(tab, f);
-            };
-            auto coordinates = [&](int tab, const QString& what) {
-                p->addNumber(tab, "x", what + " X", 0, -1e9, 1e9, 4, b / 10);
-                p->addNumber(tab, "y", what + " Y", 0, -1e9, 1e9, 4, b / 10);
-                p->addNumber(tab, "z", what + " Z", 0, -1e9, 1e9, 4, b / 10);
-            };
-            auto direction = [&](int tab) {
-                p->addNumber(tab, "dirX", "Axis DX", 0, -1e9, 1e9, 4, 1);
-                p->addNumber(tab, "dirY", "Axis DY", 0, -1e9, 1e9, 4, 1);
-                p->addNumber(tab, "dirZ", "Axis DZ", 1, -1e9, 1e9, 4, 1);
-            };
-            auto param = [&](int tab, size_t i) {
-                p->addNumber(tab, QString("p%1").arg(i), defs[i].label, defs[i].defaultValue, defs[i].minValue, 1e9, 4, b / 10);
-            };
-            if (myPrimKind == PrimKind::Vector) {  // its start and components, or two points
-                const int typed = p->addTab("Coordinates");
-                coordinates(typed, "Start");
-                for (size_t i = 0; i < 3; ++i) param(typed, i);
-                const int two = p->addTab("Two points");
-                point(two, "from", "Start", true);
-                point(two, "to", "End", false);
-                p->setPrimary({"p0", "p1", "p2"});
-                break;
-            }
-            if (myPrimKind == PrimKind::Box) {
-                const int typed = p->addTab("Coordinates");
-                coordinates(typed, "Corner");
-                for (size_t i = 0; i < 3; ++i) param(typed, i);
-                const int at = p->addTab("Point");
-                point(at, "at", "Corner", true);
-                for (size_t i = 0; i < 3; ++i) param(at, i);
-                const int corners = p->addTab("Two points");
-                point(corners, "corner1", "Corner", true);
-                point(corners, "corner2", "Opposite corner", false);
-                break;
-            }
-            if (myPrimKind == PrimKind::Sphere) {
-                coordinates(p->addTab("Coordinates"), "Center");
-                point(p->addTab("Point"), "at", "Center", true);
-                param(-1, 0);
-                p->setPrimary({"p0"});
-                break;
-            }
-            if (myPrimKind == PrimKind::Torus) {
-                const int typed = p->addTab("Coordinates");
-                coordinates(typed, "Center");
-                direction(typed);
-                const int at = p->addTab("Point + axis");
-                point(at, "at", "Center", true);
-                axisField(at);
-                param(-1, 0);
-                param(-1, 1);
-                p->setPrimary({"p0", "p1"});
-                break;
-            }
-            // Cylinder (and cone: another top radius): the height in the tabs that do not give it.
-            const int typed = p->addTab("Coordinates");
-            coordinates(typed, "Base");
-            direction(typed);
-            param(typed, 1);
-            const int at = p->addTab("Point + axis");
-            point(at, "at", "Base center", true);
-            axisField(at);
-            param(at, 1);
-            const int two = p->addTab("Two points");
-            point(two, "from", "Base center", true);
-            point(two, "to", "Top center", false);
-            const int edge = p->addTab("Edge");
-            p->addField(edge, {"edge", "Edge", "click a straight edge (base to top)", K::Single, {TopAbs_EDGE}, TopAbs_EDGE});
-            param(-1, 0);
-            // The top radius: the radius's until typed (a cylinder), another one makes a cone.
-            p->addNumber(-1, "topRadius", "Top radius", defs[0].defaultValue, 0, 1e9, 4, b / 10);
-            p->setPrimary({"p0", "p1"});
-            {
-                auto* radius = p->findChild<NumberEdit*>("p0");
-                auto* top = p->findChild<NumberEdit*>("topRadius");
-                auto typedTop = std::make_shared<bool>(false);
-                if (radius && top) {
-                    connect(top, &NumberEdit::edited, this, [typedTop] { *typedTop = true; });
-                    connect(radius, &NumberEdit::textChanged, this, [this, radius, top, typedTop] {
-                        if (*typedTop) return;
-                        bool ok = false;
-                        const double r = radius->value(&ok);
-                        if (!ok) return;
-                        {
-                            QSignalBlocker block(top);  // (not taken for a typed top radius)
-                            top->setValue(r);
-                        }
-                        if (myOpPanel) updateOp();  // computed again with it (the radius's own update read the previous one)
-                    });
-                }
-            }
+        case Op::Primitive:
+            setupOpPrimitive(os);
             break;
-        }
         case Op::Circle:
-        case Op::Disk: {
-            const int c = p->addTab("Center + radius");
-            p->addField(c, single("center", "Center", "origin", TopAbs_VERTEX));
-            p->addField(c, single("axis", "Normal", "Z", TopAbs_EDGE));
-            p->addNumber(c, "radius", "Radius", prim::baseSize() / 2, 1e-9, 1e9, 4, prim::baseSize() / 10);
-            const int t = p->addTab("Three points");
-            p->addField(t, single("p1", "Point 1", "click a point", TopAbs_VERTEX));
-            p->addField(t, single("p2", "Point 2", "click a point", TopAbs_VERTEX));
-            p->addField(t, single("p3", "Point 3", "click a point", TopAbs_VERTEX));
-            if (op == Op::Circle) p->addOption(-1, "filled", "Filled");  // a face (the former Disk)
+        case Op::Disk:
+            setupOpCircle(os);
             break;
-        }
-        case Op::Arc: {
-            const int t = p->addTab("Three points");
-            p->addField(t, single("start", "Start", "click a point", TopAbs_VERTEX));
-            p->addField(t, single("middle", "Through", "click a point on the arc", TopAbs_VERTEX));
-            p->addField(t, single("end", "End", "click a point", TopAbs_VERTEX));
-            const int c = p->addTab("Center + two points");
-            p->addField(c, single("center", "Center", "click the center", TopAbs_VERTEX));
-            p->addField(c, single("from", "Start", "click the start point", TopAbs_VERTEX));
-            p->addField(c, single("to", "Towards", "click a point giving the end direction", TopAbs_VERTEX));
+        case Op::Arc:
+            setupOpArc(os);
             break;
-        }
-        case Op::LibraryImport: {  // an entry of the library: where it goes, its public parameters
-            p->addField(-1, single("origin", "Origin", "O", TopAbs_VERTEX));
-            p->addField(-1, single("xDir", "X direction", "X", TopAbs_EDGE));
-            p->addField(-1, single("yDir", "Y direction", "Y", TopAbs_EDGE));
-            p->addText(-1, "entry", "Entry", QString());
-            p->hideValue("entry");
-            p->addText(-1, "params", "Parameters", QString());  // (the values changed, for the journal)
-            p->hideValue("params");
-            p->addText(-1, "part", "Part", QString());  // (a Part's parameters changed: its uid; it stays where it is)
-            p->hideValue("part");
-            myLibraryParamsEntry.clear();
-            myLibraryParams = new QTableWidget(0, 3);
-            myLibraryParams->setHorizontalHeaderLabels({"Parameter", "Expression", "Value"});
-            myLibraryParams->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-            myLibraryParams->verticalHeader()->hide();
-            myLibraryParams->setToolTip("An expression may use this study's parameters");
-            myLibraryParams->hide();
-            connect(myLibraryParams, &QTableWidget::cellChanged, this, [this] {
-                if (!myLibraryFilling) updateOp();
-            });
-            p->addWidget(-1, myLibraryParams);
+        case Op::LibraryImport:
+            setupOpLibraryImport(os);
             break;
-        }
-        case Op::Curve:  // a curve from its formulas, in a frame of its own
-            p->addField(-1, single("origin", "Origin", "O", TopAbs_VERTEX));
-            p->addField(-1, single("xDir", "X direction", "X", TopAbs_EDGE));
-            p->addField(-1, single("yDir", "Y direction", "Y", TopAbs_EDGE));
-            p->addText(-1, "fx", "x(t)", "t");
-            p->addText(-1, "fy", "y(t)", "0");
-            p->addText(-1, "fz", "z(t)", "0");
-            p->addNumber(-1, "t0", "t min", 0, -1e12, 1e12, 6, 0.1);
-            p->addNumber(-1, "t1", "t max", 1, -1e12, 1e12, 6, 0.1);
-            p->addInteger(-1, "points", "Points", 200);
+        case Op::Curve:
+            setupOpCurve(os);
             break;
         case Op::Ellipse:
-        case Op::EllipseArc: {
-            p->addField(-1, single("center", "Center", "origin", TopAbs_VERTEX));
-            p->addField(-1, single("axis", "Normal", "Z", TopAbs_EDGE));
-            p->addField(-1, single("xAxis", "Major direction", "X", TopAbs_EDGE));
-            p->addNumber(-1, "majorRadius", "Major radius", prim::baseSize() / 2, 0, 1e9, 4, prim::baseSize() / 10);
-            p->addNumber(-1, "minorRadius", "Minor radius", prim::baseSize() / 4, 0, 1e9, 4, prim::baseSize() / 10);
-            if (op == Op::EllipseArc) {
-                p->addNumber(-1, "startAngle", "Start angle (°)", 0, -360, 360, 3, 1);
-                p->addNumber(-1, "endAngle", "End angle (°)", 180, -360, 360, 3, 1);
-            } else {
-                p->addOption(-1, "filled", "Filled");  // a face
-            }
+        case Op::EllipseArc:
+            setupOpEllipse(os);
             break;
-        }
-        case Op::Offset: {
-            // Faces or shells (bigger shapes: their faces); later edges / wires too. Fill: the solid
-            // between the shape and its offset (later: the face or shell between edges / wires).
-            F shapes{"shapes", "Shapes", "click faces or shells", K::Set, {TopAbs_FACE, TopAbs_SHELL}, userMode, true};
-            p->addField(-1, shapes);
-            p->addNumber(-1, "distance", "Distance", prim::baseSize() / 10, -1e9, 1e9, 4, prim::baseSize() / 20);
-            p->addOption(-1, "fill", "Fill");
+        case Op::Offset:
+            setupOpOffset(os);
             break;
-        }
         case Op::Sweep:
-            p->addField(-1, shapesField("click the profiles to sweep"));
-            p->addField(-1, {"path", "Path", "click the path (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
-                             TopAbs_EDGE});
+            setupOpSweep(os);
             break;
         case Op::Helix:
-            p->addField(-1, shapesField("click the profiles"));
-            p->addField(-1, single("origin", "Origin", "origin", TopAbs_VERTEX));
-            p->addField(-1, single("axis", "Axis", "Z", TopAbs_EDGE));
-            p->addNumber(-1, "pitch", "Pitch (per turn)", prim::baseSize() / 5, -1e9, 1e9, 4, prim::baseSize() / 20);
-            p->addNumber(-1, "turns", "Turns", 3, 0, 1e6, 3, 1);
-            p->addOption(-1, "leftHanded", "Left-handed");
+            setupOpHelix(os);
             break;
-        case Op::Plane: {
-            // A square face: centered on a point, normal to a vector; or on a face
-            // (its center, its normal).
-            const int byNormal = p->addTab("Point + normal");
-            F planePoint = single("point", "Point", "origin", TopAbs_VERTEX);
-            planePoint.primary = true;  // (issue 181)
-            p->addField(byNormal, planePoint);
-            p->addField(byNormal, single("normal", "Normal", "click a straight edge", TopAbs_EDGE));
-            const int onFace = p->addTab("On a face");
-            p->addField(onFace, {"faces", "Faces", "click faces", K::Set, {TopAbs_FACE}, TopAbs_FACE});
-            const int three = p->addTab("Three points");
-            p->addField(three, single("point1", "Point 1", "click a point", TopAbs_VERTEX));
-            p->addField(three, single("point2", "Point 2", "click a point", TopAbs_VERTEX));
-            p->addField(three, single("point3", "Point 3", "click a point", TopAbs_VERTEX));
-            p->addNumber(-1, "size", "Size", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
+        case Op::Plane:
+            setupOpPlane(os);
             break;
-        }
-        case Op::Rectangle: {
-            const int dims = p->addTab("Dimensions");
-            p->addField(dims, single("at", "Corner", "origin", TopAbs_VERTEX));
-            p->addChoice(dims, "plane", "Plane", {"XY", "YZ", "ZX"});
-            p->addNumber(dims, "width", "Width", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
-            p->addNumber(dims, "height", "Height", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
-            p->addOption(dims, "centered", "Centered on the point");
-            // Two opposite corners (like the box): the rectangle in the axis plane they share (same Z: XY...).
-            const int corners = p->addTab("Two points");
-            p->addField(corners, single("corner1", "Corner 1", "click a point", TopAbs_VERTEX));
-            p->addField(corners, single("corner2", "Corner 2", "click a point", TopAbs_VERTEX));
-            p->addOption(-1, "filled", "Filled");  // a face; otherwise its outline (a wire)
+        case Op::Rectangle:
+            setupOpRectangle(os);
             break;
-        }
         case Op::MeasureDistance:
-            p->addField(-1, single("from", "From", "click a point", TopAbs_VERTEX));
-            p->addField(-1, single("to", "To", "click a point", TopAbs_VERTEX));
-            p->addChoice(-1, "what", "Measure", {"Distance", "DX", "DY", "DZ"});
+            setupOpMeasureDistance(os);
             break;
         case Op::MeasureAngle:
-            p->addField(-1, single("edge1", "Edge 1", "click a straight edge", TopAbs_EDGE));
-            p->addField(-1, single("edge2", "Edge 2", "click another straight edge", TopAbs_EDGE));
+            setupOpMeasureAngle(os);
             break;
         case Op::MeasureRadius:
-            p->addField(-1, single("arc", "Arc", "click an arc or a circle", TopAbs_EDGE));
+            setupOpMeasureRadius(os);
             break;
         case Op::ClosestPoints:
-            p->addField(-1, {"shape1", "Shape 1", "click a shape", K::Single, {}, userMode});
-            p->addField(-1, {"shape2", "Shape 2", "click another shape", K::Single, {}, userMode});
+            setupOpClosestPoints(os);
             break;
         case Op::RemoveSubShapes:
-        case Op::Detach: {
-            F removed{"subShapes", "Sub-shapes", "click the sub-shapes", K::Set,
-                      {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_WIRE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID},
-                      userMode};
-            removed.explode = false;
-            p->addField(-1, removed);
+        case Op::Detach:
+            setupOpRemoveSubShapes(os);
             break;
-        }
-        case Op::AddSubShapes: {
-            p->addField(-1, {"object", "Object", "click the object to add to", K::Single, {},
-                             TopAbs_SHAPE});  // any whole object
-            F added{"added", "Add", "click the shapes to add", K::Set, {}, userMode};
-            added.explode = false;
-            p->addField(-1, added);
-            p->addOption(-1, "removeOriginals",
-                         "Remove the added shapes from where they were (a moved object is deleted)",
-                         true);
+        case Op::AddSubShapes:
+            setupOpAddSubShapes(os);
             break;
-        }
         case Op::Fuse:
         case Op::Common:
-            p->addField(-1, {"shapes", "Shapes", "click two shapes or more", K::Set, {}, userMode, true});
+            setupOpFuse(os);
             break;
         case Op::Cut:
-            p->addField(-1, shapesField("click the shapes to cut"));
-            p->addField(-1, {"tools", "Tools", "click the shapes to remove", K::Set, {}, userMode});
+            setupOpCut(os);
             break;
-        case Op::Scale: {
-            // Whole objects: scaled in place; sub-shapes: scaled copies (a new object).
-            p->addField(-1, {"shapes", "Shapes", "click the shapes to scale", K::Set, {}, userMode, true});
-            p->addField(-1, single("center", "Center", "geometric center", TopAbs_VERTEX));
-            const int uniform = p->addTab("Factor");
-            p->addNumber(uniform, "factor", "Factor", 1, -1e6, 1e6, 4, 0.1);
-            const int xyz = p->addTab("X, Y, Z");
-            p->addNumber(xyz, "fx", "Factor X", 1, -1e6, 1e6, 4, 0.1);
-            p->addNumber(xyz, "fy", "Factor Y", 1, -1e6, 1e6, 4, 0.1);
-            p->addNumber(xyz, "fz", "Factor Z", 1, -1e6, 1e6, 4, 0.1);
-            const int along = p->addTab("Along an axis");
-            p->addField(along, single("axis", "Axis", "click a straight edge", TopAbs_EDGE));
-            p->addNumber(along, "axisFactor", "Factor", 1, -1e6, 1e6, 4, 0.1);
+        case Op::Scale:
+            setupOpScale(os);
             break;
-        }
-        case Op::Mirror: {
-            // Whole objects: mirrored in place; sub-shapes: mirrored copies (a new object).
-            p->addField(-1, {"shapes", "Shapes", "click the shapes to mirror", K::Set, {}, userMode, true});
-            const int plane = p->addTab("Plane");
-            p->addField(plane, single("plane", "Plane", "click a planar face", TopAbs_FACE));
-            const int axis = p->addTab("Axis");
-            p->addField(axis, single("axis", "Axis", "click a straight edge", TopAbs_EDGE));
-            const int point = p->addTab("Point");
-            p->addField(point, single("point", "Point", "click a point", TopAbs_VERTEX));
+        case Op::Mirror:
+            setupOpMirror(os);
             break;
-        }
-        case Op::Translation: {
-            p->addField(-1, shapesField("click the shapes to move"));
-            vectorTabs(p);
-            // Position (formerly Move to): the reference point (default: the geometric center) goes to
-            // X, Y, Z (filled with the reference's position; a target point fills them).
-            const double b = prim::baseSize();
-            const int position = p->addTab("Position");
-            p->addField(position, single("reference", "Reference", "geometric center", TopAbs_VERTEX));
-            p->addField(position, single("target", "Target", "optional", TopAbs_VERTEX));
-            p->addNumber(position, "x", "X", 0, -1e9, 1e9, 4, b / 10);
-            p->addNumber(position, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
-            p->addNumber(position, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
-            myMoveToKey.clear();
-            p->addInteger(-1, "repetitions", "Repetitions", 1);
+        case Op::Translation:
+            setupOpTranslation(os);
             break;
-        }
-        case Op::MoveTo: {
-            // The reference point (default: the geometric center) goes to X, Y, Z
-            // (filled with the reference's position; a target point fills them).
-            const double b = prim::baseSize();
-            p->addField(-1, shapesField("click the shapes to move"));
-            p->addField(-1, single("reference", "Reference", "geometric center", TopAbs_VERTEX));
-            p->addField(-1, single("target", "Target", "optional", TopAbs_VERTEX));
-            p->addNumber(-1, "x", "X", 0, -1e9, 1e9, 4, b / 10);
-            p->addNumber(-1, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
-            p->addNumber(-1, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
-            myMoveToKey.clear();
+        case Op::MoveTo:
+            setupOpMoveTo(os);
             break;
-        }
-        case Op::Rotation: {
-            p->addField(-1, shapesField("click the shapes to rotate"));
-            const int axis = p->addTab("Axis");
-            p->addField(axis, single("axis", "Axis", "click a straight edge", TopAbs_EDGE));
-            p->addNumber(axis, "axisAngle", "Angle (°)", 0, -360, 360, 3, 1);
-            const int typed = p->addTab("Point + direction");
-            // Empty: the shapes' center (like the mouse mode).
-            p->addField(typed, single("point", "Point", "geometric center", TopAbs_VERTEX));
-            p->addNumber(typed, "dirX", "DX", 0, -1e6, 1e6, 3, 1);
-            p->addNumber(typed, "dirY", "DY", 0, -1e6, 1e6, 3, 1);
-            p->addNumber(typed, "dirZ", "DZ", 1, -1e6, 1e6, 3, 1);
-            p->addNumber(typed, "dirAngle", "Angle (°)", 0, -360, 360, 3, 1);
-            p->addInteger(-1, "repetitions", "Repetitions", 1);
+        case Op::Rotation:
+            setupOpRotation(os);
             break;
-        }
         case Op::Duplicate:
-            p->addField(-1, shapesField("click the shapes to duplicate"));
+            setupOpDuplicate(os);
             break;
         case Op::Transparency:
-        case Op::Deflection: {
-            F shapes{"shapes", "Shapes", "click objects", K::Set, {}, TopAbs_SHAPE, true};
-            shapes.explode = false;
-            p->addField(-1, shapes);
-            const bool any = !lookTargets().empty();
-            if (op == Op::Transparency) {  // from 0 (opaque) to 1 (issue 179)
-                p->addNumber(-1, "value", "Transparency", any ? selectedLook(false) : 0.5, 0, 1, 2, 0.1);
-            } else {  // precision level n = deviation coefficient 10^-n, by half levels
-                const double coef = selectedLook(true);
-                const double level = -std::log10(coef > 0 ? coef : gDefaultDeflection);
-                p->addStepped(-1, "value", "Precision level", std::round(level * 2) / 2, 0.5);
-                p->addNote(-1, "coefficient");
-            }
-            myLookOriginals.clear();
-            myLookView = activeViewId();
+        case Op::Deflection:
+            setupOpTransparency(os);
             break;
-        }
-        case Op::Triangulate: {
-            F shapes = shapesField("click objects or sub-shapes");
-            shapes.explode = false;  // a sub-shape is meshed as itself
-            p->addField(-1, shapes);
-            myTriangulateShown.Nullify();
-            myMeshedUnhighlighted = false;
-            // Starts from the settings of the first selected object meshed before.
-            meshview::Settings start;
-            for (Part* q : lookTargets())
-                if (!q->meshSettings.isEmpty()) {
-                    start = meshview::Settings::fromJson(q->meshSettings);
-                    break;
-                }
-            // One tab per mesher, its options (the same as the export options); a field is named
-            // "mesher/option" (an option of every mesher is in each tab).
-            const QJsonObject values = start.toJson();
-            for (const QString& mesher : meshview::meshers()) {
-                const int tab = p->addTab(mesher);
-                for (const meshview::Option& o : meshview::options()) {
-                    if (!o.forMesher(mesher)) continue;
-                    const QString name = mesher + "/" + o.name;
-                    using K = meshview::Option::Kind;
-                    if (o.kind == K::Choice) p->addChoice(tab, name, o.label, o.items);
-                    else if (o.kind == K::Check) p->addOption(tab, name, o.label, values[o.name].toBool());
-                    else if (o.kind == K::Number) p->addNumber(tab, name, o.label, values[o.name].toDouble(), 0, 1e12, 6, 0);
-                    else p->addStepped(tab, name, o.label, values[o.name].toDouble(), o.step);
-                }
-            }
-            p->setCurrentTab(std::max(0, int(meshview::meshers().indexOf(start.mesher))));
+        case Op::Triangulate:
+            setupOpTriangulate(os);
             break;
-        }
-        case Op::ChangeColor: {
-            F shapes = shapesField("click objects or sub-shapes");
-            shapes.explode = false;  // an object is colored as a whole
-            p->addField(-1, shapes);
-            // Starts from the color of what is selected.
-            QColor start = toQColor(defaultColor(PrimKind::Solid));
-            const auto subs = selectedSubShapes();
-            if (!subs.empty() && subs.front().part) {
-                int index = 0;
-                Part* owner = subShapeOwner(subs.front().shape, index);
-                const Part::SubKey key{subs.front().shape.ShapeType(), index};
-                start = owner && owner->subColors.count(key)
-                            ? toQColor(fromRgb(owner->subColors.at(key)))
-                            : toQColor(subs.front().part->color);
-            } else if (const auto parts = selectedObjects(); !parts.empty()) {
-                start = toQColor(parts.front()->color);
-            }
-            p->addColor(-1, "color", "Color", start);
-            // The material (of the objects: their sub-shapes' objects), the first one's shown.
-            const auto targets = lookTargets();
-            const Part* first = targets.empty() ? nullptr : targets.front();
-            auto initial = [first](int i) { return first ? materialValue(*first, i) : gDefaultMaterial[i]; };
-            p->addNumber(-1, "reflection", "Reflection (0 matte, 1 mirror)", initial(0), 0, 1, 2, 0.05);
-            p->addNumber(-1, "ambient", "Ambient (faces away from the light)", initial(1), 0, 1, 2, 0.05);
-            p->addNumber(-1, "diffuse", "Diffuse (added facing the light)", initial(2), 0, 1, 2, 0.05);
-            myColorOriginals.clear();
+        case Op::ChangeColor:
+            setupOpChangeColor(os);
             break;
-        }
     }
     p->finish();
     p->setChannels(myActiveChannel);  // its Set / List fields show the active channel
@@ -11771,6 +10853,15 @@ void MainWindow::syncPanelProxies() {
         }
 }
 
+TopoDS_Shape MainWindow::OpCompute::eachSource(const std::function<TopoDS_Shape(const TopoDS_Shape&)>& make) const {
+    std::vector<TopoDS_Shape> results;
+    for (const TopoDS_Shape& src : p->shapes("shapes")) {
+        results.push_back(make(src));
+        if (results.back().IsNull()) return TopoDS_Shape();
+    }
+    return oneOrCompound(results);
+}
+
 void MainWindow::updateOpNow() {
     DLOG_SLOW("MainWindow::updateOp");
     if (myDescribing) return;  // (operationCatalog: no preview)
@@ -11954,883 +11045,108 @@ void MainWindow::updateOpNow() {
         else p->setStatus(QString(), false);  // (OK meshes them: nothing missing)
         return;
     }
-    const int tab = p->currentTab();
-    QString need, error, baseName;
-    QString analysis;  // an analysis's result (Curvature, Continuity): shown as a measured value, nothing made
-    QString analysisNote;  // a result's note (a mate: the freedom left), shown with it
-    QList<QPair<QString, QString>> analysisLines;  // an analysis's values, one line each (copy buttons)
     myOpResultLines = QJsonArray();
-    bool analysisQuiet = false;                    // an analysis drawn, nothing to say
-    QString resultCopy;  // a measured value, every digit (the result's copy button)
-    QStringList extra;
-    TopoDS_Shape shape;
-    PrimKind kind = PrimKind::Compound;
-    std::unique_ptr<Part> custom;  // results that are not plain shapes (point, duplicate)
-    auto pointsOf = [](const std::vector<TopoDS_Shape>& vertices) {
-        std::vector<gp_Pnt> pts;
-        for (const TopoDS_Shape& v : vertices) pts.push_back(pointOf(v));
-        return pts;
-    };
-    // The same operation on each source shape: one result, or a compound.
-    auto eachSource = [&](const std::function<TopoDS_Shape(const TopoDS_Shape&)>& make) {
-        std::vector<TopoDS_Shape> results;
-        for (const TopoDS_Shape& src : p->shapes("shapes")) {
-            results.push_back(make(src));
-            if (results.back().IsNull()) return TopoDS_Shape();
-        }
-        return oneOrCompound(results);
-    };
+    // Each operation computes its result (MainWindowCompute*.cpp), then it is shown (below).
+    OpCompute oc;
+    oc.p = p;
+    oc.tab = p->currentTab();
+    const int tab = oc.tab;
+    QString& need = oc.need;
+    QString& error = oc.error;
+    QString& baseName = oc.baseName;
+    QString& analysis = oc.analysis;
+    QString& analysisNote = oc.analysisNote;
+    auto& analysisLines = oc.analysisLines;
+    bool& analysisQuiet = oc.analysisQuiet;
+    QString& resultCopy = oc.resultCopy;
+    QStringList& extra = oc.extra;
+    TopoDS_Shape& shape = oc.shape;
+    PrimKind& kind = oc.kind;
+    std::unique_ptr<Part>& custom = oc.custom;
 
     switch (myOp) {
-        case Op::Point: {
-            gp_Pnt point;
-            bool ok = false;
-            // Tabs: Coordinates (live at first: the point under the cursor), On edge, On face.
-            if (tab == 0) {
-                point.SetCoord(p->number("x"), p->number("y"), p->number("z"));
-                ok = true;
-                if (myPointLive) extra << "(hover a shape: Shift an edge, Ctrl a vertex; click to fix)";
-            } else if (tab == 1) {
-                if (p->shapes("edges").empty()) need = "Click an edge (or connected edges, in order).";
-                else ok = build::pointOnEdges(p->shapes("edges"), p->number("position"), point, &error);
-                extra << QString("(at %1)").arg(p->number("position"));
-            } else {
-                if (p->shape("face").IsNull()) need = "Click a face.";
-                else ok = build::pointOnFace(p->shape("face"), p->number("u"), p->number("v"), point);
-                extra << QString("(at u=%1 v=%2)").arg(p->number("u")).arg(p->number("v"));
-            }
-            for (Viewer* v : myViews) v->setPointProbe(tab == 0 && myPointLive, gSnapPixels);
-            if (ok) {
-                custom = std::make_unique<Part>();
-                custom->kind = PrimKind::Point;
-                custom->color = defaultColor(PrimKind::Point);
-                custom->base = {point.X(), point.Y(), point.Z()};
-                custom->setShape(custom->buildShape());
-            }
+        case Op::Point:
+            if (!computeOpPoint(oc)) return;
             break;
-        }
         case Op::Edge:
-            kind = PrimKind::Edge;
-            if (tab == 3) {  // the silhouette lines for a direction
-                const auto shapes = p->shapes("silhouetteShapes");
-                const gp_Vec d(p->number("silX"), p->number("silY"), p->number("silZ"));
-                if (shapes.empty()) need = "Click the faces (or objects).";
-                else if (d.Magnitude() < 1e-12) error = "The direction is null.";
-                else {
-                    TopoDS_Compound all;
-                    BRep_Builder builder;
-                    builder.MakeCompound(all);
-                    for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
-                    shape = build::silhouette(all, gp_Dir(d), int(std::lround(p->number("silGrid"))), &error);
-                    if (!shape.IsNull()) shape = build::simplest(shape);
-                }
-                break;
-            }
-            if (tab == 2) {  // at a distance from an edge, on a face
-                if (p->shape("offsetEdge").IsNull()) need = "Click the edge to offset.";
-                else if (p->shape("offsetFace").IsNull()) need = "Click the face it lies on.";
-                else shape = build::offsetOnFace(p->shape("offsetEdge"), p->shape("offsetFace"), p->number("offsetDistance"),
-                                                 p->option("offsetFlip"), &error);
-                break;
-            }
-            if (tab == 1) {  // iso-line of each face
-                const bool uConstant = p->choice("iso") == 0;
-                const auto faces = p->shapes("faces");
-                if (faces.empty()) need = "Click faces.";
-                BRep_Builder builder;
-                TopoDS_Compound all;
-                builder.MakeCompound(all);
-                int count = 0;
-                for (size_t i = 0; i < faces.size() && error.isEmpty(); ++i) {
-                    double t = p->number("position");
-                    // Through a point: the position of its projection on the face.
-                    if (!p->shape("through").IsNull()) {
-                        double u = 0, v = 0;
-                        if (!build::faceParameters(faces[i], pointOf(p->shape("through")), u, v, &error)) break;
-                        t = uConstant ? u : v;
-                        if (i == 0) p->setNumber("position", t);  // shown (no change signal)
-                    }
-                    if (i == 0) extra << QString("(%1 = %2)").arg(uConstant ? "U" : "V").arg(t);
-                    const TopoDS_Shape line = build::isoLine(faces[i], !uConstant, t, p->option("trim"), &error);
-                    if (line.IsNull()) break;
-                    // Several pieces (trimmed): each one an edge of the result.
-                    if (line.ShapeType() == TopAbs_COMPOUND)
-                        for (TopoDS_Iterator it(line); it.More(); it.Next(), ++count) builder.Add(all, it.Value());
-                    else
-                        builder.Add(all, line), ++count;
-                }
-                if (error.isEmpty() && count > 0)
-                    shape = count == 1 ? TopoDS_Shape(TopoDS_Iterator(all).Value()) : TopoDS_Shape(all);
-            } else if (p->shapes("points").size() < 2) {
-                need = "Click two points (a segment) or more (a spline).";
-            } else {
-                shape = build::make(kind, p->shapes("points"), &error);
-            }
+            if (!computeOpEdge(oc)) return;
             break;
         case Op::Wire:
-            kind = PrimKind::Wire;
-            if (tab == 0) {
-                if (p->shapes("edges").empty()) need = "Click connected edges, in any order.";
-                else shape = build::make(kind, p->shapes("edges"), &error, p->number("tolerance"));
-            } else {
-                const bool closed = p->option("closed");
-                if (closed) extra << "(closed)";
-                if (p->shapes("points").size() < 2) need = "Click two points or more (a polyline).";
-                else shape = build::polyline(pointsOf(p->shapes("points")), closed, &error);
-            }
+            if (!computeOpWire(oc)) return;
             break;
-        case Op::Path: {
-            kind = PrimKind::Edge;
-            baseName = "Path";
-            const auto points = p->shapes("points");
-            QStringList nodeNames, tangentNames;
-            for (const OpPanel::FieldInputs& f : p->visibleInputs()) {
-                if (f.name == "points") nodeNames = f.names;
-                if (f.name == "tangents") tangentNames = f.names;
-            }
-            if (myPathNodes.size() != points.size()) myPathNodes.resize(points.size());
-            // A tangency just clicked (Tangent to an edge / a face): into the tangents list, for its node.
-            for (const char* field : {"edgePick", "facePick"}) {
-                const TopoDS_Shape picked = p->shape(field);
-                if (picked.IsNull()) continue;
-                QString pickedName;
-                for (const OpPanel::FieldInputs& f : p->visibleInputs())
-                    if (f.name == field && !f.names.isEmpty()) pickedName = f.names.front();
-                QSignalBlocker block(p);
-                QString ignored;
-                if (myPathPickRow >= 0 && myPathPickRow < int(myPathNodes.size())) {
-                    std::vector<std::pair<TopoDS_Shape, QString>> list;
-                    const auto tangents = p->shapes("tangents");
-                    int index = -1;
-                    for (size_t k = 0; k < tangents.size(); ++k) {
-                        list.push_back({tangents[k], k < size_t(tangentNames.size()) ? tangentNames[int(k)] : QString()});
-                        if (tangents[k].IsSame(picked)) index = int(k);
-                    }
-                    if (index < 0) {
-                        index = int(list.size());
-                        list.push_back({picked, pickedName});
-                        tangentNames << pickedName;
-                    }
-                    p->setFieldShapes("tangents", list, &ignored);
-                    myPathNodes[size_t(myPathPickRow)].tangent = index;
-                    myPathNodes[size_t(myPathPickRow)].normal = myPathPickNormal && std::string(field) == "facePick";
-                }
-                p->setFieldShapes(field, {}, &ignored);
-                myPathPickRow = -1;
-                p->activateField("points");
-            }
-            const auto tangents = p->shapes("tangents");
-            std::vector<build::PathNode> nodes;
-            for (size_t i = 0; i < points.size(); ++i) {
-                build::PathNode node;
-                node.point = BRep_Tool::Pnt(TopoDS::Vertex(points[i]));
-                const PathNodeChoice& c = myPathNodes[i];
-                node.type = build::PathNode::Type(std::clamp(c.type, 0, 2));
-                node.in = c.in;
-                node.out = c.out;
-                if (c.tangent >= 0 && c.tangent < int(tangents.size())) node.tangent = tangents[size_t(c.tangent)];
-                node.normal = c.normal;
-                node.custom = c.custom;
-                node.handle = c.handle;
-                node.customIn = c.customIn;
-                node.inHandle = c.inHandle;
-                nodes.push_back(node);
-            }
-            updatePathTable(nodeNames, tangentNames);
-            if (points.size() < 2) {
-                need = "Click two nodes or more (points, in order; G: made on the fly).";
-                break;
-            }
-            std::vector<std::pair<gp_Pnt, gp_Pnt>> handles;
-            shape = build::path3d(nodes, p->option("closed"), &handles, &error);
-            if (shape.IsNull()) break;
-            myPathHandles = handles;
-            // The handles: a line from each node to each of its handle points (as in the sketch).
-            TopoDS_Compound marks, dots;
-            BRep_Builder b;
-            b.MakeCompound(marks);
-            b.MakeCompound(dots);
-            const bool closed = p->option("closed");
-            for (size_t i = 0; i < nodes.size(); ++i) {
-                const bool first = i == 0 && !closed, last = i + 1 == nodes.size() && !closed;
-                for (const auto& [end, use] : {std::pair{handles[i].first, !first}, std::pair{handles[i].second, !last}}) {
-                    if (!use || end.Distance(nodes[i].point) < 1e-12) continue;
-                    b.Add(marks, BRepBuilderAPI_MakeEdge(nodes[i].point, end).Shape());
-                    b.Add(dots, BRepBuilderAPI_MakeVertex(end).Shape());
-                }
-            }
-            const Quantity_Color handleColor(0.20, 0.22, 0.26, Quantity_TOC_RGB);  // (dark gray: seen on any background)
-            addOpMark(marks, handleColor, 1.0);
-            Handle(AIS_Shape) points3d = addOpMark(dots, handleColor, 1.0);
-            points3d->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O_POINT, handleColor, 2.0));
-            myViewer->context()->Redisplay(points3d, Standard_False);
+        case Op::Path:
+            if (!computeOpPath(oc)) return;
             break;
-        }
         case Op::Face:
-            kind = PrimKind::Face;
-            if (tab == 1) {  // Tangent
-                const auto edges = p->shapes("contour");
-                QStringList names;
-                for (const OpPanel::FieldInputs& f : p->visibleInputs())
-                    if (f.name == "contour") names = f.names;
-                QString pickError;
-                std::vector<double> strengths;
-                const std::vector<TopoDS_Shape> perEdge = tangentSupports(edges, &pickError, &strengths);
-                if (edges.size() < 2) need = "Click the edges of a closed contour.";
-                else {
-                    shape = build::tangentFilling(edges, perEdge, &error, &myOpWarning, strengths);
-                    if (!pickError.isEmpty()) myOpWarning = pickError;  // (the face made without it)
-                }
-                updateTangentTable(edges, names);
-                break;
-            }
-            if (tab == 3) {  // on a face
-                if (p->shape("surfaceFace").IsNull()) need = "Click the face (its surface).";
-                else if (p->shapes("boundary").empty()) need = "Click the edges or wires of the contour.";
-                else shape = build::faceOnFace(p->shape("surfaceFace"), p->shapes("boundary"), &error);
-                break;
-            }
-            if (tab == 0 && p->shapes("edges").empty())
-                need = "Click edges forming a closed planar contour.";
-            else if (tab == 2 && p->shapes("points").size() < 3)
-                need = "Click three points or more (in order).";
-            else
-                shape = build::make(kind, p->shapes(tab == 0 ? "edges" : "points"), &error);
+            if (!computeOpFace(oc)) return;
             break;
         case Op::Shell:
         case Op::Solid:
-            kind = myOp == Op::Shell ? PrimKind::Shell : PrimKind::Solid;
-            if (p->shapes("faces").empty()) need = "Click faces.";
-            else shape = build::make(kind, p->shapes("faces"), &error, myOp == Op::Shell ? p->number("tolerance") : 1e-6);
+            if (!computeOpShell(oc)) return;
             break;
         case Op::CompSolid:
-            kind = PrimKind::CompSolid;
-            if (p->shapes("solids").empty()) need = "Click solids.";
-            else shape = build::make(kind, p->shapes("solids"), &error, p->number("tolerance"));
+            if (!computeOpCompSolid(oc)) return;
             break;
         case Op::Compound:
-            if (p->shapes("shapes").empty()) need = "Click the shapes.";
-            else shape = build::make(PrimKind::Compound, p->shapes("shapes"), &error);
+            if (!computeOpCompound(oc)) return;
             break;
         case Op::Block:
-            kind = PrimKind::Solid;
-            baseName = "Block";
-            if (p->shape("bottom").IsNull()) need = "Click the bottom face (a quadrangle).";
-            else if (p->shape("top").IsNull()) need = "Click the top face (a quadrangle).";
-            else shape = build::block(p->shape("bottom"), p->shape("top"), &error);
+            if (!computeOpBlock(oc)) return;
             break;
-        case Op::Filling: {
-            baseName = "Filling";
-            const bool broken = p->option("broken");
-            extra << (broken ? "(broken at each profile)" : "(smooth)");
-            const auto profiles = p->shapes(tab == 0 ? "edges" : "wires");
-            const auto guides = p->shapes("guides");
-            const TopoDS_Shape startFace = p->shape("startTangent"), endFace = p->shape("endTangent");
-            if (profiles.size() < 2) need = "Click two profiles or more, in order.";
-            else if (!startFace.IsNull() || !endFace.IsNull()) {  // tangent to faces at its ends
-                extra.clear();
-                extra << "(tangent at its ends)";
-                if (profiles.size() != 2 || tab != 0) error = "Tangent at the ends: two profiles (edges), for now.";
-                else shape = build::tangentLoft(profiles[0], profiles[1], startFace, endFace, &error, &myOpWarning);
-            } else if (!guides.empty()) {
-                // A network (two guides or more, each crossing every profile): a Gordon surface, exactly through all the
-                // curves; otherwise (or if it cannot be made) the filling following the guides.
-                extra.clear();
-                QString why;
-                if (profiles.size() >= 2 && guides.size() >= 2) shape = build::gordon(profiles, guides, &why);
-                if (!shape.IsNull()) {
-                    extra << "(Gordon: through every curve)";
-                } else {
-                    extra << "(guided)";
-                    shape = build::guidedFilling(profiles, guides, &error);
-                    if (!shape.IsNull() && !why.isEmpty()) myOpWarning = "Not a Gordon surface (" + why + "): a filling, near the guides.";
-                }
-            } else
-                shape = build::filling(profiles, !broken, &error);
-            if (!shape.IsNull()) kind = kindFor(shape);
+        case Op::Filling:
+            if (!computeOpFilling(oc)) return;
             break;
-        }
-        case Op::Revolution: {
-            baseName = "Revolution";
-            const double angle = p->number(tab == 0 ? "axisAngle" : "dirAngle");
-            extra << QString("(%1°)").arg(angle);
-            // The axis: an edge, or the point and the direction (an edge made of them).
-            TopoDS_Shape axis = tab == 0 ? p->shape("axis") : TopoDS_Shape();
-            if (tab == 1 && !p->shape("point").IsNull()) {
-                const gp_Vec d(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
-                const gp_Pnt at = pointOf(p->shape("point"));
-                if (d.Magnitude() < 1e-12) error = "The direction is null.";
-                else axis = BRepBuilderAPI_MakeEdge(at, at.Translated(d.Normalized() * prim::baseSize())).Shape();
-            }
-            if (p->shapes("shapes").empty()) need = "Click the shapes to revolve.";
-            else if (!error.isEmpty()) break;
-            else if (axis.IsNull()) need = tab == 0 ? "Click the axis (a straight edge)." : "Click the point of the axis.";
-            else if (std::abs(angle) < 1e-9) error = "A revolution of 0° makes no shape.";
-            else if ((std::abs(p->number("scale") - 1) > 0 || std::abs(p->number("turn")) > 0) &&
-                     std::abs(p->number("pitch")) > 0)
-                error = "A pitch with a scale or a turning: not possible yet.";
-            else if (std::abs(p->number("scale") - 1) > 0 || std::abs(p->number("turn")) > 0) {
-                if (std::abs(p->number("scale") - 1) > 0) extra << QString("(scale %1 at the end)").arg(p->number("scale"));
-                if (std::abs(p->number("turn")) > 0) extra << QString("(turning %1°)").arg(p->number("turn"));
-                shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::scaledRevolution(src, axis, angle, p->number("scale"), p->number("turn"), &error,
-                                                   p->option("bothSides"));
-                });
-            } else if (std::abs(p->number("pitch")) > 0) {  // helical: along the axis by the pitch per turn
-                const double pitch = p->number("pitch");
-                extra << QString("(pitch %1)").arg(pitch);
-                TopoDS_Vertex first, last;
-                TopExp::Vertices(TopoDS::Edge(axis), first, last, Standard_True);  // oriented, like the revolution
-                const gp_Pnt a = BRep_Tool::Pnt(first), b = BRep_Tool::Pnt(last);
-                if (a.Distance(b) < 1e-12) error = "The axis has no length.";
-                else {
-                    const gp_Ax1 ax(a, gp_Dir(gp_Vec(a, b)));
-                    double turns = std::abs(angle) / 360;
-                    const bool left = angle < 0;
-                    shape = eachSource([&](const TopoDS_Shape& src) {
-                        TopoDS_Shape base = src;
-                        double n = turns;
-                        if (p->option("bothSides")) {  // from the shape screwed back, twice the turns
-                            gp_Trsf turn, move;
-                            turn.SetRotation(ax, -angle * M_PI / 180);
-                            move.SetTranslation(gp_Vec(ax.Direction()) * (-pitch * turns));
-                            base = BRepBuilderAPI_Transform(src, move * turn, Standard_True).Shape();
-                            n = 2 * turns;
-                        }
-                        return build::helicalSweep(base, ax, pitch, n, left, &error);
-                    });
-                }
-            } else
-                shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::revolution(src, axis, angle, &error, p->option("bothSides"));
-                });
-            if (p->option("bothSides")) extra << "(both sides)";
-            if (!shape.IsNull()) kind = kindFor(shape);
+        case Op::Revolution:
+            if (!computeOpRevolution(oc)) return;
             break;
-        }
-        case Op::Extrusion: {
-            baseName = "Extrusion";
-            gp_Vec vector(0, 0, 0);
-            // Scale S reached at the end: rate (S - 1) / length (build::scaledExtrusion: 1 + rate d);
-            // both sides: 2 - S at the other end.
-            const double endScale = p->number("scale");
-            const bool scaled = std::abs(endScale - 1) > 0;
-            if (scaled) extra << QString("(scale %1 at the end)").arg(endScale);
-            const double turn = p->number("turn");
-            if (std::abs(turn) > 0) extra << QString("(turning %1°)").arg(turn);
-            auto extrude = [&](const TopoDS_Shape& src, const gp_Vec& v) {
-                const double length = v.Magnitude();
-                if (std::abs(turn) > 0 && length >= 1e-12 && p->option("continuousTurn"))  // an exact sweep
-                    return build::twistedExtrusion(src, v, turn, endScale, &error, p->option("bothSides"));
-                if ((!scaled && std::abs(turn) == 0) || length < 1e-12)
-                    return build::extrusion(src, v, &error, p->option("bothSides"));
-                // Linear: ruled between the start and the end section, scaled and turned (issue 145).
-                const gp_XYZ rates = gp_XYZ(1, 1, 1) * ((endScale - 1) / length);
-                return build::scaledExtrusion(src, v, rates, &error, p->option("bothSides"), turn);
-            };
-            if (tab == 0) {
-                vector.SetCoord(p->number("dx"), p->number("dy"), p->number("dz"));
-                if (vector.Magnitude() < 1e-9) error = "An extrusion of length 0 makes no shape.";
-            } else if (tab == 1) {
-                gp_Pnt start;
-                if (p->shape("vector").IsNull()) need = "Click the vector (a straight edge).";
-                else if (!edgeVector(p->shape("vector"), start, vector))
-                    error = "The vector must be a straight edge.";
-                else if (p->number("distance") != 0)
-                    vector = vector.Normalized() * p->number("distance");
-            } else if (tab == 2) {
-                if (p->shape("from").IsNull()) need = "Click the start point.";
-                else if (p->shape("to").IsNull()) need = "Click the end point.";
-                else vector = gp_Vec(pointOf(p->shape("from")), pointOf(p->shape("to")));
-            }
-            if (tab == 4) {  // along a path (the former Sweep)
-                const auto edges = p->shapes("path");
-                if (p->shapes("shapes").empty()) need = "Click the profiles.";
-                else if (edges.empty()) need = "Click the path.";
-                if (!need.isEmpty()) break;
-                TopoDS_Compound all;
-                BRep_Builder builder;
-                builder.MakeCompound(all);
-                for (const TopoDS_Shape& e : edges) builder.Add(all, e);
-                const TopoDS_Shape path = edges.size() == 1 ? edges.front() : TopoDS_Shape(all);
-                const bool keep = p->option("keepOrientation");
-                if (keep) extra << "(orientation kept)";
-                const TopoDS_Shape guide = p->shape("guide");
-                const bool scaled = !guide.IsNull() && p->option("scaleToGuide");
-                if (!guide.IsNull()) extra << (scaled ? "(guided, scaled)" : "(guided)");
-                shape = eachSource([&](const TopoDS_Shape& src) { return build::sweep(src, path, keep, &error, guide, scaled); });
-                if (!shape.IsNull()) kind = kindFor(shape);
-                break;
-            }
-            if (tab == 3) {  // along each face's normal
-                const double distance = p->number("normalDistance");
-                extra << QString("(normal, %1)").arg(distance);
-                if (p->shapes("shapes").empty()) need = "Click the faces to extrude.";
-                else if (distance == 0) need = "Set the distance.";
-                else shape = eachSource([&](const TopoDS_Shape& src) {
-                    gp_Pnt origin;
-                    gp_Dir normal;
-                    if (src.ShapeType() != TopAbs_FACE) {
-                        error = "Along the normal: faces only.";
-                        return TopoDS_Shape();
-                    }
-                    if (!build::faceNormal(src, nullptr, origin, normal, &error)) return TopoDS_Shape();
-                    return extrude(src, gp_Vec(normal) * distance);
-                });
-                if (!shape.IsNull()) kind = kindFor(shape);
-                break;
-            }
-            if (p->shapes("shapes").empty()) need = "Click the shapes to extrude.";
-            if (need.isEmpty() && error.isEmpty()) {
-                extra << QString("(vector %1, %2, %3)").arg(vector.X()).arg(vector.Y()).arg(vector.Z());
-                shape = eachSource([&](const TopoDS_Shape& src) { return extrude(src, vector); });
-                if (p->option("bothSides")) extra << "(both sides)";
-            }
-            if (!shape.IsNull()) kind = kindFor(shape);
+        case Op::Extrusion:
+            if (!computeOpExtrusion(oc)) return;
             break;
-        }
-        case Op::Scale: {
-            baseName = "Scale";
-            myInPlaceCopies.Nullify();
-            if (p->shapes("shapes").empty()) need = "Click the shapes to scale.";
-            if (!need.isEmpty()) break;
-            // The point clicked, or each shape's own geometric center.
-            const bool clicked = !p->shape("center").IsNull();
-            const gp_Pnt given = clicked ? pointOf(p->shape("center")) : gp::Origin();
-            auto centerOf = [&](const TopoDS_Shape& src) { return clicked ? given : build::centerOf({src}); };
-            if (tab == 0) {
-                const double f = p->number("factor");
-                extra << QString("(factor %1)").arg(f);
-                shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::scale(src, centerOf(src), f, f, f, &error);
-                });
-            } else if (tab == 1) {
-                const double fx = p->number("fx"), fy = p->number("fy"), fz = p->number("fz");
-                extra << QString("(factors %1, %2, %3)").arg(fx).arg(fy).arg(fz);
-                shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::scale(src, centerOf(src), fx, fy, fz, &error);
-                });
-            } else {
-                const double f = p->number("axisFactor");
-                extra << QString("(factor %1 along the axis)").arg(f);
-                gp_Pnt start;
-                gp_Vec direction;
-                if (p->shape("axis").IsNull()) need = "Click the axis (a straight edge).";
-                else if (!edgeVector(p->shape("axis"), start, direction))
-                    error = "The axis must be a straight edge.";
-                else shape = eachSource([&](const TopoDS_Shape& src) {
-                    return build::scaleAlong(src, centerOf(src), gp_Dir(direction), f, &error);
-                });
-            }
-            if (!shape.IsNull()) kind = kindFor(shape);
+        case Op::Scale:
+            if (!computeOpScale(oc)) return;
             break;
-        }
-        case Op::Mirror: {
-            baseName = "Mirror";
-            myInPlaceCopies.Nullify();
-            gp_Trsf mirror;
-            if (p->shapes("shapes").empty()) need = "Click the shapes to mirror.";
-            else if (tab == 0) {
-                const TopoDS_Shape face = p->shape("plane");
-                if (face.IsNull()) need = "Click the plane (a planar face).";
-                else {
-                    BRepAdaptor_Surface surface(TopoDS::Face(face));
-                    if (surface.GetType() != GeomAbs_Plane) error = "The face is not planar.";
-                    else mirror.SetMirror(surface.Plane().Position().Ax2());
-                }
-            } else if (tab == 1) {
-                gp_Pnt start;
-                gp_Vec direction;
-                if (p->shape("axis").IsNull()) need = "Click the axis (a straight edge).";
-                else if (!edgeVector(p->shape("axis"), start, direction)) error = "The axis must be a straight edge.";
-                else mirror.SetMirror(gp_Ax1(start, gp_Dir(direction)));
-            } else {
-                if (p->shape("point").IsNull()) need = "Click the point.";
-                else mirror.SetMirror(pointOf(p->shape("point")));
-            }
-            if (!need.isEmpty() || !error.isEmpty()) break;
-            shape = eachSource([&](const TopoDS_Shape& src) {
-                try {
-                    return BRepBuilderAPI_Transform(src, mirror, Standard_True).Shape();
-                } catch (const Standard_Failure& e) {
-                    error = QString("OpenCascade error: %1").arg(e.GetMessageString());
-                    return TopoDS_Shape();
-                }
-            });
-            if (!shape.IsNull()) kind = kindFor(shape);
+        case Op::Mirror:
+            if (!computeOpMirror(oc)) return;
             break;
-        }
-        case Op::Restore: {
-            baseName = "Restored";
-            if (p->shapes("shapes").empty()) need = "Click the edges or faces.";
-            else shape = eachSource([&](const TopoDS_Shape& src) {
-                return src.ShapeType() == TopAbs_FACE
-                           ? build::restoreFace(src, p->number("uMin"), p->number("uMax"), p->number("vMin"),
-                                                p->number("vMax"), &error)
-                           : build::restoreEdge(src, p->number("uMin"), p->number("uMax"), &error);
-            });
-            if (!shape.IsNull()) kind = kindFor(shape);
+        case Op::Restore:
+            if (!computeOpRestore(oc)) return;
             break;
-        }
-        case Op::Projection: {
-            baseName = "Projection";
-            const TopoDS_Shape target = p->shape(tab == 0 ? "face" : "edge");
-            if (p->shapes("shapes").empty()) need = "Click the vertices or edges to project.";
-            else if (target.IsNull()) need = tab == 0 ? "Click the face." : "Click the edge.";
-            else shape = eachSource([&](const TopoDS_Shape& src) {
-                return build::projection(src, target, &error);
-            });
-            if (!shape.IsNull()) kind = kindFor(shape);
+        case Op::Projection:
+            if (!computeOpProjection(oc)) return;
             break;
-        }
-        case Op::Sketch: {
-            // The sketch's plane (that of the face, on its outer side) and origin (the
-            // point brought onto it); its X and Y axes shown.
-            mySketchPlaneChoice.reset();
-            const TopoDS_Shape face = p->shape("plane");
-            const TopoDS_Shape origin = p->shape("origin");
-            if (face.IsNull()) need = "Click a planar face.";
-            else {
-                gp_Ax3 plane;
-                if (!sketchPlaneFrom(face, origin, p->shape("xdir"), p->shape("ydir"), plane, error)) break;
-                const gp_Pnt onPlane = plane.Location();
-                mySketchPlaneChoice = plane;
-                if (const Part* edited = partByUid(mySketchPlaneEdited)) {  // Edit: the sketch itself, on the new plane
-                    sketch::Sketch moved;
-                    if (sketch::fromJson(edited->sketch, moved) && !moved.elements.empty()) {
-                        moved.plane = plane;
-                        QString why;
-                        shape = sketch::build(moved, &why);
-                        if (!shape.IsNull()) {
-                            kind = PrimKind::Compound;
-                            baseName = "Sketch";
-                            break;
-                        }
-                    }
-                }
-                {
-                    const double length = prim::baseSize() * 0.4;
-                    TopoDS_Compound axes;
-                    BRep_Builder b;
-                    b.MakeCompound(axes);
-                    b.Add(axes, BRepBuilderAPI_MakeEdge(onPlane, onPlane.Translated(gp_Vec(plane.XDirection()) * length)).Shape());
-                    b.Add(axes, BRepBuilderAPI_MakeEdge(onPlane, onPlane.Translated(gp_Vec(plane.YDirection()) * length * 0.6)).Shape());
-                    shape = axes;
-                    kind = PrimKind::Compound;
-                    baseName = "Sketch";
-                }
-            }
+        case Op::Sketch:
+            if (!computeOpSketch(oc)) return;
             break;
-        }
-        case Op::CutPlane: {
-            // Through the point (by default the face's center, at the middle of its parameters), shifted along
-            // the normal, turned about its lines U = 0.5 and V = 0.5; its normal: the side kept.
-            if (p->shape("plane").IsNull()) {
-                need = "Click a planar face.";
-                break;
-            }
-            gp_Pnt at;
-            gp_Ax3 frame;
-            double half = 0;
-            if (!cutPlaneStart(p->shape("plane"), p->shape("point"), at, frame, half)) {
-                error = "The plane must be a planar face.";
-                break;
-            }
-            const gp_Dir normal = frame.Direction();
-            gp_Ax3 cut(at.Translated(gp_Vec(normal) * p->number("shift")), normal, frame.XDirection());
-            const double toRad = M_PI / 180;
-            cut.Rotate(gp_Ax1(cut.Location(), cut.YDirection()), p->number("angleU") * toRad);  // about U = 0.5 (along V)
-            cut.Rotate(gp_Ax1(cut.Location(), cut.XDirection()), p->number("angleV") * toRad);  // about V = 0.5 (along U)
-            if (p->option("reversed")) cut.ZReverse();
-            const TopoDS_Shape square = BRepBuilderAPI_MakeFace(gp_Pln(cut), -half, half, -half, half).Shape();
-            custom = std::make_unique<Part>();
-            custom->kind = PrimKind::CutPlane;
-            Quantity_Color::ColorFromHex("#e04cb8", custom->color);
-            custom->setShape(square);
-            baseName = "CuttingPlane";
+        case Op::CutPlane:
+            if (!computeOpCutPlane(oc)) return;
             break;
-        }
-        case Op::Flange: {
-            myInPlace.clear();
-            const TopoDS_Shape edge = p->shape("edge");
-            if (edge.IsNull()) {
-                need = "Click a straight edge of a plate.";
-                break;
-            }
-            int index = 0;
-            Part* owner = subShapeOwner(edge, index);
-            if (!owner) {
-                error = "The edge must be of an object.";
-                break;
-            }
-            const TopoDS_Shape result = build::flange(owner->shape, edge, p->number("length"), p->number("angle"),
-                                                      p->number("radius"), p->option("down"), &error);
-            if (result.IsNull()) break;
-            myInPlace.emplace_back(owner, build::simplest(result));
-            shape = build::simplest(result);
-            kind = kindFor(shape);
-            baseName = "Flanged";
+        case Op::Flange:
+            if (!computeOpFlange(oc)) return;
             break;
-        }
-        case Op::Hole: {
-            myInPlace.clear();
-            const TopoDS_Shape face = p->shape("face");
-            if (face.IsNull()) {
-                need = "Click the planar face to drill.";
-                break;
-            }
-            std::vector<gp_Pnt> points;
-            for (const TopoDS_Shape& v : p->shapes("points"))
-                if (v.ShapeType() == TopAbs_VERTEX) points.push_back(BRep_Tool::Pnt(TopoDS::Vertex(v)));
-            if (points.empty()) {
-                need = "Click the points where the holes go.";
-                break;
-            }
-            int index = 0;
-            Part* owner = subShapeOwner(face, index);
-            if (!owner) {
-                error = "The face must be of an object.";
-                break;
-            }
-            const int t = tab;
-            const TopoDS_Shape result = build::holes(owner->shape, face, points, t, p->number("diameter"), p->number("depth"),
-                                                     t == 1 ? p->number("cbDiameter") : p->number("csDiameter"),
-                                                     p->number("cbDepth"), p->number("csAngle"), &error);
-            if (result.IsNull()) break;
-            myInPlace.emplace_back(owner, build::simplest(result));
-            shape = build::simplest(result);
-            kind = kindFor(shape);
-            baseName = "Drilled";
+        case Op::Hole:
+            if (!computeOpHole(oc)) return;
             break;
-        }
-        case Op::Text: {
-            static const char* files[] = {"LiberationSans-Regular", "LiberationSans-Bold", "LiberationSerif-Regular",
-                                          "LiberationSerif-Bold", "LiberationMono-Regular", "LiberationMono-Bold",
-                                          "DejaVuSans", "DejaVuSans-Bold"};
-            const int f = std::clamp(p->choice("font"), 0, 7);
-            // The font out of the resources into a file OpenCascade can read (once per run).
-            const QString path = QDir::temp().filePath(QString("cadeos-%1-%2.ttf").arg(QCoreApplication::applicationPid()).arg(files[f]));
-            if (!QFile::exists(path)) QFile::copy(QString(":/fonts/%1.ttf").arg(files[f]), path);
-            gp_Ax3 pen;
-            if (const TopoDS_Shape plane = p->shape("plane"); !plane.IsNull()) {
-                BRepAdaptor_Surface s(TopoDS::Face(plane));
-                if (s.GetType() != GeomAbs_Plane) {
-                    error = "The plane must be a planar face.";
-                    break;
-                }
-                pen = s.Plane().Position();
-                if (plane.Orientation() == TopAbs_REVERSED) pen.ZReverse();
-                GProp_GProps props;
-                BRepGProp::SurfaceProperties(plane, props);
-                pen.SetLocation(props.CentreOfMass());
-            }
-            if (const TopoDS_Shape at = p->shape("at"); !at.IsNull() && at.ShapeType() == TopAbs_VERTEX) {
-                const gp_Pnt q = BRep_Tool::Pnt(TopoDS::Vertex(at));
-                const gp_Vec d(pen.Location(), q);
-                pen.SetLocation(q.Translated(gp_Vec(pen.Direction()) * -d.Dot(gp_Vec(pen.Direction()))));  // (onto the plane)
-            }
-            shape = build::text(p->text("text"), path, p->number("size"), pen, p->option("filled"), &error);
-            kind = PrimKind::Compound;
-            baseName = "Text";
+        case Op::Text:
+            if (!computeOpText(oc)) return;
             break;
-        }
-        case Op::Taper: {
-            myInPlace.clear();
-            const auto faces = p->shapes("faces");
-            const TopoDS_Shape neutral = p->shape("neutral");
-            if (p->shape("shape").IsNull()) {
-                need = "Click the object.";
-                break;
-            }
-            if (neutral.IsNull()) {
-                need = "Click the neutral plane (a planar face).";
-                break;
-            }
-            if (faces.empty()) {
-                need = "Click the faces to taper.";
-                break;
-            }
-            Part* owner = wholePartOf(p->shape("shape"));
-            if (!owner) {
-                need = "Click the object.";
-                break;
-            }
-            for (const TopoDS_Shape& f : faces) {
-                int i = 0;
-                if (subShapeOwner(f, i) != owner) {
-                    error = "The faces must be " + owner->name + "'s.";
-                    break;
-                }
-            }
-            if (!error.isEmpty()) break;
-            gp_Dir pull = gp::DZ();
-            if (const TopoDS_Shape axis = p->shape("pull"); !axis.IsNull() && axis.ShapeType() == TopAbs_EDGE) {
-                BRepAdaptor_Curve c(TopoDS::Edge(axis));
-                if (c.GetType() != GeomAbs_Line) {
-                    error = "The pull direction must be a straight edge.";
-                    break;
-                }
-                pull = c.Line().Direction();
-                if (axis.Orientation() == TopAbs_REVERSED) pull.Reverse();
-            }
-            const TopoDS_Shape result = build::taperFaces(owner->shape, faces, pull, neutral, p->number("angle"), &error);
-            if (result.IsNull()) break;
-            myInPlace.emplace_back(owner, build::simplest(result));
-            shape = build::simplest(result);
-            kind = kindFor(shape);
-            baseName = "Tapered";
+        case Op::Taper:
+            if (!computeOpTaper(oc)) return;
             break;
-        }
-        case Op::Thread: {
-            myInPlace.clear();
-            const TopoDS_Shape face = p->shape("face");
-            if (face.IsNull()) {
-                need = "Click a cylindrical face.";
-                break;
-            }
-            int index = 0;
-            Part* owner = subShapeOwner(face, index);
-            if (!owner) {
-                error = "The face must be of an object.";
-                break;
-            }
-            const TopoDS_Shape result = build::thread(owner->shape, face, p->number("pitch"), p->number("depth"),
-                                                      p->number("length"), p->option("leftHanded"), p->number("angle"),
-                                                      p->number("width"), &error);
-            if (result.IsNull()) break;
-            myInPlace.emplace_back(owner, build::simplest(result));
-            shape = build::simplest(result);
-            kind = kindFor(shape);
-            baseName = "Threaded";
+        case Op::Thread:
+            if (!computeOpThread(oc)) return;
             break;
-        }
-        case Op::Gear: {
-            myInPlace.clear();
-            const bool rack = tab == 1;
-            const TopoDS_Shape input = p->shape(rack ? "rackFace" : "face");
-            if (input.IsNull()) {
-                need = rack ? "Click the planar face." : "Click a circle, a disk or a cylindrical face.";
-                break;
-            }
-            int index = 0;
-            Part* owner = wholePartOf(input);
-            const bool whole = owner != nullptr;
-            if (!owner) owner = subShapeOwner(input, index);
-            if (!owner) {
-                error = "It must be of an object.";
-                break;
-            }
-            build::GearParams g;
-            g.teeth = int(p->number("teeth"));
-            g.pressureDeg = p->number("pressure");
-            g.helixDeg = p->number("helix");
-            g.length = p->number("length");
-            g.addendum = p->number("addendum");
-            g.dedendum = p->number("dedendum");
-            g.shift = p->number("shift");
-            g.backlash = p->number("backlash");
-            build::GearInfo info;
-            // An edge of a bigger object (a sketch's circle): a new object, the toothed outline; otherwise in place.
-            const bool alone = !rack && input.ShapeType() == TopAbs_EDGE && !whole;
-            const TopoDS_Shape result = rack ? build::rackTeeth(owner->shape, input, p->shape("along"), g, p->number("module"), &error, &info)
-                                             : build::gearTeeth(alone ? TopoDS_Shape() : owner->shape, input, g, &error, &info);
-            if (result.IsNull()) break;
-            auto value = [](double v) {  // (at most 4 decimals)
-                QString t = QString::number(v, 'f', 4);
-                while (t.contains('.') && (t.endsWith('0') || t.endsWith('.'))) t.chop(1);
-                return t;
-            };
-            analysisLines << QPair<QString, QString>{"Module", value(info.module)};
-            if (rack) {
-                analysisLines << QPair<QString, QString>{"Addendum", value(info.tipDiameter)}
-                              << QPair<QString, QString>{"Dedendum", value(info.rootDiameter)};
-            } else {
-                analysisLines << QPair<QString, QString>{"Pitch diameter", value(info.pitchDiameter)}
-                              << QPair<QString, QString>{"Tip diameter", value(info.tipDiameter)}
-                              << QPair<QString, QString>{"Root diameter", value(info.rootDiameter)};
-            }
-            if (!alone) myInPlace.emplace_back(owner, build::simplest(result));
-            shape = build::simplest(result);
-            kind = kindFor(shape);
-            baseName = rack ? "Rack" : "Gear";
+        case Op::Gear:
+            if (!computeOpGear(oc)) return;
             break;
-        }
-        case Op::Hollow: {
-            myInPlace.clear();
-            const TopoDS_Shape solid = p->shape("solid");
-            if (solid.IsNull()) {
-                need = "Click the solid to hollow.";
-                break;
-            }
-            int index = 0;
-            Part* owner = wholePartOf(solid);
-            if (!owner) owner = subShapeOwner(solid, index);
-            if (!owner) {
-                error = "The solid must be of an object.";
-                break;
-            }
-            const auto faces = p->shapes("open");
-            for (const TopoDS_Shape& f : faces) {
-                int i = 0;
-                if (subShapeOwner(f, i) != owner) {
-                    error = "The open faces must be of the solid.";
-                    break;
-                }
-            }
-            if (!error.isEmpty()) break;
-            const TopoDS_Shape result = build::hollow(owner->shape, faces, p->number("thickness"), p->option("outward"), &error);
-            if (result.IsNull()) break;
-            myInPlace.emplace_back(owner, build::simplest(result));
-            shape = build::simplest(result);
-            kind = kindFor(shape);
-            baseName = "Hollow";
+        case Op::Hollow:
+            if (!computeOpHollow(oc)) return;
             break;
-        }
-        case Op::Bend: {
-            myInPlace.clear();
-            const TopoDS_Shape plate = p->shape("plate"), line = p->shape("line");
-            if (plate.IsNull()) {
-                need = "Click the plate.";
-                break;
-            }
-            if (line.IsNull()) {
-                need = "Click a straight line on the plate's face.";
-                break;
-            }
-            int index = 0;
-            Part* owner = wholePartOf(plate);
-            if (!owner) owner = subShapeOwner(plate, index);
-            if (!owner) {
-                error = "The plate must be an object.";
-                break;
-            }
-            const TopoDS_Shape result = build::bendAlong(owner->shape, line, p->number("angle"), p->number("radius"),
-                                                         p->number("k"), p->option("down"), p->option("otherSide"), &error);
-            if (result.IsNull()) break;
-            myInPlace.emplace_back(owner, build::simplest(result));
-            shape = build::simplest(result);
-            kind = kindFor(shape);
-            baseName = "Bent";
+        case Op::Bend:
+            if (!computeOpBend(oc)) return;
             break;
-        }
-        case Op::Unfold: {
-            const TopoDS_Shape base = p->shape("base");
-            if (base.IsNull()) {
-                need = "Click the planar face that stays in place.";
-                break;
-            }
-            int index = 0;
-            Part* owner = subShapeOwner(base, index);
-            if (!owner) {
-                error = "The face must be of an object.";
-                break;
-            }
-            shape = build::unfold(owner->shape, base, p->number("k"), &error);
-            if (!shape.IsNull()) shape = build::simplest(shape);
-            kind = PrimKind::Solid;
-            baseName = "Unfolded";
+        case Op::Unfold:
+            if (!computeOpUnfold(oc)) return;
             break;
-        }
         case Op::Mate:
         case Op::MateCoincident:
         case Op::MateParallel:
@@ -12851,1850 +11167,148 @@ void MainWindow::updateOpNow() {
         case Op::JointPoint:
         case Op::JointSphereCylinder:
         case Op::JointLine:
-        case Op::JointPin: {
-            if ((myOp == Op::MateGear || myOp == Op::MateRack) && !p->shape("first").IsNull() &&
-                assembly::geomOf(p->shape("first")).type != assembly::Geom::Type::Axis) {
-                error = "The gear: its axis (a cylinder, a circle or a straight edge).";
-                break;
-            }
-            if ((myOp == Op::MateGear || myOp == Op::MateRack) && !p->shape("second").IsNull() &&
-                assembly::geomOf(p->shape("second")).type != assembly::Geom::Type::Axis) {
-                error = myOp == Op::MateGear ? "The other gear: its axis (a cylinder, a circle or a straight edge)."
-                                             : "The rack: a straight edge along its motion.";
-                break;
-            }
-            TopoDS_Shape first = p->shape("first"), second = p->shape("second");
-            std::vector<TopoDS_Shape> parts = p->shapes("second");  // (none: Fix)
-            // Rigid without a reference: the parts held together (to the first one).
-            if (myOp == Op::JointRigid && first.IsNull() && parts.size() >= 2) {
-                first = parts.front();
-                parts.erase(parts.begin());
-                second = parts.front();
-            }
-            const int mk = myOp == Op::Mate ? p->choice("kind") : mateKindOf(myOp);
-            baseName = assembly::kindName(assembly::Kind(mk));  // (Fix_1, Concentric_1, Gear_1...)
-            const bool fix = mk == 6;
-            const bool joint = myOp == Op::JointRigid || myOp == Op::JointRevolute || myOp == Op::JointSlider ||
-                               myOp == Op::JointCylindrical || myOp == Op::JointPlanar || myOp == Op::JointBall ||
-                               myOp == Op::JointHelical || myOp == Op::JointPoint || myOp == Op::JointSphereCylinder ||
-                               myOp == Op::JointLine || myOp == Op::JointPin;
-            // What is missing, in the panel's order (the shape placed first).
-            const QString needReference = myOp == Op::JointRigid ? "Click the other part."
-                                          : myOp == Op::JointRevolute || myOp == Op::JointCylindrical || myOp == Op::JointHelical ||
-                                                    myOp == Op::JointSphereCylinder ? "Click the axis."
-                                          : myOp == Op::JointSlider ? "Click the direction."
-                                          : myOp == Op::JointPlanar || myOp == Op::JointPoint || myOp == Op::JointLine ? "Click the plane."
-                                          : myOp == Op::JointBall || myOp == Op::JointPin ? "Click the point."
-                                          : myOp == Op::MateGear ? "Click the gear's axis."
-                                          : myOp == Op::MateRack ? "Click the gear's axis." : "Click the reference.";
-            if (!fix && second.IsNull() && !(myOp == Op::MateGear || myOp == Op::MateRack)) {
-                need = joint ? "Click the part." : "Click the shape to place.";
-                break;
-            }
-            if (first.IsNull()) {
-                need = fix ? "Click the part to fix." : needReference;
-                break;
-            }
-            int i1 = 0, i2 = 0;
-            Part* a = wholePartOf(first);
-            if (!a) a = subShapeOwner(first, i1);
-            a = mateBody(a);  // (a whole Part: its base piece)
-            if (!a) {
-                error = "The first one is not of a part.";
-                break;
-            }
-            QJsonObject mate{{"kind", assembly::kindId(assembly::Kind(mk))}, {"a", shapeRef(a, first)},
-                             {"value", p->number("value")}, {"flip", p->option("flip")}};
-            if (!fix) {
-                if (second.IsNull()) {
-                    need = myOp == Op::MateRack ? "Click the rack's edge." : "Click the other gear's axis.";
-                    break;
-                }
-                // A joint takes several parts (each one held so); a mate one.
-                const std::vector<TopoDS_Shape> seconds = joint ? parts : std::vector<TopoDS_Shape>{second};
-                QJsonArray more;
-                for (size_t k = 0; k < seconds.size(); ++k) {
-                Part* b = wholePartOf(seconds[k]);
-                if (!b) b = subShapeOwner(seconds[k], i2);
-                b = mateBody(b);  // (a whole Part: its base piece)
-                if (!b || b == a) {
-                    error = "The second one must be of another part.";
-                    break;
-                }
-                QJsonObject piece{{"b", shapeRef(b, seconds[k])}};
-                // A joint: the part's position relative to the other one from now on, but for the joint's motion.
-                if (joint) {
-                    using GT = assembly::Geom::Type;
-                    const GT wanted = myOp == Op::JointRigid ? GT::None
-                                      : myOp == Op::JointPlanar || myOp == Op::JointPoint || myOp == Op::JointLine ? GT::Plane
-                                      : myOp == Op::JointBall || myOp == Op::JointPin ? GT::Point : GT::Axis;
-                    if (wanted != GT::None && assembly::geomOf(first).type != wanted) {
-                        error = wanted == GT::Plane ? "The plane: a planar face."
-                                : wanted == GT::Point ? "The point: a vertex or a sphere."
-                                : myOp == Op::JointSlider ? "The direction: a straight edge."
-                                                          : "The axis: a cylinder, a circle or a straight edge.";
-                        break;
-                    }
-                    piece["rel"] = jointReference(a, b);
-                    // What of the part it holds (in the first part's coordinates, as the solver reads them).
-                    const gp_Trsf toA = a->placement.Inverted();
-                    const assembly::Geom ref = assembly::geomOf(first);
-                    auto point = [&](const gp_Pnt& q) { return QJsonArray{q.Transformed(toA).X(), q.Transformed(toA).Y(), q.Transformed(toA).Z()}; };
-                    auto direction = [&](const gp_Dir& d) {
-                        const gp_Dir t = d.Transformed(toA);
-                        return QJsonArray{t.X(), t.Y(), t.Z()};
-                    };
-                    if (myOp == Op::JointPoint) {  // its point nearest to the plane
-                        BRepExtrema_DistShapeShape d(b->shape, first);
-                        if (!d.IsDone() || d.NbSolution() == 0) {
-                            error = "The part's point nearest to the plane cannot be found.";
-                            break;
-                        }
-                        piece["c"] = point(d.PointOnShape1(1));
-                    }
-                    if (myOp == Op::JointSphereCylinder) {  // its center brought onto the axis
-                        Bnd_Box bb;
-                        BRepBndLib::Add(b->shape, bb);
-                        double x0, y0, z0, x1, y1, z1;
-                        bb.Get(x0, y0, z0, x1, y1, z1);
-                        const gp_Pnt center((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-                        const gp_Vec along(ref.d);
-                        piece["c"] = point(ref.p.Translated(along * gp_Vec(ref.p, center).Dot(along)));
-                    }
-                    if (myOp == Op::JointLine) {  // its line: a straight edge of the part
-                        const TopoDS_Shape line = p->shape("line");
-                        int il = 0;
-                        if (line.IsNull()) {
-                            need = "Click the part's line.";
-                            break;
-                        }
-                        if (subShapeOwner(line, il) != b) {
-                            error = "The line: a straight edge of the part (one part only).";
-                            break;
-                        }
-                        const assembly::Geom g = assembly::geomOf(line);
-                        if (g.type != GT::Axis) {
-                            error = "The line: a straight edge.";
-                            break;
-                        }
-                        piece["c"] = point(g.p);
-                        piece["v"] = direction(g.d);
-                    }
-                    if (myOp == Op::JointPin) {  // the pin: the turning about it held
-                        const TopoDS_Shape pin = p->shape("pin");
-                        if (pin.IsNull()) {
-                            need = "Click the pin.";
-                            break;
-                        }
-                        const assembly::Geom g = assembly::geomOf(pin);
-                        if (g.type != GT::Axis) {
-                            error = "The pin: a straight edge, a circle or a cylinder.";
-                            break;
-                        }
-                        piece["v"] = direction(g.d);
-                    }
-                }
-                if (k == 0)
-                    for (auto it = piece.begin(); it != piece.end(); ++it) mate[it.key()] = it.value();
-                else
-                    more.append(piece);
-                }
-                if (!error.isEmpty() || !need.isEmpty()) break;
-                if (!more.isEmpty()) mate["more"] = more;
-            } else {  // Fix: several parts
-                const auto firsts = p->shapes("first");
-                QJsonArray more;
-                for (size_t k = 1; k < firsts.size(); ++k) {
-                    int ik = 0;
-                    Part* f = wholePartOf(firsts[k]);
-                    if (!f) f = subShapeOwner(firsts[k], ik);
-                    f = mateBody(f);  // (a whole Part: its base piece)
-                    if (f) more.append(QJsonObject{{"a", shapeRef(f, firsts[k])}});
-                }
-                if (!more.isEmpty()) mate["more"] = more;
-            }
-            // Tried with the other mates (nothing moved yet): does it hold, what freedom is left.
-            QString report;
-            const bool holds = solveMates(&report, &mate, false);
-            custom = std::make_unique<Part>();
-            custom->kind = PrimKind::Mate;
-            custom->mate = mate;
-            TopoDS_Compound none;
-            BRep_Builder().MakeCompound(none);
-            custom->setShape(none);
-            custom->kind = PrimKind::Mate;
-            extra << assembly::kindName(assembly::Kind(mk));
-            if (!holds) myOpWarning = report;
-            else analysisNote = report;
+        case Op::JointPin:
+            if (!computeOpMate(oc)) return;
             break;
-        }
-        case Op::Extend: {
-            kind = PrimKind::Face;
-            baseName = "Extended";
-            if (p->shape("face").IsNull()) need = "Click the face to extend.";
-            else if (p->shape("edge").IsNull()) need = "Click the edge of the side to extend.";
-            else shape = build::extendFace(p->shape("face"), p->shape("edge"), p->number("length"),
-                                           p->choice("continuity") == 0 ? 0 : p->choice("continuity") == 1 ? 2 : 1, &error);
+        case Op::Extend:
+            if (!computeOpExtend(oc)) return;
             break;
-        }
-        case Op::FitSurface: {
-            kind = PrimKind::Face;
-            baseName = "Fitted";
-            std::vector<gp_Pnt> points;
-            for (const TopoDS_Shape& s : p->shapes("points")) {
-                if (const Part* part = wholePartOf(s); part && !part->deadMesh.isEmpty()) {  // an imported mesh: its nodes
-                    if (MeshState* m = freshMesh(const_cast<Part*>(part)))
-                        for (const meshview::Mesh::Face& f : m->mesh->faces)
-                            for (int i = 1; i <= f.triangulation->NbNodes(); ++i)
-                                points.push_back(f.triangulation->Node(i).Transformed(part->placement));
-                    continue;
-                }
-                TopTools_IndexedMapOfShape vertices;
-                TopExp::MapShapes(s, TopAbs_VERTEX, vertices);
-                for (int i = 1; i <= vertices.Extent(); ++i) points.push_back(BRep_Tool::Pnt(TopoDS::Vertex(vertices(i))));
-            }
-            if (points.empty()) {
-                need = "Click the points (vertices, a point cloud, an imported mesh).";
-                break;
-            }
-            double deviation = 0;
-            shape = build::fitSurface(points, int(std::lround(p->number("grid"))), p->number("tolerance"), &deviation, &error);
-            if (!shape.IsNull())
-                extra << QString("(%1 points, the farthest at %2)").arg(points.size()).arg(QString::number(deviation, 'g', 3));
+        case Op::FitSurface:
+            if (!computeOpFitSurface(oc)) return;
             break;
-        }
-        case Op::Deform: {
-            kind = PrimKind::Face;
-            baseName = "Deformed";
-            const TopoDS_Shape face = p->shape("face");
-            const auto points = p->shapes("points");
-            QStringList names;
-            for (const OpPanel::FieldInputs& f : p->visibleInputs())
-                if (f.name == "points") names = f.names;
-            if (myPulls.size() != points.size()) {
-                const double lift = prim::baseSize() / 10;  // (a new point: pulled along the normal by a tenth)
-                while (myPulls.size() < points.size()) myPulls.push_back({lift, 0, 0, 0});
-                myPulls.resize(points.size());
-            }
-            // The table, rebuilt only when its rows change.
-            if (myPullTable) {
-                QString key = names.join('|');
-                for (const Pull& q : myPulls) key += QString("|%1/%2/%3/%4").arg(q.normal).arg(q.dx).arg(q.dy).arg(q.dz);
-                if (key != myPullTableKey) {
-                    myPullTableKey = key;
-                    QSignalBlocker block(myPullTable);
-                    myPullTable->setRowCount(int(myPulls.size()));
-                    for (int r = 0; r < int(myPulls.size()); ++r) {
-                        auto* name = new QTableWidgetItem(r < names.size() ? names[r] : QString("Point %1").arg(r + 1));
-                        name->setFlags(Qt::ItemIsEnabled);
-                        myPullTable->setItem(r, 0, name);
-                        const Pull& q = myPulls[size_t(r)];
-                        const double values[] = {q.normal, q.dx, q.dy, q.dz};
-                        for (int c = 0; c < 4; ++c) myPullTable->setItem(r, c + 1, new QTableWidgetItem(NumberEdit::format(values[c])));
-                    }
-                }
-            }
-            if (face.IsNull()) {
-                need = "Click the face to deform.";
-                break;
-            }
-            if (points.empty()) {
-                need = "Click the points to pull (on the face; G: made on the fly).";
-                break;
-            }
-            std::vector<std::pair<gp_Pnt, gp_Vec>> pulls;
-            for (size_t i = 0; i < points.size(); ++i) {
-                const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(points[i]));
-                const Pull& q = myPulls[i];
-                pulls.push_back({at, build::faceNormalAt(face, at) * q.normal + gp_Vec(q.dx, q.dy, q.dz)});
-            }
-            double radius = p->number("radius");
-            if (radius > 0 && p->option("radiusRelative")) {  // of the face's size (its box's diagonal)
-                Bnd_Box box;
-                BRepBndLib::Add(face, box);
-                radius *= box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
-            }
-            shape = build::deformFace(face, pulls, p->option("keepBorder"), int(std::lround(p->number("detail"))), radius, &error);
+        case Op::Deform:
+            if (!computeOpDeform(oc)) return;
             break;
-        }
-        case Op::Blend: {
-            kind = PrimKind::Face;
-            baseName = "Blend";
-            for (const char* f : {"edge1", "face1", "edge2", "face2"})
-                if (p->shape(f).IsNull() && need.isEmpty()) need = QString("Click %1.").arg(QString(f).replace("1", " 1").replace("2", " 2"));
-            if (!need.isEmpty()) break;
-            const bool g2 = p->choice("continuity") == 0;
-            extra << (g2 ? "(G2)" : "(G1)");
-            shape = build::blend(p->shape("edge1"), p->shape("face1"), p->shape("edge2"), p->shape("face2"), g2,
-                                 p->number("tension1"), p->number("tension2"), &error);
+        case Op::Blend:
+            if (!computeOpBlend(oc)) return;
             break;
-        }
-        case Op::Ruled: {
-            kind = PrimKind::Face;
-            baseName = "Ruled";
-            const auto edges = p->shapes("edges");
-            if (edges.empty()) {
-                need = "Click the edges (lying on a face).";
-                break;
-            }
-            if (p->shape("face").IsNull()) {
-                need = "Click the face they lie on.";
-                break;
-            }
-            const double angle = tab == 0 ? 90 : tab == 1 ? 0 : p->number("angle");
-            shape = build::ruledSurface(edges, p->shape("face"), angle, p->number("length"), p->option("flip"),
-                                        p->option("bothSides"), &error);
-            if (!shape.IsNull()) {
-                shape = build::simplest(shape);
-                kind = kindFor(shape);
-            }
+        case Op::Ruled:
+            if (!computeOpRuled(oc)) return;
             break;
-        }
-        case Op::Draft: {
-            const auto shapes = p->shapes("shapes");
-            if (shapes.empty()) {
-                need = "Click the faces (or objects) to analyze.";
-                break;
-            }
-            gp_Vec d(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
-            if (const TopoDS_Shape e = p->shape("direction"); !e.IsNull()) {
-                BRepAdaptor_Curve c(TopoDS::Edge(e));
-                d = gp_Vec(c.Value(c.FirstParameter()), c.Value(c.LastParameter()));
-            }
-            if (d.Magnitude() < 1e-12) {
-                error = "The pull direction is null.";
-                break;
-            }
-            TopoDS_Compound all;
-            BRep_Builder builder;
-            builder.MakeCompound(all);
-            for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
-            Bnd_Box box;
-            BRepBndLib::Add(all, box);
-            const double size = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
-            const build::CurvatureMap map = build::draftMap(all, gp_Dir(d), 0.002 * size);
-            if (map.triangles.empty()) {
-                need = "No face to analyze.";
-                break;
-            }
-            const double minDraft = p->number("minDraft");
-            std::vector<QColor> colors;
-            int good = 0, under = 0, flat = 0;
-            for (double a : map.values) {
-                if (a >= minDraft) ++good, colors.push_back(QColor(60, 180, 75));
-                else if (a <= -minDraft) ++under, colors.push_back(QColor(220, 50, 40));
-                else ++flat, colors.push_back(QColor(240, 200, 30));
-            }
-            showColorMesh(map.nodes, map.triangles, map.normals, colors);
-            // Each face's worst draft (sampled), for OK: the faces of the objects colored (red undercut, yellow too
-            // little, green fine), so that they are found again in Taper faces.
-            myDraftFaceColors.clear();
-            for (const TopoDS_Shape& sh : shapes) {
-                int index = 0;
-                Part* owner = wholePartOf(sh);
-                if (!owner) owner = subShapeOwner(sh, index);
-                if (!owner) continue;
-                const TopTools_IndexedMapOfShape& faces = subShapeMap(owner, TopAbs_FACE);
-                for (TopExp_Explorer ex(sh, TopAbs_FACE); ex.More(); ex.Next()) {
-                    const TopoDS_Face& face = TopoDS::Face(ex.Current());
-                    BRepAdaptor_Surface surface(face);
-                    double u0, u1, v0, v1;
-                    BRepTools::UVBounds(face, u0, u1, v0, v1);
-                    BRepTopAdaptor_FClass2d inside(face, 1e-7);
-                    double worst = 90;
-                    for (int i = 0; i <= 6; ++i)
-                        for (int j = 0; j <= 6; ++j) {
-                            const double u = u0 + (u1 - u0) * (0.02 + 0.96 * i / 6), v = v0 + (v1 - v0) * (0.02 + 0.96 * j / 6);
-                            if (inside.Perform(gp_Pnt2d(u, v)) == TopAbs_OUT) continue;
-                            BRepLProp_SLProps props(surface, u, v, 1, 1e-9);
-                            if (!props.IsNormalDefined()) continue;
-                            gp_Dir n = props.Normal();
-                            if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
-                            worst = std::min(worst, std::asin(std::clamp(n.Dot(gp_Dir(d)), -1.0, 1.0)) * 180 / M_PI);
-                        }
-                    const int k = faces.FindIndex(face);
-                    if (k == 0) continue;
-                    const quint32 rgb = worst >= minDraft ? 0x3cb44b : worst <= -minDraft ? 0xdc3228 : 0xf0c81e;
-                    myDraftFaceColors[owner][k] = rgb;
-                }
-            }
-            const double total = std::max<size_t>(1, map.values.size());
-            analysis = QString("Green: draft of %1\u00b0 or more (%2%); yellow: less (%3%); red: undercut (%4%). Draft from "
-                               "%5\u00b0 to %6\u00b0.").arg(NumberEdit::format(minDraft))
-                           .arg(int(std::lround(100.0 * good / total))).arg(int(std::lround(100.0 * flat / total)))
-                           .arg(int(std::lround(100.0 * under / total)))
-                           .arg(QString::number(map.low, 'f', 1), QString::number(map.high, 'f', 1));
+        case Op::Draft:
+            if (!computeOpDraft(oc)) return;
             break;
-        }
-        case Op::Explode: {
-            std::vector<Part*> parts;
-            for (const TopoDS_Shape& s : p->shapes("shapes")) {
-                int index = 0;
-                Part* part = wholePartOf(s);
-                if (!part) part = subShapeOwner(s, index);
-                if (part && std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
-            }
-            if (parts.size() < 2) {
-                need = "Click two parts or more.";
-                break;
-            }
-            // Each part's center moved away from the assembly's center: its distance times the spread (along one
-            // direction only when an edge is given).
-            std::optional<gp_Dir> along;
-            if (const TopoDS_Shape e = p->shape("along"); !e.IsNull() && e.ShapeType() == TopAbs_EDGE) {
-                BRepAdaptor_Curve c(TopoDS::Edge(e));
-                if (c.GetType() != GeomAbs_Line) {
-                    error = "The direction must be a straight edge.";
-                    break;
-                }
-                along = c.Line().Direction();
-            }
-            std::vector<TopoDS_Shape> all;
-            for (Part* part : parts) all.push_back(part->shape);
-            const gp_Pnt center = build::centerOf(all);
-            const double factor = p->number("factor");
-            TopoDS_Compound moved;
-            BRep_Builder builder;
-            builder.MakeCompound(moved);
-            for (Part* part : parts) {
-                gp_Vec d(center, build::centerOf({part->shape}));
-                if (along) d = gp_Vec(*along) * d.Dot(gp_Vec(*along));
-                gp_Trsf t;
-                t.SetTranslation(d * (factor - 1));
-                builder.Add(moved, BRepBuilderAPI_Copy(part->shape).Shape().Moved(TopLoc_Location(t)));
-            }
-            shape = moved;
-            kind = PrimKind::Compound;
-            baseName = "Exploded";
+        case Op::Explode:
+            if (!computeOpExplode(oc)) return;
             break;
-        }
-        case Op::MassProps: {
-            const auto shapes = p->shapes("shapes");
-            if (shapes.empty()) {
-                need = "Click the objects.";
-                break;
-            }
-            TopoDS_Compound all;
-            BRep_Builder builder;
-            builder.MakeCompound(all);
-            for (const TopoDS_Shape& sh : shapes) builder.Add(all, sh);
-            custom = std::make_unique<Part>();  // (kept as an object on OK, like Curvature)
-            custom->kind = PrimKind::Analysis;
-            custom->color = defaultColor(PrimKind::Analysis);
-            custom->analysis = QJsonObject{{"op", "Mass properties"}, {"density", p->number("density")}};
-            custom->setShape(all);
-            custom->kind = PrimKind::Analysis;
-            analysisMarks(*custom, previewColor(), &analysisLines);
-            baseName = "Mass";
+        case Op::MassProps:
+            if (!computeOpMassProps(oc)) return;
             break;
-        }
-        case Op::Interference: {
-            std::vector<Part*> parts;
-            for (const TopoDS_Shape& s : p->shapes("shapes")) {
-                int index = 0;
-                Part* part = wholePartOf(s);
-                if (!part) part = subShapeOwner(s, index);
-                if (part && std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
-            }
-            if (parts.size() < 2) {
-                need = "Click two parts or more.";
-                break;
-            }
-            QStringList found;
-            Bnd_Box all;
-            for (Part* part : parts) BRepBndLib::Add(part->shape, all);
-            const double size = all.IsVoid() ? 1 : std::sqrt(all.SquareExtent());
-            for (size_t i = 0; i < parts.size(); ++i)
-                for (size_t j = i + 1; j < parts.size(); ++j) {
-                    Bnd_Box a, b;
-                    BRepBndLib::Add(parts[i]->shape, a);
-                    BRepBndLib::Add(parts[j]->shape, b);
-                    if (a.IsOut(b)) continue;
-                    try {
-                        BRepAlgoAPI_Common common(parts[i]->shape, parts[j]->shape);
-                        if (!common.IsDone()) continue;
-                        GProp_GProps props;
-                        BRepGProp::VolumeProperties(common.Shape(), props);
-                        if (props.Mass() <= 1e-9 * size * size * size) continue;
-                        found << QString("%1 / %2: %3").arg(parts[i]->name, parts[j]->name).arg(props.Mass(), 0, 'g', 6);
-                        addOpMark(common.Shape(), Quantity_Color(0.9, 0.1, 0.1, Quantity_TOC_RGB), 2.0, AIS_Shaded);
-                    } catch (const Standard_Failure&) {
-                    }
-                }
-            analysis = found.isEmpty() ? QString("No interference between the %1 parts.").arg(parts.size())
-                                       : QString("%1 interference%2 (volume in common): %3.")
-                                             .arg(found.size()).arg(found.size() > 1 ? "s" : "").arg(found.join("; "));
+        case Op::Interference:
+            if (!computeOpInterference(oc)) return;
             break;
-        }
-        case Op::Continuity: {
-            const auto shapes = p->shapes("shapes");
-            if (shapes.empty()) {
-                need = "Click the objects (their shared edges) or the edges to check.";
-                break;
-            }
-            // Edges given: each in its object; objects: all their edges shared by two faces. Kept as an object on
-            // OK (like Curvature): the objects analyzed, their edges' indices, the settings.
-            std::vector<std::pair<Part*, QJsonArray>> owners;
-            for (const TopoDS_Shape& sh : shapes) {
-                int index = 0;
-                Part* whole = wholePartOf(sh);
-                Part* owner = whole ? whole : subShapeOwner(sh, index);
-                if (!owner) continue;
-                auto it = std::find_if(owners.begin(), owners.end(), [&](const auto& o) { return o.first == owner; });
-                if (it == owners.end()) it = owners.insert(owners.end(), {owner, QJsonArray()});
-                if (!whole) it->second.append(subShapeMap(owner, TopAbs_EDGE).FindIndex(sh));
-            }
-            TopoDS_Compound all;
-            BRep_Builder builder;
-            builder.MakeCompound(all);
-            QJsonArray edgeLists, names;
-            for (const auto& [owner, list] : owners) {
-                builder.Add(all, owner->shape);
-                edgeLists.append(list);
-                names.append(owner->name);
-            }
-            custom = std::make_unique<Part>();
-            custom->kind = PrimKind::Analysis;
-            custom->color = defaultColor(PrimKind::Analysis);
-            custom->analysis = QJsonObject{{"op", "Continuity"}, {"edges", edgeLists}, {"names", names},
-                                           {"samples", p->number("samples")}, {"gapTolerance", p->number("gapTolerance")},
-                                           {"angleTolerance", p->number("angleTolerance")},
-                                           {"curvatureTolerance", p->number("curvatureTolerance")},
-                                           {"measure", p->choice("measure")}, {"colormap", p->choice("colormap")}};
-            custom->setShape(all);
-            custom->kind = PrimKind::Analysis;
-            QString why;
-            analysisMarks(*custom, previewColor(), &analysisLines, &why);
-            if (!why.isEmpty()) {
-                need = why;
-                custom.reset();
-                break;
-            }
-            baseName = "Continuity";
+        case Op::Continuity:
+            if (!computeOpContinuity(oc)) return;
             break;
-        }
-        case Op::Curvature: {
-            const auto shapes = p->shapes("shapes");
-            if (shapes.empty()) {
-                need = "Click the edges (combs) or faces (normals, colors) to analyze.";
-                break;
-            }
-            TopoDS_Compound all;
-            BRep_Builder builder;
-            builder.MakeCompound(all);
-            for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
-            // Kept as an object on OK (like a measure): what it analyzes and its settings; drawn from them.
-            custom = std::make_unique<Part>();
-            custom->kind = PrimKind::Analysis;
-            custom->color = defaultColor(PrimKind::Analysis);
-            custom->analysis = QJsonObject{{"op", "Curvature"}, {"tab", tab},
-                                           {"teeth", p->number("teeth")}, {"combScale", p->number("combScale")},
-                                           {"isoU", p->number("isoU")}, {"isoV", p->number("isoV")},
-                                           {"normalCount", p->number("normalCount")}, {"normalLength", p->number("normalLength")},
-                                           {"measure", p->choice("measure")}, {"colormap", p->choice("colormap")}};
-            custom->setShape(all);
-            custom->kind = PrimKind::Analysis;
-            QString why;
-            analysisMarks(*custom, previewColor(), &analysisLines, &why);
-            if (!why.isEmpty()) {
-                need = why;
-                custom.reset();
-                break;
-            }
-            baseName = "Curvature";
+        case Op::Curvature:
+            if (!computeOpCurvature(oc)) return;
             break;
-        }
-        case Op::Tangent: {
-            gp_Pnt origin, at;
-            gp_Dir tangent;
-            const bool atPoint = tab == 1;
-            if (p->shape("edge").IsNull()) need = "Click an edge.";
-            else if (atPoint && p->shape("point").IsNull()) need = "Click the point.";
-            else {
-                if (atPoint) at = pointOf(p->shape("point"));
-                if (build::edgeTangent(p->shape("edge"), atPoint ? &at : nullptr, p->number("position"), origin, tangent,
-                                       &error)) {
-                    custom = std::make_unique<Part>();  // a unit vector object
-                    custom->kind = PrimKind::Vector;
-                    custom->color = defaultColor(PrimKind::Vector);
-                    custom->base = {origin.X(), origin.Y(), origin.Z()};
-                    custom->params = {tangent.X(), tangent.Y(), tangent.Z()};
-                    custom->setShape(custom->buildShape());
-                    baseName = "Tangent";
-                }
-            }
+        case Op::Tangent:
+            if (!computeOpTangent(oc)) return;
             break;
-        }
-        case Op::Normal: {
-            gp_Pnt origin, at;
-            gp_Dir normal;
-            const bool atPoint = tab == 1;
-            if (p->shape("face").IsNull()) need = "Click a face.";
-            else if (atPoint && p->shape("point").IsNull()) need = "Click the point.";
-            else {
-                if (atPoint) at = pointOf(p->shape("point"));
-                if (build::faceNormal(p->shape("face"), atPoint ? &at : nullptr, origin, normal, &error)) {
-                    custom = std::make_unique<Part>();  // a unit vector object
-                    custom->kind = PrimKind::Vector;
-                    custom->color = defaultColor(PrimKind::Vector);
-                    custom->base = {origin.X(), origin.Y(), origin.Z()};
-                    custom->params = {normal.X(), normal.Y(), normal.Z()};
-                    custom->setShape(custom->buildShape());
-                    baseName = "Normal";
-                }
-            }
+        case Op::Normal:
+            if (!computeOpNormal(oc)) return;
             break;
-        }
-        case Op::Primitive: {
-            custom = std::make_unique<Part>();
-            custom->kind = myPrimKind == PrimKind::Cone ? PrimKind::Cylinder : myPrimKind;
-            const QString tabName = p->currentTabLabel();
-            const bool typed = tabName == "Coordinates";
-            // Where it stands: typed, or the point clicked (O when left empty).
-            gp_Pnt at = typed ? gp_Pnt(p->number("x"), p->number("y"), p->number("z"))
-                              : p->shape("at").IsNull() ? gp::Origin() : pointOf(p->shape("at"));
-            for (size_t i = 0; i < prim::params(custom->kind).size(); ++i)
-                custom->params[i] = p->number(QString("p%1").arg(i));
-            gp_Vec d(0, 0, 1);  // its axis (cylinder, cone, torus)
-            if (typed) d = gp_Vec(p->number("dirX"), p->number("dirY"), p->number("dirZ"));
-            else if (!p->shape("axis").IsNull()) {
-                gp_Pnt start;
-                if (!edgeVector(p->shape("axis"), start, d)) error = "The axis must be a straight edge.";
-            }
-            if (custom->kind == PrimKind::Vector && tabName == "Two points") {  // from a point to another
-                if (p->shape("to").IsNull()) {
-                    custom.reset();
-                    need = "Click the end point.";
-                    break;
-                }
-                const gp_Pnt a = p->shape("from").IsNull() ? gp::Origin() : pointOf(p->shape("from"));
-                const gp_Pnt c = pointOf(p->shape("to"));
-                at = a;
-                custom->params[0] = c.X() - a.X();
-                custom->params[1] = c.Y() - a.Y();
-                custom->params[2] = c.Z() - a.Z();
-            }
-            if (custom->kind == PrimKind::Box && tabName == "Two points") {  // two opposite corners
-                if (p->shape("corner2").IsNull()) {
-                    custom.reset();
-                    need = "Click the opposite corner.";
-                    break;
-                }
-                const gp_Pnt a = p->shape("corner1").IsNull() ? gp::Origin() : pointOf(p->shape("corner1"));
-                const gp_Pnt c = pointOf(p->shape("corner2"));
-                at = gp_Pnt(std::min(a.X(), c.X()), std::min(a.Y(), c.Y()), std::min(a.Z(), c.Z()));
-                custom->params[0] = std::abs(c.X() - a.X());
-                custom->params[1] = std::abs(c.Y() - a.Y());
-                custom->params[2] = std::abs(c.Z() - a.Z());
-            }
-            if (custom->kind == PrimKind::Cylinder) {
-                // Two points / an edge: the base, the axis and the height from them.
-                if (tabName == "Two points" || tabName == "Edge") {
-                    gp_Pnt from, to;
-                    if (tabName == "Two points") {
-                        if (p->shape("to").IsNull()) need = "Click the top center.";
-                        else {
-                            from = p->shape("from").IsNull() ? gp::Origin() : pointOf(p->shape("from"));
-                            to = pointOf(p->shape("to"));
-                        }
-                    } else if (p->shape("edge").IsNull()) need = "Click a straight edge (base to top).";
-                    else if (gp_Vec v; !edgeVector(p->shape("edge"), from, v)) error = "The edge must be straight.";
-                    else to = from.Translated(v);
-                    if (!need.isEmpty() || !error.isEmpty()) {
-                        custom.reset();
-                        break;
-                    }
-                    at = from;
-                    d = gp_Vec(from, to);
-                    custom->params[1] = d.Magnitude();
-                }
-                // Another top radius: a cone.
-                const double r = custom->params[0], top = p->number("topRadius"), h = custom->params[1];
-                if (std::abs(top - r) > 1e-9 * std::max(1.0, r)) {
-                    custom->kind = PrimKind::Cone;
-                    custom->params = {r, top, h};
-                }
-            }
-            custom->color = defaultColor(custom->kind);
-            custom->base = {at.X(), at.Y(), at.Z()};
-            // Cylinder, cone, torus: along their axis, a rotation of their placement about the base point.
-            if (custom->kind == PrimKind::Cylinder || custom->kind == PrimKind::Cone || custom->kind == PrimKind::Torus) {
-                if (error.isEmpty() && d.Magnitude() < 1e-12) error = "The axis direction is null.";
-                if (!error.isEmpty()) {
-                    custom.reset();
-                    break;
-                }
-                const gp_Dir dir(d);
-                gp_Trsf turn;
-                if (dir.IsOpposite(gp::DZ(), 1e-12)) turn.SetRotation(gp_Ax1(at, gp::DX()), M_PI);
-                else if (!dir.IsEqual(gp::DZ(), 1e-12))
-                    turn.SetRotation(gp_Ax1(at, gp::DZ().Crossed(dir)), gp::DZ().Angle(dir));
-                custom->placement = turn;
-            }
-            try {
-                custom->setShape(custom->buildShape());
-            } catch (const Standard_Failure&) {
-                custom.reset();
-            }
-            if (!custom || custom->shape.IsNull()) {
-                custom.reset();
-                error = "These values do not make a valid shape.";
-            }
+        case Op::Primitive:
+            if (!computeOpPrimitive(oc)) return;
             break;
-        }
         case Op::Circle:
-        case Op::Disk: {
-            kind = myOp == Op::Circle ? PrimKind::Edge : PrimKind::Face;
-            TopoDS_Shape curve;
-            if (tab == 0) {
-                const gp_Pnt center = p->shape("center").IsNull() ? gp::Origin() : pointOf(p->shape("center"));
-                gp_Dir normal = gp::DZ();
-                gp_Pnt start;
-                gp_Vec along;
-                if (!p->shape("axis").IsNull()) {
-                    if (edgeVector(p->shape("axis"), start, along)) normal = gp_Dir(along);
-                    else error = "The normal must be a straight edge.";
-                }
-                if (error.isEmpty()) curve = build::circle(center, normal, p->number("radius"), &error);
-            } else if (p->shape("p1").IsNull() || p->shape("p2").IsNull() || p->shape("p3").IsNull()) {
-                need = "Click three points.";
-            } else {
-                curve = build::circle3(pointOf(p->shape("p1")), pointOf(p->shape("p2")),
-                                       pointOf(p->shape("p3")), &error);
-            }
-            const bool filled = myOp == Op::Disk || (p->hasOption("filled") && p->option("filled"));
-            if (!curve.IsNull()) shape = filled ? build::faceOf(curve, &error) : curve;
-            kind = filled ? PrimKind::Face : PrimKind::Edge;
-            baseName = filled ? "Disk" : "Circle";
+        case Op::Disk:
+            if (!computeOpCircle(oc)) return;
             break;
-        }
-        case Op::Arc: {
-            kind = PrimKind::Edge;
-            baseName = "Arc";
-            const char* names[2][3] = {{"start", "middle", "end"}, {"center", "from", "to"}};
-            std::vector<gp_Pnt> pts;
-            for (const char* n : names[tab == 1 ? 1 : 0])
-                if (!p->shape(n).IsNull()) pts.push_back(pointOf(p->shape(n)));
-            if (pts.size() < 3) need = "Click the three points.";
-            else shape = tab == 0 ? build::arc3(pts[0], pts[1], pts[2], &error)
-                                  : build::arcCenter(pts[0], pts[1], pts[2], &error);
+        case Op::Arc:
+            if (!computeOpArc(oc)) return;
             break;
-        }
         case Op::LibraryImport:
-            computeLibraryImport(shape, kind, baseName, need, error);
+            if (!computeOpLibraryImport(oc)) return;
             break;
-        case Op::AssemblyDrag:  // nothing computed here: the parts move with the mouse
-            analysisNote = myDragReport.isEmpty() ? QString("Drag a part with the left button (Esc: everything back).") : myDragReport;
+        case Op::AssemblyDrag:
+            if (!computeOpAssemblyDrag(oc)) return;
             break;
-        case Op::MateBelt: {  // the piece's place on the path now; the way the wheel carries it
-            baseName = "Belt";
-            const TopoDS_Shape piece = p->shape("second"), wheel = p->shape("first"), along = p->shape("path");
-            if (piece.IsNull()) { need = "Click the piece."; break; }
-            if (wheel.IsNull()) { need = "Click the wheel's axis."; break; }
-            if (along.IsNull()) { need = "Click the path."; break; }
-            int i2 = 0, i3 = 0;
-            Part* a = wholePartOf(wheel);
-            if (!a) a = subShapeOwner(wheel, i2);
-            Part* pathPart = wholePartOf(along);
-            if (!pathPart) pathPart = subShapeOwner(along, i3);
-            if (!a || !pathPart) {
-                error = "The wheel and the path: of objects.";
-                break;
-            }
-            const assembly::Geom axis = assembly::geomOf(wheel);
-            if (axis.type != assembly::Geom::Type::Axis) {
-                error = "The wheel: its axis (a cylinder, a circle or a straight edge).";
-                break;
-            }
-            QJsonObject mate{{"kind", assembly::kindId(assembly::Kind::Belt)}, {"a", shapeRef(a, wheel)},
-                             {"path", shapeRef(pathPart, along)}, {"value", p->number("value")}};
-            QString why;
-            const auto path = beltPath(mate["path"].toObject(), &why);
-            if (!path) {
-                error = why;
-                break;
-            }
-            // Each piece's point (its box's center, in its own coordinates) and its place relative to the path's frame.
-            QJsonArray more;
-            for (const TopoDS_Shape& s : p->shapes("second")) {
-                int i1 = 0;
-                Part* b = wholePartOf(s);
-                if (!b) b = subShapeOwner(s, i1);
-                if (!b || b == a) {
-                    error = "The pieces: of objects, not the wheel.";
-                    break;
-                }
-                Bnd_Box bb;
-                BRepBndLib::Add(b->shape, bb);
-                double x0, y0, z0, x1, y1, z1;
-                bb.Get(x0, y0, z0, x1, y1, z1);
-                const gp_Pnt center((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-                const gp_Pnt own = center.Transformed(b->placement.Inverted());
-                const QJsonObject one{{"b", shapeRef(b, b->shape)}, {"c", QJsonArray{own.X(), own.Y(), own.Z()}},
-                                      {"rel", placementJson(path->frame(path->project(center)).Inverted() * b->placement)}};
-                if (!mate.contains("b"))
-                    for (auto it = one.begin(); it != one.end(); ++it) mate[it.key()] = it.value();
-                else
-                    more.append(one);
-            }
-            if (!error.isEmpty()) break;
-            if (!more.isEmpty()) mate["more"] = more;
-            // The way: the path where it wraps the wheel (nearest to its radius) goes as the wheel's rim turning about
-            // its axis; Other way: the other one.
-            double best = 1e300;
-            int way = 1;
-            const gp_Lin line(axis.p, axis.d);
-            for (size_t k = 0; k < path->points.size(); ++k) {
-                const double d = std::abs(line.Distance(path->points[k]) - p->number("value"));
-                if (d >= best) continue;
-                best = d;
-                const gp_Pnt foot = axis.p.Translated(gp_Vec(axis.d) * gp_Vec(axis.p, path->points[k]).Dot(gp_Vec(axis.d)));
-                const gp_Vec rim = gp_Vec(axis.d).Crossed(gp_Vec(foot, path->points[k]));
-                way = rim.Dot(gp_Vec(path->tangents[k])) >= 0 ? 1 : -1;
-            }
-            mate["flip"] = (way < 0) != p->option("flip");
-            QString report;
-            const bool holds = solveMates(&report, &mate, false);
-            custom = std::make_unique<Part>();
-            custom->kind = PrimKind::Mate;
-            custom->mate = mate;
-            TopoDS_Compound none;
-            BRep_Builder().MakeCompound(none);
-            custom->setShape(none);
-            custom->kind = PrimKind::Mate;
-            if (!holds) myOpWarning = report;
-            else analysisNote = report;
+        case Op::MateBelt:
+            if (!computeOpMateBelt(oc)) return;
             break;
-        }
-        case Op::Touch: {  // where the part touches (shown there; OK: it stays)
-            QString why;
-            const bool ok = updateTouch(p->shape("shape"), p->shape("target"), why);
-            if (!ok && why.startsWith("Click")) need = why;
-            else if (!ok) error = why;
-            else analysisNote = why;
+        case Op::Touch:
+            if (!computeOpTouch(oc)) return;
             break;
-        }
-        case Op::AssemblyPlay: {  // the assembly at that time
-            QString report;
-            solveMatesAt(p->number("time"), &report);
-            analysisNote = report;
+        case Op::AssemblyPlay:
+            if (!computeOpAssemblyPlay(oc)) return;
             break;
-        }
         case Op::MotorRotation:
-        case Op::MotorTranslation: {
-            baseName = myOp == Op::MotorRotation ? "RotationMotor" : "TranslationMotor";
-            const TopoDS_Shape first = p->shape("first"), axis = p->shape("axis");
-            if (axis.IsNull()) {
-                need = myOp == Op::MotorRotation ? "Click a revolute joint, or the axis." : "Click a slider joint, or the direction.";
-                break;
-            }
-            // A joint: it drives its part (Shape) about (along) its axis (direction); if that part is fixed (Fix part, a
-            // padlock) and the other one is not, the other one (a joint has no "way": the clicking order does not count).
-            if (const Part* joint = wholePartOf(axis); joint && joint->kind == PrimKind::Mate) {
-                const QString jk = joint->mate["kind"].toString();
-                const bool fits = myOp == Op::MotorRotation ? (jk == "revolute" || jk == "cylindrical" || jk == "helical")
-                                                            : (jk == "slider" || jk == "cylindrical" || jk == "helical");
-                if (!fits) {
-                    error = myOp == Op::MotorRotation ? "A rotation motor drives a revolute (or cylindrical) joint."
-                                                      : "A translation motor drives a slider (or cylindrical) joint.";
-                    break;
-                }
-                Part* shapePart = nullptr;
-                Part* referencePart = nullptr;
-                mateSubShape(joint->mate["b"].toObject(), &shapePart);
-                mateSubShape(joint->mate["a"].toObject(), &referencePart);
-                const bool other = isGrounded(shapePart) && referencePart && !isGrounded(referencePart);
-                QJsonObject mate{{"kind", myOp == Op::MotorRotation ? "motorRotation" : "motorTranslation"},
-                                 {"a", other ? joint->mate["a"] : joint->mate["b"]}, {"b", joint->mate["a"]}, {"joint", joint->uid},
-                                 {"law", p->text("law")}, {"active", p->option("active")}};
-                custom = std::make_unique<Part>();
-                custom->kind = PrimKind::Mate;
-                custom->mate = mate;
-                TopoDS_Compound none;
-                BRep_Builder().MakeCompound(none);
-                custom->setShape(none);
-                custom->kind = PrimKind::Mate;
-                extra << joint->name;
-                analysisNote = p->option("active") ? "Active: it drives " + joint->name + " (Play assembly)." : "Not active.";
-                break;
-            }
-            if (first.IsNull()) {
-                need = "Click the part the motor moves (or give a joint as the axis).";
-                break;
-            }
-            int i1 = 0, i2 = 0;
-            Part* a = wholePartOf(first);
-            if (!a) a = subShapeOwner(first, i1);
-            Part* b = wholePartOf(axis);
-            if (!b) b = subShapeOwner(axis, i2);
-            if (!a || !b) {
-                error = "The part and the axis must be of objects.";
-                break;
-            }
-            if (assembly::geomOf(axis).type != assembly::Geom::Type::Axis) {
-                error = myOp == Op::MotorRotation ? "The axis must be a straight edge, a circle or a cylinder."
-                                                  : "The direction must be a straight edge.";
-                break;
-            }
-            double v = 0;
-            QString why;
-            if (!expr::evaluate(p->text("law"), [this](const QString& n, double& x) {
-                    if (n == "t") { x = 1; return true; }
-                    return parameterValue(n, x);
-                }, v, &why)) {
-                error = "The function of t: " + why;
-                break;
-            }
-            QJsonObject mate{{"kind", myOp == Op::MotorRotation ? "motorRotation" : "motorTranslation"},
-                             {"a", shapeRef(a, first)}, {"b", shapeRef(b, axis)}, {"law", p->text("law")},
-                             {"active", p->option("active")}};
-            custom = std::make_unique<Part>();
-            custom->kind = PrimKind::Mate;
-            custom->mate = mate;
-            TopoDS_Compound none;
-            BRep_Builder().MakeCompound(none);
-            custom->setShape(none);
-            custom->kind = PrimKind::Mate;
-            extra << (myOp == Op::MotorRotation ? "Rotation motor" : "Translation motor");
-            analysisNote = p->option("active") ? "Active: Assembly > Play assembly moves its part." : "Not active.";
+        case Op::MotorTranslation:
+            if (!computeOpMotorRotation(oc)) return;
             break;
-        }
-        case Op::Curve: {
-            kind = PrimKind::Edge;
-            baseName = "Curve";
-            const gp_Pnt origin = p->shape("origin").IsNull() ? gp::Origin() : pointOf(p->shape("origin"));
-            gp_Vec x(1, 0, 0), y(0, 1, 0);
-            gp_Pnt start;
-            if (!p->shape("xDir").IsNull() && !edgeVector(p->shape("xDir"), start, x))
-                error = "The X direction must be a straight edge.";
-            if (!p->shape("yDir").IsNull() && !edgeVector(p->shape("yDir"), start, y))
-                error = "The Y direction must be a straight edge.";
-            if (error.isEmpty())
-                shape = build::parametricCurve(origin, x, y, p->text("fx"), p->text("fy"), p->text("fz"), p->number("t0"),
-                                               p->number("t1"), int(p->number("points")),
-                                               [this](const QString& name, double& value) { return parameterValue(name, value); },
-                                               &error);
+        case Op::Curve:
+            if (!computeOpCurve(oc)) return;
             break;
-        }
         case Op::Ellipse:
-        case Op::EllipseArc: {
-            kind = PrimKind::Edge;
-            baseName = myOp == Op::Ellipse ? "Ellipse" : "EllipseArc";
-            const gp_Pnt center = p->shape("center").IsNull() ? gp::Origin() : pointOf(p->shape("center"));
-            gp_Vec normal(0, 0, 1), x(1, 0, 0);
-            gp_Pnt start;
-            if (!p->shape("axis").IsNull() && !edgeVector(p->shape("axis"), start, normal))
-                error = "The normal must be a straight edge.";
-            if (!p->shape("xAxis").IsNull() && !edgeVector(p->shape("xAxis"), start, x))
-                error = "The major direction must be a straight edge.";
-            if (error.isEmpty())
-                shape = myOp == Op::Ellipse
-                            ? build::ellipse(center, gp_Dir(normal), gp_Dir(x), p->number("majorRadius"),
-                                             p->number("minorRadius"), &error)
-                            : build::ellipseArc(center, gp_Dir(normal), gp_Dir(x), p->number("majorRadius"),
-                                                p->number("minorRadius"), p->number("startAngle"), p->number("endAngle"),
-                                                &error);
-            if (!shape.IsNull() && myOp == Op::Ellipse && p->hasOption("filled") && p->option("filled")) {
-                shape = build::faceOf(shape, &error);  // filled: a face
-                kind = PrimKind::Face;
-            }
+        case Op::EllipseArc:
+            if (!computeOpEllipse(oc)) return;
             break;
-        }
-        case Op::Offset: {
-            baseName = "Offset";
-            if (p->shapes("shapes").empty()) {
-                need = "Click faces or shells.";
-                break;
-            }
-            shape = eachSource([&](const TopoDS_Shape& src) {
-                return build::offset(src, p->number("distance"), p->option("fill"), &error);
-            });
-            if (!shape.IsNull()) kind = kindFor(shape);
+        case Op::Offset:
+            if (!computeOpOffset(oc)) return;
             break;
-        }
         case Op::Sweep:
-        case Op::Helix: {
-            baseName = myOp == Op::Sweep ? "Sweep" : "Helix";
-            const auto sources = p->shapes("shapes");
-            if (sources.empty()) {
-                need = "Click the profiles.";
-                break;
-            }
-            TopoDS_Shape path;
-            gp_Ax1 axis(gp::Origin(), gp::DZ());
-            if (myOp == Op::Sweep) {
-                const auto edges = p->shapes("path");
-                if (edges.empty()) {
-                    need = "Click the path.";
-                    break;
-                }
-                TopoDS_Compound all;
-                BRep_Builder builder;
-                builder.MakeCompound(all);
-                for (const TopoDS_Shape& e : edges) builder.Add(all, e);
-                path = edges.size() == 1 ? edges.front() : TopoDS_Shape(all);
-            } else {
-                gp_Pnt origin = p->shape("origin").IsNull() ? gp::Origin() : pointOf(p->shape("origin"));
-                gp_Vec direction(0, 0, 1);
-                if (!p->shape("axis").IsNull()) {
-                    gp_Pnt start;
-                    if (!edgeVector(p->shape("axis"), start, direction)) {
-                        error = "The axis must be a straight edge.";
-                        break;
-                    }
-                    if (p->shape("origin").IsNull()) origin = start;  // on the axis
-                }
-                axis = gp_Ax1(origin, gp_Dir(direction));
-            }
-            std::vector<TopoDS_Shape> results;
-            for (const TopoDS_Shape& src : sources) {
-                const TopoDS_Shape r = myOp == Op::Sweep
-                                           ? build::sweep(src, path, false, &error)
-                                           : build::helicalSweep(src, axis, p->number("pitch"), p->number("turns"),
-                                                                 p->option("leftHanded"), &error);
-                if (r.IsNull()) break;
-                results.push_back(r);
-            }
-            if (!error.isEmpty()) break;
-            shape = oneOrCompound(results);
-            kind = kindFor(shape);
+        case Op::Helix:
+            if (!computeOpSweep(oc)) return;
             break;
-        }
-        case Op::Plane: {
-            kind = PrimKind::Face;
-            baseName = "Plane";
-            gp_Pnt center;
-            gp_Vec normal;
-            if (tab == 0) {
-                center = p->shape("point").IsNull() ? gp::Origin() : pointOf(p->shape("point"));
-                gp_Pnt start;
-                if (p->shape("normal").IsNull()) need = "Click the normal (a straight edge).";
-                else if (!edgeVector(p->shape("normal"), start, normal)) error = "The normal must be a straight edge.";
-            } else if (tab == 2) {
-                for (const char* name : {"point1", "point2", "point3"})
-                    if (need.isEmpty() && p->shape(name).IsNull())
-                        need = QString("Click point %1.").arg(QString(name).back());
-                if (need.isEmpty())
-                    shape = build::planeThroughPoints(pointOf(p->shape("point1")), pointOf(p->shape("point2")),
-                                                      pointOf(p->shape("point3")), p->number("size"), &error);
-                break;
-            } else if (p->shapes("faces").empty()) {
-                need = "Click faces.";
-            } else {  // a plane on each face (its center, its normal)
-                std::vector<TopoDS_Shape> planes;
-                for (const TopoDS_Shape& face : p->shapes("faces")) {
-                    gp_Dir n;
-                    if (!build::faceNormal(face, nullptr, center, n, &error)) break;
-                    planes.push_back(build::plane(center, gp_Vec(n), p->number("size"), &error));
-                    if (planes.back().IsNull()) break;
-                }
-                if (error.isEmpty()) shape = oneOrCompound(planes);
-                break;
-            }
-            if (need.isEmpty() && error.isEmpty()) shape = build::plane(center, normal, p->number("size"), &error);
+        case Op::Plane:
+            if (!computeOpPlane(oc)) return;
             break;
-        }
-        case Op::Rectangle: {
-            kind = PrimKind::Face;
-            baseName = "Rectangle";
-            if (tab == 1) {  // two opposite corners: the axis plane where one coordinate is the same
-                if (p->shape("corner1").IsNull()) need = "Click the first corner.";
-                else if (p->shape("corner2").IsNull()) need = "Click the opposite corner.";
-                if (!need.isEmpty()) break;
-                const gp_Pnt a = pointOf(p->shape("corner1")), b = pointOf(p->shape("corner2"));
-                const gp_XYZ d = b.XYZ() - a.XYZ();
-                const double tol = 1e-9 * std::max(1.0, d.Modulus());
-                const gp_Pnt low(std::min(a.X(), b.X()), std::min(a.Y(), b.Y()), std::min(a.Z(), b.Z()));
-                if (std::abs(d.Z()) <= tol)
-                    shape = build::rectangle(gp_Pnt(low.X(), low.Y(), a.Z()), 0, std::abs(d.X()), std::abs(d.Y()), false, &error);
-                else if (std::abs(d.X()) <= tol)
-                    shape = build::rectangle(gp_Pnt(a.X(), low.Y(), low.Z()), 1, std::abs(d.Y()), std::abs(d.Z()), false, &error);
-                else if (std::abs(d.Y()) <= tol)
-                    shape = build::rectangle(gp_Pnt(low.X(), a.Y(), low.Z()), 2, std::abs(d.Z()), std::abs(d.X()), false, &error);
-                else
-                    error = "The two corners must share one coordinate (a plane parallel to XY, YZ or ZX).";
-            } else {
-                const gp_Pnt at = p->shape("at").IsNull() ? gp::Origin() : pointOf(p->shape("at"));
-                shape = build::rectangle(at, p->choice("plane"), p->number("width"), p->number("height"),
-                                         p->option("centered"), &error);
-            }
-            if (!shape.IsNull() && !(p->hasOption("filled") && p->option("filled"))) {  // its outline only
-                shape = BRepTools::OuterWire(TopoDS::Face(shape));
-                kind = PrimKind::Wire;
-            }
+        case Op::Rectangle:
+            if (!computeOpRectangle(oc)) return;
             break;
-        }
         case Op::MeasureDistance:
         case Op::MeasureAngle:
-        case Op::MeasureRadius: {
-            using T = Part::MeasureType;
-            std::vector<TopoDS_Shape> measured;
-            T type = T::Radius;
-            if (myOp == Op::MeasureDistance) {
-                type = T(p->choice("what"));  // Distance, DX, DY, DZ
-                if (p->shape("from").IsNull()) need = "Click the first point.";
-                else if (p->shape("to").IsNull()) need = "Click the second point.";
-                else measured = {p->shape("from"), p->shape("to")};
-            } else if (myOp == Op::MeasureAngle) {
-                type = T::Angle;
-                if (p->shape("edge1").IsNull()) need = "Click the first edge.";
-                else if (p->shape("edge2").IsNull()) need = "Click the second edge.";
-                else measured = {p->shape("edge1"), p->shape("edge2")};
-            } else if (p->shape("arc").IsNull()) {
-                need = "Click an arc or a circle.";
-            } else {
-                measured = {p->shape("arc")};
-            }
-            if (measured.empty()) break;
-            custom = std::make_unique<Part>();
-            custom->kind = PrimKind::Measure;
-            Quantity_Color::ColorFromHex("#1a3a8f", custom->color);
-            custom->measureType = type;
-            TopoDS_Compound compound;
-            BRep_Builder builder;
-            builder.MakeCompound(compound);
-            for (const TopoDS_Shape& m : measured) builder.Add(compound, m);
-            custom->setShape(compound);
-            double value = 0;
-            if (!measureValue(*custom, value)) {
-                error = type == T::Angle ? "Two straight, non-parallel edges are needed."
-                                         : "An arc or a circle is needed.";
-                custom.reset();
-                break;
-            }
-            static const char* names[] = {"Distance", "DX", "DY", "DZ", "Angle", "Radius"};
-            baseName = names[int(type)];
-            need = QString("%1: %2%3").arg(baseName).arg(value, 0, 'g', 8).arg(type == T::Angle ? "°" : "");
-            resultCopy = QString::number(value, 'g', 15);  // (the copy button's: every digit)
+        case Op::MeasureRadius:
+            if (!computeOpMeasureDistance(oc)) return;
             break;
-        }
-        case Op::ClosestPoints: {
-            gp_Pnt a, b;
-            double distance = 0;
-            if (p->shape("shape1").IsNull()) need = "Click the first shape.";
-            else if (p->shape("shape2").IsNull()) need = "Click the second shape.";
-            else if (build::closestPoints(p->shape("shape1"), p->shape("shape2"), a, b, distance, &error)) {
-                // Two points (split into two objects on OK).
-                shape = oneOrCompound({BRepBuilderAPI_MakeVertex(a).Shape(),
-                                       BRepBuilderAPI_MakeVertex(b).Shape()});
-                kind = PrimKind::Compound;
-                need = QString("Distance: %1").arg(distance);
-                resultCopy = QString::number(distance, 'g', 15);
-            }
+        case Op::ClosestPoints:
+            if (!computeOpClosestPoints(oc)) return;
             break;
-        }
         case Op::RemoveSubShapes:
-        case Op::Detach: {
-            // Grouped by object: each object loses its own sub-shapes.
-            const auto removed = p->shapes("subShapes");
-            if (removed.empty()) {
-                need = "Click the sub-shapes.";
-                break;
-            }
-            std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byPart;
-            for (const TopoDS_Shape& sub : removed) {
-                int ignoredIndex = 0;
-                Part* owner = subShapeOwner(sub, ignoredIndex);  // (an Update: a ghost too)
-                if (!owner) continue;
-                auto it = std::find_if(byPart.begin(), byPart.end(),
-                                       [owner](const auto& e) { return e.first == owner; });
-                if (it == byPart.end()) byPart.push_back({owner, {sub}});
-                else it->second.push_back(sub);
-            }
-            std::vector<TopoDS_Shape> results;
-            for (const auto& [part, subs] : byPart) {
-                const TopoDS_Shape r = build::removeSubShapes(part->shape, subs, &error);
-                if (r.IsNull()) {
-                    myInPlace.clear();
-                    results.clear();
-                    break;
-                }
-                myInPlace.emplace_back(part, build::simplest(r));
-                results.push_back(r);
-            }
-            if (!results.empty()) {
-                shape = oneOrCompound(results);  // the preview
-                kind = kindFor(shape);
-            }
-            if (myOp == Op::Detach && !myInPlace.empty()) {
-                // The preview is what goes into the new object (the objects
-                // lose it on OK, like Remove sub-shapes).
-                const TopAbs_ShapeEnum original = byPart.front().first->shape.ShapeType();
-                shape = build::detached(removed, original, &error);
-                if (shape.IsNull()) myInPlace.clear();
-                else kind = kindFor(shape);
-                baseName = "Detached";
-            }
+        case Op::Detach:
+            if (!computeOpRemoveSubShapes(oc)) return;
             break;
-        }
-        case Op::AddSubShapes: {
-            Part* part = wholePartOf(p->shape("object"));
-            if (!part) need = "Click the object to add to.";
-            else if (p->shapes("added").empty()) need = "Click the shapes to add.";
-            else shape = build::addSubShapes(part->shape, p->shapes("added"), &error);
-            if (!shape.IsNull()) {
-                myInPlace.emplace_back(part, build::simplest(shape));
-                kind = kindFor(shape);
-                // Moved rather than copied: whole objects are deleted, sub-shapes
-                // removed from their objects (an object left empty is deleted).
-                if (p->option("removeOriginals")) removeSources(p->shapes("added"), part);
-            }
+        case Op::AddSubShapes:
+            if (!computeOpAddSubShapes(oc)) return;
             break;
-        }
-        case Op::Chamfer: {
-            myInPlace.clear();
-            const auto edges = p->shapes("edges");
-            if (edges.empty()) {
-                need = "Click the edges to chamfer.";
-                rebuildChamferSides({}, {});
-                break;
-            }
-            Part* owner = wholePartOf(p->shape("shape"));
-            if (!owner) {
-                need = "Click the object.";
-                break;
-            }
-            for (const TopoDS_Shape& e : edges) {
-                int i = 0;
-                if (subShapeOwner(e, i) != owner) {
-                    error = "The edges must be " + owner->name + "'s.";
-                    break;
-                }
-            }
-            if (!error.isEmpty()) break;
-            const bool points = std::all_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; });
-            if (!points && std::any_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; })) {
-                error = "Edges or points, not both.";
-                break;
-            }
-            std::vector<build::FilletContour> contours;
-            QStringList keys;
-            std::vector<QString> titles;
-            if (points) {  // 2D: each point a row of the tables (its distances along its two edges)
-                for (const TopoDS_Shape& v : edges) {
-                    keys << "v" + QString::number(subShapeMap(owner, TopAbs_VERTEX).FindIndex(v));
-                    titles.push_back(QString("point %1").arg(subShapeMap(owner, TopAbs_VERTEX).FindIndex(v)));
-                }
-            } else {
-                contours = build::filletContours(owner->shape, edges, &error);
-                if (contours.empty()) break;
-                for (const auto& c : contours) {
-                    keys << QString::number(subShapeMap(owner, TopAbs_EDGE).FindIndex(c.edges.front()));
-                    titles.push_back(QString("%1 edge%2").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : ""));
-                }
-            }
-            bool rebuild = keys != myFilletKeys;
-            for (int i = 0; i < keys.size() && i < myContourRestore.size(); ++i) {  // the recipe's (Edit, Update)
-                const QJsonObject o = myContourRestore[i].toObject();
-                myChamferValues[keys[i]] = {o["distance"].toString(), o["distance1"].toString(), o["distance2"].toString(),
-                                            o["distanceA"].toString(), o["angle"].toString(), o["otherFace"].toBool()};
-                rebuild = true;
-            }
-            myContourRestore = QJsonArray();
-            if (rebuild) rebuildChamferSides(keys, titles);
-            std::vector<bool> swapped;  // Distance and angle: the other face
-            std::vector<std::pair<double, double>> values;
-            for (int i = 0; i < keys.size() && error.isEmpty(); ++i) {
-                const ChamferValues& v = myChamferValues[keys[i]];
-                swapped.push_back(tab == 2 && v.otherFace);
-                const QString ta = tab == 0 ? v.distance : tab == 1 ? v.distance1 : v.distanceA;
-                const QString tb = tab == 1 ? v.distance2 : tab == 2 ? v.angle : QString("0");
-                double a = 0, b = 0;
-                if (!NumberEdit::evaluate(ta, a) || !NumberEdit::evaluate(tb, b))
-                    error = QString("Contour %1: not a number.").arg(i + 1);
-                values.push_back({a, b});
-            }
-            if (!error.isEmpty()) break;
-            if (points) {  // 2D: the distances along each point's two edges (an angle: the second from the first)
-                std::vector<std::pair<double, double>> distances;
-                for (const auto& [a, b] : values)
-                    distances.push_back(tab == 0 ? std::pair{a, a} : tab == 1 ? std::pair{a, b} : std::pair{a, a * std::tan(b * M_PI / 180)});
-                const TopoDS_Shape result = build::chamfer2d(owner->shape, edges, distances, &error);
-                if (result.IsNull()) break;
-                myInPlace.emplace_back(owner, result);
-                shape = result;
-                break;
-            }
-            // The contours in their colors; the face taking the first distance tinted.
-            showFilletMarks(contours, {}, false);
-            if (tab > 0)
-                for (size_t i = 0; i < contours.size(); ++i) {
-                    const auto faces = build::contourFaces(owner->shape, contours[i]);
-                    if (faces.size() != 2) continue;
-                    Handle(AIS_Shape) face = addOpMark(faces[swapped[i] ? 1 : 0], occColor(filletColor(int(i))), 1.0, AIS_Shaded);
-                    myViewer->context()->SetTransparency(face, 0.5, Standard_False);
-                }
-            if (p->number("scale") <= 0) {
-                error = "The OCC factor must be positive.";
-                break;
-            }
-            const TopoDS_Shape result = build::chamfer(owner->shape, contours, tab, values, swapped, &error, p->number("scale"));
-            if (result.IsNull()) break;
-            myInPlace.emplace_back(owner, build::simplest(result));
-            shape = result;
+        case Op::Chamfer:
+            if (!computeOpChamfer(oc)) return;
             break;
-        }
-        case Op::Fillet: {
-            myInPlace.clear();
-            const auto edges = p->shapes("edges");
-            if (edges.empty()) {
-                need = "Click the edges to round.";
-                rebuildFilletTables({}, {});
-                break;
-            }
-            // The edges of one object.
-            Part* owner = wholePartOf(p->shape("shape"));
-            if (!owner) {
-                need = "Click the object.";
-                break;
-            }
-            for (const TopoDS_Shape& e : edges) {
-                int i = 0;
-                if (subShapeOwner(e, i) != owner) {
-                    error = "The edges must be " + owner->name + "'s.";
-                    break;
-                }
-            }
-            if (!error.isEmpty()) break;
-            const bool points = std::all_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; });
-            if (!points && std::any_of(edges.begin(), edges.end(), [](const TopoDS_Shape& e) { return e.ShapeType() == TopAbs_VERTEX; })) {
-                error = "Edges or points, not both.";
-                break;
-            }
-            if (points) {  // 2D: a face's corners, a wire's junctions; Variable radius: one radius per point
-                QStringList keys;
-                std::vector<QString> titles;
-                QStringList names;
-                for (const OpPanel::FieldInputs& f : p->visibleInputs())
-                    if (f.name == "edges") names = f.names;
-                const TopTools_IndexedMapOfShape& vertices = subShapeMap(owner, TopAbs_VERTEX);
-                for (size_t k = 0; k < edges.size(); ++k) {
-                    keys << QString("v%1").arg(vertices.FindIndex(edges[k]));
-                    titles.push_back(k < size_t(names.size()) ? names[int(k)] : keys.back());
-                }
-                bool rebuild = keys != myFilletKeys;
-                for (int i = 0; i < keys.size() && i < myContourRestore.size(); ++i) {  // (Edit, Update)
-                    const QJsonArray rows = myContourRestore[i].toArray();
-                    if (!rows.isEmpty())
-                        myFilletRows[keys[i]] = {{"0", rows.at(0).toArray().at(1).toString()}};
-                    myFilletEdited.insert(keys[i]);
-                    rebuild = true;
-                }
-                myContourRestore = QJsonArray();
-                const QString uniform = NumberEdit::format(p->number("radius"));
-                for (const QString& key : keys)
-                    if (!myFilletEdited.count(key) && myFilletRows[key] != std::vector<std::pair<QString, QString>>{{"0", uniform}}) {
-                        myFilletRows[key] = {{"0", uniform}};
-                        rebuild = true;
-                    }
-                if (rebuild) rebuildPointRadii(keys, titles);
-                std::vector<double> radii;
-                if (tab == 0) {
-                    radii = {p->number("radius")};
-                } else {
-                    for (int i = 0; i < keys.size() && error.isEmpty(); ++i) {
-                        double r = 0;
-                        const auto& rows = myFilletRows[keys[i]];
-                        if (rows.empty() || !NumberEdit::evaluate(rows.front().second, r))
-                            error = QString("%1: its radius is not a number.").arg(titles[size_t(i)]);
-                        radii.push_back(r);
-                    }
-                    if (!error.isEmpty()) break;
-                }
-                const TopoDS_Shape result = build::fillet2d(owner->shape, edges, radii, &error);
-                if (result.IsNull()) break;
-                myInPlace.emplace_back(owner, result);
-                shape = result;
-                break;
-            }
-            const auto contours = build::filletContours(owner->shape, edges, &error);
-            if (contours.empty()) break;
-            QStringList keys;
-            std::vector<QString> titles;
-            for (const auto& c : contours) {
-                keys << QString::number(subShapeMap(owner, TopAbs_EDGE).FindIndex(c.edges.front()));
-                titles.push_back(QString("%1 edge%2%3").arg(c.edges.size()).arg(c.edges.size() > 1 ? "s" : "")
-                                     .arg(c.closed ? ", closed" : ""));
-            }
-            bool rebuild = keys != myFilletKeys;
-            // The recipe's tables (Edit, Update): by contour, in order.
-            for (int i = 0; i < keys.size() && i < myContourRestore.size(); ++i) {
-                auto& rows = myFilletRows[keys[i]];
-                rows.clear();
-                for (const QJsonValue& row : myContourRestore[i].toArray())
-                    rows.push_back({row.toArray().at(0).toString(), row.toArray().at(1).toString()});
-                myFilletEdited.insert(keys[i]);
-                rebuild = true;
-            }
-            myContourRestore = QJsonArray();
-            // A table never changed: the uniform radius (issue 231).
-            const QString uniform = NumberEdit::format(p->number("radius"));
-            for (const QString& key : keys)
-                if (!myFilletEdited.count(key)) {
-                    const std::vector<std::pair<QString, QString>> one{{"0", uniform}};
-                    if (myFilletRows[key] != one) {
-                        myFilletRows[key] = one;
-                        rebuild = true;
-                    }
-                }
-            if (rebuild) rebuildFilletTables(keys, titles);
-            std::vector<std::vector<std::pair<double, double>>> laws;
-            if (tab == 0) {
-                laws = {{{0.0, p->number("radius")}}};
-            } else {
-                for (int i = 0; i < keys.size() && error.isEmpty(); ++i) {
-                    std::vector<std::pair<double, double>> law;
-                    for (const auto& [ptext, rtext] : myFilletRows[keys[i]]) {
-                        double pos = 0, radius = 0;
-                        if (!NumberEdit::evaluate(ptext, pos) || !NumberEdit::evaluate(rtext, radius)) {
-                            error = QString("Contour %1: \"%2\" / \"%3\" is not a number.").arg(i + 1).arg(ptext, rtext);
-                            break;
-                        }
-                        if (pos < 0 || pos > 1) {
-                            error = QString("Contour %1: the positions go from 0 to 1.").arg(i + 1);
-                            break;
-                        }
-                        law.push_back({pos, radius});
-                    }
-                    std::sort(law.begin(), law.end());
-                    for (size_t k = 1; k < law.size() && error.isEmpty(); ++k)
-                        if (law[k].first == law[k - 1].first) error = QString("Contour %1: two points at the same position.").arg(i + 1);
-                    if (law.empty() && error.isEmpty()) error = QString("Contour %1: no point.").arg(i + 1);
-                    laws.push_back(law);
-                }
-            }
-            showFilletMarks(contours, laws, tab == 1 && error.isEmpty());
-            if (!error.isEmpty()) break;
-            if (p->number("scale") <= 0) {
-                error = "The OCC factor must be positive.";
-                break;
-            }
-            const TopoDS_Shape result = build::fillet(owner->shape, contours, laws, &error, p->number("scale"));
-            if (result.IsNull()) break;
-            myInPlace.emplace_back(owner, build::simplest(result));
-            shape = result;
+        case Op::Fillet:
+            if (!computeOpFillet(oc)) return;
             break;
-        }
-        case Op::MergeEdges: {
-            if (tab == 1) {  // faces: in place (one object) or a new object (faces of several)
-                baseName = "Face";
-                myInPlace.clear();
-                const auto faces = p->shapes("faces");
-                if (faces.empty()) {
-                    need = "Click the faces to merge (neighbours on one surface).";
-                    break;
-                }
-                Part* owner = nullptr;
-                bool one = true;
-                for (const TopoDS_Shape& f : faces) {
-                    int index = 0;
-                    Part* o = subShapeOwner(f, index);
-                    if (!o) o = wholePartOf(f);
-                    if (!owner) owner = o;
-                    if (!o || o != owner) one = false;
-                }
-                auto count = [](const TopoDS_Shape& s) {
-                    TopTools_IndexedMapOfShape m;
-                    TopExp::MapShapes(s, TopAbs_FACE, m);
-                    return m.Extent();
-                };
-                if (one && owner) {
-                    const TopoDS_Shape result = build::mergeFaces(owner->shape, faces, p->option("mergeEdges"), &error);
-                    if (result.IsNull()) break;
-                    if (count(result) == count(owner->shape)) {
-                        error = "Nothing merged: no two of these faces are neighbours on one surface.";
-                        break;
-                    }
-                    myInPlace.emplace_back(owner, build::simplest(result));
-                    shape = result;
-                } else {
-                    shape = build::mergeLooseFaces(faces, p->option("mergeEdges"), &error);
-                    if (!shape.IsNull() && count(shape) == int(faces.size())) {
-                        shape.Nullify();
-                        error = "Nothing merged: no two of these faces are neighbours on one surface.";
-                        break;
-                    }
-                }
-                if (!shape.IsNull()) {
-                    shape = build::simplest(shape);
-                    kind = kindFor(shape);
-                }
-                break;
-            }
-            baseName = "Edge";
-            myInPlace.clear();
-            const auto edges = p->shapes("edges");
-            if (edges.size() < 2) {
-                need = "Click the edges to merge (two or more, joined end to end).";
-                break;
-            }
-            // Edges of one object (not the whole of it: a wire given is merged into a new edge, as before): merged in
-            // place, its wires / faces / solids made again around the new edge.
-            Part* owner = nullptr;
-            bool sub = true;
-            for (const TopoDS_Shape& e : edges) {
-                int index = 0;
-                Part* o = subShapeOwner(e, index);
-                if (!o || wholePartOf(e) || (owner && o != owner)) sub = false;
-                if (!owner) owner = o;
-            }
-            if (sub && owner) {
-                const TopoDS_Shape result = build::mergeEdgesIn(owner->shape, edges, &error);
-                if (result.IsNull()) break;
-                if (!p->option("copyEdges")) myInPlace.emplace_back(owner, build::simplest(result));
-                shape = build::simplest(result);
-                kind = kindFor(shape);
-                baseName = owner->name;
-                break;
-            }
-            shape = build::mergeEdges(edges, &error);
-            kind = kindFor(shape);
+        case Op::MergeEdges:
+            if (!computeOpMergeEdges(oc)) return;
             break;
-        }
-        case Op::Boundary: {
-            baseName = "Boundary";
-            const auto sources = p->shapes("shapes");
-            if (sources.empty()) {
-                need = "Click the wires / shells / compsolids.";
-                break;
-            }
-            std::vector<TopoDS_Shape> results;
-            for (const TopoDS_Shape& s : sources) {
-                const TopoDS_Shape b = build::boundary(s, &error);
-                if (b.IsNull()) break;
-                results.push_back(b);
-            }
-            if (!error.isEmpty()) break;
-            shape = oneOrCompound(results);
-            kind = kindFor(shape);
+        case Op::Boundary:
+            if (!computeOpBoundary(oc)) return;
             break;
-        }
-        case Op::ReverseEdges: {
-            myInPlace.clear();
-            myInPlaceDeleted.clear();
-            // Per object: the edges and faces to reverse. A face: its normal; an edge: its own direction; a whole
-            // object (or a wire, shell, solid of it): all its faces and all its edges.
-            struct Targets {
-                Part* owner;
-                std::vector<TopoDS_Shape> edges, faces;
-            };
-            auto addTargets = [](const TopoDS_Shape& src, std::vector<TopoDS_Shape>& edges, std::vector<TopoDS_Shape>& faces) {
-                if (src.ShapeType() == TopAbs_EDGE) {
-                    edges.push_back(src);
-                    return;
-                }
-                for (TopExp_Explorer ex(src, TopAbs_FACE); ex.More(); ex.Next()) faces.push_back(ex.Current());
-                if (src.ShapeType() != TopAbs_FACE)
-                    for (TopExp_Explorer ex(src, TopAbs_EDGE); ex.More(); ex.Next()) edges.push_back(ex.Current());
-            };
-            std::vector<Targets> byOwner;
-            for (const TopoDS_Shape& src : p->shapes("shapes")) {
-                int index = 0;
-                Part* owner = wholePartOf(src);
-                if (!owner) owner = subShapeOwner(src, index);
-                if (!owner) continue;
-                auto it = std::find_if(byOwner.begin(), byOwner.end(), [owner](const Targets& t) { return t.owner == owner; });
-                if (it == byOwner.end()) it = byOwner.insert(byOwner.end(), Targets{owner, {}, {}});
-                addTargets(src, it->edges, it->faces);
-            }
-            if (byOwner.empty()) {
-                need = "Click the edges / faces to reverse (or shapes: all of theirs).";
-                break;
-            }
-            // Make a copy: each shape clicked reversed on its own (a face copied alone is no solid's: its side
-            // can turn). In place: each object changed (on OK); the preview only what was processed: each
-            // shape clicked as it became.
-            int kept = 0;
-            TopTools_DataMapOfShapeShape history;
-            if (p->hasOption("copy") && p->option("copy")) {
-                std::vector<TopoDS_Shape> pieces;
-                for (const TopoDS_Shape& src : p->shapes("shapes")) {
-                    std::vector<TopoDS_Shape> edges, faces;
-                    addTargets(src, edges, faces);
-                    int k = 0;
-                    // A copy of its own (new sub-shapes: not the same as the object's, as a reversed face
-                    // alone would be).
-                    pieces.push_back(BRepBuilderAPI_Copy(build::reverse(src, edges, faces, &k)).Shape());
-                    kept += k;
-                }
-                if (kept > 0) myOpWarning = QString("%1 face(s) of solids not reversed: a solid gives its faces' side.").arg(kept);
-                shape = oneOrCompound(pieces);
-                kind = kindFor(shape);
-                addOpMark(edgeArrows(shape), previewColor(), 2.0);
-                break;
-            }
-            for (const Targets& t : byOwner) {
-                int k = 0;
-                const TopoDS_Shape r = build::reverse(t.owner->shape, t.edges, t.faces, &k, &history);
-                kept += k;
-                if (r.IsNull()) continue;
-                myInPlace.emplace_back(t.owner, r);
-                history.Bind(t.owner->shape, r);
-            }
-            if (kept > 0) myOpWarning = QString("%1 face(s) of solids not reversed: a solid gives its faces' side.").arg(kept);
-            std::vector<TopoDS_Shape> pieces;
-            for (const TopoDS_Shape& src : p->shapes("shapes")) pieces.push_back(history.IsBound(src) ? history(src) : src);
-            shape = oneOrCompound(pieces);
-            kind = kindFor(shape);
-            // The new orientation on the preview (the start's: in the original, Show original).
-            addOpMark(edgeArrows(shape), previewColor(), 2.0);
+        case Op::ReverseEdges:
+            if (!computeOpReverseEdges(oc)) return;
             break;
-        }
-        case Op::MergeFaces: {
-            myInPlace.clear();
-            std::vector<TopoDS_Shape> results;
-            for (const TopoDS_Shape& src : p->shapes("shapes")) {
-                Part* part = wholePartOf(src);
-                if (!part) {
-                    error = "Merge faces: whole objects only.";
-                    break;
-                }
-                const TopoDS_Shape result = build::mergeFaces(part->shape, p->option("mergeEdges"), &error);
-                if (result.IsNull()) break;
-                myInPlace.emplace_back(part, build::simplest(result));
-                results.push_back(result);
-            }
-            if (results.empty() && error.isEmpty()) need = "Click the objects.";
-            if (!error.isEmpty()) {
-                myInPlace.clear();
-                break;
-            }
-            if (!results.empty()) {
-                shape = oneOrCompound(results);
-                kind = kindFor(shape);
-            }
+        case Op::MergeFaces:
+            if (!computeOpMergeFaces(oc)) return;
             break;
-        }
-        case Op::Sew: {
-            myInPlace.clear();
-            myInPlaceDeleted.clear();
-            std::vector<Part*> parts;
-            for (const TopoDS_Shape& src : p->shapes("shapes")) {
-                Part* part = wholePartOf(src);
-                if (!part) {
-                    error = "Sewing: whole objects only.";
-                    break;
-                }
-                if (std::find(parts.begin(), parts.end(), part) == parts.end()) parts.push_back(part);
-            }
-            if (!error.isEmpty()) break;
-            if (parts.empty()) {
-                need = "Click the objects to sew.";
-                p->setNote("report", QString());
-                break;
-            }
-            const double tolerance = p->number("tolerance");
-            const bool nonManifold = p->option("nonManifold");
-            int free = 0;
-            // Several objects: sewn together into a new object, the inputs unchanged
-            // ("Make a copy" grayed out: there is nothing else to do).
-            p->setOptionEnabled("copy", parts.size() < 2);
-            std::vector<TopoDS_Shape> all;
-            for (Part* part : parts) all.push_back(part->shape);
-            const TopoDS_Shape result = build::sew(all, tolerance, nonManifold, &free, &error);
-            if (result.IsNull()) break;
-            if (parts.size() == 1) myInPlace.emplace_back(parts.front(), build::simplest(result));
-            p->setNote("report", QString("Free edges: %1").arg(free));
-            shape = build::simplest(result);
-            kind = kindFor(shape);  // a new object (several objects, Make a copy): named after its type
+        case Op::Sew:
+            if (!computeOpSew(oc)) return;
             break;
-        }
-        case Op::Split: {
-            if (p->shapes("shapes").empty()) {
-                need = "Click the objects (or sub-shapes) to split.";
-                break;
-            }
-            myInPlace.clear();
-            const auto selected = p->shapes("shapes");
-            const bool anySub = std::any_of(selected.begin(), selected.end(), [this](const TopoDS_Shape& s) { return !wholePartOf(s); });
-            if (tab == 1 && selected.size() > 1 && anySub) {
-                // Sub-shapes (and objects): cut where they meet one another; each object split there, in place.
-                std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> owners;  // no sub-shape: the whole object
-                for (const TopoDS_Shape& src : selected) {
-                    Part* part = wholePartOf(src);
-                    int index = 0;
-                    const bool whole = part != nullptr;
-                    if (!part) part = subShapeOwner(src, index);
-                    if (!part) continue;
-                    auto it = std::find_if(owners.begin(), owners.end(), [&](const auto& o) { return o.first == part; });
-                    if (it == owners.end()) it = owners.insert(owners.end(), {part, {}});
-                    if (whole) it->second = {TopoDS_Shape()};
-                    else if (it->second.empty() || !it->second.front().IsNull()) it->second.push_back(src);
-                }
-                std::vector<TopoDS_Shape> results;
-                for (const auto& [part, subs] : owners) {
-                    const bool whole = !subs.empty() && subs.front().IsNull();
-                    std::vector<TopoDS_Shape> others;  // what cuts it: every other shape given
-                    for (const auto& [other, otherSubs] : owners) {
-                        if (other == part) continue;
-                        if (!otherSubs.empty() && otherSubs.front().IsNull()) others.push_back(other->shape);
-                        else others.insert(others.end(), otherSubs.begin(), otherSubs.end());
-                    }
-                    const TopoDS_Shape result = whole ? build::split(part->shape, others, &error)
-                                                      : build::splitSubShapesTogether(part->shape, subs, others, &error);
-                    if (result.IsNull()) break;
-                    myInPlace.emplace_back(part, result);
-                    results.push_back(result);
-                }
-                if (!error.isEmpty()) myInPlace.clear();
-                else shape = oneOrCompound(results);
-                break;
-            }
-            if (tab == 1 && p->shapes("shapes").size() > 1) {
-                // Several objects: cut by one another, as the parts of one compound (issue 222); each its pieces.
-                std::vector<Part*> objects;
-                std::vector<TopoDS_Shape> shapes, pieces;
-                for (const TopoDS_Shape& src : p->shapes("shapes")) {
-                    Part* part = wholePartOf(src);
-                    if (!part) {
-                        error = "Between their parts: whole objects only.";
-                        break;
-                    }
-                    objects.push_back(part);
-                    shapes.push_back(part->shape);
-                }
-                if (!error.isEmpty() || !build::splitTogether(shapes, pieces, &error)) break;
-                for (size_t i = 0; i < objects.size(); ++i) myInPlace.emplace_back(objects[i], pieces[i]);
-                shape = oneOrCompound(pieces);
-                break;
-            }
-            if (tab == 1) {  // one object: its parts cut one another
-                std::vector<TopoDS_Shape> results;
-                for (const TopoDS_Shape& src : p->shapes("shapes")) {
-                    Part* part = wholePartOf(src);
-                    if (!part) {
-                        error = "Between their parts: whole objects (compounds) only.";
-                        break;
-                    }
-                    const TopoDS_Shape result = build::splitBetweenParts(part->shape, &error);
-                    if (result.IsNull()) break;
-                    myInPlace.emplace_back(part, result);
-                    results.push_back(result);
-                }
-                if (!error.isEmpty()) myInPlace.clear();
-                else shape = oneOrCompound(results);
-                break;
-            }
-            if (p->shapes("tools").empty()) {
-                need = "Click the cutting shapes (tools).";
-                break;
-            }
-            // Each object changed: split whole, or only its sub-shapes in Shapes.
-            myInPlace.clear();
-            std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> owners;  // no sub-shape: whole
-            for (const TopoDS_Shape& src : p->shapes("shapes")) {
-                Part* part = wholePartOf(src);
-                int index = 0;
-                const bool whole = part != nullptr;
-                if (!part) part = subShapeOwner(src, index);
-                if (!part) continue;
-                auto it = std::find_if(owners.begin(), owners.end(), [&](const auto& o) { return o.first == part; });
-                if (it == owners.end()) it = owners.insert(owners.end(), {part, {}});
-                if (whole) {
-                    it->second = {TopoDS_Shape()};  // a null: the whole object
-                } else if (it->second.empty() || !it->second.front().IsNull()) {
-                    it->second.push_back(src);
-                }
-            }
-            std::vector<TopoDS_Shape> results;
-            for (const auto& [part, subs] : owners) {
-                const bool whole = !subs.empty() && subs.front().IsNull();
-                // In place: the whole object (on OK); the preview (and a copy): what was clicked, split.
-                TopoDS_Shape pieces;
-                const TopoDS_Shape result = whole ? build::split(part->shape, p->shapes("tools"), &error)
-                                                  : build::splitSubShapes(part->shape, subs, p->shapes("tools"), &error, &pieces);
-                if (result.IsNull()) {
-                    myInPlace.clear();
-                    results.clear();
-                    break;
-                }
-                myInPlace.emplace_back(part, build::simplest(result));
-                results.push_back(whole ? result : pieces);
-            }
-            if (!results.empty()) shape = oneOrCompound(results);
+        case Op::Split:
+            if (!computeOpSplit(oc)) return;
             break;
-        }
         case Op::Fuse:
         case Op::Common:
-        case Op::Cut: {
-            const auto op = myOp == Op::Fuse   ? build::BooleanOp::Fuse
-                            : myOp == Op::Common ? build::BooleanOp::Common
-                                                 : build::BooleanOp::Cut;
-            baseName = myOp == Op::Fuse ? "Fuse" : myOp == Op::Common ? "Common" : "Cut";
-            if (myOp != Op::Cut && p->shapes("shapes").size() < 2) need = "Click two shapes or more.";
-            else if (myOp == Op::Cut && p->shapes("shapes").empty()) need = "Click the shapes to cut.";
-            else if (myOp == Op::Cut && p->shapes("tools").empty()) need = "Click the tools.";
-            else shape = build::boolean(op, p->shapes("shapes"), p->shapes("tools"), &error, &myOpWarning);
-            if (!shape.IsNull()) kind = kindFor(shape);
-            // Cut without "Make a copy" (issue 169): each object of Shapes is cut in place (sub-shapes: a new object).
-            myInPlace.clear();
-            if (myOp == Op::Cut && !shape.IsNull() && p->hasOption("copy") && !p->option("copy")) {
-                std::vector<std::pair<Part*, TopoDS_Shape>> cut;
-                for (const TopoDS_Shape& s : p->shapes("shapes")) {
-                    Part* whole = wholePartOf(s);
-                    if (!whole) {
-                        cut.clear();
-                        break;
-                    }
-                    QString ignored;
-                    const TopoDS_Shape r = build::boolean(op, {s}, p->shapes("tools"), &ignored, nullptr);
-                    if (r.IsNull()) {
-                        cut.clear();
-                        break;
-                    }
-                    cut.emplace_back(whole, build::simplest(r));
-                }
-                myInPlace = cut;
-            }
+        case Op::Cut:
+            if (!computeOpFuse(oc)) return;
             break;
-        }
-        case Op::Duplicate: {
-            const auto sources = p->shapes("shapes");
-            if (sources.empty()) {
-                need = "Click the shapes to duplicate.";
-                break;
-            }
-            // A single whole object keeps everything (kind, parameters, placement,
-            // color); otherwise copies of the shapes, in a compound if several.
-            Part* whole = nullptr;
-            if (sources.size() == 1)
-                for (const auto& up : myParts)
-                    if (up->shape.IsSame(sources.front())) whole = up.get();
-            if (whole) {
-                custom = std::make_unique<Part>(*whole);
-                custom->nullifyPresentations();
-                custom->id = 0;
-                custom->uid = 0;
-                custom->parents.clear();
-                custom->setShape(build::copy(whole->geometry));  // independent sub-shapes
-            } else {
-                // Whole objects: copies; sub-shapes: copies assembled like their object
-                // (Detach without taking them away: faces of a solid -> a shell...).
-                std::vector<TopoDS_Shape> copies;
-                std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byOwner;
-                for (const TopoDS_Shape& s : sources) {
-                    int index = 0;
-                    Part* owner = wholePartOf(s) ? nullptr : subShapeOwner(s, index);
-                    if (!owner) {
-                        copies.push_back(build::copy(s));
-                        continue;
-                    }
-                    auto it = std::find_if(byOwner.begin(), byOwner.end(), [&](const auto& e) { return e.first == owner; });
-                    if (it == byOwner.end()) byOwner.push_back({owner, {s}});
-                    else it->second.push_back(s);
-                }
-                for (const auto& [owner, subs] : byOwner) {
-                    const TopoDS_Shape assembled = build::detached(subs, owner->shape.ShapeType(), &error);
-                    if (!assembled.IsNull()) copies.push_back(assembled);
-                }
-                shape = oneOrCompound(copies);
-                kind = kindFor(shape);
-            }
+        case Op::Duplicate:
+            if (!computeOpDuplicate(oc)) return;
             break;
-        }
         case Op::Translation:
         case Op::Rotation:
         case Op::MoveTo:
+            if (!computeOpTranslation(oc)) return;
             break;
     }
     // Wire / shell / compsolid: how many pieces the inputs gave.

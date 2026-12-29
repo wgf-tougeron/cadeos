@@ -644,6 +644,7 @@ void MainWindow::requestLibraryBuild(const QString& path, const QStringList& set
     if (!myLibraryProcess) {
         myLibraryProcess = new QProcess(this);
         myLibraryProcess->setProcessChannelMode(QProcess::MergedChannels);
+        myLibraryProcess->setWorkingDirectory(myLibraryTemp->path());  // (its log there, not beside the session's)
     }
     disconnect(myLibraryProcess, nullptr, this, nullptr);
     connect(myLibraryProcess, &QProcess::finished, this, [this, out, wanted](int code) {

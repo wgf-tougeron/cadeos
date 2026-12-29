@@ -12,7 +12,21 @@
 #include <QCommandLineParser>
 #include <QLocale>
 #include <clocale>
+#include <QProxyStyle>
+#include <QStyleFactory>
 #include <memory>
+
+namespace {
+/// Every message's text can be selected and copied (an error to quote, to pass on).
+class SelectableMessages : public QProxyStyle {
+public:
+    using QProxyStyle::QProxyStyle;
+    int styleHint(StyleHint hint, const QStyleOption* option, const QWidget* widget, QStyleHintReturn* answer) const override {
+        if (hint == SH_MessageBox_TextInteractionFlags) return Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse;
+        return QProxyStyle::styleHint(hint, option, widget, answer);
+    }
+};
+}  // namespace
 
 int main(int argc, char** argv) {
     // Help and the agents' commands: no window (no screen needed).
@@ -20,6 +34,7 @@ int main(int argc, char** argv) {
     // The OpenCascade view renders into a native X11 window.
     qputenv("QT_QPA_PLATFORM", "xcb");
     QApplication app(argc, argv);
+    QApplication::setStyle(new SelectableMessages(QStyleFactory::create(QApplication::style()->name())));
     // Built-in fonts (labels): the same on every machine.
     for (const QString& file : QDir(":/fonts").entryList({"*.ttf"}))
         QFontDatabase::addApplicationFont(":/fonts/" + file);

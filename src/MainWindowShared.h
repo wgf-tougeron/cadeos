@@ -11,6 +11,10 @@
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 
+#include <Quantity_Color.hxx>
+#include <gp_Ax3.hxx>
+
+#include <QColor>
 #include <Qt>
 #include <vector>
 
@@ -50,6 +54,13 @@ inline bool edgeVector(const TopoDS_Shape& edge, gp_Pnt& start, gp_Vec& vector) 
     return vector.Magnitude() > 1e-9;
 }
 
+/// The vertices' points.
+inline std::vector<gp_Pnt> pointsOf(const std::vector<TopoDS_Shape>& vertices) {
+    std::vector<gp_Pnt> pts;
+    for (const TopoDS_Shape& v : vertices) pts.push_back(pointOf(v));
+    return pts;
+}
+
 /// One result, or several in a compound.
 inline TopoDS_Shape oneOrCompound(const std::vector<TopoDS_Shape>& shapes) {
     if (shapes.size() == 1) return shapes.front();
@@ -59,3 +70,22 @@ inline TopoDS_Shape oneOrCompound(const std::vector<TopoDS_Shape>& shapes) {
     for (const TopoDS_Shape& s : shapes) builder.Add(compound, s);
     return compound;
 }
+
+// Defined in MainWindow.cpp.
+enum class PrimKind;
+Quantity_Color occColor(const QColor& c);
+Quantity_Color defaultColor(PrimKind kind);  // a new object's color
+Quantity_Color previewColor();               // an operation's preview
+TopoDS_Shape edgeArrows(const TopoDS_Shape& shape);  // the edges' directions, as small arrows
+QColor filletColor(int i);                   // the fillet contours' colors (tables and marks)
+/// Where a cutting plane starts (before its shift and rotations): the point (by default the face's center), the face's
+/// frame (its normal: its outer side), half the face's size.
+bool cutPlaneStart(const TopoDS_Shape& planeShape, const TopoDS_Shape& point, gp_Pnt& at, gp_Ax3& frame, double& half);
+class Part;
+bool measureValue(const Part& part, double& value);  // a measure's value (length, angle in degrees, radius)
+extern double gSnapPixels;
+extern double gDefaultDeflection;   // the meshes' default precision (preferences)
+extern double gDefaultMaterial[3];  // reflection, ambient, diffuse (preferences)
+double materialValue(const Part& part, int i);  // its own, or the default
+Quantity_Color fromRgb(quint32 c);
+QColor toQColor(const Quantity_Color& c);  // how near the cursor snaps (pixels)

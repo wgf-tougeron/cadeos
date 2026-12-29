@@ -52,7 +52,7 @@ add_executable(cadeos
   src/OperationPanel.h
   src/MainWindowJournal.cpp src/MainWindowParametric.cpp src/Expression.cpp src/Expression.h src/MainWindowParameters.cpp src/MainWindowLibrary.cpp src/MainWindowPartFile.cpp src/MainWindowTreeFilter.cpp src/LineageGutter.cpp src/LineageGutter.h
   src/MainWindowAgent.cpp src/AgentServer.cpp src/AgentServer.h
-  src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/ToolTabs.cpp src/ToolTabs.h
+  src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/MainWindowShared.h src/MainWindowSetup.h src/MainWindowSetupConstruct.cpp src/MainWindowSetupShapes.cpp src/MainWindowSetupModify.cpp src/MainWindowSetupAnalysis.cpp src/MainWindowSetupAssembly.cpp src/MainWindowSetupLooks.cpp src/MainWindowComputeConstruct.cpp src/MainWindowComputeShapes.cpp src/MainWindowComputeModify.cpp src/MainWindowComputeAnalysis.cpp src/MainWindowComputeAssembly.cpp src/ToolTabs.cpp src/ToolTabs.h
   docs/docs.qrc
   docs/demos/demos.qrc
   docs/library/library.qrc
