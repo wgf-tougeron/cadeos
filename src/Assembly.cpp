@@ -682,17 +682,8 @@ Result solveMates(const std::vector<gp_Trsf>& placements, std::vector<bool> fixe
                     std::vector<double> ft;
                     residuals(mates, placements, slot, parent, trial, size, ft, previous);
                     if (largest(ft) <= 1e-9 * size) break;
-                    std::vector<double> xs = x;
-                    x = trial;
-                    jacobian();
-                    x = xs;
-                    std::vector<double> a = A, yy = ft;
-                    for (size_t i = 0; i < m; ++i)
-                        for (size_t j = 0; j <= i; ++j) {
-                            double v = 0;
-                            for (int k = 0; k < n; ++k) v += J[i * size_t(n) + size_t(k)] * w[size_t(k)] * J[j * size_t(n) + size_t(k)];
-                            a[i * m + j] = a[j * m + i] = v + (i == j ? 1e-9 * (1 + diagonal) : 0);
-                        }
+                    // (the Jacobian at x: these corrections are small, it is close enough and costs nothing)
+                    std::vector<double> a = A, yy = ft;  // (A: J W J^T, damped, as above)
                     if (!cholesky(a, yy, m)) break;
                     for (int k = 0; k < n; ++k) {
                         double v = 0;

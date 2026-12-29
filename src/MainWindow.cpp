@@ -4764,8 +4764,9 @@ bool MainWindow::refuseLocked() {
     for (const auto& [part, saved] : myColorOriginals) changed.push_back(part);
     std::vector<Part*> moved;
     for (const auto& [part, start] : myTransformed) moved.push_back(part);
-    QString sealed = sealedRefusal(changed);
-    if (sealed.isEmpty()) sealed = sealedRefusal(moved, true);
+    // (an Edit changes the edited object only, a ghost too: what its panel would change in place is not done)
+    QString sealed = myRemakeEdited ? QString() : sealedRefusal(changed);
+    if (sealed.isEmpty() && !myRemakeEdited) sealed = sealedRefusal(moved, true);
     if (locked.isEmpty() && sealed.isEmpty()) return true;
     finishOperation(false);
     showError(!locked.isEmpty() ? "Locked, nothing done: " + locked.join(", ") : sealed);
@@ -4780,7 +4781,7 @@ QString MainWindow::sealedRefusal(const std::vector<Part*>& parts, bool moving) 
         const Part* owner = p->kind == PrimKind::PartFile ? p : partFileOf(p);
         if (!moving && owner && !owners.contains(owner->name)) owners << owner->name;
     }
-    if (!ghosts.isEmpty()) return "A ghost is changed once restored (Restore), never as a ghost: " + ghosts.join(", ") + ".";
+    if (!ghosts.isEmpty()) return "A ghost is never changed in place (what is made from it would change unseen): Edit it, Restore it, or make a copy: " + ghosts.join(", ") + ".";
     if (!owners.isEmpty()) return "A Part is changed in its own study (Edit), never here: " + owners.join(", ") + ".";
     return {};
 }

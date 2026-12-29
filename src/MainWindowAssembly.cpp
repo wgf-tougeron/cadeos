@@ -502,12 +502,24 @@ bool MainWindow::solveMates(QString* report, const QJsonObject* extra, bool appl
 /// The mates solved from these placements (part id -> placement; the others: their own), the dragged part staying
 /// where it is put as much as the mates let it (the others following); `placements` gets the result. False: they
 /// do not hold (`placements` unchanged).
+struct DragMates {
+    std::vector<Part*> parts;
+    std::vector<assembly::Mate> mates;
+    Bnd_Box box;
+};
+
 bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report,
                                const std::set<int>* pinned, const gp_Pnt* grabbed, const gp_Pnt* cursor) {
     std::vector<Part*> parts;
     std::vector<assembly::Mate> solved;
     Bnd_Box box;
-    readMates(nullptr, true, parts, solved, box);
+    if (myDragMates) {
+        parts = myDragMates->parts;
+        solved = myDragMates->mates;
+        box = myDragMates->box;
+    } else {
+        readMates(nullptr, true, parts, solved, box);
+    }
     const auto draggedIt = std::find(parts.begin(), parts.end(), dragged);
     if (dragged && draggedIt == parts.end()) {  // in no mate: it goes where it is put (its point to the cursor)
         if (grabbed && cursor) {
@@ -530,6 +542,64 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         // other pieces)
         weights.push_back((p == dragged && !grabbed) || (p != dragged && p->link["base"].toBool()) ? 1e-6 : 1.0);
     }
+    // Only what the dragged part can move: the parts joined to it through mates, a fixed part ending the chain (the
+    // brake lever of a bicycle: the lever and its brake arms, not the 345 other objects; each move solved again).
+    if (dragged) {
+        const int from = int(draggedIt - parts.begin());
+        std::vector<std::vector<int>> linked(parts.size());
+        for (const assembly::Mate& m : solved) {
+            std::vector<int> ends;
+            for (int i : {m.a, m.b, m.refA, m.refB})
+                if (i >= 0 && i < int(parts.size())) ends.push_back(i);
+            for (int i : ends)
+                for (int j : ends)
+                    if (i != j) linked[size_t(i)].push_back(j);
+        }
+        std::vector<bool> holds = fixed;  // (fixed, or held by a Fix mate)
+        for (const assembly::Mate& m : solved)
+            if (m.kind == assembly::Kind::Fix && m.a >= 0 && m.a < int(parts.size())) holds[size_t(m.a)] = true;
+        std::vector<int> keep(parts.size(), -1);  // (old index -> new)
+        std::vector<int> order{from}, todo{from};
+        keep[size_t(from)] = 0;
+        while (!todo.empty()) {
+            const int i = todo.back();
+            todo.pop_back();
+            if (holds[size_t(i)] && i != from) continue;  // (it holds the rest: nothing beyond it moves)
+            for (int j : linked[size_t(i)])
+                if (keep[size_t(j)] < 0) {
+                    keep[size_t(j)] = int(order.size());
+                    order.push_back(j);
+                    todo.push_back(j);
+                }
+        }
+        if (order.size() < parts.size()) {
+            std::vector<Part*> p2;
+            std::vector<gp_Trsf> s2;
+            std::vector<bool> f2;
+            std::vector<double> w2;
+            for (int i : order) {
+                p2.push_back(parts[size_t(i)]);
+                s2.push_back(start[size_t(i)]);
+                f2.push_back(fixed[size_t(i)]);
+                w2.push_back(weights[size_t(i)]);
+            }
+            std::vector<assembly::Mate> m2;
+            for (assembly::Mate m : solved) {
+                bool inside = true;
+                for (int* i : {&m.a, &m.b, &m.refA, &m.refB})
+                    if (*i >= 0) {
+                        if (*i >= int(parts.size()) || keep[size_t(*i)] < 0) inside = false;
+                        else *i = keep[size_t(*i)];
+                    }
+                if (inside) m2.push_back(m);
+            }
+            parts = std::move(p2);
+            start = std::move(s2);
+            fixed = std::move(f2);
+            weights = std::move(w2);
+            solved = std::move(m2);
+        }
+    }
     const bool anyFixed = std::any_of(fixed.begin(), fixed.end(), [](bool f) { return f; }) ||
                           std::any_of(solved.begin(), solved.end(), [](const assembly::Mate& m) { return m.kind == assembly::Kind::Fix; });
     if (parts.empty()) return true;  // (no mate: the pinned parts go where they are put)
@@ -540,7 +610,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
     for (Part* p : parts) previous.push_back(myDragNow.count(p->id) ? myDragNow.at(p->id) : p->placement);
     assembly::Target pull;  // the dragged part's grabbed point pulled to the cursor (it slides, or turns if it cannot)
     if (dragged && grabbed && cursor) {
-        pull.part = int(draggedIt - parts.begin());
+        pull.part = int(std::find(parts.begin(), parts.end(), dragged) - parts.begin());
         pull.local = *grabbed;
         pull.place = *cursor;
     }
@@ -576,21 +646,23 @@ void MainWindow::showDragPlacements() {
     for (Viewer* v : myViews) v->view()->Redraw();
 }
 
+/// The cursor's point on the plane facing the camera through the grabbed point.
+bool MainWindow::dragPlanePoint(const QPoint& pixel, gp_Pnt& at) {
+    gp_Pnt o;
+    gp_Dir d;
+    if (!cursorRay(pixel, o, d)) return false;
+    const double den = gp_Vec(d).Dot(gp_Vec(myDragNormal));
+    if (std::abs(den) < 1e-12) return false;
+    const double t = gp_Vec(o, myDragAnchor).Dot(gp_Vec(myDragNormal)) / den;
+    at = o.Translated(gp_Vec(d) * t);
+    return true;
+}
+
 bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
     if (watched != myViewer) return false;
     const auto pixelOf = [this](QMouseEvent* m) {
         const double r = myViewer->devicePixelRatioF();
         return QPoint(int(m->position().x() * r), int(m->position().y() * r));
-    };
-    auto onPlane = [this](const QPoint& pixel, gp_Pnt& at) {
-        gp_Pnt o;
-        gp_Dir d;
-        if (!cursorRay(pixel, o, d)) return false;
-        const double den = gp_Vec(d).Dot(gp_Vec(myDragNormal));
-        if (std::abs(den) < 1e-12) return false;
-        const double t = gp_Vec(o, myDragAnchor).Dot(gp_Vec(myDragNormal)) / den;
-        at = o.Translated(gp_Vec(d) * t);
-        return true;
     };
     switch (event->type()) {
         case QEvent::MouseButtonPress: {
@@ -613,6 +685,8 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
                 return true;
             }
             myDragPart = p->id;
+            myDragMates = std::make_shared<DragMates>();
+            readMates(nullptr, true, myDragMates->parts, myDragMates->mates, myDragMates->box);
             myDragHasLast = false;
             myDragFrom = myDragNow.count(p->id) ? myDragNow[p->id] : p->placement;
             Bnd_Box b;
@@ -624,49 +698,62 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
             myDragNormal = gp_Dir(vx, vy, vz);
             myDragAnchor = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
             gp_Pnt at;
-            if (onPlane(pixelOf(m), at)) myDragAnchor = at;
+            if (dragPlanePoint(pixelOf(m), at)) myDragAnchor = at;
             return true;
         }
         case QEvent::MouseMove: {
             auto* m = static_cast<QMouseEvent*>(event);
             if (!myDragPart || !(m->buttons() & Qt::LeftButton)) return false;
-            Part* p = nullptr;
-            for (const auto& up : myParts)
-                if (up->id == myDragPart) p = up.get();
-            gp_Pnt at;
-            if (!p || !onPlane(pixelOf(m), at)) return true;
-            // Its grabbed point (in its own coordinates) pulled to the cursor: it slides where its mates let it,
-            // turns where it can only turn.
-            const gp_Pnt grabbed = myDragAnchor.Transformed(myDragFrom.Inverted());
-            std::map<int, gp_Trsf> placements = myDragNow;
-            if (!placements.count(p->id)) placements[p->id] = myDragFrom;
-            QString report;
-            const gp_Pnt pointBefore = grabbed.Transformed(placements[p->id]);
-            if (solveMatesFor(p, placements, &report, nullptr, &grabbed, &at)) {
-                // The cursor goes on, the part no longer follows: at its limit (said).
-                const double cursorMoved = myDragLastCursor.Distance(at), partMoved = pointBefore.Distance(grabbed.Transformed(placements[p->id]));
-                if (myDragHasLast && cursorMoved > 1e-9 && partMoved < 0.02 * cursorMoved)
-                    report = p->name + " is at its limit (its joints hold it there).";
-                for (const auto& [id, t] : placements)
-                    if (!myDragStart.count(id))
-                        for (const auto& up : myParts)
-                            if (up->id == id) myDragStart[id] = up->placement;
-                myDragNow = placements;
-                showDragPlacements();
+            // Solved once the events waiting are read, for the last cursor only: moves never pile up behind a solve.
+            myDragPending = pixelOf(m);
+            if (!myDragQueued) {
+                myDragQueued = true;
+                QTimer::singleShot(0, this, [this] {
+                    myDragQueued = false;
+                    if (myDragPart) dragTo(myDragPending);
+                });
             }
-            myDragReport = report;
-            myOpPanel->setResult(report);
-            myDragLastCursor = at;
-            myDragHasLast = true;
             return true;
         }
         case QEvent::MouseButtonRelease:
             if (static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton || !myDragPart) return false;
             myDragPart = 0;
+            myDragMates.reset();
             return true;
         default:
             return false;
     }
+}
+
+void MainWindow::dragTo(const QPoint& pixel) {
+    Part* p = nullptr;
+    for (const auto& up : myParts)
+        if (up->id == myDragPart) p = up.get();
+    gp_Pnt at;
+    if (!p || !dragPlanePoint(pixel, at)) return;
+    // Its grabbed point (in its own coordinates) pulled to the cursor: it slides where its mates let it,
+    // turns where it can only turn.
+    const gp_Pnt grabbed = myDragAnchor.Transformed(myDragFrom.Inverted());
+    std::map<int, gp_Trsf> placements = myDragNow;
+    if (!placements.count(p->id)) placements[p->id] = myDragFrom;
+    QString report;
+    const gp_Pnt pointBefore = grabbed.Transformed(placements[p->id]);
+    if (solveMatesFor(p, placements, &report, nullptr, &grabbed, &at)) {
+        // The cursor goes on, the part no longer follows: at its limit (said).
+        const double cursorMoved = myDragLastCursor.Distance(at), partMoved = pointBefore.Distance(grabbed.Transformed(placements[p->id]));
+        if (myDragHasLast && cursorMoved > 1e-9 && partMoved < 0.02 * cursorMoved)
+            report = p->name + " is at its limit (its joints hold it there).";
+        for (const auto& [id, t] : placements)
+            if (!myDragStart.count(id))
+                for (const auto& up : myParts)
+                    if (up->id == id) myDragStart[id] = up->placement;
+        myDragNow = placements;
+        showDragPlacements();
+    }
+    myDragReport = report;
+    if (myOpPanel) myOpPanel->setResult(report);
+    myDragLastCursor = at;
+    myDragHasLast = true;
 }
 
 /// OK: the parts keep the placements they were dragged to (one step); Cancel / Esc: all back where they were.
@@ -684,6 +771,7 @@ void MainWindow::finishAssemblyDrag(bool accept) {
     myDragNow.clear();
     myDragStart.clear();
     myDragPart = 0;
+    myDragMates.reset();
     myDragReport.clear();
     {
         const QScopedValueRollback closing(myClosingDrag, true);

@@ -692,6 +692,13 @@ private:
     std::map<int, gp_Trsf> myDragStart;  // part id -> its placement when the operation started
     std::map<int, gp_Trsf> myDragNow;    // part id -> its placement now (shown by display locations)
     int myDragPart = 0;                  // the part being dragged (0: none)
+    // The mates as the solver sees them, read once per drag (nothing they hold changes meanwhile: geometry in the
+    // parts' own coordinates), from the press to the release (MainWindowAssembly.cpp).
+    std::shared_ptr<struct DragMates> myDragMates;
+    QPoint myDragPending;       // the last cursor of a drag, solved once the events waiting are read
+    bool myDragQueued = false;
+    void dragTo(const QPoint& pixel);
+    bool dragPlanePoint(const QPoint& pixel, gp_Pnt& at);
     gp_Pnt myDragAnchor;                 // where it was grabbed, on the plane facing the camera
     gp_Dir myDragNormal;
     gp_Trsf myDragFrom;                  // its placement when grabbed
