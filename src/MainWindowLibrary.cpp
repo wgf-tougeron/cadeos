@@ -719,10 +719,24 @@ bool MainWindow::computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QStri
         else if (auto f = myLibraryFailures.find(key); f != myLibraryFailures.end()) {
             error = "With these parameters: " + f->second;
             return false;
+        } else if (myLibrarySync) {  // (OK: made now)
+            QString why;
+            made = buildPartContent(path, sets, why);
+            if (!made || !made->error.isEmpty()) {
+                myLibraryFailures[key] = !why.isEmpty() ? why : made ? made->error : QString("it could not be made");
+                error = "With these parameters: " + myLibraryFailures[key];
+                return false;
+            }
+            myLibraryResults[key] = made;
         } else {
             requestLibraryBuild(path, sets, key);
-            need = "Making it with these parameters...";
-            return false;
+            // Meanwhile the last one shown stays (OK makes it with these values anyway).
+            if (!myPartPreview || myPartPreviewPath != path) {
+                need = "Making it with these parameters...";
+                return false;
+            }
+            made = myPartPreview;
+            myOpWarning = "Making it with these parameters...";
         }
     }
     const Part* edited = partByUid(myOpPanel->text("part").toLongLong());  // (its parameters changed: where it is)
@@ -736,6 +750,7 @@ bool MainWindow::computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QStri
     shape = all;
     kind = PrimKind::Compound;
     myPartPreview = made;
+    myPartPreviewPath = path;
     return true;
 }
 

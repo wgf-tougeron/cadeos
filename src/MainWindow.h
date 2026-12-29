@@ -1088,6 +1088,8 @@ private:
         QString error;
     };
     std::shared_ptr<PartContent> myPartPreview;  // Insert part: what OK makes
+    QString myPartPreviewPath;  // the entry myPartPreview was made from (shown while other values are being made)
+    bool myLibrarySync = false; // OK of Insert part: the entry made with its values now, not in the background
     int myLoadedPartView = 1;  // headless: the opened study's Part view (its layout is not laid out)
     class QFileSystemWatcher* myPartFileWatcher = nullptr;
     int partViewId() const;

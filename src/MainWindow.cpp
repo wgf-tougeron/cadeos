@@ -6989,6 +6989,11 @@ void MainWindow::finishOperation(bool accept) {
                 return;
             }
     }
+    // Insert part with other parameters: made now if it is still being made (OK takes those values, never nothing).
+    if (accept && myOp == Op::LibraryImport && myOpPanel) {
+        const QScopedValueRollback now(myLibrarySync, true);
+        updateOp();
+    }
     // The preview was off: the result computed now (a move too: what it moves counts as changed, and it is baked below).
     if (accept && myOpPanel && myOpPanel->hasOption("preview") && !myOpPanel->option("preview")) {
         myComputeOnOk = true;
