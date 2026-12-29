@@ -15738,10 +15738,10 @@ void MainWindow::restoreViews(const QJsonObject& state) {
 }
 
 /// The Cameras panel above the tree, small.
-void MainWindow::placeCamerasDock() {
-    splitDockWidget(myCamerasDock, myDock, Qt::Vertical);
+void MainWindow::placeCamerasDock() {  // (a tab next to the tree, the tree in front)
+    tabifyDockWidget(myDock, myCamerasDock);
     myCamerasDock->show();
-    resizeDocks({myCamerasDock, myDock}, {120, 600}, Qt::Vertical);
+    myDock->raise();
 }
 
 void MainWindow::restoreLayout() {
@@ -15750,6 +15750,11 @@ void MainWindow::restoreLayout() {
     if (s->contains("window/geometry")) restoreGeometry(s->value("window/geometry").toByteArray());
     else resize(1400, 900);  // (a first start, a study file worked on from the command line)
     restoreState(s->value("window/state").toByteArray(), kLayoutVersion);
+    // (A state saved before the tabs brings the former toolbars back: they are the palette's categories only.)
+    for (QToolBar* bar : myCatalogBars) {
+        removeToolBar(bar);
+        bar->hide();
+    }
     if (mySketchDock && !mySketching) mySketchDock->hide();  // (saved while sketching: only while sketching)
     // (Restoring a dock gives it its content's minimum width: the tree can be narrow.)
     myDock->setMinimumWidth(120);
