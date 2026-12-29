@@ -608,12 +608,18 @@ Result solveMates(const std::vector<gp_Trsf>& placements, std::vector<bool> fixe
             const gp_Trsf t = motionOf(target->part, slot, parent, xs, size) * placements[size_t(target->part)];
             return target->local.Transformed(t);
         };
-        auto pull = [&](const std::vector<double>& xs) { return pointAt(xs).Distance(target->place); };
+        // How far it is from where it is pulled (a line of sight: across it only, as seen on the screen).
+        const gp_Vec sight = target->sight.Magnitude() > 1e-30 ? target->sight.Normalized() : gp_Vec();
+        auto offset = [&](const gp_Pnt& p) {
+            gp_Vec r(target->place, p);
+            return r - sight * r.Dot(sight);
+        };
+        auto pull = [&](const std::vector<double>& xs) { return offset(pointAt(xs)).Magnitude(); };
         for (int iteration = 0; iteration < 40; ++iteration) {
             jacobian();
             residuals(mates, placements, slot, parent, x, size, f, previous);
-            const gp_Pnt now = pointAt(x);
-            const double r[3] = {now.X() - target->place.X(), now.Y() - target->place.Y(), now.Z() - target->place.Z()};
+            const gp_Vec off = offset(pointAt(x));
+            const double r[3] = {off.X(), off.Y(), off.Z()};
             if (std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]) < 1e-9 * size) break;
             // The point's Jacobian (3 x n).
             std::vector<double> Jt(3 * size_t(n), 0.0);
@@ -621,10 +627,10 @@ Result solveMates(const std::vector<gp_Trsf>& placements, std::vector<bool> fixe
                 std::vector<double> xh = x;
                 const double h = 1e-7 * size;
                 xh[size_t(k)] += h;
-                const gp_Pnt q = pointAt(xh);
-                Jt[0 * size_t(n) + size_t(k)] = (q.X() - now.X()) / h;
-                Jt[1 * size_t(n) + size_t(k)] = (q.Y() - now.Y()) / h;
-                Jt[2 * size_t(n) + size_t(k)] = (q.Z() - now.Z()) / h;
+                const gp_Vec q = offset(pointAt(xh));
+                Jt[0 * size_t(n) + size_t(k)] = (q.X() - off.X()) / h;
+                Jt[1 * size_t(n) + size_t(k)] = (q.Y() - off.Y()) / h;
+                Jt[2 * size_t(n) + size_t(k)] = (q.Z() - off.Z()) / h;
             }
             // The mates' null space projector: N = I - W Jm^T (Jm W Jm^T)^-1 Jm (weighted).
             std::vector<double> A(m * m, 0.0);

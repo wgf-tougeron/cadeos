@@ -101,12 +101,20 @@ void MainWindow::createParametersPanel(QDockWidget::DockWidgetFeatures features)
         dialog.exec();
     });
     connect(myParametersTable, &QTableWidget::cellChanged, this, &MainWindow::parameterCellChanged);
-    // A parameter selected: the objects using it highlighted in the tree (magenta).
+    // A parameter selected: the objects using it highlighted in the tree and in the active view (magenta).
     connect(myParametersTable, &QTableWidget::itemSelectionChanged, this, [this] {
         std::vector<Part*> users;
         for (const QModelIndex& i : myParametersTable->selectionModel()->selectedRows())
             if (i.row() < int(myParameters.size())) parameterUsers(myParameters[size_t(i.row())].name, &users);
         markInTree(users);
+        std::vector<TopoDS_Shape> shapes;
+        for (Part* p : users) {
+            QString ignored;
+            if (ensureShape(p, ignored) && !p->shape.IsNull()) shapes.push_back(p->shape);
+        }
+        myJournalMarked.clear();  // (the journal's mark replaced)
+        showMarks(shapes, false);
+        myViewer->context()->UpdateCurrentViewer();
     });
 }
 
@@ -370,18 +378,26 @@ void MainWindow::showJournalMarks(const std::vector<Part*>& parts, const std::ve
     const bool again = link == myJournalMarked;
     myJournalMarked = again ? QString() : link;
     markInTree(again ? std::vector<Part*>{} : parts);
-    if (!again && !shapes.empty()) {
-        TopoDS_Compound all;
-        BRep_Builder b;
-        b.MakeCompound(all);
-        for (const TopoDS_Shape& s : shapes) b.Add(all, s);
-        myJournalMarker = new AIS_Shape(all);
-        const Quantity_Color color(1.0, 0.0, 0x55 / 255.0, Quantity_TOC_sRGB);
-        myJournalMarker->SetColor(color);
-        myJournalMarker->SetWidth(3.0);
-        ctx->Display(myJournalMarker, AIS_WireFrame, -1, Standard_False);  // not selectable
-        ctx->SetZLayer(myJournalMarker, Graphic3d_ZLayerId_Topmost);
-        myViewer->showOnlyHere(myJournalMarker);
-    }
+    if (!again) showMarks(shapes, true);
     ctx->UpdateCurrentViewer();
+}
+
+/// These shapes in thick magenta wireframe in the active view (hidden objects' too; above everything or not), in
+/// place of the last ones (none: the mark goes).
+void MainWindow::showMarks(const std::vector<TopoDS_Shape>& shapes, bool aboveAll) {
+    const auto& ctx = myViewer->context();
+    if (!myJournalMarker.IsNull()) ctx->Remove(myJournalMarker, Standard_False);
+    myJournalMarker.Nullify();
+    if (shapes.empty()) return;
+    TopoDS_Compound all;
+    BRep_Builder b;
+    b.MakeCompound(all);
+    for (const TopoDS_Shape& s : shapes) b.Add(all, s);
+    myJournalMarker = new AIS_Shape(all);
+    const Quantity_Color color(1.0, 0.0, 0x55 / 255.0, Quantity_TOC_sRGB);  // (the tree's mark)
+    myJournalMarker->SetColor(color);
+    myJournalMarker->SetWidth(3.0);
+    ctx->Display(myJournalMarker, AIS_WireFrame, -1, Standard_False);  // not selectable
+    ctx->SetZLayer(myJournalMarker, aboveAll ? Graphic3d_ZLayerId_Topmost : Graphic3d_ZLayerId_Top);
+    myViewer->showOnlyHere(myJournalMarker);
 }

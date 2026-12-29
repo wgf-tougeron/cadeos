@@ -88,6 +88,7 @@ struct Target {
     int part = -1;
     gp_Pnt local;  // the point, in the part's coordinates before its placement
     gp_Pnt place;  // where it is pulled to
+    gp_Vec sight;  // not null: pulled onto the line through `place` along it (the cursor's line of sight: on screen)
 };
 
 /// `previous`: where the parts were just before (gears and racks link the motions from there; empty: `placements`).

@@ -9,7 +9,9 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <gp_Lin.hxx>
 #include <Bnd_Box.hxx>
+#include <StdSelect_ViewerSelector3d.hxx>
 #include <gp_Quaternion.hxx>
+#include <optional>
 #include <TopTools_IndexedMapOfShape.hxx>
 
 #include <QStatusBar>
@@ -518,7 +520,7 @@ struct DragMates {
 };
 
 bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report,
-                               const std::set<int>* pinned, const gp_Pnt* grabbed, const gp_Pnt* cursor) {
+                               const std::set<int>* pinned, const gp_Pnt* grabbed, const gp_Pnt* cursor, const gp_Dir* sight) {
     std::vector<Part*> parts;
     std::vector<assembly::Mate> solved;
     Bnd_Box box;
@@ -653,6 +655,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         pull.part = int(std::find(parts.begin(), parts.end(), dragged) - parts.begin());
         pull.local = *grabbed;
         pull.place = *cursor;
+        if (sight) pull.sight = gp_Vec(*sight);
     }
     const assembly::Result r = assembly::solve(start, fixed, weights, solved, size, previous, pull.part >= 0 ? &pull : nullptr);
     if (report)
@@ -808,6 +811,8 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
             ctx->MoveTo(int(m->position().x() * myViewer->devicePixelRatioF()), int(m->position().y() * myViewer->devicePixelRatioF()),
                         myViewer->view(), Standard_False);
             Part* p = ctx->HasDetected() ? partOf(itemOf(ctx->DetectedInteractive())) : nullptr;
+            std::optional<gp_Pnt> clicked;  // the point of its surface under the cursor: where it is held
+            if (p && ctx->MainSelector()->NbPicked() > 0) clicked = ctx->MainSelector()->PickedPoint(1);
             ctx->ClearDetected(Standard_True);  // (no hover outline left behind where it was)
             if (!p || p->kind == PrimKind::Mate || isOriginPart(p)) return true;
             bool fix = isLocked(p);
@@ -834,7 +839,8 @@ bool MainWindow::handleAssemblyDrag(QObject* watched, QEvent* event) {
             myDragNormal = gp_Dir(vx, vy, vz);
             myDragAnchor = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
             gp_Pnt at;
-            if (dragPlanePoint(pixelOf(m), at)) myDragAnchor = at;
+            if (clicked) myDragAnchor = *clicked;
+            else if (dragPlanePoint(pixelOf(m), at)) myDragAnchor = at;
             return true;
         }
         case QEvent::MouseMove: {
@@ -865,16 +871,17 @@ void MainWindow::dragTo(const QPoint& pixel) {
     Part* p = nullptr;
     for (const auto& up : myParts)
         if (up->id == myDragPart) p = up.get();
-    gp_Pnt at;
-    if (!p || !dragPlanePoint(pixel, at)) return;
-    // Its grabbed point (in its own coordinates) pulled to the cursor: it slides where its mates let it,
-    // turns where it can only turn.
+    gp_Pnt at, eye;
+    gp_Dir sight;
+    if (!p || !dragPlanePoint(pixel, at) || !cursorRay(pixel, eye, sight)) return;
+    // Its grabbed point (in its own coordinates) pulled under the cursor (onto its line of sight: what the hand does
+    // on the screen, from any side): it slides where its mates let it, turns where it can only turn.
     const gp_Pnt grabbed = myDragAnchor.Transformed(myDragFrom.Inverted());
     std::map<int, gp_Trsf> placements = myDragNow;
     if (!placements.count(p->id)) placements[p->id] = myDragFrom;
     QString report;
     const gp_Pnt pointBefore = grabbed.Transformed(placements[p->id]);
-    if (solveMatesFor(p, placements, &report, nullptr, &grabbed, &at)) {
+    if (solveMatesFor(p, placements, &report, nullptr, &grabbed, &at, &sight)) {
         // The cursor goes on, the part no longer follows: at its limit (said).
         const double cursorMoved = myDragLastCursor.Distance(at), partMoved = pointBefore.Distance(grabbed.Transformed(placements[p->id]));
         if (myDragHasLast && cursorMoved > 1e-9 && partMoved < 0.02 * cursorMoved)

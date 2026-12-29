@@ -721,7 +721,8 @@ private:
     bool handleAssemblyDrag(QObject* watched, QEvent* event);
     bool solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements, QString* report,
                        const std::set<int>* pinned = nullptr,  // pinned: parts held where `placements` puts them
-                       const gp_Pnt* grabbed = nullptr, const gp_Pnt* cursor = nullptr);  // the dragged part's point
+                       const gp_Pnt* grabbed = nullptr, const gp_Pnt* cursor = nullptr,  // the dragged part's point
+                       const gp_Dir* sight = nullptr);  // (the cursor's line of sight: pulled onto it)
     void showDragPlacements();
     // Live objects made again from where the parts are now (shown in place of theirs; OK keeps them).
     struct LiveMade {
@@ -1166,6 +1167,7 @@ private:
     /// A journal link clicked: its shapes marked in the tree and the active view (#ff0055), the selection kept
     /// (the same link again: unmarked).
     void showJournalMarks(const std::vector<Part*>& parts, const std::vector<TopoDS_Shape>& shapes, const QString& link);
+    void showMarks(const std::vector<TopoDS_Shape>& shapes, bool aboveAll);
     Handle(AIS_Shape) myJournalMarker;
     QString myJournalMarked;
     /// A field's "h = expression": h made or changed (its users out of date).
