@@ -673,11 +673,17 @@ void MainWindow::setupAgentServer() {
                 {"values", QJsonObject{{"type", "object"}, {"description", "value name -> value"}}},
                 {"name", QJsonObject{{"type", "string"}}},
                 {"folder", QJsonObject{{"type", "string"}, {"description", "folder path for the new objects (made if missing)"}}},
+                {"edit", QJsonObject{{"description", "instead of op: an object made by an operation (uid or name, a ghost "
+                                     "too), its operation opened again (Edit); the inputs given replace its fields' content"}}},
                 {"parametric", QJsonObject{{"type", "boolean"}, {"description", "made as with the Parametric button down: "
                                            "remade by Update when its inputs or the parameters it uses change"}}}},
-               {"op"}),
+               {}),
         [this, refusal](const QJsonObject& args, QString& error) {
             if (refusal(error)) return QJsonArray();
+            if (!args.contains("op") && !args.contains("edit")) {
+                error = "op (or edit) is needed.";
+                return QJsonArray();
+            }
             // Parametric: as if the button were down for this operation only.
             const bool wasParametric = parametricMode();
             const bool parametric = args.contains("parametric") ? args["parametric"].toBool() : wasParametric;
@@ -1585,6 +1591,13 @@ bool MainWindow::agentRef(const QJsonValue& ref, std::pair<TopoDS_Shape, QString
         error = "A reference is a uid, a name, \"Box_1:face_3\" or {uid, type, index}.";
     }
     if (!part) return false;
+    if (part->ghost && part->shape.IsNull()) {  // (a ghost read without its shape: made again to be used)
+        QString why;
+        if (!const_cast<MainWindow*>(this)->ensureShape(const_cast<Part*>(part), why)) {
+            error = part->name + ": " + why;
+            return false;
+        }
+    }
     if (type.isEmpty()) {
         out = {part->shape, part->name};
         return true;
@@ -1607,8 +1620,22 @@ bool MainWindow::agentRef(const QJsonValue& ref, std::pair<TopoDS_Shape, QString
 }
 
 QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& error) {
+    // "edit": an object's own operation opened again (Edit), its inputs / values changed: the object changes (what is
+    // made from it becomes out of date), a ghost too.
+    Part* edited = nullptr;
+    if (args.contains("edit")) {
+        const QJsonValue e = args["edit"];
+        if (e.isDouble()) edited = partByUid(e.toInteger());
+        else
+            for (const auto& up : myParts)
+                if (up->name == e.toString() && (!edited || edited->ghost)) edited = up.get();
+        if (!edited || !edited->hasRemake()) {
+            error = "edit: no object made by an operation there (its uid or name).";
+            return {};
+        }
+    }
     // The operation, by its name (or a primitive's).
-    const QString name = args["op"].toString().trimmed();
+    const QString name = edited ? edited->remake["op"].toString() : args["op"].toString().trimmed();
     std::optional<Op> op;
     PrimKind prim = myPrimKind;
     for (const auto& [o, title] : opTitles())
@@ -1651,7 +1678,8 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     clearSelectionNow();  // the panel takes the agent's inputs only
     myPrimKind = prim;
     myAgentStart = true;
-    startOp(*op);
+    if (edited) editOperation(edited);
+    else startOp(*op);
     myAgentStart = false;
     OpPanel* p = myOpPanel;
     auto fail = [&](const QString& why) {

@@ -922,8 +922,14 @@ bool OpPanel::setFieldShapes(const QString& name, const std::vector<std::pair<To
         if (error) *error = "No field " + name + ".";
         return false;
     }
+    for (const auto& [shape, label] : shapes) {
+        if (shape.IsNull()) {  // (nothing to show or make from)
+            if (error) *error = QString("%1: %2 has no shape.").arg(f->spec.label, label);
+            return false;
+        }
+    }
     for (const auto& [shape, label] : shapes)
-        if (!shape.IsNull() && !accepts(f, shape.ShapeType()) && !(f->spec.explode && f->spec.kind != FieldKind::Single)) {
+        if (!accepts(f, shape.ShapeType()) && !(f->spec.explode && f->spec.kind != FieldKind::Single)) {
             if (error) *error = QString("%1 does not take %2.").arg(f->spec.label, label);
             return false;
         }
