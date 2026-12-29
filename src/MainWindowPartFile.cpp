@@ -37,12 +37,22 @@
 #include <QTreeWidget>
 
 #include <functional>
+#include <QCryptographicHash>
 #include <set>
 
 
 namespace {
 
 constexpr int kColName = 0;  // the study tree's name column (see MainWindow.cpp)
+
+/// A file's content in short (SHA-1, hexadecimal), empty if it cannot be read.
+QString fileHash(const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    h.addData(&f);
+    return QString::fromLatin1(h.result().toHex());
+}
 
 /// Every uid a mate refers to (its parts, its path...: any {"uid": ...} in it).
 void refsIn(const QJsonValue& v, std::set<qint64>& uids) {
@@ -292,6 +302,7 @@ QJsonObject MainWindow::partFileLink(const QString& file, const QJsonObject& par
     QJsonObject link{{"abs", QDir::cleanPath(info.absoluteFilePath())},
                      {"stamp", info.lastModified().toMSecsSinceEpoch()},
                      {"size", info.size()},
+                     {"hash", fileHash(file)},
                      {"anchor", anchor}};
     if (!myStudyPath.isEmpty()) link["path"] = QDir(QFileInfo(myStudyPath).absolutePath()).relativeFilePath(info.absoluteFilePath());
     if (!params.isEmpty()) link["params"] = params;
@@ -534,8 +545,14 @@ void MainWindow::checkPartFiles() {
         if (p->kind != PrimKind::PartFile || p->ghost) continue;
         const QFileInfo info(partFilePath(p));
         const bool missing = !info.exists();
-        const bool changed = !missing && (info.lastModified().toMSecsSinceEpoch() != p->link["stamp"].toInteger() ||
-                                          info.size() != p->link["size"].toInteger());
+        bool changed = !missing && (info.lastModified().toMSecsSinceEpoch() != p->link["stamp"].toInteger() ||
+                                    info.size() != p->link["size"].toInteger());
+        // Only its date: the same content (a copy, the folder moved...) is not a change; the date kept for next time.
+        if (changed && info.size() == p->link["size"].toInteger() && !p->link["hash"].toString().isEmpty() &&
+            fileHash(info.absoluteFilePath()) == p->link["hash"].toString()) {
+            p->link["stamp"] = info.lastModified().toMSecsSinceEpoch();
+            changed = false;
+        }
         const QString why = missing ? "its study is gone: " + p->link["abs"].toString() : QString();
         if (changed != p->stale || (missing && p->remakeError != why) || (!missing && !changed && !p->remakeError.isEmpty())) {
             p->stale = changed;

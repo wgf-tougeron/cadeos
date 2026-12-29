@@ -226,6 +226,14 @@ QJsonObject MainWindow::objectInfo(const Part* p, const QString& subShapes, int 
             children.append(journalRef(up.get()));
     o["parents"] = parents;
     o["children"] = children;
+    if (p->kind == PrimKind::PartFile) {  // a Part: its pieces and joints (mates may take them; changed in its study)
+        QJsonArray pieces, joints;
+        for (const Part* q : partFilePieces(p, true))
+            (q->kind == PrimKind::Mate ? joints : pieces).append(QJsonObject{{"uid", q->uid}, {"name", q->name}});
+        o["pieces"] = pieces;
+        o["joints"] = joints;
+        o["file"] = partFilePath(p);
+    }
     const bool placed = p->placement.Form() != gp_Identity;
     if (placed) {  // moved / turned since it was made: its shape is its geometry so placed
         gp_Vec axis;
