@@ -102,19 +102,6 @@ const std::vector<std::array<QString, 3>>& MainWindow::demoList() {
 
 /// A demo's study as a Part comes from: a copy of its own (written again when Cadeos brings another version: the
 /// Parts made from it are then out of date).
-QString MainWindow::demoPartFile(const QString& name) {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/demo-parts";
-    QDir().mkpath(dir);
-    const QString path = dir + "/" + name + ".cdos";
-    QFile bundled(":/docs/demos/" + name + ".cdos"), copy(path);
-    const QByteArray bytes = bundled.open(QIODevice::ReadOnly) ? bundled.readAll() : QByteArray();
-    if (bytes.isEmpty()) return {};
-    if (copy.open(QIODevice::ReadOnly) && copy.readAll() == bytes) return path;
-    copy.close();
-    if (!copy.open(QIODevice::WriteOnly | QIODevice::Truncate) || copy.write(bytes) != bytes.size()) return {};
-    return path;
-}
-
 /// A demo (docs/demos/<name>.json: title, text, steps): its operations played in a folder Demos/<title> of the
 /// study (its steps' own folders inside), like Try it; one undo step.
 bool MainWindow::playDemo(const QString& name, QString& error) {

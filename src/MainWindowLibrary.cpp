@@ -23,6 +23,7 @@
 
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDrag>
 #include <QDragEnterEvent>
@@ -61,7 +62,6 @@
 namespace {
 
 constexpr int kRolePath = Qt::UserRole, kRoleIsDir = Qt::UserRole + 1;
-constexpr int kRoleDemo = Qt::UserRole + 3;  // a demo (its name): Cadeos's own, inserted from a copy of its own
 constexpr int kColName = 0;                          // the study tree's name column (see MainWindow.cpp)
 constexpr int kRoleCollVisible = Qt::UserRole + 2;  // a folder's own visibility (see MainWindow.cpp)
 const char* kLibraryMime = "application/x-cadeos-library";  // paths of entries / folders dragged in the panel
@@ -82,12 +82,12 @@ public:
     std::function<void(const QStringList& paths, const QString& folder)> moved;
     std::function<void(const QString& folder)> objectsDropped;
     std::function<bool(QObject* source)> isStudyTree;
+    std::function<QString()> place;  // the library's folder (its own content at the top level)
 
     QString folderAt(const QPoint& pos) const {
         QTreeWidgetItem* it = itemAt(pos);
-        if (!it) return topLevelItemCount() ? topLevelItem(0)->data(0, kRolePath).toString() : QString();
-        if (!it->data(0, kRoleIsDir).toBool()) it = it->parent();
-        return it ? it->data(0, kRolePath).toString() : QString();
+        if (it && !it->data(0, kRoleIsDir).toBool()) it = it->parent();
+        return it ? it->data(0, kRolePath).toString() : place ? place() : QString();
     }
 
 protected:
@@ -95,7 +95,7 @@ protected:
         QList<QUrl> urls;
         QStringList paths;
         for (QTreeWidgetItem* it : selectedItems()) {
-            if (!it->parent() || it->data(0, kRolePath).toString().isEmpty()) continue;  // (the place stays; the demos too)
+            if (it->data(0, kRolePath).toString().isEmpty()) continue;
             const QString path = it->data(0, kRolePath).toString();
             paths << path;
             if (!it->data(0, kRoleIsDir).toBool()) urls << QUrl::fromLocalFile(path);
@@ -198,6 +198,7 @@ void MainWindow::createLibraryPanel(QDockWidget::DockWidgetFeatures features) {
     connect(myLibraryWatcher, &QFileSystemWatcher::directoryChanged, this, [this] { queueLibraryRefresh(); });
 
     tree->isStudyTree = [this](QObject* source) { return source == myTree; };
+    tree->place = [this] { return libraryPlace(); };
     tree->objectsDropped = [this](const QString& folder) { saveToLibrary(folder); };
     tree->moved = [this](const QStringList& paths, const QString& folder) {
         QStringList failed;
@@ -217,7 +218,7 @@ void MainWindow::createLibraryPanel(QDockWidget::DockWidgetFeatures features) {
     };
     // A name edited in place: the file or folder renamed on the disk.
     connect(tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* it, int) {
-        if (myLibraryFilling || !it->parent()) return;
+        if (myLibraryFilling) return;
         const QString path = it->data(0, kRolePath).toString();
         const QFileInfo info(path);
         const QString name = safeFileName(it->text(0));
@@ -228,12 +229,6 @@ void MainWindow::createLibraryPanel(QDockWidget::DockWidgetFeatures features) {
     });
     connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it) {
         if (!it) return;
-        if (const QString demo = it->data(0, kRoleDemo).toString(); !demo.isEmpty()) {
-            const QString file = demoPartFile(demo);
-            if (file.isEmpty()) showError("Library: the demo could not be written.");
-            else startLibraryImport(file);
-            return;
-        }
         if (it->data(0, kRoleIsDir).toBool()) it->setExpanded(!it->isExpanded());
         else startLibraryImport(it->data(0, kRolePath).toString());
     });
@@ -253,21 +248,16 @@ void MainWindow::createLibraryPanel(QDockWidget::DockWidgetFeatures features) {
         const QIcon renameIcon = style()->standardIcon(QStyle::SP_FileDialogDetailedView);
         const QIcon trashIcon = style()->standardIcon(QStyle::SP_TrashIcon);
         const QIcon showIcon = style()->standardIcon(QStyle::SP_DirOpenIcon);
-        if (!it) {
+        if (!it) {  // the void: the library's folder itself
+            const QString root = libraryPlace();
             menu.addAction(icons::newFolder(), "New folder", this, [this] { newLibraryFolder(libraryPlace()); });
+            menu.addAction(icons::saveStudy(), "Save the selected object here", this, [this, root] { saveToLibrary(root); });
             menu.addAction(icons::openStudy(), "Set place...", place, &QToolButton::click);
+            menu.addAction(showIcon, "Show in the file manager", this, [root] {
+                QDir().mkpath(root);
+                QDesktopServices::openUrl(QUrl::fromLocalFile(root));
+            });
             menu.exec(tree->viewport()->mapToGlobal(pos));
-            return;
-        }
-        if (const QString demo = it->data(0, kRoleDemo).toString(); !demo.isEmpty() || it->text(0) == "Demos") {
-            if (!demo.isEmpty()) {
-                menu.addAction(icons::importShape(), "Insert", this, [this, demo] {
-                    const QString file = demoPartFile(demo);
-                    if (file.isEmpty()) showError("Library: the demo could not be written.");
-                    else startLibraryImport(file);
-                });
-                menu.exec(tree->viewport()->mapToGlobal(pos));
-            }
             return;
         }
         const QString path = it->data(0, kRolePath).toString();
@@ -281,12 +271,12 @@ void MainWindow::createLibraryPanel(QDockWidget::DockWidgetFeatures features) {
             });
             menu.addSeparator();
         } else {
-            menu.addAction(icons::newFolder(), it->parent() ? "New sub-folder" : "New folder", this,
+            menu.addAction(icons::newFolder(), "New sub-folder", this,
                            [this, path] { newLibraryFolder(path); });
             menu.addAction(icons::saveStudy(), "Save the selected object here", this, [this, path] { saveToLibrary(path); });
             menu.addSeparator();
         }
-        if (it->parent()) {
+        {
             menu.addAction(renameIcon, "Rename", this, [tree, it] { tree->editItem(it, 0); });
             menu.addAction(trashIcon, "Delete (to the trash)", this, [this, path] {
                 if (QMessageBox::question(this, "Library", "Move " + QFileInfo(path).fileName() + " to the trash?") !=
@@ -310,7 +300,7 @@ QString MainWindow::selectedLibraryFolder() const {
     if (it && !it->isSelected()) it = nullptr;
     if (it && !it->data(0, kRoleIsDir).toBool()) it = it->parent();
     const QString path = it ? it->data(0, kRolePath).toString() : QString();
-    return path.isEmpty() ? libraryPlace() : path;  // (the demos: the place)
+    return path.isEmpty() ? libraryPlace() : path;
 }
 
 void MainWindow::queueLibraryRefresh() {
@@ -351,6 +341,29 @@ void MainWindow::newLibraryFolder(const QString& in) {
         }
 }
 
+void MainWindow::installDemos(const QString& place) {
+    QSettings s = librarySettings();
+    const QString dir = place + "/Demos";
+    for (const auto& [name, title, about] : demoList()) {
+        QFile bundled(":/docs/demos/" + name + ".cdos");
+        const QByteArray bytes = bundled.open(QIODevice::ReadOnly) ? bundled.readAll() : QByteArray();
+        if (bytes.isEmpty()) continue;
+        const QString path = dir + "/" + safeFileName(title) + ".cdos";
+        const QString key = "library/demo/" + name;  // (the version written last: the copy unchanged since?)
+        const QByteArray written = s.value(key).toByteArray(), bundledHash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha1);
+        QFile copy(path);
+        if (copy.exists()) {
+            if (!copy.open(QIODevice::ReadOnly)) continue;
+            const QByteArray now = QCryptographicHash::hash(copy.readAll(), QCryptographicHash::Sha1);
+            copy.close();
+            if (now == bundledHash || now != written) continue;  // (the same, or changed by the user: kept)
+        }
+        if (!QDir().mkpath(dir) || !copy.open(QIODevice::WriteOnly | QIODevice::Truncate) || copy.write(bytes) != bytes.size())
+            continue;
+        s.setValue(key, bundledHash);
+    }
+}
+
 /// The tree again from the disk: the place, its folders, its entries (*.cdos); what was unfolded stays so. Folders
 /// keep the order they were made in (the newest at the end), entries by name.
 void MainWindow::refreshLibrary() {
@@ -359,7 +372,7 @@ void MainWindow::refreshLibrary() {
     QSet<QString> open;
     const QString current = myLibraryTree->currentItem() ? myLibraryTree->currentItem()->data(0, kRolePath).toString() : QString();
     std::function<void(QTreeWidgetItem*)> note = [&](QTreeWidgetItem* it) {
-        if (it->isExpanded()) open.insert(it->data(0, kRolePath).toString().isEmpty() ? QString("demos:") : it->data(0, kRolePath).toString());
+        if (it->isExpanded()) open.insert(it->data(0, kRolePath).toString());
         for (int i = 0; i < it->childCount(); ++i) note(it->child(i));
     };
     for (int i = 0; i < myLibraryTree->topLevelItemCount(); ++i) note(myLibraryTree->topLevelItem(i));
@@ -367,7 +380,7 @@ void MainWindow::refreshLibrary() {
     myLibraryTree->clear();
     if (!myLibraryWatcher->directories().isEmpty()) myLibraryWatcher->removePaths(myLibraryWatcher->directories());
     const QIcon folderIcon = icons::folder();
-    const QIcon entryIcon = icons::openStudy();
+    const QIcon entryIcon = icons::treeIcon(PrimKind::PartFile);  // (an entry is inserted as a Part)
     QTreeWidgetItem* currentItem = nullptr;
     const Qt::ItemFlags editable = Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsEditable | Qt::ItemIsDragEnabled;
     std::function<void(QTreeWidgetItem*, const QString&)> fill = [&](QTreeWidgetItem* parent, const QString& dir) {
@@ -393,38 +406,14 @@ void MainWindow::refreshLibrary() {
             it->setFlags(editable);
             it->setData(0, kRolePath, QDir::cleanPath(f.absoluteFilePath()));
             it->setData(0, kRoleIsDir, false);
-            it->setToolTip(0, "Double click or drag to the tree / the 3D view: imported. Right click: Edit.");
+            it->setToolTip(0, "Double click or drag to the tree: inserted as a Part. Right click: Edit.");
             if (it->data(0, kRolePath).toString() == current) currentItem = it;
         }
     };
+    // The library's folder: its content at the top level (Cadeos's demos in its folder Demos).
     const QString root = libraryPlace();
-    auto* it = new QTreeWidgetItem(myLibraryTree, {QFileInfo(root).fileName()});
-    it->setIcon(0, folderIcon);
-    it->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsDropEnabled);
-    it->setToolTip(0, root);
-    it->setData(0, kRolePath, root);
-    it->setData(0, kRoleIsDir, true);
-    QFont bold = it->font(0);
-    bold.setBold(true);
-    it->setFont(0, bold);
-    if (root == current) currentItem = it;
-    if (QFileInfo::exists(root)) fill(it, root);
-    else it->setForeground(0, Qt::gray);  // (made when something is saved there)
-    it->setExpanded(true);  // (the place: always open)
-    // Cadeos's demos, after the place: inserted as Parts too (from a copy of their own), never changed here.
-    auto* demos = new QTreeWidgetItem(myLibraryTree, {"Demos"});
-    demos->setIcon(0, folderIcon);
-    demos->setFlags(Qt::ItemIsEnabled);
-    demos->setFont(0, bold);
-    demos->setToolTip(0, "Cadeos's demos (Help > Demos)");
-    for (const auto& [name, title, about] : demoList()) {
-        auto* d = new QTreeWidgetItem(demos, {title});
-        d->setIcon(0, entryIcon);
-        d->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
-        d->setData(0, kRoleDemo, name);
-        d->setToolTip(0, "Double click: inserted as a Part.");
-    }
-    demos->setExpanded(open.contains("demos:"));
+    installDemos(root);
+    if (QFileInfo::exists(root)) fill(myLibraryTree->invisibleRootItem(), root);
     if (currentItem) myLibraryTree->setCurrentItem(currentItem);
     myLibraryCache.clear();  // (entries read again when used)
 }
