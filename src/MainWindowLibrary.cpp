@@ -25,6 +25,7 @@
 #include <QDesktopServices>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -343,24 +344,33 @@ void MainWindow::newLibraryFolder(const QString& in) {
 
 void MainWindow::installDemos(const QString& place) {
     QSettings s = librarySettings();
-    const QString dir = place + "/Demos";
-    for (const auto& [name, title, about] : demoList()) {
-        QFile bundled(":/docs/demos/" + name + ".cdos");
+    // Each bundled file at its place: written when missing, written again when Cadeos brings another version and the
+    // copy is the one written last (the user's changes kept).
+    auto install = [&](const QString& resource, const QString& relative, const QString& key) {
+        QFile bundled(resource);
         const QByteArray bytes = bundled.open(QIODevice::ReadOnly) ? bundled.readAll() : QByteArray();
-        if (bytes.isEmpty()) continue;
-        const QString path = dir + "/" + safeFileName(title) + ".cdos";
-        const QString key = "library/demo/" + name;  // (the version written last: the copy unchanged since?)
+        if (bytes.isEmpty()) return;
+        const QString path = place + "/" + relative;
         const QByteArray written = s.value(key).toByteArray(), bundledHash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha1);
         QFile copy(path);
         if (copy.exists()) {
-            if (!copy.open(QIODevice::ReadOnly)) continue;
+            if (!copy.open(QIODevice::ReadOnly)) return;
             const QByteArray now = QCryptographicHash::hash(copy.readAll(), QCryptographicHash::Sha1);
             copy.close();
-            if (now == bundledHash || now != written) continue;  // (the same, or changed by the user: kept)
+            if (now == bundledHash || now != written) return;  // (the same, or changed by the user: kept)
         }
-        if (!QDir().mkpath(dir) || !copy.open(QIODevice::WriteOnly | QIODevice::Truncate) || copy.write(bytes) != bytes.size())
-            continue;
+        if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !copy.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+            copy.write(bytes) != bytes.size())
+            return;
         s.setValue(key, bundledHash);
+    };
+    for (const auto& [name, title, about] : demoList())
+        install(":/docs/demos/" + name + ".cdos", "Demos/" + safeFileName(title) + ".cdos", "library/demo/" + name);
+    // Entries of Cadeos's own library (wing profiles...): in their folders.
+    for (QDirIterator it(":/library", {"*.cdos"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
+        const QString resource = it.next();
+        const QString relative = resource.mid(QString(":/library/").size());
+        install(resource, relative, "library/bundled/" + relative);
     }
 }
 

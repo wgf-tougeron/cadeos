@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/library">
+    <file alias="Foils/NACA 4-digit.cdos">Foils/naca4.cdos</file>
+  </qresource>
+</RCC>

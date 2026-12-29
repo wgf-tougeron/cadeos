@@ -1108,7 +1108,7 @@ private:
     bool updatePartFile(Part* part, QString& error, std::shared_ptr<PartContent> content = nullptr);
     void editPartParameters(Part* part);
     static const std::vector<std::array<QString, 3>>& demoList();
-    /// Cadeos's demos as entries of the library (<place>/Demos/<title>.cdos): written when missing, written again when
+    /// Cadeos's demos (<place>/Demos/<title>.cdos) and its own entries (Foils...) in the library: written when missing, again when
     /// Cadeos brings another version and the user did not change the copy.
     void installDemos(const QString& place);
     void checkPartFiles();

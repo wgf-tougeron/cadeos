@@ -55,6 +55,7 @@ add_executable(cadeos
   src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/ToolTabs.cpp src/ToolTabs.h
   docs/docs.qrc
   docs/demos/demos.qrc
+  docs/library/library.qrc
 )
 
 # The assembly solver is pure arithmetic: optimized in every build (the Dev build has none: a drag was seconds long).
