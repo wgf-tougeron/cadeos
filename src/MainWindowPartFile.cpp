@@ -10,6 +10,7 @@
 #include "Expression.h"
 #include "Log.h"
 #include "MainWindow.h"
+#include "MainWindowShared.h"
 #include "OpPanel.h"
 #include "Study.h"
 #include "Viewer.h"
@@ -43,7 +44,6 @@
 
 namespace {
 
-constexpr int kColName = 0;  // the study tree's name column (see MainWindow.cpp)
 
 /// A file's content in short (SHA-1, hexadecimal), empty if it cannot be read.
 QString fileHash(const QString& path) {

@@ -13,6 +13,7 @@
 
 #include "Log.h"
 #include "MainWindow.h"
+#include "MainWindowShared.h"
 
 #include <QScopedValueRollback>
 #include <functional>
@@ -27,11 +28,6 @@
 
 namespace {
 
-constexpr int kRoleCollVisible = Qt::UserRole + 2;  // (see MainWindow.cpp)
-constexpr int kRoleCollLocked = Qt::UserRole + 9;  // (see MainWindow.cpp)
-constexpr int kRoleHighlighted = Qt::UserRole + 11;  // (see MainWindow.cpp)
-constexpr int kRoleLabel = Qt::UserRole + 10;      // (see MainWindow.cpp)
-constexpr int kColName = 0;           // name column of the scene tree (see MainWindow.cpp)
 constexpr size_t kMaxUndoSteps = 200;
 
 bool samePlacement(const gp_Trsf& a, const gp_Trsf& b) {

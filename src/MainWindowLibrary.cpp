@@ -7,6 +7,7 @@
 #include "Expression.h"
 #include "Log.h"
 #include "MainWindow.h"
+#include "MainWindowShared.h"
 #include "Icons.h"
 #include "OpPanel.h"
 #include "Study.h"
@@ -63,8 +64,6 @@
 namespace {
 
 constexpr int kRolePath = Qt::UserRole, kRoleIsDir = Qt::UserRole + 1;
-constexpr int kColName = 0;                          // the study tree's name column (see MainWindow.cpp)
-constexpr int kRoleCollVisible = Qt::UserRole + 2;  // a folder's own visibility (see MainWindow.cpp)
 const char* kLibraryMime = "application/x-cadeos-library";  // paths of entries / folders dragged in the panel
 
 QSettings librarySettings() {
