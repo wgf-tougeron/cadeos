@@ -4201,7 +4201,7 @@
   }
  },
  "Ruled surface": {
-  "about": "A band along edges lying on a face: a flange, a draft wall, a parting surface.",
+  "about": "A band along edges lying on a face, anywhere on it (an iso-line, a projected curve, a boundary): a flange, a draft wall, a parting surface.",
   "tabs": {
    "Normal": {
     "text": "Along the face's normal (perpendicular to it).",
@@ -4442,18 +4442,31 @@
       }
      },
      {
+      "op": "New edge",
+      "tab": "From face",
+      "inputs": {
+       "faces": [
+        "$26"
+       ]
+      },
+      "values": {
+       "position": 0.5
+      }
+     },
+     {
       "op": "Ruled surface",
       "tab": "Normal",
       "inputs": {
        "edges": [
-        "$26:edge_1"
+        "$27"
        ],
        "face": [
         "$26"
        ]
       },
       "values": {
-       "length": 0.4
+       "length": 0.4,
+       "flip": true
       },
       "open": true
      }
@@ -4699,18 +4712,31 @@
       }
      },
      {
+      "op": "New edge",
+      "tab": "From face",
+      "inputs": {
+       "faces": [
+        "$26"
+       ]
+      },
+      "values": {
+       "position": 0.5
+      }
+     },
+     {
       "op": "Ruled surface",
       "tab": "Tangent",
       "inputs": {
        "edges": [
-        "$26:edge_1"
+        "$27"
        ],
        "face": [
         "$26"
        ]
       },
       "values": {
-       "length": 0.4
+       "length": 0.4,
+       "bothSides": true
       },
       "open": true
      }
@@ -4732,11 +4758,24 @@
       }
      },
      {
+      "op": "New edge",
+      "tab": "From face",
+      "inputs": {
+       "faces": [
+        "$1:face_1"
+       ]
+      },
+      "values": {
+       "iso": "V constant",
+       "position": 0.5
+      }
+     },
+     {
       "op": "Ruled surface",
       "tab": "Angle",
       "inputs": {
        "edges": [
-        "$1:edge_1"
+        "$2"
        ],
        "face": [
         "$1:face_1"
@@ -4753,7 +4792,7 @@
    }
   },
   "fields": {
-   "edges": "Edges lying on the face."
+   "edges": "Edges lying on the face: inside it or on its boundary."
   },
   "values": {
    "length": "The band's width.",
