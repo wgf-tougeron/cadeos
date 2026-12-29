@@ -124,6 +124,7 @@ QJsonObject recipeOf(const Part& p) {
     }
     if (p.hasRemake()) r["remake"] = p.remake;  // parametric
     if (p.stale) r["stale"] = true;
+    if (p.live) r["live"] = true;
     if (p.material[0] >= 0 || p.material[1] >= 0 || p.material[2] >= 0)
         r["material"] = QJsonArray{p.material[0], p.material[1], p.material[2]};
     if (!p.remakeError.isEmpty()) r["remakeError"] = p.remakeError;
@@ -224,6 +225,7 @@ void applyRecipe(Part& p, const QJsonObject& r) {
     p.transparency = r["transparency"].toDouble(0);
     p.front = r["front"].toBool(false);
     p.locked = r["locked"].toBool(false);
+    p.live = r["live"].toBool(false);
     p.highlight = r["highlight"].toString(r["highlighted"].toBool(false) ? "#ff8c00" : "");  // (older: orange)
     p.ghost = r["ghost"].toBool(false);
     p.infinitePlane = r["infinitePlane"].toBool(false);

@@ -3019,6 +3019,17 @@ void MainWindow::createSidePanel() {
             if (p->hasRemake() && !p->ghost) {
                 const qint64 uid = p->uid;
                 menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
+                // Live: made again while parts are dragged or played (the selected ones, or this one).
+                QAction* live = menu.addAction("Live", this, [this, it](bool on) {
+                    if (!it->isSelected()) {
+                        myTree->clearSelection();
+                        it->setSelected(true);
+                    }
+                    setSelectionLive(on);
+                });
+                live->setCheckable(true);
+                live->setChecked(p->live);
+                live->setToolTip("Made again while parts are dragged or played (Drag, Play assembly)");
             }
             if (p->kind == PrimKind::PartFile) {  // its public parameters (made again where it is)
                 const qint64 uid = p->uid;
@@ -7173,8 +7184,10 @@ void MainWindow::finishOperation(bool accept) {
         myCutPreview.Nullify();
     }
     updateInputMarker();  // removes it
-    updateVisibility();
-    setSubShapeTypes({});  // back to "no filter": whole objects
+    if (!myQuietRemake) {  // (an object made again: nothing shown or hidden, the selection modes untouched)
+        updateVisibility();
+        setSubShapeTypes({});  // back to "no filter": whole objects
+    }
     logSelectionModes("end of the operation");
     if (accept && !myRemakeEdited) journalOperation(record, before, changed, deletedRefs);  // (parents of new objects too)
     // Parametric in place: each object changed takes the remake, made from its state before (a ghost).
@@ -7448,7 +7461,7 @@ void MainWindow::updateInputMarker() {
 /// nothing (typed values): the selection mode follows.
 void MainWindow::applyPanelSelectionMode() {
     DLOG_SLOW("MainWindow::applyPanelSelectionMode");
-    if (!myPanel) return;
+    if (!myPanel || myQuietRemake) return;  // (an object made again: nothing is clicked, the modes stay as they are)
     const TopAbs_ShapeEnum expected = myPanel->expectedInput();
     const QScopedValueRollback applying(myApplyingPanelMode, true);
     if (expected == OperationPanel::kUserSelectionMode)
@@ -21861,10 +21874,11 @@ void MainWindow::pauseViews() {
     for (Viewer* v : myViews) viewer->SetViewOff(v->view());
 }
 
-void MainWindow::resumeViews() {
+void MainWindow::resumeViews(bool draw) {
     if (myViewsPaused <= 0 || --myViewsPaused > 0) return;
     const Handle(V3d_Viewer) viewer = myViewer->view()->Viewer();
     for (Viewer* v : myViews) viewer->SetViewOn(v->view());
+    if (!draw) return;
     updateVisibility();  // (what waited for the views: the legends of analyses)
     myViewer->context()->UpdateCurrentViewer();
 }

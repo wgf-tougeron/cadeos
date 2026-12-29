@@ -517,6 +517,11 @@ private:
     void updateRemakeStyles();
     /// `primitive` (optional): a primitive made again gives its kind, parameters, base and placement there.
     bool remakeShape(const Part* part, TopoDS_Shape& result, QString& error, Part* primitive = nullptr);
+    /// remakeShape while an operation that makes nothing is open (Drag, Play: the Live objects): set aside meanwhile.
+    bool remakeAside(const Part* part, TopoDS_Shape& result, QString& error, Part* primitive);
+    /// What remakeShape gave, now the object's (its stale mark gone).
+    void applyRemade(Part* p, const TopoDS_Shape& shape, const Part& primitive);
+    void setSelectionLive(bool live);
     bool openRemakePanel(const Part* part, QString& error);
     /// Edit (parametric): the panel of a parametric object's operation, opened with its inputs and values; OK
     /// changes that object (no new one) and makes its parametric children stale.
@@ -718,6 +723,16 @@ private:
                        const std::set<int>* pinned = nullptr,  // pinned: parts held where `placements` puts them
                        const gp_Pnt* grabbed = nullptr, const gp_Pnt* cursor = nullptr);  // the dragged part's point
     void showDragPlacements();
+    // Live objects made again from where the parts are now (shown in place of theirs; OK keeps them).
+    struct LiveMade {
+        TopoDS_Shape shape;  // what is shown
+        TopoDS_Shape made;   // remakeShape's result
+        Part primitive;
+        QJsonObject inputs;  // its sources as found
+    };
+    std::map<qint64, LiveMade> myLive;
+    QString remakeLive();  // the problems ("" none)
+    void dropLive();       // their own shapes shown again
     void finishAssemblyDrag(bool accept);  // Update: the objects not made, why (a row selects them)
     qint64 myRemakeBadSource = 0;       // Update: the source that failed (shapeOfRef)
     void syncPanelProxies();
@@ -1338,7 +1353,7 @@ private:
     /// The 3D views not drawn while many objects change one by one (Update, out-of-date marks), drawn once at the
     /// end (nested: only the outermost resume draws them).
     void pauseViews();
-    void resumeViews();
+    void resumeViews(bool draw = true);  // draw false: the caller draws them
     int myViewsPaused = 0;
     void dropMesh(int partId);
     /// added: sub-shapes meshed on their own just now, over its present mesh (kept), when it has one.

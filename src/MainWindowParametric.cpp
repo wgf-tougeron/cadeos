@@ -5,6 +5,7 @@
 #include <TopoDS.hxx>
 #include "Expression.h"
 #include "Log.h"
+#include <QScrollArea>
 #include <QTimer>
 #include <QDialog>
 #include <QHeaderView>
@@ -450,6 +451,73 @@ bool MainWindow::remakeShape(const Part* part, TopoDS_Shape& result, QString& er
     return done(true);
 }
 
+void MainWindow::applyRemade(Part* p, const TopoDS_Shape& shape, const Part& primitive) {
+    const bool isPrimitive = !primitive.geometry.IsNull();
+    refreshGeometry(p, [p, shape, primitive, isPrimitive] {  // (up to date before it is drawn: its own colors)
+        if (!primitive.mate.isEmpty()) p->mate = primitive.mate;
+        if (isPrimitive) {  // its parameters follow (Info, the journal)
+            p->kind = primitive.kind;
+            p->params = primitive.params;
+            p->base = primitive.base;
+            p->placement = primitive.placement;
+            p->setShape(primitive.geometry);
+        } else {
+            p->placement = gp_Trsf();
+            p->setShape(shape);
+        }
+        p->stale = false;
+        p->remakeError.clear();
+    });
+}
+
+bool MainWindow::remakeAside(const Part* part, TopoDS_Shape& result, QString& error, Part* primitive) {
+    if (!myPanel) return remakeShape(part, result, error, primitive);
+    // The open operation's own state, kept; its panel hidden while the remake's opens and closes.
+    const Op op = myOp;
+    OperationPanel* panel = myPanel;
+    OpPanel* opPanel = myOpPanel;
+    QWidget* box = myPanelBox;
+    const QString title = myOpTitle;
+    const auto channelsAtStart = myChannelsAtStart;
+    const int activeAtStart = myActiveChannelAtStart;
+    const auto opChannels = myOpChannels;
+    const auto typesBefore = mySubShapeTypesBefore;
+    const auto types = mySubShapeTypes;
+    const QString fieldKey = myPanelFieldKey;
+    box->hide();
+    myPanel = nullptr;
+    myOpPanel = nullptr;
+    myPanelBox = nullptr;
+    const bool ok = remakeShape(part, result, error, primitive);
+    myOp = op;
+    myPanel = panel;
+    myOpPanel = opPanel;
+    myPanelBox = box;
+    myOpTitle = title;
+    myChannelsAtStart = channelsAtStart;
+    myActiveChannelAtStart = activeAtStart;
+    myOpChannels = opChannels;
+    mySubShapeTypesBefore = typesBefore;
+    myPanelFieldKey = fieldKey;
+    myPropsScroll->hide();
+    box->show();
+    setSubShapeTypes(types);
+    applyPanelSelectionMode();
+    return ok;
+}
+
+void MainWindow::setSelectionLive(bool live) {
+    int n = 0;
+    for (Part* p : selectedObjects())
+        if (p->hasRemake() && !p->ghost && p->live != live) {
+            p->live = live;
+            ++n;
+        }
+    if (n == 0) return;
+    setModified(true);
+    statusBar()->showMessage(QString("%1 object(s) %2.").arg(n).arg(live ? "made again while dragging or playing" : "no longer live"), 4000);
+}
+
 void MainWindow::editOperation(Part* part) {
     DLOG_SLOW("MainWindow::editOperation");
     if (!part || !part->hasRemake()) return;
@@ -689,23 +757,8 @@ void MainWindow::remakeInOrder(const std::vector<Part*>& targets) {
             failed.insert(p->uid);
             continue;  // its descendants wait; the others are made
         }
-        const bool isPrimitive = !primitive.geometry.IsNull();
         p->remake["inputs"] = myRemakeResolved;  // its sources as found this time
-        refreshGeometry(p, [p, shape, primitive, isPrimitive] {  // (up to date before it is drawn: its own colors)
-            if (!primitive.mate.isEmpty()) p->mate = primitive.mate;
-            if (isPrimitive) {  // its parameters follow (Info, the journal)
-                p->kind = primitive.kind;
-                p->params = primitive.params;
-                p->base = primitive.base;
-                p->placement = primitive.placement;
-                p->setShape(primitive.geometry);
-            } else {
-                p->placement = gp_Trsf();
-                p->setShape(shape);
-            }
-            p->stale = false;
-            p->remakeError.clear();
-        });
+        applyRemade(p, shape, primitive);
         changed.append(journalRef(p));
         // Its parametric children are out of date now (those later in the order are made again below).
         markDescendantsStale({p->uid});

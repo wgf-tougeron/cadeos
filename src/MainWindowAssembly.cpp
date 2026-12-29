@@ -1,5 +1,6 @@
 // Assemblies: mates between parts (Part::mate) solved by moving the parts (their placements).
 
+#include "Log.h"
 #include "Assembly.h"
 #include "MainWindow.h"
 #include "Viewer.h"
@@ -25,6 +26,14 @@
 #include <set>
 
 namespace {
+/// Where it was (the solver's rounding aside: a part that did not move is not moved).
+bool samePlacement(const gp_Trsf& a, const gp_Trsf& b) {
+    if (a.TranslationPart().Subtracted(b.TranslationPart()).Modulus() > 1e-9 * prim::baseSize()) return false;
+    gp_Vec axis;
+    double angle = 0;
+    (a.GetRotation() * b.GetRotation().Inverted()).GetVectorAndAngle(axis, angle);
+    return std::min(std::abs(angle), std::abs(2 * M_PI - angle)) < 1e-9;
+}
 /// A placement as 12 numbers (3 rows of 4) and back.
 QJsonArray trsfToJson(const gp_Trsf& t) {
     QJsonArray a;
@@ -534,6 +543,36 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
     std::vector<gp_Trsf> start;
     std::vector<bool> fixed;
     std::vector<double> weights;
+    // Only these parts (by their index) solved, the mates among them.
+    const auto keepOnly = [&](const std::vector<int>& order) {
+        std::vector<int> keep(parts.size(), -1);
+        for (int k = 0; k < int(order.size()); ++k) keep[size_t(order[size_t(k)])] = k;
+        std::vector<Part*> p2;
+        std::vector<gp_Trsf> s2;
+        std::vector<bool> f2;
+        std::vector<double> w2;
+        for (int i : order) {
+            p2.push_back(parts[size_t(i)]);
+            s2.push_back(start[size_t(i)]);
+            f2.push_back(fixed[size_t(i)]);
+            w2.push_back(weights[size_t(i)]);
+        }
+        std::vector<assembly::Mate> m2;
+        for (assembly::Mate m : solved) {
+            bool inside = true;
+            for (int* i : {&m.a, &m.b, &m.refA, &m.refB})
+                if (*i >= 0) {
+                    if (*i >= int(parts.size()) || keep[size_t(*i)] < 0) inside = false;
+                    else *i = keep[size_t(*i)];
+                }
+            if (inside) m2.push_back(m);
+        }
+        parts = std::move(p2);
+        start = std::move(s2);
+        fixed = std::move(f2);
+        weights = std::move(w2);
+        solved = std::move(m2);
+    };
     for (Part* p : parts) {
         const auto it = placements.find(p->id);
         start.push_back(it != placements.end() ? it->second : p->placement);
@@ -558,7 +597,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         std::vector<bool> holds = fixed;  // (fixed, or held by a Fix mate)
         for (const assembly::Mate& m : solved)
             if (m.kind == assembly::Kind::Fix && m.a >= 0 && m.a < int(parts.size())) holds[size_t(m.a)] = true;
-        std::vector<int> keep(parts.size(), -1);  // (old index -> new)
+        std::vector<int> keep(parts.size(), -1);  // (reached: its place in the order)
         std::vector<int> order{from}, todo{from};
         keep[size_t(from)] = 0;
         while (!todo.empty()) {
@@ -572,32 +611,33 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
                     todo.push_back(j);
                 }
         }
-        if (order.size() < parts.size()) {
-            std::vector<Part*> p2;
-            std::vector<gp_Trsf> s2;
-            std::vector<bool> f2;
-            std::vector<double> w2;
-            for (int i : order) {
-                p2.push_back(parts[size_t(i)]);
-                s2.push_back(start[size_t(i)]);
-                f2.push_back(fixed[size_t(i)]);
-                w2.push_back(weights[size_t(i)]);
+        if (order.size() < parts.size()) keepOnly(order);
+    }
+    // A part held by one Rigid joint (as it holds now) and in no other mate (a cable's point on a handlebar): out of
+    // the solve, it follows the part holding it (several such parts: not 6 unknowns each).
+    std::vector<std::pair<Part*, Part*>> followers;  // (it, the part it follows), the held ones last
+    for (bool again = true; again;) {
+        again = false;
+        std::vector<int> uses(parts.size(), 0);
+        for (const assembly::Mate& m : solved)
+            for (int i : {m.a, m.b, m.refA, m.refB})
+                if (i >= 0 && i < int(parts.size())) ++uses[size_t(i)];
+        for (const assembly::Mate& m : solved) {
+            if (m.kind != assembly::Kind::Rigid || !m.hasRel || m.a < 0 || m.b < 0 || m.a == m.b ||
+                m.a >= int(parts.size()) || m.b >= int(parts.size()) ||
+                !samePlacement(start[size_t(m.a)].Inverted() * start[size_t(m.b)], m.rel))
+                continue;
+            for (const auto [it, by] : {std::pair{m.b, m.a}, std::pair{m.a, m.b}}) {
+                if (uses[size_t(it)] != 1 || fixed[size_t(it)] || parts[size_t(it)] == dragged) continue;
+                followers.emplace_back(parts[size_t(it)], parts[size_t(by)]);
+                std::vector<int> order;
+                for (int i = 0; i < int(parts.size()); ++i)
+                    if (i != it) order.push_back(i);
+                keepOnly(order);
+                again = true;
+                break;
             }
-            std::vector<assembly::Mate> m2;
-            for (assembly::Mate m : solved) {
-                bool inside = true;
-                for (int* i : {&m.a, &m.b, &m.refA, &m.refB})
-                    if (*i >= 0) {
-                        if (*i >= int(parts.size()) || keep[size_t(*i)] < 0) inside = false;
-                        else *i = keep[size_t(*i)];
-                    }
-                if (inside) m2.push_back(m);
-            }
-            parts = std::move(p2);
-            start = std::move(s2);
-            fixed = std::move(f2);
-            weights = std::move(w2);
-            solved = std::move(m2);
+            if (again) break;
         }
     }
     const bool anyFixed = std::any_of(fixed.begin(), fixed.end(), [](bool f) { return f; }) ||
@@ -619,7 +659,18 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
         *report = r.ok ? QString("The mates hold: %1 degree%2 of freedom left.").arg(r.freedom).arg(r.freedom == 1 ? "" : "s")
                        : r.message;
     if (!r.ok) return false;
-    for (size_t i = 0; i < parts.size(); ++i) placements[parts[i]->id] = assembly::rigid(r.moves[i] * start[i]);
+    std::map<int, gp_Trsf> moves;  // (each part's motion: its followers' too)
+    for (size_t i = 0; i < parts.size(); ++i) {
+        placements[parts[i]->id] = assembly::rigid(r.moves[i] * start[i]);
+        moves[parts[i]->id] = r.moves[i];
+    }
+    for (auto it = followers.rbegin(); it != followers.rend(); ++it) {  // (the holders first)
+        const auto [follower, by] = *it;
+        const gp_Trsf move = moves.count(by->id) ? moves[by->id] : gp_Trsf();
+        const auto was = placements.find(follower->id);
+        placements[follower->id] = assembly::rigid(move * (was != placements.end() ? was->second : follower->placement));
+        moves[follower->id] = move;
+    }
     return true;
 }
 
@@ -644,6 +695,91 @@ void MainWindow::showDragPlacements() {
         }
     }
     for (Viewer* v : myViews) v->view()->Redraw();
+}
+
+/// The Live objects made from parts that moved (or from Live objects made from them): made again from where the
+/// parts are now, oldest first, and shown in place of their own shapes (OK keeps them, Cancel drops them).
+QString MainWindow::remakeLive() {
+    DLOG_SLOW("MainWindow::remakeLive");
+    std::set<qint64> moved;
+    std::map<Part*, TopoDS_Shape> kept;  // the shapes lent meanwhile (back after)
+    for (const auto& [id, now] : myDragNow)
+        for (const auto& up : myParts)
+            if (up->id == id && !samePlacement(now, up->placement)) {
+                moved.insert(up->uid);
+                kept[up.get()] = up->shape;
+                up->shape = up->geometry.Moved(TopLoc_Location(now));
+            }
+    // Which Live objects follow (a parent moved, or is a Live object that follows), in an order where parents come first.
+    std::map<qint64, bool> follows;
+    std::vector<Part*> order;
+    std::function<bool(Part*)> visit = [&](Part* p) -> bool {
+        if (const auto it = follows.find(p->uid); it != follows.end()) return it->second;
+        follows[p->uid] = false;  // (a loop: no)
+        bool any = false;
+        for (qint64 uid : p->parents) {
+            if (moved.count(uid)) any = true;
+            else if (Part* q = partByUid(uid); q && q->live && q->hasRemake() && !q->ghost && !myDragNow.count(q->id) && visit(q)) any = true;
+        }
+        follows[p->uid] = any;
+        if (any) order.push_back(p);
+        return any;
+    };
+    for (const auto& up : myParts)
+        if (up->live && up->hasRemake() && !up->ghost && !myDragNow.count(up->id)) visit(up.get());
+    QStringList problems;
+    std::set<qint64> made;
+    if (!order.empty()) {  // (the panels opened and closed meanwhile, the views: not drawn)
+        setUpdatesEnabled(false);
+        pauseViews();
+    }
+    for (Part* p : order) {
+        LiveMade m;
+        m.primitive.kind = PrimKind::Compound;
+        QString error;
+        const QScopedValueRollback noRemakeInputs(myRemakeResolved, QJsonObject());
+        DLOG_SLOW("MainWindow::remakeLive (one)");
+        if (!remakeAside(p, m.made, error, &m.primitive)) {
+            problems << p->name + ": " + error;
+            continue;  // (its last shape stays shown)
+        }
+        m.inputs = myRemakeResolved;
+        m.shape = m.primitive.geometry.IsNull() ? m.made : m.primitive.geometry.Moved(TopLoc_Location(m.primitive.placement));
+        kept.emplace(p, p->shape);  // (the first lent only: its own)
+        p->shape = m.shape;         // (what follows it is made from this)
+        myLive[p->uid] = m;
+        made.insert(p->uid);
+    }
+    for (const auto& [p, shape] : kept) p->shape = shape;
+    // Shown in place of theirs (the presentations' shapes only: nothing of the object changes until OK).
+    const auto& ctx = myViewer->context();
+    for (const qint64 uid : made) {
+        Part* p = partByUid(uid);
+        if (!p) continue;
+        for (const Handle(AIS_Shape)& obj : allPresentations(p)) {
+            if (obj.IsNull()) continue;
+            obj->SetShape(myLive[uid].shape);
+            if (ctx->IsDisplayed(obj)) ctx->Redisplay(obj, Standard_False);
+        }
+    }
+    if (!order.empty()) {  // (drawn with the parts where they are now: showDragPlacements, after)
+        setUpdatesEnabled(true);
+        resumeViews(false);
+    }
+    return problems.join("; ");
+}
+
+/// The Live objects' own shapes shown again (Cancel; OK makes them theirs first).
+void MainWindow::dropLive() {
+    const auto& ctx = myViewer->context();
+    for (const auto& [uid, m] : myLive)
+        if (Part* p = partByUid(uid))
+            for (const Handle(AIS_Shape)& obj : allPresentations(p)) {
+                if (obj.IsNull()) continue;
+                obj->SetShape(p->shape);
+                if (ctx->IsDisplayed(obj)) ctx->Redisplay(obj, Standard_False);
+            }
+    myLive.clear();
 }
 
 /// The cursor's point on the plane facing the camera through the grabbed point.
@@ -748,6 +884,7 @@ void MainWindow::dragTo(const QPoint& pixel) {
                 for (const auto& up : myParts)
                     if (up->id == id) myDragStart[id] = up->placement;
         myDragNow = placements;
+        if (const QString live = remakeLive(); !live.isEmpty()) report += " Live: " + live;
         showDragPlacements();
     }
     myDragReport = report;
@@ -762,6 +899,9 @@ void MainWindow::finishAssemblyDrag(bool accept) {
     const QString title = playing ? "Play assembly" : myOp == Op::Touch ? "Touch" : "Drag assembly";
     if (myPlayTimer) myPlayTimer->stop();
     const std::map<int, gp_Trsf> moves = accept ? myDragNow : std::map<int, gp_Trsf>();
+    std::map<qint64, LiveMade> live;
+    if (accept) live = myLive;
+    dropLive();
     const auto& ctx = myViewer->context();
     for (const auto& [id, now] : myDragNow)
         for (const auto& up : myParts)
@@ -784,8 +924,7 @@ void MainWindow::finishAssemblyDrag(bool accept) {
         for (const auto& up : myParts) {
             Part* p = up.get();
             if (p->id != id) continue;
-            if (after.TranslationPart().IsEqual(p->placement.TranslationPart(), 1e-12) && after.GetRotation().IsEqual(p->placement.GetRotation()))
-                continue;
+            if (samePlacement(after, p->placement)) continue;
             refreshGeometry(p, [p, after] {
                 p->placement = after;
                 p->updatePlacedShape();
@@ -795,6 +934,12 @@ void MainWindow::finishAssemblyDrag(bool accept) {
             moved = true;
         }
     if (moved) markDescendantsStale(movedUids);
+    for (const auto& [uid, m] : live)  // the Live objects as they were shown: theirs (up to date)
+        if (Part* p = partByUid(uid); p && moved) {
+            p->remake["inputs"] = m.inputs;
+            applyRemade(p, m.made, m.primitive);
+            changed.append(journalRef(p));
+        }
     if (moved) {  // (journaled: the parts moved, by dragging or playing)
         addJournal({{"kind", "edit"}, {"title", title}, {"changed", changed}});
         updateVisibility();
@@ -867,6 +1012,7 @@ bool MainWindow::solveMatesAt(double t, QString* report) {
     const bool ok = solveMatesFor(nullptr, placements, &said, &pinned);
     if (ok) {
         myDragNow = placements;
+        if (const QString live = remakeLive(); !live.isEmpty()) problems << "Live: " + live;
         showDragPlacements();
     }
     if (report)

@@ -217,6 +217,7 @@ QJsonObject MainWindow::objectInfo(const Part* p, const QString& subShapes, int 
     o["visibleIn"] = views;
     o["selectable"] = p->selectable;
     if (isLocked(p)) o["locked"] = true;  // (by the user: an agent can neither change nor unlock it)
+    if (p->live) o["live"] = true;  // (made again while parts are dragged or played)
     if (p->ghost) o["ghost"] = true;  // (hidden: what other objects are made from)
     QJsonArray parents, children;
     for (qint64 uid : p->parents)
@@ -860,6 +861,33 @@ void MainWindow::setupAgentServer() {
             onTreeSelectionChanged();
             setModified(true);
             return QJsonArray{AgentServer::text(QString("%1 object(s) %2.").arg(parts.size()).arg(selectable ? "activated" : "deactivated"))};
+        }});
+
+    myAgentServer->addTool(Tool{
+        "set_live",
+        "Live or not: a live parametric object is made again while parts are dragged or played (Drag, Play "
+        "assembly), from where its sources are at each moment (a cable through points following the parts). "
+        "Undoable (Ctrl+Z).",
+        schema({{"objects", QJsonObject{{"type", "array"}}}, {"live", QJsonObject{{"type", "boolean"}}}}, {"objects", "live"}),
+        [this, refusal](const QJsonObject& args, QString& error) {
+            if (refusal(error)) return QJsonArray();
+            std::vector<Part*> parts;
+            if (!agentTargets(args, parts, error)) return QJsonArray();
+            const bool live = args["live"].toBool();
+            QStringList notParametric;
+            int n = 0;
+            for (Part* p : parts) {
+                if (!p->hasRemake() || p->ghost) {
+                    notParametric << p->name;
+                    continue;
+                }
+                p->live = live;
+                ++n;
+            }
+            if (n) setModified(true);
+            QString said = QString("%1 object(s) %2.").arg(n).arg(live ? "live" : "no longer live");
+            if (!notParametric.isEmpty()) said += " Not parametric (no recipe): " + notParametric.join(", ") + ".";
+            return QJsonArray{AgentServer::text(said)};
         }});
 
     myAgentServer->addTool(Tool{
