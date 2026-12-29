@@ -2937,7 +2937,11 @@ void MainWindow::createSidePanel() {
     connect(myTree, &QTreeWidget::itemSelectionChanged, this, [this] {
         std::vector<TopoDS_Shape> shapes;
         for (QTreeWidgetItem* it : myTree->selectedItems())
-            if (const Part* g = partOf(it); g && g->ghost && !g->shape.IsNull()) shapes.push_back(g->shape);
+            if (Part* g = partOf(it); g && g->ghost && !it->isHidden()) {
+                QString why;  // (read without its shape: made again, it may be used like an object)
+                if (g->shape.IsNull() && !ensureShape(g, why)) continue;
+                if (!g->shape.IsNull()) shapes.push_back(g->shape);
+            }
         if (shapes.empty() && myJournalMarked != "ghosts") return;
         myJournalMarked.clear();
         showJournalMarks({}, shapes, shapes.empty() ? QString() : "ghosts");
@@ -2998,29 +3002,6 @@ void MainWindow::createSidePanel() {
             if (uids.empty()) return;
             menu.addAction(icons::treeFilter(0), "Filter lineage", this, [this, uids] { filterLineage(uids); });
         };
-        if (Part* g = partOf(it); g && g->ghost) {  // a ghost: Edit, or back among the objects
-            const qint64 uid = g->uid;
-            QAction* edit = menu.addAction(icons::editParametric(), "Edit", this, [this, uid] { editGhost(uid); });
-            edit->setEnabled(g->hasRemake() && !myPanel);
-            menu.addAction("Restore", this, [this, uid] {
-                Part* p = partByUid(uid);
-                if (!p || !p->ghost) return;
-                QString why;
-                if (!ensureShape(p, why)) {
-                    showError("Restore: " + why);
-                    return;
-                }
-                p->ghost = false;
-                setPartVisible(p, true);
-                refreshGhostTree();
-                updateRemakeStyles();
-                updateVisibility();
-                setModified(true);
-            });
-            addFilterLineage();
-            menu.exec(myTree->viewport()->mapToGlobal(pos));
-            return;
-        }
         // First: Edit (its operation, a sketch's lines; it becomes the selection), then Update (a parametric object, its
         // stale ancestors first).
         if (const Part* p = partOf(it); p && (p->hasRemake() || (p->kind == PrimKind::Sketch && !p->sketch.isEmpty()))) {
@@ -3029,13 +3010,13 @@ void MainWindow::createSidePanel() {
                 it->setSelected(true);
                 myEditAct->trigger();
             });
-            if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty() && !mySketching)  // its drawing (Edit: its plane)
+            if (p->kind == PrimKind::Sketch && !p->sketch.isEmpty() && !mySketching && !p->ghost)  // its drawing (Edit: its plane)
                 menu.addAction(icons::editSketch(), "Edit sketch", this, [this, it] {
                     myTree->clearSelection();
                     it->setSelected(true);
                     editSelectedSketch();
                 });
-            if (p->hasRemake()) {
+            if (p->hasRemake() && !p->ghost) {
                 const qint64 uid = p->uid;
                 menu.addAction(icons::updateParametric(), "Update", this, [this, uid] { updateParametric(partByUid(uid)); });
             }
@@ -3044,6 +3025,26 @@ void MainWindow::createSidePanel() {
                 menu.addAction(icons::parameters(), "Parameters", this, [this, uid] { editPartParameters(partByUid(uid)); });
             }
             menu.addSeparator();
+        }
+        if (Part* g = partOf(it); g && g->ghost) {  // ghosts: back among the objects (the selected ones, or this one)
+            std::vector<qint64> uids{g->uid};
+            if (it->isSelected()) {
+                uids.clear();
+                for (QTreeWidgetItem* s : myTree->selectedItems())
+                    if (const Part* q = partOf(s); q && q->ghost && !s->isHidden()) uids.push_back(q->uid);
+            }
+            menu.addAction(icons::resetColor(), "Restore", this, [this, uids] {
+                QStringList failed;
+                for (qint64 uid : uids) {
+                    QString why;
+                    if (Part* p = partByUid(uid); p && !restoreGhost(p, why) && !why.isEmpty()) failed << p->name + ": " + why;
+                }
+                refreshGhostTree();
+                updateRemakeStyles();
+                updateVisibility();
+                setModified(true);
+                if (!failed.isEmpty()) showError("Restore: " + failed.join("; "));
+            });
         }
         if (partOf(it)) {
             addFilterLineage();
@@ -3245,19 +3246,8 @@ void MainWindow::createSidePanel() {
     myGhostsButton = new QPushButton(grayedIcon(icons::folder()), "Show ghosts");
     myGhostsButton->setCheckable(true);
     connect(myGhostsButton, &QPushButton::toggled, this, [this](bool on) {
-        // Released: the ghosts shown in the views meanwhile are hidden again.
-        bool any = false;
-        if (!on)
-            for (const auto& up : myParts) {
-                if (!up->ghost) continue;
-                for (int view : viewIds()) {
-                    Part::ViewLook look = up->lookIn(view);
-                    if (!look.visible) continue;
-                    look.visible = false;
-                    up->setLookIn(view, look, viewIds());
-                    any = true;
-                }
-            }
+        // Released: the ghosts shown in the views meanwhile (out of the tree now) are hidden again.
+        const bool any = !on && hideGhostsOutOfTree();
         refreshGhostTree();
         updateVisibility();  // (ghosts are shown only while it is down)
         if (any) setModified(true);
@@ -4745,12 +4735,12 @@ void MainWindow::removeSources(const std::vector<TopoDS_Shape>& sources, Part* k
     std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byOwner;
     for (const TopoDS_Shape& a : sources) {
         if (Part* whole = wholePartOf(a)) {
-            if (whole != keep) myInPlaceDeleted.push_back(whole);
+            if (whole != keep && !whole->ghost) myInPlaceDeleted.push_back(whole);  // (a ghost: already gone)
             continue;
         }
         int index = 0;
         Part* owner = subShapeOwner(a, index);
-        if (!owner || owner == keep) continue;
+        if (!owner || owner == keep || owner->ghost) continue;
         auto it = std::find_if(byOwner.begin(), byOwner.end(), [&](const auto& e) { return e.first == owner; });
         if (it == byOwner.end()) byOwner.push_back({owner, {a}});
         else it->second.push_back(a);
@@ -4772,25 +4762,27 @@ bool MainWindow::refuseLocked() {
     for (const auto& [part, shape] : myInPlace) changed.push_back(part);
     for (Part* part : myInPlaceDeleted) changed.push_back(part);
     for (const auto& [part, saved] : myColorOriginals) changed.push_back(part);
-    const QStringList sealed = sealedAmong(changed);
+    std::vector<Part*> moved;
+    for (const auto& [part, start] : myTransformed) moved.push_back(part);
+    QString sealed = sealedRefusal(changed);
+    if (sealed.isEmpty()) sealed = sealedRefusal(moved, true);
     if (locked.isEmpty() && sealed.isEmpty()) return true;
     finishOperation(false);
-    showError(!locked.isEmpty() ? "Locked, nothing done: " + locked.join(", ") : sealedMessage(sealed));
+    showError(!locked.isEmpty() ? "Locked, nothing done: " + locked.join(", ") : sealed);
     return false;
 }
 
-/// Parts and their pieces among them: never changed here (only moved), their study is (Edit).
-QStringList MainWindow::sealedAmong(const std::vector<Part*>& parts) const {
-    QStringList names;
+QString MainWindow::sealedRefusal(const std::vector<Part*>& parts, bool moving) const {
+    QStringList owners, ghosts;
     for (const Part* p : parts) {
-        const Part* owner = p && p->kind == PrimKind::PartFile ? p : partFileOf(p);
-        if (owner && !names.contains(owner->name)) names << owner->name;
+        if (!p) continue;
+        if (p->ghost && !ghosts.contains(p->name)) ghosts << p->name;
+        const Part* owner = p->kind == PrimKind::PartFile ? p : partFileOf(p);
+        if (!moving && owner && !owners.contains(owner->name)) owners << owner->name;
     }
-    return names;
-}
-
-QString MainWindow::sealedMessage(const QStringList& parts) {
-    return "A Part is changed in its own study (Edit), never here: " + parts.join(", ") + ".";
+    if (!ghosts.isEmpty()) return "A ghost is changed once restored (Restore), never as a ghost: " + ghosts.join(", ") + ".";
+    if (!owners.isEmpty()) return "A Part is changed in its own study (Edit), never here: " + owners.join(", ") + ".";
+    return {};
 }
 
 /// The locked objects an operation would change (in place, moved, deleted, recolored).
@@ -4864,8 +4856,8 @@ void MainWindow::compoundToCollection() {
     {
         std::vector<Part*> chosen;
         for (QTreeWidgetItem* it : compounds) chosen.push_back(partOf(it));
-        if (const QStringList sealed = sealedAmong(chosen); !sealed.isEmpty()) {
-            showError(sealedMessage(sealed));
+        if (const QString sealed = sealedRefusal(chosen); !sealed.isEmpty()) {
+            showError(sealed);
             return;
         }
     }
@@ -8320,6 +8312,10 @@ void MainWindow::setPartVisible(Part* p, bool visible) {
     DLOG_SLOW("MainWindow::setPartVisible");
     // In the active view (each view has its own look).
     Part::ViewLook look = p->lookIn(activeViewId());
+    if (visible && p->ghost && p->shape.IsNull()) {  // (a ghost read without its shape: made again to be seen)
+        QString why;
+        if (!ensureShape(p, why)) showError(p->name + ": " + why);
+    }
     if (visible && !look.visible && p->hasHiddenSubShapes())
         refreshGeometry(p, [p] { p->hiddenFaces.clear(); p->hiddenSolids.clear(); });
     look.visible = visible;
@@ -8788,7 +8784,7 @@ void MainWindow::updateVisibility() {
             // (a ghost: only while Show ghosts is down, issue 240)
             return p != mySketchEdited && !hiddenForOp(p, view) && !(blindForOp(p, view) && !myBlindPickable) &&
                    p->lookIn(view).visible && ancestorsVisibleIn(it, view) &&
-                   (!p->ghost || (myGhostsButton && myGhostsButton->isChecked()));
+                   (!p->ghost || !treeRowHidden(p));
         };
         const bool parentVisible = ancestorsVisibleIn(it, activeViewId());
         const bool visibleHere = p->lookIn(activeViewId()).visible;
@@ -10113,8 +10109,8 @@ void MainWindow::startOp(Op op) {
                 showError("Locked: " + locked.join(", "));
                 return;
             }
-            if (const QStringList sealed = changes ? sealedAmong(touched) : QStringList(); !sealed.isEmpty()) {
-                showError(sealedMessage(sealed));
+            if (const QString sealed = sealedRefusal(touched, !changes); !sealed.isEmpty()) {
+                showError(sealed);
                 return;
             }
         }
@@ -15030,8 +15026,8 @@ std::vector<Part*> MainWindow::selectedObjects() const {
     std::vector<Part*> parts;
     for (QTreeWidgetItem* it : partItems()) {
         const bool selected = it->isSelected() || ancestorSelected(it);
-        // (Never a ghost: a folder shown, hidden, deleted... leaves its ghosts as they are, issue 228.)
-        if (selected && !partOf(it)->ghost) parts.push_back(partOf(it));
+        // (A ghost only when its own row is: a folder shown, hidden, deleted... leaves its ghosts as they are, issue 228.)
+        if (partOf(it)->ghost ? it->isSelected() && !it->isHidden() : selected) parts.push_back(partOf(it));
     }
     return parts;
 }
@@ -15040,7 +15036,7 @@ std::vector<Part*> MainWindow::selectedParts() const {
     DLOG_SLOW("MainWindow::selectedParts");
     std::vector<Part*> parts;
     for (QTreeWidgetItem* it : myTree->selectedItems())
-        if (Part* p = partOf(it); p && !p->ghost) parts.push_back(p);
+        if (Part* p = partOf(it); p && (!p->ghost || !it->isHidden())) parts.push_back(p);
     return parts;
 }
 

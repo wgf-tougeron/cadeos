@@ -479,6 +479,14 @@ void MainWindow::editOperation(Part* part) {
     statusBar()->showMessage("Edit " + part->name + ": its sources and values; OK changes it (what is made from it becomes out of date).");
 }
 
+bool MainWindow::restoreGhost(Part* p, QString& why) {
+    if (!p || !p->ghost) return false;
+    if (!ensureShape(p, why)) return false;
+    p->ghost = false;
+    setPartVisible(p, true);
+    return true;
+}
+
 void MainWindow::editGhost(qint64 uid) {  // (a ghost is an object: Edit as any)
     editOperation(partByUid(uid));
 }
@@ -542,6 +550,38 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
         part->remakeError.clear();
     });
     const int piece = part->remake["piece"].toInt(-1);
+    // Sources it no longer takes, deleted when it was made ("Delete the sources" / "Delete tools"): no longer
+    // consumed, they are objects again (else forgotten as ghosts nothing is made from).
+    std::vector<qint64> released;
+    {
+        auto inputUids = [](const QJsonObject& remake) {
+            std::set<qint64> uids;
+            const QJsonObject inputs = remake["inputs"].toObject();
+            for (auto it = inputs.begin(); it != inputs.end(); ++it)
+                for (const QJsonValue& v : it.value().toArray()) uids.insert(v.toObject()["uid"].toInteger());
+            return uids;
+        };
+        bool consumed = false;
+        for (const QJsonValue& v : part->remake["values"].toArray()) {
+            const QString name = v.toObject()["name"].toString();
+            if ((name == "deleteSources" || name == "deleteTools") && v.toObject()["value"].toBool()) consumed = true;
+        }
+        if (consumed) {
+            const std::set<qint64> now = inputUids(record.remake);
+            for (qint64 uid : inputUids(part->remake))
+                if (const Part* p = partByUid(uid); p && p->ghost && !now.count(uid)) released.push_back(uid);
+        }
+    }
+    QStringList failed;
+    for (qint64 uid : released) {
+        QString why;
+        if (!restoreGhost(partByUid(uid), why) && !why.isEmpty()) failed << why;
+    }
+    if (!failed.isEmpty()) showError("Not restored: " + failed.join("; "));
+    if (!released.empty()) {
+        refreshGhostTree();
+        updateVisibility();
+    }
     part->remake = record.remake;
     if (piece >= 0) part->remake["piece"] = piece;
     part->parents.clear();

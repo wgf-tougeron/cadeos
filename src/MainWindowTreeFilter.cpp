@@ -87,6 +87,21 @@ bool MainWindow::treeRowHidden(const Part* p) const {
     return p->ghost && !(myGhostsButton && myGhostsButton->isChecked());
 }
 
+bool MainWindow::hideGhostsOutOfTree() {
+    bool any = false;
+    for (const auto& up : myParts) {
+        if (!up->ghost || !treeRowHidden(up.get())) continue;
+        for (int view : viewIds()) {
+            Part::ViewLook look = up->lookIn(view);
+            if (!look.visible) continue;
+            look.visible = false;
+            up->setLookIn(view, look, viewIds());
+            any = true;
+        }
+    }
+    return any;
+}
+
 void MainWindow::refreshTreeFolders() {
     // Under a filter: a folder seen while something in it is, labels away; without one, all of them seen.
     std::function<bool(QTreeWidgetItem*)> seen = [&](QTreeWidgetItem* it) {
@@ -152,6 +167,8 @@ void MainWindow::applyTreeFilter() {
     myFilterOffRow->setVisible(!myTreeFilterOn);
     myFilterOnRow->setVisible(myTreeFilterOn);
     refreshGhostTree();
+    if (hideGhostsOutOfTree()) setModified(true);
+    updateVisibility();
 }
 
 void MainWindow::resetTreeFilter() {
@@ -161,6 +178,8 @@ void MainWindow::resetTreeFilter() {
     myFilterOffRow->setVisible(true);
     myFilterOnRow->setVisible(false);
     refreshGhostTree();
+    if (hideGhostsOutOfTree()) setModified(true);
+    updateVisibility();
     if (QTreeWidgetItem* it = myTree->currentItem(); it && it->isSelected()) myTree->scrollToItem(it);
 }
 

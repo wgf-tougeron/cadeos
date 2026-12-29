@@ -523,6 +523,8 @@ private:
     void editOperation(Part* part);
     /// Edit of a ghost (from the journal): its values and tab only (its inputs are not in the view).
     void editGhost(qint64 uid);
+    /// A ghost back among the objects (its shape made again if needed, shown in the active view).
+    bool restoreGhost(Part* p, QString& why);
     qint64 myRemakeEdited = 0;  // the object whose parameters the panel shows (0: none)
     bool myQuietRemake = false;
     // Change color, Transparency, Precision: instant. A new value is applied at once to what the field
@@ -996,6 +998,8 @@ private:
     /// A row hidden: a Part's piece, out of the filter, or a ghost while Show ghosts is up.
     bool treeRowHidden(const Part* p) const;
     void refreshTreeFolders();
+    /// Ghosts no longer in the tree: hidden in every view (seen only while their row is). True if one was shown.
+    bool hideGhostsOutOfTree();
     std::function<void()> myFitTreeButtons;  // the tree's buttons: full text or icon only, by the room they have
     /// A refusal or an error, said in a window (never only in the status bar, easily missed).
     void showError(const QString& text);
@@ -1101,8 +1105,9 @@ private:
     void checkPartFiles();
     void followPartFiles();
     void editPartFile(const Part* part);
-    QStringList sealedAmong(const std::vector<Part*>& parts) const;
-    static QString sealedMessage(const QStringList& parts);
+    /// Why these cannot be changed (moving: moved) here, or empty: a Part or its pieces (changed in its own study,
+    /// only moved here), a ghost (a state kept for what is made from it: restored first).
+    QString sealedRefusal(const std::vector<Part*>& parts, bool moving = false) const;
     bool myHeadless = false;  // --library-build: no window, errors on the error output
     void createLibraryPanel(QDockWidget::DockWidgetFeatures features);
     QString libraryPlace() const;
