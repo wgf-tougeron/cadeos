@@ -779,6 +779,7 @@ void MainWindow::finishAssemblyDrag(bool accept) {
     }
     QJsonArray changed;
     bool moved = false;
+    std::set<qint64> movedUids;  // (what is made from them: out of date)
     for (const auto& [id, after] : moves)
         for (const auto& up : myParts) {
             Part* p = up.get();
@@ -790,8 +791,10 @@ void MainWindow::finishAssemblyDrag(bool accept) {
                 p->updatePlacedShape();
             });
             changed.append(journalRef(p));
+            movedUids.insert(p->uid);
             moved = true;
         }
+    if (moved) markDescendantsStale(movedUids);
     if (moved) {  // (journaled: the parts moved, by dragging or playing)
         addJournal({{"kind", "edit"}, {"title", title}, {"changed", changed}});
         updateVisibility();
