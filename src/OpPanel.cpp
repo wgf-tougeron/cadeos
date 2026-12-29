@@ -1088,6 +1088,15 @@ QString OpPanel::number4(double value) {
     return s == "-0" ? "0" : s;
 }
 
+void OpPanel::setInProgress(const QString& text) {
+    myStatusError = false;
+    myStatusResult = false;
+    myStatus->setProperty("plain", QVariant());
+    myStatus->setTextFormat(Qt::PlainText);
+    myStatus->setStyleSheet("color: #1f5fd6; font-weight: bold");
+    myStatus->setText(text);
+}
+
 void OpPanel::setWarning(const QString& text) {
     myStatusError = false;
     myStatusResult = false;
@@ -1611,8 +1620,10 @@ void OpPanel::clearInputs() {
         f->names.clear();
         f->ids.clear();
     }
+    // The next one starts at its main field (not an optional, secondary one: Filling's Guides).
     const auto fields = visibleFields();
-    myActive = fields.empty() ? nullptr : fields.front();
+    const auto main = std::find_if(fields.begin(), fields.end(), [](const auto& f) { return !f->spec.secondary; });
+    myActive = main != fields.end() ? *main : fields.empty() ? nullptr : fields.front();
     refresh();
     emit expectedInputChanged();
     emitAllChanged();

@@ -159,6 +159,7 @@ void MainWindow::deleteSelection() {
         delete it;
     }
     block.unblock();
+    updateVisibility();  // (the objects made ghosts: no longer drawn)
     ctx->UpdateCurrentViewer();
     refreshProperties();
     if (!deletedRefs.isEmpty()) addJournal({{"kind", "delete"}, {"title", "Delete"}, {"deleted", deletedRefs}});

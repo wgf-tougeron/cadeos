@@ -8407,7 +8407,7 @@
    }
   }
  },
- "Insert part": {
+ "Insert": {
   "about": "Another study added as a Part: one object of the tree, holding what that study's Part view shows (its top-left 3D view, the first tab of its group) and the joints between those, with their colors. Its pieces cannot be changed here (Edit opens its study in another window); the Part is moved or turned as a whole, and Drag or Play move its pieces by its joints. Their sub-shapes can be used like any (sources of operations, mates). What was fixed in its study stays where the Part is put, unless a mate of this study holds the Part. Its study changed: the Part is out of date (Update reads it again); its study gone: the copy kept here stays. Where it goes: Origin (O by default), X direction (OX) and Y direction (OY, made perpendicular to X). Its public parameters are in the table, with its values: change one and it is made again with it (by another Cadeos, without a window, on a copy; the study itself never changes). An expression in the table may use this study's parameters (\"w\" in the Expression column is this study's w). Parameters used by nothing in it are grayed.",
   "tabs": {
    "": {

@@ -1058,6 +1058,15 @@ void MainWindow::restoreColors() {
 
 /// Closes the transformation panel; what was done is kept (Ctrl+Z undoes it).
 /// The name of each operation (panel titles; the journal finds operations by it).
+/// An operation by its title, or by one it had before (studies and agents still give it): "Merge edges", "Insert part".
+std::optional<MainWindow::Op> MainWindow::opOfTitle(const QString& title) {
+    static const std::map<QString, Op> former{{"merge edges", Op::MergeEdges}, {"insert part", Op::LibraryImport}};
+    for (const auto& [op, t] : opTitles())
+        if (t.compare(title, Qt::CaseInsensitive) == 0) return op;
+    if (const auto it = former.find(title.toLower()); it != former.end()) return it->second;
+    return std::nullopt;
+}
+
 const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
     static const std::map<Op, QString> titles = {
         {Op::Point, "New point"},       {Op::Edge, "New edge"},       {Op::Wire, "New wire"},
@@ -1074,7 +1083,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
         {Op::Disk, "New disk"}, {Op::Rectangle, "New rectangle"}, {Op::Plane, "New plane"}, {Op::ChangeColor, "Change color"},
         {Op::Transparency, "Transparency"}, {Op::Deflection, "Display precision"}, {Op::Triangulate, "Triangulate"}, {Op::Offset, "Offset"}, {Op::Sketch, "New sketch"},
-        {Op::Ellipse, "New ellipse"}, {Op::Curve, "New curve"}, {Op::LibraryImport, "Insert part"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
+        {Op::Ellipse, "New ellipse"}, {Op::Curve, "New curve"}, {Op::LibraryImport, "Insert"}, {Op::EllipseArc, "New ellipse arc"}, {Op::Sweep, "Sweep"},
         {Op::Helix, "Helical extrusion"}, {Op::CutPlane, "Cutting plane"}};
     return titles;
 }
@@ -1181,6 +1190,18 @@ void MainWindow::finishOperation(bool accept) {
                 return;
             }
     }
+    // Edit with Make a copy changed (a copy made by mistake, or the other way): the result made as it was (a copy, or
+    // in place), then turned into the other kind (changeCopyKind, below): as if it had been made so at first.
+    int copyChange = 0;  // 1: a copy becomes the object changed in place; -1: the other way
+    if (accept && myRemakeEdited && myOpPanel && myOpPanel->hasOption("copy"))
+        if (const Part* edited = partByUid(myRemakeEdited); edited && !edited->ghost) {
+            const bool wasInPlace = edited->remake["inPlace"].toBool(), nowCopy = myOpPanel->option("copy");
+            copyChange = !wasInPlace && !nowCopy ? 1 : wasInPlace && nowCopy ? -1 : 0;
+            if (copyChange) {
+                myOpPanel->setOption("copy", copyChange > 0, false);
+                updateOpNow();
+            }
+        }
     // Insert part with other parameters: made now if it is still being made (OK takes those values, never nothing).
     if (accept && myOp == Op::LibraryImport && myOpPanel) {
         const QScopedValueRollback now(myLibrarySync, true);
@@ -1259,6 +1280,7 @@ void MainWindow::finishOperation(bool accept) {
         for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
     if (accept && myRemakeEdited) {  // Edit (parametric): the object itself changes
         applyRemakeEdit(record);
+        if (copyChange) changeCopyKind(partByUid(myRemakeEdited), copyChange > 0, record);
         if (const Part* edited = partByUid(myRemakeEdited)) {  // (a ghost: nothing in the tree)
             changed.insert(edited->id);
             reshaped.insert(edited->id);
@@ -1386,6 +1408,92 @@ void MainWindow::finishOperation(bool accept) {
     if (accept) myNextUndoLabel = myOpTitle;  // "Undo Translation"...
     endUndoGroup();
     myNextUndoLabel.clear();
+}
+
+namespace {
+/// A recipe's value set (an option, a number...).
+void setRemakeValue(QJsonObject& remake, const QString& name, const QJsonValue& value) {
+    QJsonArray values = remake["values"].toArray();
+    for (int i = 0; i < values.size(); ++i) {
+        QJsonObject v = values[i].toObject();
+        if (v["name"].toString() != name) continue;
+        v["value"] = value;
+        values[i] = v;
+    }
+    remake["values"] = values;
+}
+}  // namespace
+
+/// What is made from `from` (its parents, its recipe's inputs) made from `to` instead; not the objects `skip`, nor those
+/// whose uid is in `keep`.
+void MainWindow::repointChildren(qint64 from, qint64 to, const std::set<const Part*>& skip, const std::set<qint64>& keep) {
+    for (const auto& up : myParts) {
+        Part* c = up.get();
+        if (skip.count(c) || keep.count(c->uid)) continue;
+        bool touched = false;
+        for (qint64& u : c->parents)
+            if (u == from) u = to, touched = true;
+        QJsonObject in = c->remake["inputs"].toObject();
+        for (auto f = in.begin(); f != in.end(); ++f) {
+            QJsonArray refs = f.value().toArray();
+            for (int k = 0; k < refs.size(); ++k) {
+                QJsonObject ref = refs[k].toObject();
+                if (ref["uid"].toInteger() == from) ref["uid"] = to, touched = true;
+                refs[k] = ref;
+            }
+            f.value() = refs;
+        }
+        if (touched && c->hasRemake()) c->remake["inputs"] = in;
+    }
+}
+
+/// Edit, Make a copy changed: `p`, made as before, becomes the other kind. toInPlace: the copy takes its source's place
+/// (its name, its place in the tree; what was made from the source now made from it), the source a ghost (its state
+/// before). Otherwise: the source as it was comes back (an object again), `p` a copy beside it, named anew.
+void MainWindow::changeCopyKind(Part* p, bool toInPlace, const OpRecord& record) {
+    if (!p) return;
+    if (toInPlace) {
+        Part* source = record.inputs.empty() ? nullptr : partByUid(record.inputs.front());
+        if (!source || source->ghost || source == p) return;
+        const qint64 old = source->uid;
+        setRemakeValue(p->remake, "copy", false);
+        p->remake["inPlace"] = true;
+        p->remake["self"] = old;
+        // What was made from the source (not this operation's other inputs, its tools): made from it now.
+        const std::set<qint64> tools(record.inputs.begin() + 1, record.inputs.end());
+        repointChildren(old, p->uid, {p, source}, tools);
+        // Its name and place: the source's.
+        QTreeWidgetItem* place = itemFor(source);
+        QTreeWidgetItem* it = itemFor(p);
+        if (place && it && place != it) {
+            QSignalBlocker block(myTree);
+            QTreeWidgetItem* host = it->parent();
+            if (host) host->removeChild(it); else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
+            if (QTreeWidgetItem* folder = place->parent()) folder->insertChild(folder->indexOfChild(place) + 1, it);
+            else myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(place) + 1, it);
+        }
+        const QString name = source->name;
+        makeGhost(source);  // (its state before: what p is made from)
+        if (it) it->setText(kColName, name);
+        markDescendantsStale({p->uid});
+    } else {
+        Part* source = partByUid(p->remake["self"].toInteger());
+        QString why;
+        if (!source || !restoreGhost(source, why)) return;
+        p->remake.remove("inPlace");
+        p->remake.remove("self");
+        setRemakeValue(p->remake, "copy", true);
+        p->parents.clear();
+        for (qint64 uid : liveParents(record.inputs))
+            if (uid != p->uid) p->parents.push_back(uid);
+        p->stale = true;  // (made again as a copy: applyRemakeEdit's Update, just after)
+        // What was made from the object: from the source again (the copy is made from it, beside it).
+        repointChildren(p->uid, source->uid, {p, source}, {});
+        markDescendantsStale({source->uid});
+        if (QTreeWidgetItem* it = itemFor(p)) it->setText(kColName, QString("%1_%2").arg(prim::kindName(p->kind)).arg(++myCounters[p->kind]));
+    }
+    updateVisibility();
+    refreshGhostTree();
 }
 
 /// Delete tools (Split, Cut), on OK: whole objects deleted, sub-shapes removed from their objects (one left empty:
@@ -3150,6 +3258,7 @@ void MainWindow::updateOpNow() {
         if (myOpPanel) myOpPanel->setShapeFilter(nullptr);
     });
     myOpWarning.clear();
+    myOpNote.clear();
     scheduleKeyHints();
     // "Show original" toggled: the white inputs shown / hidden.
     // Hide sources toggled: the white inputs hidden / shown with them.
@@ -3596,6 +3705,7 @@ void MainWindow::updateOpNow() {
                             myOp == Op::MeasureRadius;
         if (report) p->setResult(need, resultCopy);
         else if (!myOpWarning.isEmpty()) p->setWarning("Warning: " + myOpWarning);
+        else if (!myOpNote.isEmpty()) p->setInProgress(myOpNote);
         else if (!analysisLines.isEmpty()) p->setResultLines(analysisLines);
         else if (!analysisNote.isEmpty()) p->setResult(analysisNote);
         else p->setStatus(QString(), false);
@@ -3613,6 +3723,7 @@ void MainWindow::updateOpNow() {
         return;
     }
     if (myOp != Op::ClosestPoints && !myOpWarning.isEmpty()) p->setWarning("Warning: " + myOpWarning);  // in the trouble color
+    else if (!myOpNote.isEmpty()) p->setInProgress(myOpNote);
     else if (myOp == Op::ClosestPoints) p->setResult(need, resultCopy);
     else if (!analysisLines.isEmpty()) p->setResultLines(analysisLines);  // (its output values: the gear's module...)
     else if (!analysisNote.isEmpty()) p->setResult(analysisNote);

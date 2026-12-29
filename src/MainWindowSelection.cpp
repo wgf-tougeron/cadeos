@@ -971,8 +971,15 @@ void MainWindow::updateOrientationSelected() {
     ctx->UpdateCurrentViewer();
 }
 
+/// Something selected (in the tree or a view; or nothing, a click in the empty space): a parameter selected no longer is
+/// (its users' marks go).
+void MainWindow::unselectParameters() {
+    if (myParametersTable && !myParametersTable->selectedItems().isEmpty()) myParametersTable->clearSelection();
+}
+
 void MainWindow::onTreeSelectionChanged() {
     scheduleMateMarker();  // (a mate selected: what it holds, in fluorescent wireframe)
+    if (!mySyncing) unselectParameters();
     if (mySketching && mySketchTool == SketchTool::Project && !myLoading && !mySyncing)  // projected at once
         QTimer::singleShot(0, this, [this] {
             if (mySketching && mySketchTool == SketchTool::Project && projectSelectionIntoSketch())
@@ -994,6 +1001,7 @@ void MainWindow::onViewerSelectionChanged() {
     DLOG_SLOW("MainWindow::onViewerSelectionChanged");
     scheduleMateMarker();
     if (mySyncing) return;
+    unselectParameters();  // (a click in a view, on an object or in the empty space)
     mySyncing = true;
     const auto& ctx = myViewer->context();
     // Collect first: changing the tree selection triggers code that iterates over

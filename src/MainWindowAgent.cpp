@@ -726,9 +726,12 @@ void MainWindow::addAgentWorkTools() {
     myAgentServer->addTool(Tool{
         "set_parameters",
         "Sets the study's parameters (the Parameters table): name -> expression (a number, or arithmetic on other "
-        "parameters: \"L / 2\", \"max(D, 2)\"). Values of run_operation may then be expressions (\"L / 2\"); with "
-        "\"parametric\": true the objects keep them and follow the parameters on Update. Answers every parameter.",
-        agentSchema({{"parameters", QJsonObject{{"type", "object"}, {"description", "name -> expression or number"}}}}, {}),
+        "parameters: \"L / 2\", \"max(D, 2)\"; empty: no value), or name -> {\"expression\": ..., \"public\": false}: "
+        "public (the default) or not (a public one is asked when the study is inserted in another: Insert). Values of "
+        "run_operation may then be expressions (\"L / 2\"); with \"parametric\": true the objects keep them and follow "
+        "the parameters on Update. Answers every parameter.",
+        agentSchema({{"parameters", QJsonObject{{"type", "object"},
+                                                {"description", "name -> expression or number, or {expression, public}"}}}}, {}),
         [this](const QJsonObject& args, QString& error) {
             if (agentRefused(error)) return QJsonArray();
             const QJsonObject given = args["parameters"].toObject();
@@ -737,12 +740,22 @@ void MainWindow::addAgentWorkTools() {
                     error = "Not a parameter name: " + it.key() + ".";
                     return QJsonArray();
                 }
-                const QString expression = it.value().isDouble() ? NumberEdit::format(it.value().toDouble()) : it.value().toString();
-                setParameter(it.key(), expression);
+                const QJsonValue v = it.value().isObject() ? it.value().toObject()["expression"] : it.value();
+                const auto existing = std::find_if(myParameters.begin(), myParameters.end(), [&](const Parameter& p) { return p.name == it.key(); });
+                if (!v.isUndefined() || existing == myParameters.end())  // ({"public": ...} alone: its expression kept)
+                    setParameter(it.key(), v.isDouble() ? NumberEdit::format(v.toDouble()) : v.toString());
+                if (it.value().isObject() && it.value().toObject().contains("public")) {
+                    for (Parameter& p : myParameters)
+                        if (p.name == it.key()) p.isPublic = it.value().toObject()["public"].toBool(true);
+                    refreshParametersTable();
+                    setModified(true);
+                }
             }
             QJsonArray all;
             for (const Parameter& p : myParameters) {
                 QJsonObject o{{"name", p.name}, {"expression", p.expression}, {"value", p.value}};
+                if (!p.isPublic) o["public"] = false;
+                if (p.empty) o["empty"] = true;
                 if (!p.error.isEmpty()) o["error"] = p.error;
                 all.append(o);
             }
@@ -1700,11 +1713,8 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
     }
     // The operation, by its name (or a primitive's).
     const QString name = edited ? edited->remake["op"].toString() : args["op"].toString().trimmed();
-    std::optional<Op> op;
+    std::optional<Op> op = opOfTitle(name);
     PrimKind prim = myPrimKind;
-    for (const auto& [o, title] : opTitles())
-        if (title.compare(name, Qt::CaseInsensitive) == 0 || (o == Op::MergeEdges && name.compare("Merge edges", Qt::CaseInsensitive) == 0))
-            op = o;
     if (op == Op::Primitive || !op) {
         const QString id = args["primitive"].toString();
         for (PrimKind k : primitiveKinds())

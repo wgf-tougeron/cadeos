@@ -210,9 +210,7 @@ bool MainWindow::openRemakePanel(const Part* part, QString& error) {
         r["tab"] = 2;
     }
     const QString name = r["op"].toString();
-    std::optional<Op> op;
-    for (const auto& [o, title] : opTitles())
-        if (title == name || (o == Op::MergeEdges && name == "Merge edges")) op = o;  // (its older title)
+    const std::optional<Op> op = opOfTitle(name);  // (or its former title)
     if (!op) {
         error = "Unknown operation " + name + ".";
         return false;
@@ -553,6 +551,7 @@ bool MainWindow::restoreGhost(Part* p, QString& why) {
     if (!ensureShape(p, why)) return false;
     p->ghost = false;
     setPartVisible(p, true);
+    refreshGhostTree();  // (its row shown again, its look an object's: also while Show ghosts is up)
     return true;
 }
 

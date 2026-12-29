@@ -41,7 +41,7 @@ void MainWindow::createActions() {
         const QString file = QFileDialog::getOpenFileName(this, "Insert part", studyFolder(), "Cadeos studies (*.cdos)");
         if (file.isEmpty()) return;
         if (!myStudyPath.isEmpty() && QFileInfo(file).canonicalFilePath() == QFileInfo(myStudyPath).canonicalFilePath()) {
-            showError("Insert part: a study cannot hold itself.");
+            showError("Insert: a study cannot hold itself.");
             return;
         }
         startLibraryImport(file);

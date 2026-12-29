@@ -410,6 +410,7 @@ private:
                op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary || op == Op::Path;  // (Triangulate: offered, issue 157)
     }
     static const std::map<Op, QString>& opTitles();
+    static std::optional<Op> opOfTitle(const QString& title);
     // --- Agents (MainWindowAgent.cpp): the MCP server's tools ---
     void setupAgentServer();
     void addAgentReadingTools();
@@ -476,6 +477,7 @@ private:
     bool myAgentStart = false;     // an operation opened by an agent: no selection taken
     bool myDescribing = false;
     QString myOpWarning;  // what looks wrong in the result made (shown, given to agents)
+    QString myOpNote;     // what is being done meanwhile (shown in gray: nothing wrong)
     bool myAgentActing = false;    // an agent's tool is running: what it journals is marked "agent"     // panels opened only to be described: nothing computed or shown
     bool myAgentWorking = false;
     bool myAgentStopped = false;   // the user pressed Stop: actions refused until begin_work
@@ -1030,6 +1032,8 @@ private:
     void deleteOperationTools(std::set<int>& changed, std::set<int>& reshaped, QJsonArray& deletedRefs);
     std::vector<Part*> operationSources();
     void hideOrDeleteParents(const std::set<int>& changed, QJsonArray& deletedRefs);
+    void changeCopyKind(Part* p, bool toInPlace, const OpRecord& record);
+    void repointChildren(qint64 from, qint64 to, const std::set<const Part*>& skip, const std::set<qint64>& keep);
     void takeRemakeInPlace(Part* part, const Part& was, const OpRecord& record, const std::set<int>& existing);
     void finishOperation(bool accept = true);
     QWidget* myPanelBox = nullptr;  // the panel with its OK / Cancel buttons
@@ -1292,7 +1296,10 @@ private:
     std::map<QString, std::shared_ptr<LibraryEntry>> myLibraryCache;
     std::map<QString, std::shared_ptr<PartContent>> myLibraryResults;  // made again with parameters: key -> it
     std::map<QString, QString> myLibraryFailures;               // key -> why not
-    class QProcess* myLibraryProcess = nullptr;
+    class QProcess* myLibraryProcess = nullptr;  // the Cadeos making entries (--library-worker), kept open
+    bool myLibraryBusy = false;                   // making one
+    QString myLibraryWanted, myLibraryOut, myLibraryOutput;  // its key, its file, what it said so far
+    void readLibraryWorker(bool stopped = false);
     std::unique_ptr<QTemporaryDir> myLibraryTemp;
     LibraryBuild myLibraryPending;
     QTableWidget* myLibraryParams = nullptr;  // the import's parameters
@@ -1359,6 +1366,7 @@ public:
     bool isLibraryEntry(const QString& path) const;
     void startLibraryImport(const QString& path, QTreeWidgetItem* folder = nullptr);
     int buildLibraryEntry(const QString& path, const QStringList& sets, const QString& out);  // --library-build
+    int libraryWorker();  // --library-worker
 private:
     /// The values again (each after those it uses; a loop: an error), then the table.
     void recomputeParameters();
@@ -1469,6 +1477,7 @@ private:
     // Tree <-> 3D view selection sync
     void onTreeSelectionChanged();
     void onViewerSelectionChanged();
+    void unselectParameters();
     void onItemChanged(QTreeWidgetItem* item, int column);
 
     // Properties panel

@@ -6,6 +6,8 @@
 #include "Sketch.h"
 #include "Viewer.h"
 
+#include <QClipboard>
+#include <QToolTip>
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_Shape.hxx>
 #include <BRep_Builder.hxx>
@@ -51,7 +53,18 @@ void MainWindow::createParametersPanel(QDockWidget::DockWidgetFeatures features)
     myParametersTable = new QTableWidget(0, 4);
     myParametersTable->setHorizontalHeaderLabels({"Name", "Expression", "Value", "Public"});
     myParametersTable->horizontalHeaderItem(kColParamPublic)->setToolTip("Shown when this study is a library entry being imported");
-    myParametersTable->horizontalHeader()->setSectionResizeMode(kColParamExpression, QHeaderView::Stretch);
+    // Narrow columns (each one's borders can be moved): a name like "length_2", an expression and a value like
+    // "-1.2346e+06" (the value: 5 digits, its copy button before it), Public no wider than its title.
+    {
+        QHeaderView* header = myParametersTable->horizontalHeader();
+        header->setSectionResizeMode(QHeaderView::Interactive);
+        header->setStretchLastSection(false);
+        const QFontMetrics fm(myParametersTable->font());
+        header->resizeSection(kColParamName, fm.horizontalAdvance("length_2") + 18);
+        header->resizeSection(kColParamExpression, fm.horizontalAdvance("-1.2346e+06") + 18);
+        header->resizeSection(kColParamValue, fm.horizontalAdvance("-1.2346e+06") + 40);
+        header->setSectionResizeMode(kColParamPublic, QHeaderView::ResizeToContents);
+    }
     myParametersTable->verticalHeader()->hide();
     myParametersTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     layout->addWidget(myParametersTable);
@@ -184,9 +197,26 @@ void MainWindow::refreshParametersTable() {
         };
         cell(kColParamName, p.name, true);
         cell(kColParamExpression, p.expression, true);
-        QTableWidgetItem* value = cell(kColParamValue, p.empty ? QString() : p.error.isEmpty() ? QString::number(p.value, 'g', 12) : "error", false);
-        value->setForeground(p.error.isEmpty() ? QBrush() : QBrush(QColor(0xd0, 0, 0)));
-        value->setToolTip(p.error);
+        // The value: 5 digits, its copy button before it (every digit copied); an error in red; empty: nothing.
+        QTableWidgetItem* value = cell(kColParamValue, QString(), false);
+        value->setToolTip(p.error.isEmpty() ? QString::number(p.value, 'g', 17) : p.error);
+        auto* label = qobject_cast<QLabel*>(myParametersTable->cellWidget(r, kColParamValue));
+        if (!label) {
+            label = new QLabel;
+            label->setContentsMargins(3, 0, 3, 0);
+            label->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::TextSelectableByMouse);
+            connect(label, &QLabel::linkActivated, this, [label](const QString& link) {
+                QApplication::clipboard()->setText(link.mid(5));
+                QToolTip::showText(QCursor::pos(), "Copied: " + link.mid(5), label);
+            });
+            myParametersTable->setCellWidget(r, kColParamValue, label);
+        }
+        static const QString copyIcon = icons::copyImageHtml();
+        label->setText(p.empty ? QString()
+                       : !p.error.isEmpty() ? QString("<span style='color:#d00000'>error</span>")
+                       : QString("<a href='copy:%1'>%2</a> %3").arg(QString::number(p.value, 'g', 17), copyIcon,
+                                                                     QString::number(p.value, 'g', 5)));
+        label->setToolTip(value->toolTip());
         QTableWidgetItem* pub = cell(kColParamPublic, QString(), false);
         pub->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
         pub->setCheckState(p.isPublic ? Qt::Checked : Qt::Unchecked);

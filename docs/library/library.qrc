@@ -1,6 +1,7 @@
 <RCC>
   <qresource prefix="/library">
     <file alias="Foils/NACA 4-digit.cdos">Foils/naca4.cdos</file>
+    <file alias="Foils/NACA 4-digit, cut trailing edge.cdos">Foils/naca4cut.cdos</file>
     <file>Demos/Drone/Drone.cdos</file>
     <file>Demos/Drone/Motor.cdos</file>
     <file>Demos/Drone/Propeller.cdos</file>

@@ -43,6 +43,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QProcess>
+#include <iostream>
 #include <QScopedValueRollback>
 #include <QRegularExpression>
 #include <QSettings>
@@ -622,11 +623,14 @@ void MainWindow::fillLibraryParams(const LibraryEntry& entry, const QString& pat
     myLibraryParamsEntry = path;
 }
 
-/// The entry made again with these parameter values (name=value), by another Cadeos without a window, on a copy;
-/// the result read back when it is done (then the operation is computed again).
+/// The entry made again with these parameter values (name=value), by another Cadeos without a window kept open for it
+/// (started once: each entry then takes a moment, not a whole start), on a copy; the result read back when it is done
+/// (then the operation is computed again). One at a time: the last one asked meanwhile comes next.
 void MainWindow::requestLibraryBuild(const QString& path, const QStringList& sets, const QString& key) {
+    if (myLibraryResults.count(key) || myLibraryFailures.count(key)) return;  // (made already)
+    if (myLibraryBusy && key == myLibraryWanted) return;                     // (being made)
     myLibraryPending = {path, sets, key};
-    if (myLibraryProcess && myLibraryProcess->state() != QProcess::NotRunning) return;  // (started when it ends)
+    if (myLibraryBusy) return;  // (sent when the one being made is done)
     if (!myLibraryTemp) myLibraryTemp = std::make_unique<QTemporaryDir>();
     const auto [entry, values, wanted] = myLibraryPending;
     myLibraryPending = {};
@@ -639,30 +643,67 @@ void MainWindow::requestLibraryBuild(const QString& path, const QStringList& set
     }
     const QString out = myLibraryTemp->filePath("made.cdos");
     QFile::remove(out);
-    QStringList args{"--no-splash", "--library-build", copy, "--out", out};
-    for (const QString& s : values) args << "--set" << s;
-    if (!myLibraryProcess) {
-        myLibraryProcess = new QProcess(this);
-        myLibraryProcess->setProcessChannelMode(QProcess::MergedChannels);
-        myLibraryProcess->setWorkingDirectory(myLibraryTemp->path());  // (its log there, not beside the session's)
+    if (!myLibraryProcess || myLibraryProcess->state() == QProcess::NotRunning) {
+        if (!myLibraryProcess) {
+            myLibraryProcess = new QProcess(this);
+            myLibraryProcess->setProcessChannelMode(QProcess::MergedChannels);
+            myLibraryProcess->setWorkingDirectory(myLibraryTemp->path());  // (its log there, not beside the session's)
+            connect(myLibraryProcess, &QProcess::readyRead, this, [this] { readLibraryWorker(); });
+            connect(myLibraryProcess, &QProcess::finished, this, [this] {  // (stopped: the one being made failed)
+                if (!myLibraryBusy) return;
+                myLibraryOutput += "\nlibrary-done 1\n";
+                readLibraryWorker(true);
+            });
+        }
+        myLibraryProcess->start(QCoreApplication::applicationFilePath(), {"--no-splash", "--library-worker"});
     }
-    disconnect(myLibraryProcess, nullptr, this, nullptr);
-    connect(myLibraryProcess, &QProcess::finished, this, [this, out, wanted](int code) {
-        std::shared_ptr<PartContent> made = code == 0 ? readPartContent(out) : nullptr;
-        if (made && made->error.isEmpty()) {
-            myLibraryResults[wanted] = made;
-        } else {
-            const QString said = QString::fromUtf8(myLibraryProcess->readAll()).trimmed().split('\n').filter("library:").join(" ");
-            myLibraryFailures[wanted] = !said.isEmpty() ? said.section("library:", 1).trimmed()
-                                        : made ? made->error : QString("it could not be made");
-        }
-        if (!myLibraryPending.key.isEmpty()) {
-            const auto next = myLibraryPending;
-            requestLibraryBuild(next.path, next.sets, next.key);
-        }
-        if (myOp == Op::LibraryImport && myOpPanel) updateOp();
-    });
-    myLibraryProcess->start(QCoreApplication::applicationFilePath(), args);
+    myLibraryBusy = true;
+    myLibraryWanted = wanted;
+    myLibraryOut = out;
+    myLibraryOutput.clear();
+    const QJsonObject request{{"entry", copy}, {"out", out}, {"sets", QJsonArray::fromStringList(values)}};
+    myLibraryProcess->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + "\n");
+}
+
+/// What the Cadeos making entries said: once it says the one asked is done, its result read (or why not).
+void MainWindow::readLibraryWorker(bool stopped) {
+    if (!stopped && myLibraryProcess) myLibraryOutput += QString::fromUtf8(myLibraryProcess->readAll());
+    const QRegularExpressionMatch done = QRegularExpression("library-done (\\d+)").match(myLibraryOutput);
+    if (!done.hasMatch() || !myLibraryBusy) return;
+    const int code = done.captured(1).toInt();
+    const QString said = myLibraryOutput.left(done.capturedStart()).trimmed().split('\n').filter("library:").join(" ");
+    myLibraryOutput.clear();
+    myLibraryBusy = false;
+    std::shared_ptr<PartContent> made = code == 0 ? readPartContent(myLibraryOut) : nullptr;
+    if (made && made->error.isEmpty()) {
+        myLibraryResults[myLibraryWanted] = made;
+    } else {
+        myLibraryFailures[myLibraryWanted] = !said.isEmpty() ? said.section("library:", 1).trimmed()
+                                             : made ? made->error
+                                             : stopped ? QString("the Cadeos making it stopped")
+                                                       : QString("it could not be made");
+    }
+    if (!myLibraryPending.key.isEmpty()) {
+        const auto next = myLibraryPending;
+        requestLibraryBuild(next.path, next.sets, next.key);
+    }
+    if (myOp == Op::LibraryImport && myOpPanel) updateOp();
+}
+
+/// --library-worker: entries made one after the other, as another Cadeos asks on the standard input (one JSON a line:
+/// entry, out, sets); after each, "library-done <code>" on the error output (its "library:" lines before it).
+int MainWindow::libraryWorker() {
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        const QJsonObject r = QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
+        QStringList sets;
+        for (const QJsonValue& v : r["sets"].toArray()) sets << v.toString();
+        const int code = buildLibraryEntry(r["entry"].toString(), sets, r["out"].toString());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // (the panels it opened and closed)
+        std::fprintf(stderr, "library-done %d\n", code);
+        std::fflush(stderr);
+    }
+    return 0;
 }
 
 /// The operation's result: the entry's object (made again when parameters are changed), placed in the frame.
@@ -732,11 +773,13 @@ bool MainWindow::computeLibraryImport(TopoDS_Shape& shape, PrimKind& kind, QStri
             requestLibraryBuild(path, sets, key);
             // Meanwhile the last one shown stays (OK makes it with these values anyway).
             if (!myPartPreview || myPartPreviewPath != path) {
-                need = "Making it with these parameters...";
+                need = "Making it with these parameters...";  // (nothing shown yet)
                 return false;
             }
             made = myPartPreview;
-            myOpWarning = "Making it with these parameters...";
+            QStringList typed;  // (as typed: "camber = -0.03")
+            for (auto it = changed.begin(); it != changed.end(); ++it) typed << it.key() + " = " + it.value().toString();
+            myOpNote = "Making it with " + typed.join(", ") + "...";
         }
     }
     const Part* edited = partByUid(myOpPanel->text("part").toLongLong());  // (its parameters changed: where it is)

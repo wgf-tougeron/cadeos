@@ -1273,6 +1273,37 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     }
     // Undo / redo also work while a numeric field has the focus: the field must
     // not take Ctrl+Z for its own text (it is then handled by the Edit actions).
+    // Tab in a table of values (not editing): the next cell that can be edited, edited (Shift: the one before).
+    if (event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        auto* table = qobject_cast<QTableWidget*>(watched);
+        if (table && (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab)) {  // (editing: the editor gets the keys)
+            const int columns = table->columnCount(), cells = table->rowCount() * columns;
+            const int step = key->key() == Qt::Key_Backtab || (key->modifiers() & Qt::ShiftModifier) ? -1 : 1;
+            int at = table->currentRow() * columns + table->currentColumn();
+            for (int k = 0; k < cells && cells > 0; ++k) {
+                at = ((at + step) % cells + cells) % cells;
+                QTableWidgetItem* it = table->item(at / columns, at % columns);
+                if (it && (it->flags() & Qt::ItemIsEditable)) {
+                    table->setCurrentItem(it);
+                    table->editItem(it);
+                    return true;
+                }
+            }
+        }
+    }
+    // F2 in a table of values (Parameters, an operation's): edits its cell, not Rename (the tree's object).
+    if (event->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent*>(event)->key() == Qt::Key_F2 &&
+        static_cast<QKeyEvent*>(event)->modifiers() == Qt::NoModifier) {
+        for (auto* w = qobject_cast<QWidget*>(watched); w; w = w->parentWidget())
+            if (auto* table = qobject_cast<QTableWidget*>(w)) {
+                if (table->currentItem() && (table->currentItem()->flags() & Qt::ItemIsEditable)) {
+                    event->accept();  // (the table's own F2: its current cell edited)
+                    return false;
+                }
+                break;
+            }
+    }
     if (event->type() == QEvent::ShortcutOverride) {
         auto* key = static_cast<QKeyEvent*>(event);
         auto* widget = qobject_cast<QWidget*>(watched);
@@ -1359,8 +1390,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             !line->isReadOnly() && !qobject_cast<QAbstractSpinBox*>(line->parentWidget()) &&
             line->window() == this)
         {
-            // A rename in the tree: back to the tree (arrows browse it again).
-            QWidget* back = myTree->isAncestorOf(line) ? static_cast<QWidget*>(myTree) : myViewer;
+            // A rename in the tree, a cell of a table: back to it (arrows browse it again, F2 edits again).
+            QWidget* back = myViewer;
+            for (QWidget* w = line->parentWidget(); w; w = w->parentWidget())
+                if (auto* view = qobject_cast<QAbstractItemView*>(w)) {
+                    back = view;
+                    break;
+                }
             QTimer::singleShot(0, this, [back] { back->setFocus(Qt::OtherFocusReason); });
         }
     }
@@ -1388,9 +1424,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         scheduleKeyHints();
         return true;
     }
-    if (myPanel && event->type() == QEvent::KeyPress &&
-        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
-        finishOperation(false);  // Esc = Cancel
+    // Esc = Cancel, once confirmed (Esc or Return again: cancelled; No: it stays open).
+    if (myPanel && event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
+        !QApplication::activeModalWidget() && QApplication::activeWindow() == this) {
+        QMessageBox box(QMessageBox::Question, "Cancel", "Cancel " + myOpTitle + "?", QMessageBox::Yes | QMessageBox::No, this);
+        box.setDefaultButton(QMessageBox::Yes);
+        box.setEscapeButton(QMessageBox::Yes);
+        if (box.exec() == QMessageBox::Yes && myPanel) finishOperation(false);
         return true;
     }
     // Del: deletes the selection (sub-shapes: removed from their objects), wherever

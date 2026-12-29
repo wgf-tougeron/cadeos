@@ -80,6 +80,8 @@ int main(int argc, char** argv) {
     parser.addOption(librarySet);
     QCommandLineOption libraryOut("out", "Internal (--library-build): where the object is written.", "file");
     parser.addOption(libraryOut);
+    QCommandLineOption libraryWorker("library-worker", "Internal: library entries made as asked on the standard input.");
+    parser.addOption(libraryWorker);
     parser.addVersionOption();
     parser.addPositionalArgument("study", "A study to open (*.cdos).", "[study]");
     parser.process(app);
@@ -95,6 +97,10 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (parser.isSet(libraryWorker)) {  // (another Cadeos asks for entries: no window shown, kept open)
+        MainWindow w{QString()};
+        return w.libraryWorker();
+    }
     if (parser.isSet(libraryBuild)) {  // (another Cadeos asked for it: no window shown)
         MainWindow w{QString()};
         return w.buildLibraryEntry(parser.value(libraryBuild), parser.values(librarySet), parser.value(libraryOut));
