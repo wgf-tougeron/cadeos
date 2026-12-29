@@ -8804,5 +8804,150 @@
    "value": "The wheel's radius where the belt runs on it (a sprocket's pitch radius).",
    "flip": "The other way round."
   }
+ },
+ "Loft from outlines": {
+  "about": "A body (a fuselage, a float, a nacelle...) from its outlines drawn on the views: its half-width seen from above, its top and bottom lines seen from the side. Along X, symmetric about the XZ plane; each section a rounded shape through the three outlines (super-ellipse), the sections lofted into one smooth surface.",
+  "tabs": {
+   "": {
+    "text": "Draw the three outlines first (over imported pictures of the views: New edge through points, a sketch's spline, New curve...), then give them. The body goes where the three overlap along X.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0.15,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0.3,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0.05,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0.15
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0.35
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0.1
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$5",
+        "$6",
+        "$7"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": -0.1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": -0.25
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$9",
+        "$10",
+        "$11"
+       ]
+      }
+     },
+     {
+      "op": "Loft from outlines",
+      "inputs": {
+       "plan": [
+        "$4"
+       ],
+       "upper": [
+        "$8"
+       ],
+       "lower": [
+        "$12"
+       ]
+      },
+      "values": {
+       "sections": 12
+      }
+     }
+    ],
+    "caption": "A small body from three outlines.",
+    "fields": {
+     "plan": "Its outline seen from above: one side (its half-width |y|) or both.",
+     "upper": "Its top line seen from the side (z along X).",
+     "lower": "Its bottom line seen from the side."
+    },
+    "values": {
+     "sections": "How many sections are lofted (closer together near the ends).",
+     "roundTop": "The upper half's shape: 2 an ellipse, more: squarer (a cabin roof), less: pointed.",
+     "roundBottom": "The lower half's shape (a flatter belly: 3 or more).",
+     "widest": "Where each section is widest, as a fraction of its height from the bottom.",
+     "closed": "A solid, its ends flat; otherwise a skin open at both ends."
+    }
+   }
+  }
  }
 }

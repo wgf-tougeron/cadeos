@@ -216,6 +216,16 @@ TopoDS_Shape parametricCurve(const gp_Pnt& origin, const gp_Vec& x, const gp_Vec
                              const QString& fz, double t0, double t1, int points,
                              const std::function<bool(const QString&, double&)>& parameters, QString* error = nullptr);
 
+/// A body lofted from its outlines (a fuselage, a float, a nacelle drawn on three views): along X, symmetric about
+/// the XZ plane. `plan`: its outline seen from above (its half-width |y| along X: one side, or both); `upper` and
+/// `lower`: its top and bottom lines seen from the side (z along X). Sections across X where all three overlap
+/// (closer together near the ends), each one a super-ellipse through them: widest at `widest` of its height from the
+/// bottom, rounder or squarer above and below (`roundTop`, `roundBottom`: 2 an ellipse, more: squarer). `closed`: a
+/// solid (flat ends). Null with `error` if it cannot be made.
+TopoDS_Shape loftFromOutlines(const std::vector<TopoDS_Shape>& plan, const std::vector<TopoDS_Shape>& upper,
+                              const std::vector<TopoDS_Shape>& lower, int sections, double roundTop, double roundBottom,
+                              double widest, bool closed, QString* error = nullptr);
+
 TopoDS_Shape ellipse(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,
                      double minorRadius, QString* error);
 TopoDS_Shape ellipseArc(const gp_Pnt& center, const gp_Dir& normal, const gp_Dir& xDirection, double majorRadius,

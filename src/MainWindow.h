@@ -403,7 +403,7 @@ private:
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
                     Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, MateGear, MateRack, JointRigid, JointRevolute, JointSlider, JointCylindrical, JointPlanar, JointBall, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode, Touch,
-                    JointHelical, JointPoint, JointSphereCylinder, JointLine, JointPin, MateBelt };
+                    JointHelical, JointPoint, JointSphereCylinder, JointLine, JointPin, MateBelt, LoftOutlines };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Sweep || op == Op::Helix ||
@@ -755,6 +755,7 @@ private:
     void setupOpDeform(OpSetup& os);
     void setupOpBlend(OpSetup& os);
     void setupOpRuled(OpSetup& os);
+    void setupOpLoftOutlines(OpSetup& os);
     void setupOpDraft(OpSetup& os);
     void setupOpExplode(OpSetup& os);
     void setupOpMassProps(OpSetup& os);
@@ -851,6 +852,7 @@ private:
     bool computeOpDeform(OpCompute& oc);
     bool computeOpBlend(OpCompute& oc);
     bool computeOpRuled(OpCompute& oc);
+    bool computeOpLoftOutlines(OpCompute& oc);
     bool computeOpDraft(OpCompute& oc);
     bool computeOpExplode(OpCompute& oc);
     bool computeOpMassProps(OpCompute& oc);

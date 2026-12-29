@@ -1169,6 +1169,103 @@ std::vector<EdgeContinuity> continuity(const TopoDS_Shape& shape, const std::vec
     return result;
 }
 
+namespace {
+/// An outline sampled along X: (x, value) pairs, `value` what the outline gives at x (its |y| or its z).
+struct Outline {
+    std::vector<std::pair<double, double>> points;
+    double x0 = 1e300, x1 = -1e300;
+};
+Outline sampleOutline(const std::vector<TopoDS_Shape>& shapes, bool width) {
+    Outline o;
+    for (const TopoDS_Shape& s : shapes)
+        for (TopExp_Explorer e(s, TopAbs_EDGE); e.More(); e.Next()) {
+            const BRepAdaptor_Curve c(TopoDS::Edge(e.Current()));
+            const int n = 400;
+            for (int i = 0; i <= n; ++i) {
+                const gp_Pnt p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * i / n);
+                o.points.emplace_back(p.X(), width ? std::abs(p.Y()) : p.Z());
+                o.x0 = std::min(o.x0, p.X());
+                o.x1 = std::max(o.x1, p.X());
+            }
+        }
+    return o;
+}
+/// The outline's value at x: of its pieces crossing x, the largest (`largest`) or the smallest; false if none does.
+bool outlineAt(const Outline& o, double x, bool largest, double& value) {
+    bool any = false;
+    for (size_t i = 0; i + 1 < o.points.size(); ++i) {
+        const auto [xa, va] = o.points[i];
+        const auto [xb, vb] = o.points[i + 1];
+        if ((x < std::min(xa, xb)) || (x > std::max(xa, xb)) || std::abs(xb - xa) < 1e-15) continue;
+        const double v = va + (vb - va) * (x - xa) / (xb - xa);
+        if (!any || (largest ? v > value : v < value)) value = v;
+        any = true;
+    }
+    return any;
+}
+}  // namespace
+
+TopoDS_Shape loftFromOutlines(const std::vector<TopoDS_Shape>& plan, const std::vector<TopoDS_Shape>& upper,
+                              const std::vector<TopoDS_Shape>& lower, int sections, double roundTop, double roundBottom,
+                              double widest, bool closed, QString* error) {
+    auto fail = [error](const QString& why) {
+        if (error) *error = why;
+        return TopoDS_Shape();
+    };
+    const Outline w = sampleOutline(plan, true), top = sampleOutline(upper, false), bottom = sampleOutline(lower, false);
+    if (w.points.empty() || top.points.empty() || bottom.points.empty()) return fail("Give the three outlines (edges).");
+    const double x0 = std::max({w.x0, top.x0, bottom.x0}), x1 = std::min({w.x1, top.x1, bottom.x1});
+    if (x1 - x0 < 1e-9) return fail("The outlines do not overlap along X.");
+    sections = std::clamp(sections, 3, 200);
+    roundTop = std::max(roundTop, 0.5);
+    roundBottom = std::max(roundBottom, 0.5);
+    widest = std::clamp(widest, 0.0, 1.0);
+    // (the very ends often come to a point: kept just inside, the section never a point)
+    const double margin = (x1 - x0) * 0.002;
+    BRepOffsetAPI_ThruSections loft(closed, Standard_False);
+    int made = 0;
+    for (int i = 0; i < sections; ++i) {
+        const double s = (1 - std::cos(M_PI * i / (sections - 1))) / 2;  // closer together near the ends
+        const double x = x0 + margin + (x1 - x0 - 2 * margin) * s;
+        double halfWidth = 0, zTop = 0, zBottom = 0;
+        if (!outlineAt(w, x, true, halfWidth) || !outlineAt(top, x, true, zTop) || !outlineAt(bottom, x, false, zBottom))
+            continue;
+        if (zTop < zBottom) std::swap(zTop, zBottom);
+        halfWidth = std::max(halfWidth, 1e-4 * (x1 - x0));
+        if (zTop - zBottom < 1e-4 * (x1 - x0)) zTop = zBottom + 1e-4 * (x1 - x0);
+        const double zMid = zBottom + widest * (zTop - zBottom);
+        // The section: a super-ellipse, its upper and lower halves meeting tangent at its widest (a closed curve
+        // through 72 points, periodic: no seam).
+        const int k = 72;
+        Handle(TColgp_HArray1OfPnt) points = new TColgp_HArray1OfPnt(1, k);
+        for (int j = 0; j < k; ++j) {
+            const double a = 2 * M_PI * j / k - M_PI / 2;  // (from the bottom)
+            const double c = std::cos(a), sn = std::sin(a);
+            const double n = sn >= 0 ? roundTop : roundBottom, h = sn >= 0 ? zTop - zMid : zMid - zBottom;
+            const double y = halfWidth * (c < 0 ? -1 : 1) * std::pow(std::abs(c), 2 / n);
+            const double z = zMid + h * (sn < 0 ? -1 : 1) * std::pow(std::abs(sn), 2 / n);
+            points->SetValue(j + 1, gp_Pnt(x, y, z));
+        }
+        try {
+            GeomAPI_Interpolate interpolate(points, Standard_True, 1e-9);
+            interpolate.Perform();
+            if (!interpolate.IsDone()) continue;
+            const TopoDS_Edge edge = BRepBuilderAPI_MakeEdge(interpolate.Curve()).Edge();
+            loft.AddWire(BRepBuilderAPI_MakeWire(edge).Wire());
+            ++made;
+        } catch (const Standard_Failure&) {
+        }
+    }
+    if (made < 2) return fail("Too few sections where the three outlines overlap.");
+    try {
+        loft.Build();
+        if (!loft.IsDone()) return fail("The loft through the sections failed.");
+        return loft.Shape();
+    } catch (const Standard_Failure& e) {
+        return fail(QString("The loft through the sections failed (%1).").arg(e.GetMessageString()));
+    }
+}
+
 TopoDS_Shape ruledSurface(const std::vector<TopoDS_Shape>& edgeShapes, const TopoDS_Shape& faceShape, double angle,
                           double length, bool flip, bool bothSides, QString* error) {
     if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Click the face the edges lie on.");

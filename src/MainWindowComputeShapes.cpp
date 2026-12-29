@@ -613,3 +613,17 @@ bool MainWindow::computeOpBoundary(OpCompute& oc) {  // Boundary
     } while (false);
     return true;
 }
+
+bool MainWindow::computeOpLoftOutlines(OpCompute& oc) {  // LoftOutlines
+    OpPanel* const p = oc.p;
+    oc.baseName = "Loft";
+    if (p->shapes("plan").empty()) oc.need = "Click its outline seen from above.";
+    else if (p->shapes("upper").empty()) oc.need = "Click its top line seen from the side.";
+    else if (p->shapes("lower").empty()) oc.need = "Click its bottom line seen from the side.";
+    if (!oc.need.isEmpty()) return true;
+    oc.shape = build::loftFromOutlines(p->shapes("plan"), p->shapes("upper"), p->shapes("lower"), int(p->number("sections")),
+                                       p->number("roundTop"), p->number("roundBottom"), p->number("widest"), p->option("closed"),
+                                       &oc.error);
+    if (!oc.shape.IsNull()) oc.kind = kindFor(oc.shape);
+    return true;
+}

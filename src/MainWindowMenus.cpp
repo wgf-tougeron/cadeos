@@ -451,6 +451,7 @@ void MainWindow::createActions() {
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
+    generateActs.push_back(generateMenu->addAction(icons::filling(), "Loft from outlines", this, [this] { startOp(Op::LoftOutlines); }));
     generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));
     generateActs.push_back(generateMenu->addAction(icons::offset(), "Offset", this, [this] { startOp(Op::Offset); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Ruled)), "Ruled surface", this, [this] { startOp(Op::Ruled); }));

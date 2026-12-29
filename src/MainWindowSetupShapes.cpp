@@ -320,3 +320,17 @@ void MainWindow::setupOpHelix(OpSetup& os) {  // Helix
         break;
     } while (false);
 }
+
+/// A body (a fuselage...) from its outlines drawn on the views: from above, its half-width; from the side, its top and
+/// its bottom.
+void MainWindow::setupOpLoftOutlines(OpSetup& os) {
+    OpPanel* const p = os.p;
+    p->addField(-1, {"plan", "Seen from above", "click its outline from above (one side or both)", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+    p->addField(-1, {"upper", "Top", "click its top line seen from the side", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+    p->addField(-1, {"lower", "Bottom", "click its bottom line seen from the side", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+    p->addInteger(-1, "sections", "Sections", 24);
+    p->addNumber(-1, "roundTop", "Upper half: 2 round, more square", 2.3, 0.5, 20, 2, 0.1);
+    p->addNumber(-1, "roundBottom", "Lower half: 2 round, more square", 3, 0.5, 20, 2, 0.1);
+    p->addNumber(-1, "widest", "Widest at (from the bottom, 0 to 1)", 0.45, 0, 1, 2, 0.05);
+    p->addOption(-1, "closed", "Closed (a solid)", true);
+}
