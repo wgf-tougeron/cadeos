@@ -52,11 +52,13 @@ add_executable(cadeos
   src/OperationPanel.h
   src/MainWindowJournal.cpp src/MainWindowParametric.cpp src/Expression.cpp src/Expression.h src/MainWindowParameters.cpp src/MainWindowLibrary.cpp src/MainWindowPartFile.cpp src/MainWindowTreeFilter.cpp src/LineageGutter.cpp src/LineageGutter.h
   src/MainWindowAgent.cpp src/AgentServer.cpp src/AgentServer.h
-  src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/MainWindowShared.h src/MainWindowSetup.h src/MainWindowSetupConstruct.cpp src/MainWindowSetupShapes.cpp src/MainWindowSetupModify.cpp src/MainWindowSetupAnalysis.cpp src/MainWindowSetupAssembly.cpp src/MainWindowSetupLooks.cpp src/MainWindowComputeConstruct.cpp src/MainWindowComputeShapes.cpp src/MainWindowComputeModify.cpp src/MainWindowComputeAnalysis.cpp src/MainWindowComputeAssembly.cpp src/ToolTabs.cpp src/ToolTabs.h
+  src/AgentGuide.cpp src/AgentGuide.h src/Cli.cpp src/Cli.h src/MeshImport.cpp src/MeshImport.h src/MainWindowHelp.cpp src/Assembly.cpp src/Assembly.h src/MainWindowAssembly.cpp src/MainWindowShared.h src/MainWindowIncludes.h src/MainWindowSetup.h src/MainWindowSetupConstruct.cpp src/MainWindowSetupShapes.cpp src/MainWindowSetupModify.cpp src/MainWindowSetupAnalysis.cpp src/MainWindowSetupAssembly.cpp src/MainWindowSetupLooks.cpp src/MainWindowComputeConstruct.cpp src/MainWindowComputeShapes.cpp src/MainWindowComputeModify.cpp src/MainWindowComputeAnalysis.cpp src/MainWindowComputeAssembly.cpp src/ToolTabs.cpp src/ToolTabs.h
   docs/docs.qrc
   docs/demos/demos.qrc
   docs/library/library.qrc
 )
+# Our own code: its warnings shown (missing field initializers and unused parameters are on purpose).
+target_compile_options(cadeos PRIVATE -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter)
 
 # The assembly solver is pure arithmetic: optimized in every build (the Dev build has none: a drag was seconds long).
 set_source_files_properties(src/Assembly.cpp PROPERTIES COMPILE_OPTIONS "-O2")

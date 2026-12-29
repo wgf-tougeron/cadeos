@@ -409,6 +409,8 @@ void residuals(const std::vector<Mate>& mates, const std::vector<gp_Trsf>& place
                 f.push_back(slide - (m.flip ? -1 : 1) * m.value * turn(m.a, A.d, m.refA));
                 break;
             }
+            default:  // (the joints with their relative placement: above)
+                break;
         }
     }
     (void)size;
@@ -446,6 +448,21 @@ bool cholesky(std::vector<double>& a, std::vector<double>& b, size_t n) {
 }
 
 }  // namespace
+
+/// J W J^T (m x m, J: m x n, W: the weights' diagonal), slightly damped (the step's system, solved by Cholesky).
+static std::vector<double> weightedNormal(const std::vector<double>& J, const std::vector<double>& w, size_t m, int n) {
+    std::vector<double> A(m * m, 0.0);
+    double diagonal = 0;
+    for (size_t i = 0; i < m; ++i)
+        for (size_t j = 0; j <= i; ++j) {
+            double v = 0;
+            for (int k = 0; k < n; ++k) v += J[i * size_t(n) + size_t(k)] * w[size_t(k)] * J[j * size_t(n) + size_t(k)];
+            A[i * m + j] = A[j * m + i] = v;
+        }
+    for (size_t i = 0; i < m; ++i) diagonal = std::max(diagonal, A[i * m + i]);
+    for (size_t i = 0; i < m; ++i) A[i * m + i] += 1e-9 * (1 + diagonal);
+    return A;
+}
 
 namespace {
 Result solveMates(const std::vector<gp_Trsf>& placements, std::vector<bool> fixed, const std::vector<double>& weights,
@@ -574,16 +591,7 @@ Result solveMates(const std::vector<gp_Trsf>& placements, std::vector<bool> fixe
     for (int iteration = 0; iteration < 100 && error > tolerance; ++iteration) {
         jacobian();
         // The smallest weighted step: dx = -W J^T (J W J^T + damping)^-1 f.
-        std::vector<double> A(m * m, 0.0);
-        double diagonal = 0;
-        for (size_t i = 0; i < m; ++i)
-            for (size_t j = 0; j <= i; ++j) {
-                double v = 0;
-                for (int k = 0; k < n; ++k) v += J[i * size_t(n) + size_t(k)] * w[size_t(k)] * J[j * size_t(n) + size_t(k)];
-                A[i * m + j] = A[j * m + i] = v;
-            }
-        for (size_t i = 0; i < m; ++i) diagonal = std::max(diagonal, A[i * m + i]);
-        for (size_t i = 0; i < m; ++i) A[i * m + i] += 1e-9 * (1 + diagonal);
+        std::vector<double> A = weightedNormal(J, w, m, n);
         std::vector<double> y = f;
         if (!cholesky(A, y, m)) break;
         std::vector<double> dx(size_t(n), 0.0);
@@ -633,16 +641,7 @@ Result solveMates(const std::vector<gp_Trsf>& placements, std::vector<bool> fixe
                 Jt[2 * size_t(n) + size_t(k)] = (q.Z() - off.Z()) / h;
             }
             // The mates' null space projector: N = I - W Jm^T (Jm W Jm^T)^-1 Jm (weighted).
-            std::vector<double> A(m * m, 0.0);
-            double diagonal = 0;
-            for (size_t i = 0; i < m; ++i)
-                for (size_t j = 0; j <= i; ++j) {
-                    double v = 0;
-                    for (int k = 0; k < n; ++k) v += J[i * size_t(n) + size_t(k)] * w[size_t(k)] * J[j * size_t(n) + size_t(k)];
-                    A[i * m + j] = A[j * m + i] = v;
-                }
-            for (size_t i = 0; i < m; ++i) diagonal = std::max(diagonal, A[i * m + i]);
-            for (size_t i = 0; i < m; ++i) A[i * m + i] += 1e-9 * (1 + diagonal);
+            std::vector<double> A = weightedNormal(J, w, m, n);
             auto project = [&](std::vector<double> v) {  // N v
                 std::vector<double> jv(m, 0.0);
                 for (size_t i = 0; i < m; ++i)

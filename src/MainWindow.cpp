@@ -1,178 +1,7 @@
-#include <QInputDialog>
-#include <QRegularExpression>
-#include <optional>
-#include <QComboBox>
-#include <Prs3d_ShadingAspect.hxx>
-#include <TColStd_HArray1OfInteger.hxx>
-#include <AIS_Triangulation.hxx>
-#include <AIS_ColorScale.hxx>
-#include <Aspect_SequenceOfColor.hxx>
-#include <QWheelEvent>
-#include <QCollator>
-#include <QDrag>
-#include <QJsonDocument>
-#include "CadeosVersion.h"
-#include "MainWindow.h"
+#include "MainWindowIncludes.h"
 #include <QLockFile>
-#include "MainWindowShared.h"
 #include "MainWindowSetup.h"
-#include "Expression.h"
-#include "AgentServer.h"
-#include "LineageGutter.h"
-#include "Log.h"
-#include <limits>
-#include <queue>
-#include "Build.h"
-#include "Icons.h"
-#include "KeyboardLayout.h"
-#include "ShapeIO.h"
-#include "MeshExport.h"
-#include "MeshView.h"
-#include "MeshImport.h"
-#include "ToolTabs.h"
-#include "PixelIcons.h"
-#include "Assembly.h"
-#include "Study.h"
-#include "Palette.h"
-#include "OpPanel.h"
-#include <BRepMesh_IncrementalMesh.hxx>
-#include <IMeshTools_Parameters.hxx>
-#include <StdPrs_ToolTriangulatedShape.hxx>
-#include <Prs3d.hxx>
-#include <TopTools_MapOfShape.hxx>
-#include <AIS_TextLabel.hxx>
-#include <AIS_DataMapOfShapeDrawer.hxx>
-#include <GeomAbs_CurveType.hxx>
-#include <Prs3d_TextAspect.hxx>
-#include <Prs3d_ArrowAspect.hxx>
-#include <Prs3d_DimensionAspect.hxx>
-#include <PrsDim_RadiusDimension.hxx>
-#include <PrsDim_AngleDimension.hxx>
-#include <PrsDim_LengthDimension.hxx>
-#include <gp_Pln.hxx>
-#include <BRepBuilderAPI_MakeFace.hxx>
-#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
-#include <Precision.hxx>
-#include <BRepAdaptor_Curve.hxx>
-#include <BRepLProp_SLProps.hxx>
-#include <IntCurvesFace_ShapeIntersector.hxx>
-#include <GCPnts_AbscissaPoint.hxx>
-#include <GC_MakeCircle.hxx>
-#include <Geom_TrimmedCurve.hxx>
-#include <Geom2d_BSplineCurve.hxx>
-#include <Geom2dConvert.hxx>
-#include <GeomAPI.hxx>
-#include <Geom_Plane.hxx>
-#include <GeomProjLib.hxx>
-#include <Geom_Circle.hxx>
-#include <BRepAdaptor_Surface.hxx>
-#include <BRepBuilderAPI_MakeVertex.hxx>
-#include <BRepBuilderAPI_Copy.hxx>
-#include <BRepGProp.hxx>
-#include <GProp_GProps.hxx>
-#include <BRepBuilderAPI_MakeEdge.hxx>
-#include <BRepBuilderAPI_Transform.hxx>
-#include "Viewer.h"
 
-#include <BRepBndLib.hxx>
-#include <BRepExtrema_DistShapeShape.hxx>
-#include <ElSLib.hxx>
-#include <BRepAlgoAPI_Common.hxx>
-#include <BRepTopAdaptor_FClass2d.hxx>
-#include <GProp_PrincipalProps.hxx>
-#include <BRepAlgoAPI_Section.hxx>
-#include <BRepTools.hxx>
-#include <Bnd_Box.hxx>
-#include <Graphic3d_Camera.hxx>
-#include <QCursor>
-#include <QDateTime>
-#include <QGuiApplication>
-#include <QMouseEvent>
-#include <BRep_Builder.hxx>
-#include <Prs3d_Drawer.hxx>
-#include <Prs3d_IsoAspect.hxx>
-#include <Prs3d_LineAspect.hxx>
-#include <Prs3d_PointAspect.hxx>
-#include <TColStd_HArray1OfByte.hxx>
-#include <TopExp_Explorer.hxx>
-#include <TopoDS_Iterator.hxx>
-#include <Standard_Version.hxx>
-#include <Geom2dAPI_ProjectPointOnCurve.hxx>
-#include <Geom_Line.hxx>
-#include <GeomAPI_ExtremaCurveSurface.hxx>
-#include <StdSelect_BRepOwner.hxx>
-#include <TColStd_ListOfInteger.hxx>
-#include <TopExp.hxx>
-#include <TopTools_IndexedMapOfShape.hxx>
-#include <TopoDS_Compound.hxx>
-#include <QAction>
-#include <QApplication>
-#include <QCloseEvent>
-#include <QColorDialog>
-#include <QDockWidget>
-#include <QDoubleSpinBox>
-#include <QFile>
-#include <QFileDialog>
-#include <QFileInfo>
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDir>
-#include <QRadioButton>
-#include <QProgressDialog>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QFormLayout>
-#include <QSpinBox>
-#include <QJsonArray>
-#include <QHeaderView>
-#include <QTableWidget>
-#include <QLabel>
-#include <QToolButton>
-#include <sstream>
-#include <cstring>
-#include <Image_PixMap.hxx>
-#include <AIS_TexturedShape.hxx>
-#include <Message_ProgressScope.hxx>
-#include <Message_ProgressIndicator.hxx>
-#include <QTabBar>
-#include <QScopeGuard>
-#include <QScopedValueRollback>
-#include <QScreen>
-#include <QFrame>
-#include <QAbstractSpinBox>
-#include <QKeyEvent>
-#include <QLineEdit>
-#include <QKeySequence>
-#include <QPlainTextEdit>
-#include <QTextEdit>
-#include <QMenu>
-#include <QMenuBar>
-#include <QBuffer>
-#include <QThread>
-#include <QStandardPaths>
-#include <QSysInfo>
-#include <QClipboard>
-#include <QMessageBox>
-#include <QPainter>
-#include <QPushButton>
-#include <QSettings>
-#include <QStyledItemDelegate>
-#include <QScrollArea>
-#include <QScrollBar>
-#include <QMimeData>
-#include <QDragEnterEvent>
-#include <QDropEvent>
-#include <QSplitter>
-#include <QStatusBar>
-#include <QStyle>
-#include <QTimer>
-#include <QToolBar>
-#include <QTreeWidget>
-#include <QVBoxLayout>
-#include <QActionGroup>
-#include "NumberEdit.h"
-#include <QKeySequenceEdit>
-#include <QPointer>
 
 namespace {
 /// A menu entry's text as the shortcut registry names it (no "&", no key after a tab).
@@ -543,10 +372,6 @@ Handle(Prs3d_PointAspect) diamondAspect(const Quantity_Color& color) {
 }
 
 int gIsoLines = 1;  // isolines per face direction in wireframe (preference)
-/// View > Connections: edges shared by faces dashed, wire vertices drawn by
-/// type (junction: hollow circle, free end: diamond) wherever edges / vertices
-/// are drawn. Only the style changes, never what is shown.
-
 /// Color of the edges in wireframe: a dark shade of the object's color, so that
 /// they stand out on the light background; edge-only objects with a color of
 /// their own (blue vectors...) keep it.
@@ -1229,6 +1054,18 @@ Quantity_Color previewColor() {
 /// Orientation: an arrow head (like a vector's: 8 lines and a circle) at the end of every edge, along its
 /// direction as it lies in the shape (its orientation counted); 10 % of the edge's length, at most 5 % of the
 /// shape's size. Every face: its normal as a vector from its parametric center (its orientation counted),
+/// An arrow's head: a cone of 8 lines from its tip to the circle at its base.
+static void addArrowHead(BRep_Builder& builder, TopoDS_Compound& arrows, const gp_Pnt& tip, const gp_Ax2& base, double radius) {
+    for (int k = 0; k < 8; ++k) {
+        const double angle = 2 * M_PI * k / 8;
+        const gp_Pnt rim = base.Location()
+                               .Translated(gp_Vec(base.XDirection()) * radius * std::cos(angle))
+                               .Translated(gp_Vec(base.YDirection()) * radius * std::sin(angle));
+        builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
+    }
+    builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(base, radius)).Shape());
+}
+
 /// 10 % of the shape's size long.
 TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
     TopoDS_Compound arrows;
@@ -1257,14 +1094,7 @@ TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
             const double headLength = std::min(0.1 * length, 0.05 * size);
             const double headRadius = 0.175 * headLength;
             const gp_Ax2 axis(tip.Translated(-gp_Vec(dir) * headLength), dir);
-            for (int k = 0; k < 8; ++k) {
-                const double angle = 2 * M_PI * k / 8;
-                const gp_Pnt rim = axis.Location()
-                                       .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
-                                       .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
-                builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
-            }
-            builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
+            addArrowHead(builder, arrows, tip, axis, headRadius);
         } catch (const Standard_Failure&) {
         }
     }
@@ -1286,14 +1116,7 @@ TopoDS_Shape edgeArrows(const TopoDS_Shape& shape) {
             builder.Add(arrows, BRepBuilderAPI_MakeEdge(from, tip).Shape());
             const double headLength = 0.2 * length, headRadius = 0.175 * headLength;
             const gp_Ax2 axis(tip.Translated(-gp_Vec(n) * headLength), n);
-            for (int k = 0; k < 8; ++k) {
-                const double angle = 2 * M_PI * k / 8;
-                const gp_Pnt rim = axis.Location()
-                                       .Translated(gp_Vec(axis.XDirection()) * headRadius * std::cos(angle))
-                                       .Translated(gp_Vec(axis.YDirection()) * headRadius * std::sin(angle));
-                builder.Add(arrows, BRepBuilderAPI_MakeEdge(tip, rim).Shape());
-            }
-            builder.Add(arrows, BRepBuilderAPI_MakeEdge(gp_Circ(axis, headRadius)).Shape());
+            addArrowHead(builder, arrows, tip, axis, headRadius);
         } catch (const Standard_Failure&) {
         }
     }
@@ -2489,7 +2312,6 @@ void MainWindow::buildShortcutRegistry() {
     myShortcuts.push_back({"panel/cancel", panel, "Cancel", QKeySequence(Qt::Key_Escape), nullptr, kRolePanelCancel});
 }
 
-/// A toolbar button's key in the preferences: its menu entry's, else its toolbar's.
 // Default toolbar labels (the user's own, as short as possible); Preferences > Toolbar labels
 // replaces them. Keys: the shortcut registry's ids (menu/<menu>/<entry>).
 static const std::map<QString, QString>& defaultToolbarLabels() {
@@ -7117,66 +6939,9 @@ void MainWindow::finishOperation(bool accept) {
         clearOpResult();
     myInPlace.clear();
     myInPlaceCopies.Nullify();
-    // Delete tools (Split, Cut): whole objects deleted, sub-shapes removed from their objects (one left empty:
-    // deleted); not an object the operation just changed in place, not a locked one.
-    if (accept && myOpPanel && myOpPanel->hasOption("deleteTools") && myOpPanel->option("deleteTools")) {
-        std::vector<TopoDS_Shape> tools;
-        for (const TopoDS_Shape& t : myOpPanel->shapes("tools")) {
-            Part* whole = wholePartOf(t);
-            if (whole && (changed.count(whole->id) || isLocked(whole))) continue;
-            tools.push_back(t);
-        }
-        myInPlaceDeleted.clear();
-        removeSources(tools, nullptr);
-        myInPlace.erase(std::remove_if(myInPlace.begin(), myInPlace.end(),
-                                       [this](const auto& e) { return isLocked(e.first); }),
-                        myInPlace.end());
-        myInPlaceDeleted.erase(std::remove_if(myInPlaceDeleted.begin(), myInPlaceDeleted.end(),
-                                              [this](Part* d) { return isLocked(d); }),
-                               myInPlaceDeleted.end());
-        for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
-        for (const auto& [part, shape] : myInPlace) {
-            changed.insert(part->id);
-            reshaped.insert(part->id);
-        }
-        if (!myInPlace.empty() || !myInPlaceDeleted.empty()) applyInPlace();
-        myInPlace.clear();
-    }
-    // Hide parents (issue 234): the sources that stay (a new object made) hidden in the active view.
-    if (accept && !myRemakeEdited && !myQuietRemake && myOpPanel && myOpPanel->hasOption("hideParents") && myOpPanel->option("hideParents") &&
-        (!myOpPanel->hasOption("copy") || myOpPanel->option("copy"))) {
-        const QString field = myOpPanel->mainFieldName().isEmpty() ? QString("shapes") : myOpPanel->mainFieldName();
-        for (const TopoDS_Shape& s : myOpPanel->shapes(field)) {
-            int index = 0;
-            Part* source = wholePartOf(s);
-            if (!source) source = subShapeOwner(s, index);
-            if (source && !source->ghost && !changed.count(source->id)) setPartVisible(source, false);
-        }
-    }
-    // Delete parents: the same objects (whole, also when only sub-shapes of them were given) deleted;
-    // not one changed in place, not a locked one.
-    if (accept && !myRemakeEdited && !myQuietRemake && myOpPanel && myOpPanel->hasOption("deleteParents") &&
-        myOpPanel->option("deleteParents") && (!myOpPanel->hasOption("copy") || myOpPanel->option("copy"))) {
-        const QString field = myOpPanel->mainFieldName().isEmpty() ? QString("shapes") : myOpPanel->mainFieldName();
-        std::vector<TopoDS_Shape> parents;
-        std::set<int> seen;
-        for (const TopoDS_Shape& s : myOpPanel->shapes(field)) {
-            int index = 0;
-            Part* source = wholePartOf(s);
-            if (!source) source = subShapeOwner(s, index);
-            if (!source || source->ghost || changed.count(source->id) || isLocked(source) || !seen.insert(source->id).second)
-                continue;
-            parents.push_back(source->shape);
-        }
-        if (!parents.empty()) {
-            myInPlace.clear();
-            myInPlaceDeleted.clear();
-            removeSources(parents, nullptr);
-            for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
-            if (!myInPlace.empty() || !myInPlaceDeleted.empty()) applyInPlace();
-            myInPlace.clear();
-            myInPlaceDeleted.clear();
-        }
+    if (accept) {  // its options: Delete tools, Hide parents, Delete parents
+        deleteOperationTools(changed, reshaped, deletedRefs);
+        hideOrDeleteParents(changed, deletedRefs);
     }
     if (myGrabbing) {
         myGrabbing = false;
@@ -7216,108 +6981,7 @@ void MainWindow::finishOperation(bool accept) {
         for (const auto& up : myParts)
             if (up->id == id) part = up.get();
         if (!part || isPartPiece(part) || part->kind == PrimKind::PartFile) continue;  // (a Part only moves)
-        const qint64 old = part->uid;
-        const qint64 fresh = newUid();
-        // The tools' chain (made from the source, leading to a tool): stays on the ghost.
-        const std::set<qint64> below = descendantsOf(old);
-        std::set<qint64> chain;
-        {
-            std::vector<qint64> todo;
-            for (qint64 t : record.inputs)
-                if (t != old && below.count(t)) todo.push_back(t);
-            while (!todo.empty()) {
-                const qint64 u = todo.back();
-                todo.pop_back();
-                if (!chain.insert(u).second) continue;
-                if (const Part* p = partByUid(u)) {
-                    std::vector<qint64> up(p->parents.begin(), p->parents.end());
-                    const QJsonObject in = p->remake["inputs"].toObject();
-                    for (auto f = in.begin(); f != in.end(); ++f)
-                        for (const QJsonValue& v : f.value().toArray()) up.push_back(v.toObject()["uid"].toInteger());
-                    for (qint64 w : up)
-                        if (below.count(w)) todo.push_back(w);
-                }
-            }
-        }
-        // The others made from the source: now made from the new object.
-        for (const auto& up : myParts) {
-            Part* c = up.get();
-            if (c == part || chain.count(c->uid)) continue;
-            // What this very operation made (Detach's piece...) is made from the state before: it stays on the
-            // ghost (on the new object, a second Detach made it out of date and Update took other faces).
-            if (!before.count(c->id)) continue;
-            bool touched = false;
-            for (qint64& u : c->parents)
-                if (u == old) u = fresh, touched = true;
-            QJsonObject in = c->remake["inputs"].toObject();
-            for (auto f = in.begin(); f != in.end(); ++f) {
-                QJsonArray refs = f.value().toArray();
-                for (int k = 0; k < refs.size(); ++k) {
-                    QJsonObject ref = refs[k].toObject();
-                    if (ref["uid"].toInteger() == old) ref["uid"] = fresh, touched = true;
-                    refs[k] = ref;
-                }
-                f.value() = refs;
-            }
-            if (touched && c->hasRemake()) c->remake["inputs"] = in;
-        }
-        // The new object (its recipe: the operation on the source, now the ghost).
-        QJsonObject r = record.remake;
-        r["inPlace"] = true;
-        r["self"] = old;  // the input that is its state before: what it does to it is the result
-        std::vector<qint64> parents;
-        for (qint64 u : liveParents(record.inputs))
-            if (u != fresh) parents.push_back(u);
-        refreshGeometry(part, [part, r, fresh, parents] {
-            part->uid = fresh;
-            part->remake = r;
-            part->parents = parents;
-            part->stale = false;
-            part->remakeError.clear();
-        });
-        // The ghost: the source as it was (its own copy of the geometry), just before it in the tree.
-        auto ghost = std::make_unique<Part>(g);
-        ghost->id = 0;
-        ghost->uid = old;
-        ghost->stale = false;
-        ghost->remakeError.clear();
-        try {
-            BRepBuilderAPI_Copy copy(g.geometry);
-            if (copy.IsDone()) {
-                const PrimKind kind = ghost->kind;
-                ghost->setShape(copy.Shape());
-                ghost->kind = kind;
-            }
-        } catch (const Standard_Failure&) {
-        }
-        QTreeWidgetItem* place = itemFor(part);
-        QTreeWidgetItem* folder = place ? place->parent() : nullptr;
-        Part* made = nullptr;
-        {
-            const QScopedValueRollback keep(myKeepLooks, true);
-            QTreeWidgetItem* it = insertPart(std::move(ghost), folder);
-            made = partOf(it);
-            if (place && it) {  // just before the object
-                QSignalBlocker block(myTree);
-                QTreeWidgetItem* host = it->parent();
-                if (host) host->removeChild(it); else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
-                if (folder) folder->insertChild(folder->indexOfChild(place), it);
-                else myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(place), it);
-            }
-        }
-        if (made) makeGhost(made);
-        // The journal: the object changed is the new one.
-        if (!myJournal.isEmpty()) {
-            QJsonObject last = myJournal.last().toObject();
-            QJsonArray changedRefs = last["changed"].toArray();
-            for (int k = 0; k < changedRefs.size(); ++k) {
-                QJsonObject ref = changedRefs[k].toObject();
-                if (ref["uid"].toInteger() == old) ref["uid"] = fresh;
-                changedRefs[k] = ref;
-            }
-            last["changed"] = changedRefs;
-            myJournal[myJournal.size() - 1] = last;
-        }
+        takeRemakeInPlace(part, g, record, before);
     }
     if (myRemakeEdited) {
         myRemakeEdited = 0;
@@ -7376,6 +7040,180 @@ void MainWindow::finishOperation(bool accept) {
     if (accept) myNextUndoLabel = myOpTitle;  // "Undo Translation"...
     endUndoGroup();
     myNextUndoLabel.clear();
+}
+
+/// Delete tools (Split, Cut), on OK: whole objects deleted, sub-shapes removed from their objects (one left empty:
+/// deleted); not an object the operation just changed in place, not a locked one.
+void MainWindow::deleteOperationTools(std::set<int>& changed, std::set<int>& reshaped, QJsonArray& deletedRefs) {
+    if (!myOpPanel || !myOpPanel->hasOption("deleteTools") || !myOpPanel->option("deleteTools")) return;
+    std::vector<TopoDS_Shape> tools;
+    for (const TopoDS_Shape& t : myOpPanel->shapes("tools")) {
+        Part* whole = wholePartOf(t);
+        if (whole && (changed.count(whole->id) || isLocked(whole))) continue;
+        tools.push_back(t);
+    }
+    myInPlaceDeleted.clear();
+    removeSources(tools, nullptr);
+    myInPlace.erase(std::remove_if(myInPlace.begin(), myInPlace.end(), [this](const auto& e) { return isLocked(e.first); }),
+                    myInPlace.end());
+    myInPlaceDeleted.erase(std::remove_if(myInPlaceDeleted.begin(), myInPlaceDeleted.end(), [this](Part* d) { return isLocked(d); }),
+                           myInPlaceDeleted.end());
+    for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
+    for (const auto& [part, shape] : myInPlace) {
+        changed.insert(part->id);
+        reshaped.insert(part->id);
+    }
+    if (!myInPlace.empty() || !myInPlaceDeleted.empty()) applyInPlace();
+    myInPlace.clear();
+}
+
+/// The objects the operation's main inputs come from (whole, also when only sub-shapes of them were given), once
+/// each, ghosts left out.
+std::vector<Part*> MainWindow::operationSources() {
+    std::vector<Part*> sources;
+    const QString field = myOpPanel->mainFieldName().isEmpty() ? QString("shapes") : myOpPanel->mainFieldName();
+    for (const TopoDS_Shape& s : myOpPanel->shapes(field)) {
+        int index = 0;
+        Part* source = wholePartOf(s);
+        if (!source) source = subShapeOwner(s, index);
+        if (source && !source->ghost && std::find(sources.begin(), sources.end(), source) == sources.end()) sources.push_back(source);
+    }
+    return sources;
+}
+
+/// Hide parents (issue 234) / Delete parents, on OK: the sources that stay (a new object made: Make a copy, where it
+/// is an option) hidden in the active view, or deleted; not one changed in place, nor deleted when locked.
+void MainWindow::hideOrDeleteParents(const std::set<int>& changed, QJsonArray& deletedRefs) {
+    if (myRemakeEdited || myQuietRemake || !myOpPanel || (myOpPanel->hasOption("copy") && !myOpPanel->option("copy"))) return;
+    const auto checked = [this](const char* option) { return myOpPanel->hasOption(option) && myOpPanel->option(option); };
+    const bool hide = checked("hideParents"), remove = checked("deleteParents");
+    if (!hide && !remove) return;
+    std::vector<TopoDS_Shape> parents;
+    for (Part* source : operationSources()) {
+        if (changed.count(source->id)) continue;
+        if (hide) setPartVisible(source, false);
+        if (remove && !isLocked(source)) parents.push_back(source->shape);
+    }
+    if (parents.empty()) return;
+    myInPlace.clear();
+    myInPlaceDeleted.clear();
+    removeSources(parents, nullptr);
+    for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
+    if (!myInPlace.empty() || !myInPlaceDeleted.empty()) applyInPlace();
+    myInPlace.clear();
+    myInPlaceDeleted.clear();
+}
+
+/// Parametric, in place: `part` becomes a new object (a new uid) taking the source's place (its name, folder, looks),
+/// its recipe the operation on the source; the source as it was (`was`) becomes a ghost keeping its uid, just before
+/// it in the tree. What was made from the source follows the new object, except the operation's own tools and what
+/// lies between them and the source (an edge through its corners splitting it): they stay on the ghost, made from it
+/// (no loop); and what this operation made (`existing`: the objects there before it).
+void MainWindow::takeRemakeInPlace(Part* part, const Part& was, const OpRecord& record, const std::set<int>& existing) {
+    const Part& g = was;
+    const std::set<int>& before = existing;
+    const qint64 old = part->uid;
+    const qint64 fresh = newUid();
+    // The tools' chain (made from the source, leading to a tool): stays on the ghost.
+    const std::set<qint64> below = descendantsOf(old);
+    std::set<qint64> chain;
+    {
+        std::vector<qint64> todo;
+        for (qint64 t : record.inputs)
+            if (t != old && below.count(t)) todo.push_back(t);
+        while (!todo.empty()) {
+            const qint64 u = todo.back();
+            todo.pop_back();
+            if (!chain.insert(u).second) continue;
+            if (const Part* p = partByUid(u)) {
+                std::vector<qint64> up(p->parents.begin(), p->parents.end());
+                const QJsonObject in = p->remake["inputs"].toObject();
+                for (auto f = in.begin(); f != in.end(); ++f)
+                    for (const QJsonValue& v : f.value().toArray()) up.push_back(v.toObject()["uid"].toInteger());
+                for (qint64 w : up)
+                    if (below.count(w)) todo.push_back(w);
+            }
+        }
+    }
+    // The others made from the source: now made from the new object.
+    for (const auto& up : myParts) {
+        Part* c = up.get();
+        if (c == part || chain.count(c->uid)) continue;
+        // What this very operation made (Detach's piece...) is made from the state before: it stays on the
+        // ghost (on the new object, a second Detach made it out of date and Update took other faces).
+        if (!before.count(c->id)) continue;
+        bool touched = false;
+        for (qint64& u : c->parents)
+            if (u == old) u = fresh, touched = true;
+        QJsonObject in = c->remake["inputs"].toObject();
+        for (auto f = in.begin(); f != in.end(); ++f) {
+            QJsonArray refs = f.value().toArray();
+            for (int k = 0; k < refs.size(); ++k) {
+                QJsonObject ref = refs[k].toObject();
+                if (ref["uid"].toInteger() == old) ref["uid"] = fresh, touched = true;
+                refs[k] = ref;
+            }
+            f.value() = refs;
+        }
+        if (touched && c->hasRemake()) c->remake["inputs"] = in;
+    }
+    // The new object (its recipe: the operation on the source, now the ghost).
+    QJsonObject r = record.remake;
+    r["inPlace"] = true;
+    r["self"] = old;  // the input that is its state before: what it does to it is the result
+    std::vector<qint64> parents;
+    for (qint64 u : liveParents(record.inputs))
+        if (u != fresh) parents.push_back(u);
+    refreshGeometry(part, [part, r, fresh, parents] {
+        part->uid = fresh;
+        part->remake = r;
+        part->parents = parents;
+        part->stale = false;
+        part->remakeError.clear();
+    });
+    // The ghost: the source as it was (its own copy of the geometry), just before it in the tree.
+    auto ghost = std::make_unique<Part>(g);
+    ghost->id = 0;
+    ghost->uid = old;
+    ghost->stale = false;
+    ghost->remakeError.clear();
+    try {
+        BRepBuilderAPI_Copy copy(g.geometry);
+        if (copy.IsDone()) {
+            const PrimKind kind = ghost->kind;
+            ghost->setShape(copy.Shape());
+            ghost->kind = kind;
+        }
+    } catch (const Standard_Failure&) {
+    }
+    QTreeWidgetItem* place = itemFor(part);
+    QTreeWidgetItem* folder = place ? place->parent() : nullptr;
+    Part* made = nullptr;
+    {
+        const QScopedValueRollback keep(myKeepLooks, true);
+        QTreeWidgetItem* it = insertPart(std::move(ghost), folder);
+        made = partOf(it);
+        if (place && it) {  // just before the object
+            QSignalBlocker block(myTree);
+            QTreeWidgetItem* host = it->parent();
+            if (host) host->removeChild(it); else myTree->takeTopLevelItem(myTree->indexOfTopLevelItem(it));
+            if (folder) folder->insertChild(folder->indexOfChild(place), it);
+            else myTree->insertTopLevelItem(myTree->indexOfTopLevelItem(place), it);
+        }
+    }
+    if (made) makeGhost(made);
+    // The journal: the object changed is the new one.
+    if (!myJournal.isEmpty()) {
+        QJsonObject last = myJournal.last().toObject();
+        QJsonArray changedRefs = last["changed"].toArray();
+        for (int k = 0; k < changedRefs.size(); ++k) {
+            QJsonObject ref = changedRefs[k].toObject();
+            if (ref["uid"].toInteger() == old) ref["uid"] = fresh;
+            changedRefs[k] = ref;
+        }
+        last["changed"] = changedRefs;
+        myJournal[myJournal.size() - 1] = last;
+    }
 }
 
 MainWindow::~MainWindow() {
@@ -7580,15 +7418,7 @@ void MainWindow::tryStartMouseMode() {
         myGrabPathRow = row;
         myPathNodesAtGrab = myPathNodes;
         myGrabNormal = gp::DZ();
-        myGrabAxis = -1;
-        myGrabRotation = myGrabExtrude = myGrabScale = myGrabIso = false;
-        myGrabStarted = false;
-        myGrabHasAngle = false;
-        myGrabPassClick = false;
-        myGrabStartValues = myOpPanel->values();
-        myGrabbing = true;
-        myViewer->context()->ClearDetected(Standard_True);
-        scheduleKeyHints();
+        beginGrab(false, false, false, false);
         return;
     }
     if (op == Op::CutPlane) {  // the shift: the plane goes where the cursor is, along its normal
@@ -7596,15 +7426,7 @@ void MainWindow::tryStartMouseMode() {
         double half = 0;
         if (!cutPlaneStart(myOpPanel->shape("plane"), myOpPanel->shape("point"), myGrabCenter, frame, half)) return;
         myGrabNormal = frame.Direction();
-        myGrabAxis = -1;
-        myGrabRotation = myGrabExtrude = myGrabScale = myGrabIso = false;
-        myGrabStarted = false;
-        myGrabHasAngle = false;
-        myGrabPassClick = false;
-        myGrabStartValues = myOpPanel->values();
-        myGrabbing = true;
-        myViewer->context()->ClearDetected(Standard_True);
-        scheduleKeyHints();
+        beginGrab(false, false, false, false);
         return;
     }
     const auto shapes = myOpPanel->shapes(iso ? "faces" : "shapes");
@@ -7629,19 +7451,25 @@ void MainWindow::tryStartMouseMode() {
     double x0, y0, z0, x1, y1, z1;
     box.Get(x0, y0, z0, x1, y1, z1);
     myGrabCenter = gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    myGrabAxis = -1;
-    myGrabRotation = op == Op::Rotation || op == Op::Revolution;
-    myGrabExtrude = op == Op::Extrusion;
-    myGrabScale = op == Op::Scale;
-    myGrabIso = iso;
-    if (myGrabExtrude) {
+    if (op == Op::Extrusion) {
         myGrabNormal = gp::DZ();
         for (const TopoDS_Shape& s : shapes) {
             gp_Pnt origin;
             if (s.ShapeType() == TopAbs_FACE && build::faceNormal(s, nullptr, origin, myGrabNormal, nullptr)) break;
         }
     }
-    myGrabStarted = false;  // the start: the cursor's first move in the view
+    beginGrab(op == Op::Rotation || op == Op::Revolution, op == Op::Extrusion, op == Op::Scale, iso);
+}
+
+/// The mouse mode on: what it does (turns, extrudes, scales, iso-line), from the operation's values now; the cursor's
+/// first move in the view starts it.
+void MainWindow::beginGrab(bool rotation, bool extrude, bool scale, bool iso) {
+    myGrabAxis = -1;
+    myGrabRotation = rotation;
+    myGrabExtrude = extrude;
+    myGrabScale = scale;
+    myGrabIso = iso;
+    myGrabStarted = false;
     myGrabHasAngle = false;
     myGrabPassClick = false;
     myGrabStartValues = myOpPanel->values();
@@ -8783,12 +8611,6 @@ void MainWindow::updateVisibility() {
     const auto& ctx = myViewer->context();
     const std::vector<SubShape> selectedSubs = selectedSubShapes();  // before anything is erased
     QSignalBlocker block(myTree);
-    // Eyes and check marks: black (itself and every collection above it),
-    // dark gray (itself, but a collection above it is not), light gray (not itself).
-    auto state = [](bool own, bool above) {
-        return !own ? icons::EyeState::Hidden
-                    : above ? icons::EyeState::Visible : icons::EyeState::HiddenByParent;
-    };
     for (QTreeWidgetItem* c : collectionItems()) {  // a folder: its icons sum up what it holds (no state of its own)
         setIconIfNew(c, kColName, icons::folder());
         if (isLabel(c)) {
@@ -10930,12 +10752,11 @@ void MainWindow::updateOpNow() {
     clearOpMarks();
     const auto redraw = qScopeGuard([this] { myViewer->context()->UpdateCurrentViewer(); });
     // Several shapes processed one by one: one result each (into a collection).
-    myOpSeveral = (myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate || myOp == Op::Sweep ||
-                   myOp == Op::Offset || myOp == Op::Boundary ||
-                   myOp == Op::Helix ||
-                   myOp == Op::Projection || myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation ||
-                   myOp == Op::MoveTo || myOp == Op::Explode) &&
-                      p->shapes("shapes").size() > 1 ||
+    myOpSeveral = ((myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate || myOp == Op::Sweep ||
+                    myOp == Op::Offset || myOp == Op::Boundary || myOp == Op::Helix || myOp == Op::Projection ||
+                    myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo ||
+                    myOp == Op::Explode) &&
+                   p->shapes("shapes").size() > 1) ||
                   (myOp == Op::Plane && p->currentTab() == 1 && p->shapes("faces").size() > 1);
     myInPlace.clear();
     myInPlaceDeleted.clear();
@@ -11309,6 +11130,8 @@ void MainWindow::updateOpNow() {
         case Op::MoveTo:
             if (!computeOpTranslation(oc)) return;
             break;
+        default:  // (instant operations, Triangulate: handled above)
+            break;
     }
     // Wire / shell / compsolid: how many pieces the inputs gave.
     if ((myOp == Op::Wire && tab == 0) || myOp == Op::Shell || myOp == Op::CompSolid) {
@@ -11550,19 +11373,7 @@ void MainWindow::updateTransformOp() {
     p->setStatus(error.isEmpty() ? need : error, !error.isEmpty());
 }
 
-PrimKind MainWindow::kindFor(const TopoDS_Shape& shape) {
-    DLOG_SLOW("MainWindow::kindFor");
-    switch (shape.ShapeType()) {
-        case TopAbs_VERTEX: return PrimKind::Point;
-        case TopAbs_EDGE: return PrimKind::Edge;
-        case TopAbs_WIRE: return PrimKind::Wire;
-        case TopAbs_FACE: return PrimKind::Face;
-        case TopAbs_SHELL: return PrimKind::Shell;
-        case TopAbs_SOLID: return PrimKind::Solid;
-        case TopAbs_COMPSOLID: return PrimKind::CompSolid;
-        default: return PrimKind::Compound;
-    }
-}
+PrimKind MainWindow::kindFor(const TopoDS_Shape& shape) { return prim::kindOfShape(shape.ShapeType()); }
 
 /// Deferred: Qt restores a tree selection changed from within its own selection
 /// signal (and while the mouse button is down), so the selection is emptied once
@@ -13554,7 +13365,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         });
     // The active 3D view: the last one clicked, scrolled or focused.
     if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::Wheel ||
-        event->type() == QEvent::FocusIn)
+        event->type() == QEvent::FocusIn) {
         if (auto* view = qobject_cast<Viewer*>(watched)) {
             setActiveView(view);
         } else if (event->type() == QEvent::MouseButtonPress) {
@@ -13566,6 +13377,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
                     break;
                 }
         }
+    }
     // Undo / redo also work while a numeric field has the focus: the field must
     // not take Ctrl+Z for its own text (it is then handled by the Edit actions).
     if (event->type() == QEvent::ShortcutOverride) {
@@ -14310,22 +14122,6 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
         const double modelMeters = myUnitMeters ? 1.0 : 0.001;
         const double scale = c.units == 1 ? modelMeters / 0.001 : c.units == 2 ? modelMeters : 1.0;
         meshexport::Report r;
-        // The faces are meshed in other threads; this one shows the progress and
-        // keeps the window alive, and Cancel stops the export.
-        QProgressDialog progress(QString("Meshing %1...").arg(label), "Cancel", 0, 0, this);
-        progress.setWindowModality(Qt::WindowModal);
-        progress.setMinimumDuration(400);
-        progress.setAutoClose(false);
-        progress.setAutoReset(false);
-        QApplication::restoreOverrideCursor();
-        auto onProgress = [&](int done, int faces, std::size_t triangles) {
-            progress.setMaximum(std::max(1, faces));
-            progress.setValue(done);
-            progress.setLabelText(QString("Meshing %1: %2 / %3 faces, %4 triangles")
-                                      .arg(label).arg(done).arg(faces).arg(qulonglong(triangles)));
-            QApplication::processEvents();
-            return !progress.wasCanceled();
-        };
         // Each object meshed in Cadeos (Mesh menu): its mesh as it is (what is seen is what is
         // written); the others meshed with the export's settings (like Triangulate).
         meshexport::Triangles triangles;
@@ -14346,8 +14142,6 @@ void MainWindow::writeExportItem(const QString& givenPath, int format, const Exp
         }
         for (const QString& f : failed) r.warnings << f;
         if (ok && r.needles > 0) r.warnings << QString("%1 needle-like triangle(s) (nearly no area)").arg(r.needles);
-        progress.close();
-        QApplication::setOverrideCursor(Qt::WaitCursor);
         if (ok && r.openEdges > 0) report.holes << QString("%1: %2 open triangle edges").arg(label).arg(r.openEdges);
         for (const QString& w : r.warnings) report.meshWarnings << QString("%1: %2").arg(label, w);
         dlog::write("export", QString("%1: %2 triangles, %3 degenerate dropped, %4 open edges")
@@ -15938,7 +15732,6 @@ void MainWindow::updateInfo() {
         if (std::abs(v) < 1e-12) v = 0;
         return QString::number(v, 'g', 10);
     };
-    auto xyz = [&](const gp_XYZ& c) { return QString("%1, %2, %3").arg(num(c.X()), num(c.Y()), num(c.Z())); };
     // A vector's components one per line ("X 1", "Y 0"...; `prefix`: "D" for DX, DY, DZ).
     auto lines3 = [&](const gp_XYZ& c, const QString& prefix) {
         return QString("<span class='g'>%1X</span> %2<br><span class='g'>%1Y</span> %3<br><span class='g'>%1Z</span> %4")
@@ -16098,7 +15891,6 @@ void MainWindow::updateKeyHints() {
     }
     using T = SketchTool;
     const int tab = myOpPanel ? myOpPanel->currentTab() : -1;
-    const bool left = !myViewer || myViewer->leftDragSelects();  // left drag selects (else right drag)
     if (myPolygonSelecting) {
         h << (mySketching ? "Right click: vertex" : "Click: vertex") << (mySketching ? "Release: close" : "Release right: close");
     } else if (mySketching) {
@@ -16964,6 +16756,8 @@ void MainWindow::dragSketch(const QPoint& pixel) {
                 for (size_t k = 0; k < e.points.size() && k < before.points.size(); ++k)
                     e.points[k] = before.points[k].Translated(delta);
             }
+            break;
+        default:  // (a handle: dragged elsewhere)
             break;
     }
     // A path: a node carries its handles; a handle of a smooth node turns the other one (kept as long), of a
@@ -18556,7 +18350,6 @@ void MainWindow::refreshGhostTree() {
     if (myStatusTimer) myStatusTimer->start();  // (the number of ghosts: in the status bar, issue 209; never the
                                                 // Journal again: a hovered link's marks would go at once)
     if (!myTree) return;
-    const bool show = myGhostsButton && myGhostsButton->isChecked();
     QSignalBlocker block(myTree);
     for (const auto& up : myParts) {
         QTreeWidgetItem* it = itemFor(up.get());
@@ -18868,7 +18661,7 @@ bool edgeToSketchElement(const sketch::Sketch& s, const TopoDS_Edge& edge, sketc
         const double t0 = curve.FirstParameter(), t1 = curve.LastParameter();
         std::vector<gp_Pnt> samples;
         for (int k = 0; k <= 24; ++k) samples.push_back(curve.Value(t0 + (t1 - t0) * k / 24));
-        const gp_Pnt first = samples.front(), middle = samples[12], last = samples.back();
+        const gp_Pnt first = samples.front(), last = samples.back();
         double size = 0;
         for (const gp_Pnt& q : samples) size = std::max(size, q.Distance(first));
         const double tolerance = std::max(1e-7, 1e-6 * size);

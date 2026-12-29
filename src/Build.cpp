@@ -1821,7 +1821,7 @@ TopoDS_Shape fitSurface(const std::vector<gp_Pnt>& points, int grid, double tole
         int smallest = 0;
         for (int k = 1; k < 3; ++k)
             if (m[k][k] < m[smallest][smallest]) smallest = k;
-        const int ax1 = (smallest + 1) % 3, ax2 = (smallest + 2) % 3;
+        const int ax1 = (smallest + 1) % 3;
         const gp_Vec normal(e[0][smallest], e[1][smallest], e[2][smallest]), xdir(e[0][ax1], e[1][ax1], e[2][ax1]);
         const gp_Vec ydir = normal.Crossed(xdir);
         // In the plane's coordinates: (x, y) and the height h.

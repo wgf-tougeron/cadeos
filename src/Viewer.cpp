@@ -1638,6 +1638,8 @@ void Viewer::mouseMoveEvent(QMouseEvent* e) {
         case Mode::PendingCtrlClick:
         case Mode::PendingRightClick:
             break;
+        default:  // (a label: dragged elsewhere)
+            break;
     }
     myLastPos = p;
 }
@@ -2129,8 +2131,6 @@ bool Viewer::probeModelAt(const QPoint& pixel, gp_Pnt& point, bool verbose) {
     return best.found;
 }
 
-/// The polyline of an edge for the probe: its display polygon when there is one
-/// (on a face's triangulation, or 3D), otherwise a discretization (cached).
 /// The objects shown but not active (nothing can pick them) under a pixel,
 /// nearest first: their faces hit by the ray through it, their edges and
 /// vertices within the snap distance on screen.

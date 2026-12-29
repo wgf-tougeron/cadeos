@@ -412,6 +412,13 @@ private:
     static const std::map<Op, QString>& opTitles();
     // --- Agents (MainWindowAgent.cpp): the MCP server's tools ---
     void setupAgentServer();
+    void addAgentReadingTools();
+    void addAgentWorkTools();
+    void addAgentDisplayTools();
+    void addAgentSketchTools();
+    void addAgentFilesTools();
+    bool agentRefused(QString& error) const;
+    Viewer* agentView(const QJsonObject& args, QString& error);
     /// The journal entries leading to these objects' state (indices, in order): the
     /// entries that made or changed them, back through what they were made from.
     std::vector<int> historyOf(std::set<qint64> uids) const;
@@ -1020,6 +1027,10 @@ private:
     /// Closes the open operation panel. accept (OK, a click elsewhere, another
     /// operation...): its result is kept / created; otherwise (Cancel, Esc) it
     /// is dropped (a transformation goes back to the start).
+    void deleteOperationTools(std::set<int>& changed, std::set<int>& reshaped, QJsonArray& deletedRefs);
+    std::vector<Part*> operationSources();
+    void hideOrDeleteParents(const std::set<int>& changed, QJsonArray& deletedRefs);
+    void takeRemakeInPlace(Part* part, const Part& was, const OpRecord& record, const std::set<int>& existing);
     void finishOperation(bool accept = true);
     QWidget* myPanelBox = nullptr;  // the panel with its OK / Cancel buttons
     bool transformInProgress() const;  // the open transformation has moved its objects
@@ -1068,6 +1079,7 @@ private:
     /// scale) starts by itself once its shapes (and a revolution's axis) are given:
     /// at the start, after OK & Continue; a click (or Return) validates it, a typed
     /// value stops it; it follows the cursor only inside the view.
+    void beginGrab(bool rotation, bool extrude, bool scale, bool iso);
     void tryStartMouseMode();
     bool myMouseModeDone = false;  // validated / stopped: not again before OK & Continue
     bool myMouseModeWanted = false;  // asked for by G (issue 224): the mouse mode may start

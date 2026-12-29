@@ -629,7 +629,7 @@ bool MainWindow::solveMatesFor(Part* dragged, std::map<int, gp_Trsf>& placements
                 m.a >= int(parts.size()) || m.b >= int(parts.size()) ||
                 !samePlacement(start[size_t(m.a)].Inverted() * start[size_t(m.b)], m.rel))
                 continue;
-            for (const auto [it, by] : {std::pair{m.b, m.a}, std::pair{m.a, m.b}}) {
+            for (const auto& [it, by] : {std::pair{m.b, m.a}, std::pair{m.a, m.b}}) {
                 if (uses[size_t(it)] != 1 || fixed[size_t(it)] || parts[size_t(it)] == dragged) continue;
                 followers.emplace_back(parts[size_t(it)], parts[size_t(by)]);
                 std::vector<int> order;

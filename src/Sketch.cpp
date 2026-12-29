@@ -1515,7 +1515,6 @@ bool mergeSplines(Sketch& s, int a, int b, QString* error) {
 
 void removeElement(Sketch& s, int index) {
     if (index < 0 || index >= int(s.elements.size())) return;
-    using C = Constraint::Type;
     std::vector<Constraint> kept;
     for (Constraint c : s.constraints) {
         const bool single = arity(c.type) == 1;
