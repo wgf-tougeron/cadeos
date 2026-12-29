@@ -1424,12 +1424,12 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         scheduleKeyHints();
         return true;
     }
-    // Esc = Cancel, once confirmed (Esc or Return again: cancelled; No: it stays open).
+    // Esc = Cancel, once confirmed (Return: cancelled; Esc again or No: it stays open).
     if (myPanel && event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
         !QApplication::activeModalWidget() && QApplication::activeWindow() == this) {
         QMessageBox box(QMessageBox::Question, "Cancel", "Cancel " + myOpTitle + "?", QMessageBox::Yes | QMessageBox::No, this);
         box.setDefaultButton(QMessageBox::Yes);
-        box.setEscapeButton(QMessageBox::Yes);
+        box.setEscapeButton(QMessageBox::No);
         if (box.exec() == QMessageBox::Yes && myPanel) finishOperation(false);
         return true;
     }
