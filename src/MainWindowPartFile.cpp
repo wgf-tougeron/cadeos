@@ -317,6 +317,7 @@ std::unique_ptr<Part> MainWindow::partFileCopy(const Part& from, int view) {
                          p->hiddenSolids, p->dashedEdges) = keep;
                 p->kind = kind;
                 p->setPlacement(placement);
+                p->meshDeflection = from.meshDeflection;  // (its mesh copied: not made again for the drawings)
             }
         } catch (const Standard_Failure&) {
         }
