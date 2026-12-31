@@ -2574,6 +2574,10 @@ QImage icon(Icon which) {
             return handDrawn(iconpixels::kRebuild);
         case Icon::Match:
             return handDrawn(iconpixels::kMatch);
+        case Icon::TrimSurfaces:
+            return handDrawn(iconpixels::kTrimSurfaces);
+        case Icon::FaceFillet:
+            return handDrawn(iconpixels::kFaceFillet);
         case Icon::Ruled:  // drawn by hand (tools/png_to_icon_pixels.py)
             return handDrawn(iconpixels::kRuled);
         case Icon::Blend:  // drawn by hand (tools/png_to_icon_pixels.py)

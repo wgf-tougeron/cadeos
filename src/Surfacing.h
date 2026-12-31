@@ -85,4 +85,23 @@ TopoDS_Shape matchSurface(const TopoDS_Shape& object, const TopoDS_Shape& face, 
                           const TopoDS_Shape& targetEdge, const TopoDS_Shape& targetFace, int continuity, double reach,
                           QString* report, QString* error);
 
+/// Two surfaces (faces or shells) cut by each other, a side of each kept (by default the side the other
+/// one's normal points to; flip: the other side), the pieces kept sewn into one shell.
+TopoDS_Shape trim(const TopoDS_Shape& first, const TopoDS_Shape& second, bool flipFirst, bool flipSecond,
+                  QString* error);
+
+/// A fillet between two surfaces that need not touch: a ball of the radius rolling on both, on the side
+/// of each towards the other (flip: the other side). Its section: 0 circular, 1 curvature-continuous (G2,
+/// tension), 2 conic (rho). trimFaces: the two surfaces cut along the fillet and sewn with it (one shell);
+/// otherwise the fillet alone.
+struct FaceFilletSpec {
+    double radius = 1;
+    bool flipFirst = false, flipSecond = false;
+    int section = 0;
+    double rho = 0.5, tension = 1;
+    bool trimFaces = true;
+};
+TopoDS_Shape faceFillet(const TopoDS_Shape& first, const TopoDS_Shape& second, const FaceFilletSpec& spec,
+                        QString* warning, QString* error);
+
 }  // namespace surf

@@ -460,6 +460,8 @@ void MainWindow::createActions() {
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Deform)), "Deform face", this, [this] { startOp(Op::Deform); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::FitSurface)), "Fit surface", this, [this] { startOp(Op::FitSurface); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::ExtendFace)), "Extend face", this, [this] { startOp(Op::Extend); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::TrimSurfaces)), "Trim surfaces", this, [this] { startOp(Op::TrimSurfaces); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::FaceFillet)), "Face fillet", this, [this] { startOp(Op::FaceFillet); }));
 
     // --- Modify: the objects themselves change (in place) ---
     QMenu* modifyMenu = menuBar()->addMenu("&Modify");

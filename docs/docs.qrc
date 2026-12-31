@@ -258,5 +258,9 @@
     <file>images/match-surface.png</file>
     <file>images/rebuild-inputs.png</file>
     <file>images/rebuild.png</file>
+    <file>images/face-fillet-inputs.png</file>
+    <file>images/face-fillet.png</file>
+    <file>images/trim-surfaces-inputs.png</file>
+    <file>images/trim-surfaces.png</file>
   </qresource>
 </RCC>

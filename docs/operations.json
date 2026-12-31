@@ -9744,5 +9744,251 @@
     }
    }
   }
+ },
+ "Trim surfaces": {
+  "about": "Two surfaces (faces or shells) cut by each other, a side of each kept, the pieces sewn into one shell: the classic way to join surfaces that cross. By default each one keeps the side the other one's normal points to; The other side: the opposite.",
+  "tabs": {
+   "": {
+    "text": "Click the two surfaces, then flip their sides until the right pieces are kept.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": -1,
+       "y": -1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": -1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": -1,
+       "z": -1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": -1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": -1,
+       "z": 1
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$6",
+        "$7",
+        "$8",
+        "$9"
+       ]
+      }
+     },
+     {
+      "op": "Trim surfaces",
+      "inputs": {
+       "first": [
+        "$5"
+       ],
+       "second": [
+        "$10"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "Two crossing faces trimmed by each other.",
+    "fields": {
+     "first": "The first surface (a face, or a shell object).",
+     "second": "The second surface."
+    },
+    "values": {
+     "flipFirst": "Keep the other side of the first surface.",
+     "flipSecond": "Keep the other side of the second surface."
+    }
+   }
+  }
+ },
+ "Face fillet": {
+  "about": "A fillet between two surfaces, which need not touch nor share an edge: a ball of the radius rolling on both, on the side of each towards the other (The other side: flip). Its section: circular (the ball's), curvature-continuous (G2 with both surfaces: no kink in reflections; Tension) or conic (Rho). By default the surfaces are cut along it and sewn with it into one shell.",
+  "tabs": {
+   "": {
+    "text": "Click the two surfaces, give the radius.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 2
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 2
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$6",
+        "$7",
+        "$8",
+        "$9"
+       ]
+      }
+     },
+     {
+      "op": "Face fillet",
+      "inputs": {
+       "first": [
+        "$5"
+       ],
+       "second": [
+        "$10"
+       ]
+      },
+      "values": {
+       "radius": 0.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "Two faces at right angles filleted (radius 0.5), cut and sewn with the fillet.",
+    "fields": {
+     "first": "The first surface (a face, or a shell object).",
+     "second": "The second surface."
+    },
+    "values": {
+     "radius": "The ball's radius.",
+     "section": "Circular, curvature-continuous (G2) or conic.",
+     "rho": "The conic's fullness (0..1; 0.5: a parabola).",
+     "tension": "G2: how full the section is (1: natural).",
+     "flipFirst": "The ball on the other side of the first surface.",
+     "flipSecond": "The ball on the other side of the second surface.",
+     "trimFaces": "Cut the surfaces along the fillet and sew them with it (otherwise the fillet alone)."
+    }
+   }
+  }
  }
 }

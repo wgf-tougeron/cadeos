@@ -359,3 +359,32 @@ void MainWindow::setupOpLoftOutlines(OpSetup& os) {
     p->addNumber(-1, "widest", "Widest at (from the bottom, 0 to 1)", 0.45, 0, 1, 2, 0.05);
     p->addOption(-1, "closed", "Closed (a solid)", true);
 }
+
+/// two surfaces cut by each other, a side of each kept
+void MainWindow::setupOpTrimSurfaces(OpSetup& os) {  // TrimSurfaces
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, F{"first", "First", "click a face or a surface object", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
+        p->addField(-1, F{"second", "Second", "click the other one", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
+        p->addOption(-1, "flipFirst", "The other side of the first");
+        p->addOption(-1, "flipSecond", "The other side of the second");
+        break;
+    } while (false);
+}
+
+/// a ball rolling between two surfaces: its section circular, G2 or conic; the surfaces cut along it
+void MainWindow::setupOpFaceFillet(OpSetup& os) {  // FaceFillet
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, F{"first", "First", "click a face or a surface object", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
+        p->addField(-1, F{"second", "Second", "click the other one", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
+        p->addNumber(-1, "radius", "Radius", prim::baseSize() / 10, 0, 1e12, 6, prim::baseSize() / 50);
+        p->addChoice(-1, "section", "Section", {"Circular", "Curvature (G2)", "Conic"});
+        p->addNumber(-1, "rho", "Rho (conic)", 0.5, 0, 1, 4, 0.05);
+        p->addNumber(-1, "tension", "Tension (G2)", 1, 0, 1e6, 4, 0.1);
+        p->addOption(-1, "flipFirst", "The other side of the first");
+        p->addOption(-1, "flipSecond", "The other side of the second");
+        p->addOption(-1, "trimFaces", "Cut the surfaces along it (one shell)", true);
+        break;
+    } while (false);
+}

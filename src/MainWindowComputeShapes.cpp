@@ -675,3 +675,49 @@ bool MainWindow::computeOpLoftOutlines(OpCompute& oc) {  // LoftOutlines
     if (!oc.shape.IsNull()) oc.kind = kindFor(oc.shape);
     return true;
 }
+
+bool MainWindow::computeOpTrimSurfaces(OpCompute& oc) {  // TrimSurfaces
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
+    [[maybe_unused]] PrimKind& kind = oc.kind;
+    do {  // (break: computed)
+        baseName = "Trimmed";
+        if (p->shape("first").IsNull()) need = "Click the first surface.";
+        else if (p->shape("second").IsNull()) need = "Click the second surface.";
+        if (!need.isEmpty()) break;
+        shape = surf::trim(p->shape("first"), p->shape("second"), p->option("flipFirst"), p->option("flipSecond"), &error);
+        if (!shape.IsNull()) kind = kindFor(shape);
+        break;
+    } while (false);
+    return true;
+}
+
+bool MainWindow::computeOpFaceFillet(OpCompute& oc) {  // FaceFillet
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
+    [[maybe_unused]] PrimKind& kind = oc.kind;
+    do {  // (break: computed)
+        baseName = "Fillet";
+        if (p->shape("first").IsNull()) need = "Click the first surface.";
+        else if (p->shape("second").IsNull()) need = "Click the second surface.";
+        if (!need.isEmpty()) break;
+        surf::FaceFilletSpec spec;
+        spec.radius = p->number("radius");
+        spec.section = p->choice("section");
+        spec.rho = p->number("rho");
+        spec.tension = p->number("tension");
+        spec.flipFirst = p->option("flipFirst");
+        spec.flipSecond = p->option("flipSecond");
+        spec.trimFaces = p->option("trimFaces");
+        shape = surf::faceFillet(p->shape("first"), p->shape("second"), spec, &myOpWarning, &error);
+        if (!shape.IsNull()) kind = kindFor(shape);
+        break;
+    } while (false);
+    return true;
+}
