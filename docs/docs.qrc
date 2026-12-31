@@ -254,5 +254,9 @@
     <file>images/sweep.png</file>
     <file>images/new-face-continuity-inputs.png</file>
     <file>images/new-face-continuity.png</file>
+    <file>images/match-surface-inputs.png</file>
+    <file>images/match-surface.png</file>
+    <file>images/rebuild-inputs.png</file>
+    <file>images/rebuild.png</file>
   </qresource>
 </RCC>

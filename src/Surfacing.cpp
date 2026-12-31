@@ -2,6 +2,18 @@
 #include "Surfacing.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepTools_ReShape.hxx>
+#include <Geom2d_Curve.hxx>
+#include <GeomConvert.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
+#include <BRepLib.hxx>
+#include <ShapeFix_Shape.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <functional>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepLProp_SLProps.hxx>
 #include <BRepOffsetAPI_MakeFilling.hxx>
@@ -917,6 +929,588 @@ TopoDS_Shape tangentLoft(const std::vector<TopoDS_Shape>& profileShapes, const T
         return result;
     } catch (const Standard_Failure& e) {
         fail(error, QString("The loft failed: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+// --- Rebuilding: least squares B-splines --------------------------------------------------------------------
+
+namespace {
+
+/// A clamped uniform knot vector on [a, b]: n poles, degree p (n + p + 1 knots).
+std::vector<double> clampedKnots(int n, int p, double a, double b) {
+    std::vector<double> k(static_cast<size_t>(n + p + 1));
+    for (int i = 0; i <= p; ++i) k[size_t(i)] = a, k[size_t(n + i)] = b;
+    const int inner = n - p - 1;
+    for (int i = 1; i <= inner; ++i) k[size_t(p + i)] = a + (b - a) * i / (inner + 1);
+    return k;
+}
+
+/// The n basis functions at t (Cox - de Boor).
+std::vector<double> basisAt(const std::vector<double>& U, int p, int n, double t) {
+    std::vector<double> N(size_t(n), 0.0);
+    int span = p;
+    if (t >= U[size_t(n)]) span = n - 1;
+    else
+        while (span < n - 1 && U[size_t(span + 1)] <= t) ++span;
+    std::vector<double> left(static_cast<size_t>(p + 1)), right(static_cast<size_t>(p + 1)), b(static_cast<size_t>(p + 1));
+    b[0] = 1;
+    for (int j = 1; j <= p; ++j) {
+        left[size_t(j)] = t - U[size_t(span + 1 - j)];
+        right[size_t(j)] = U[size_t(span + j)] - t;
+        double saved = 0;
+        for (int r = 0; r < j; ++r) {
+            const double den = right[size_t(r + 1)] + left[size_t(j - r)];
+            const double temp = den != 0 ? b[size_t(r)] / den : 0;
+            b[size_t(r)] = saved + right[size_t(r + 1)] * temp;
+            saved = left[size_t(j - r)] * temp;
+        }
+        b[size_t(j)] = saved;
+    }
+    for (int j = 0; j <= p; ++j) N[size_t(span - p + j)] = b[size_t(j)];
+    return N;
+}
+
+/// A x = b (dense, partial pivoting), three right-hand sides at once.
+bool solveDense(std::vector<std::vector<double>> A, std::vector<gp_XYZ>& b) {
+    const size_t n = b.size();
+    for (size_t c = 0; c < n; ++c) {
+        size_t pivot = c;
+        for (size_t r = c + 1; r < n; ++r)
+            if (std::abs(A[r][c]) > std::abs(A[pivot][c])) pivot = r;
+        if (std::abs(A[pivot][c]) < 1e-300) return false;
+        std::swap(A[c], A[pivot]);
+        std::swap(b[c], b[pivot]);
+        for (size_t r = c + 1; r < n; ++r) {
+            const double f = A[r][c] / A[c][c];
+            if (f == 0) continue;
+            for (size_t k = c; k < n; ++k) A[r][k] -= f * A[c][k];
+            b[r] -= b[c] * f;
+        }
+    }
+    for (size_t c = n; c-- > 0;) {
+        gp_XYZ v = b[c];
+        for (size_t k = c + 1; k < n; ++k) v -= b[k] * A[c][k];
+        b[c] = v / A[c][c];
+    }
+    return true;
+}
+
+/// Poles of the B-spline (knots U, degree p, n poles) nearest to the points q at t (least squares), smoothed
+/// (a penalty on the poles' second differences: 0 none, towards 1 straight), its ends on the first and last
+/// points if fixEnds.
+std::vector<gp_XYZ> fitPoles(const std::vector<double>& U, int p, int n, const std::vector<double>& t,
+                             const std::vector<gp_XYZ>& q, double smoothing, bool fixEnds) {
+    std::vector<std::vector<double>> A(size_t(n), std::vector<double>(size_t(n), 0.0));
+    std::vector<gp_XYZ> r(size_t(n), gp_XYZ(0, 0, 0));
+    for (size_t k = 0; k < t.size(); ++k) {
+        const auto N = basisAt(U, p, n, t[k]);
+        for (int i = 0; i < n; ++i) {
+            if (N[size_t(i)] == 0) continue;
+            r[size_t(i)] += q[k] * N[size_t(i)];
+            for (int j = 0; j < n; ++j) A[size_t(i)][size_t(j)] += N[size_t(i)] * N[size_t(j)];
+        }
+    }
+    if (smoothing > 0 && n >= 3) {
+        double traceA = 0;
+        for (int i = 0; i < n; ++i) traceA += A[size_t(i)][size_t(i)];
+        const double s = std::min(smoothing, 0.999);
+        const double lambda = s / (1 - s) * traceA / (6.0 * (n - 2));  // (the penalty matrix's trace: 6 (n - 2))
+        for (int k = 0; k + 2 < n; ++k) {
+            const int idx[3] = {k, k + 1, k + 2};
+            const double w[3] = {1, -2, 1};
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b) A[size_t(idx[a])][size_t(idx[b])] += lambda * w[a] * w[b];
+        }
+    }
+    std::vector<gp_XYZ> c(static_cast<size_t>(n));
+    if (fixEnds && n >= 3) {
+        c.front() = q.front(), c.back() = q.back();
+        std::vector<std::vector<double>> M(size_t(n - 2), std::vector<double>(size_t(n - 2)));
+        std::vector<gp_XYZ> rhs(static_cast<size_t>(n - 2));
+        for (int i = 1; i < n - 1; ++i) {
+            for (int j = 1; j < n - 1; ++j) M[size_t(i - 1)][size_t(j - 1)] = A[size_t(i)][size_t(j)];
+            rhs[size_t(i - 1)] = r[size_t(i)] - c.front() * A[size_t(i)][0] - c.back() * A[size_t(i)][size_t(n - 1)];
+        }
+        if (!solveDense(M, rhs)) return {};
+        for (int i = 1; i < n - 1; ++i) c[size_t(i)] = rhs[size_t(i - 1)];
+        return c;
+    }
+    if (!solveDense(A, r)) return {};
+    return r;
+}
+
+void knotsOf(const std::vector<double>& U, int p, int n, TColStd_Array1OfReal& knots, TColStd_Array1OfInteger& mults) {
+    const int count = n - p + 1;
+    knots.Resize(1, count, false);
+    mults.Resize(1, count, false);
+    for (int i = 0; i < count; ++i) {
+        knots(i + 1) = U[size_t(p + i)];
+        mults(i + 1) = i == 0 || i == count - 1 ? p + 1 : 1;
+    }
+}
+
+/// A B-spline surface fitted to f on [u0, u1] x [v0, v1] (rows then columns: a tensor least squares on a grid).
+Handle(Geom_BSplineSurface) fitGrid(const std::function<gp_Pnt(double, double)>& f, double u0, double u1, double v0,
+                                    double v1, int p, int n, double smoothing) {
+    const int m = std::max(40, 4 * n);
+    const auto U = clampedKnots(n, p, u0, u1), V = clampedKnots(n, p, v0, v1);
+    std::vector<double> tu(static_cast<size_t>(m)), tv(static_cast<size_t>(m));
+    for (int i = 0; i < m; ++i) tu[size_t(i)] = u0 + (u1 - u0) * i / (m - 1), tv[size_t(i)] = v0 + (v1 - v0) * i / (m - 1);
+    // Along u for each sampled v, then along v for each pole column.
+    std::vector<std::vector<gp_XYZ>> rows(static_cast<size_t>(m));
+    for (int j = 0; j < m; ++j) {
+        std::vector<gp_XYZ> q(static_cast<size_t>(m));
+        for (int i = 0; i < m; ++i) q[size_t(i)] = f(tu[size_t(i)], tv[size_t(j)]).XYZ();
+        rows[size_t(j)] = fitPoles(U, p, n, tu, q, smoothing, true);
+        if (rows[size_t(j)].empty()) return nullptr;
+    }
+    TColgp_Array2OfPnt poles(1, n, 1, n);
+    for (int i = 0; i < n; ++i) {
+        std::vector<gp_XYZ> q(static_cast<size_t>(m));
+        for (int j = 0; j < m; ++j) q[size_t(j)] = rows[size_t(j)][size_t(i)];
+        const auto col = fitPoles(V, p, n, tv, q, smoothing, true);
+        if (col.empty()) return nullptr;
+        for (int k = 0; k < n; ++k) poles(i + 1, k + 1) = gp_Pnt(col[size_t(k)]);
+    }
+    TColStd_Array1OfReal uk(1, 2), vk(1, 2);
+    TColStd_Array1OfInteger um(1, 2), vm(1, 2);
+    knotsOf(U, p, n, uk, um);
+    knotsOf(V, p, n, vk, vm);
+    return new Geom_BSplineSurface(poles, uk, vk, um, vm, p, p);
+}
+
+}  // namespace
+
+namespace {
+
+/// A face made again on a new surface with the same parameters (its curves on the surface kept: its trims).
+TopoDS_Face faceOnSurface(const TopoDS_Face& old, const Handle(Geom_Surface)& surface) {
+    const TopoDS_Face base = TopoDS::Face(old.Located(TopLoc_Location()));  // (the surface's own frame)
+    const TopoDS_Wire outer = BRepTools::OuterWire(base);
+    std::vector<TopoDS_Wire> wires;
+    auto remade = [&](const TopoDS_Wire& w) {
+        BRepBuilderAPI_MakeWire make;
+        for (BRepTools_WireExplorer ex(w, base); ex.More(); ex.Next()) {
+            const TopoDS_Edge& e = ex.Current();
+            double f, l;
+            const Handle(Geom2d_Curve) c2d = BRep_Tool::CurveOnSurface(e, base, f, l);
+            if (c2d.IsNull()) continue;
+            TopoDS_Edge ne = BRepBuilderAPI_MakeEdge(c2d, surface, f, l).Edge();
+            if (BRep_Tool::Degenerated(e)) BRep_Builder().Degenerated(ne, true);
+            else BRepLib::BuildCurves3d(ne);
+            if (e.Orientation() == TopAbs_REVERSED) ne.Reverse();
+            make.Add(ne);
+        }
+        return make.IsDone() ? make.Wire() : TopoDS_Wire();
+    };
+    const TopoDS_Wire newOuter = remade(outer);
+    if (newOuter.IsNull()) return TopoDS_Face();
+    BRepBuilderAPI_MakeFace make(surface, newOuter, true);
+    if (!make.IsDone()) return TopoDS_Face();
+    for (TopExp_Explorer wx(base, TopAbs_WIRE); wx.More(); wx.Next())
+        if (!wx.Current().IsSame(outer)) {
+            const TopoDS_Wire w = remade(TopoDS::Wire(wx.Current()));
+            if (!w.IsNull()) make.Add(w);
+        }
+    ShapeFix_Face fix(make.Face());
+    fix.Perform();
+    TopoDS_Face face = fix.Face();
+    face.Location(old.Location());
+    if (old.Orientation() != face.Orientation()) face.Orientation(old.Orientation());
+    return face;
+}
+
+/// The object with these faces replaced (new surfaces, same parameters), sewn again where they meet others.
+TopoDS_Shape withFacesReplaced(const TopoDS_Shape& object,
+                               const std::vector<std::pair<TopoDS_Face, Handle(Geom_Surface)>>& changes, QString* error) {
+    BRepTools_ReShape reshape;
+    for (const auto& [face, surface] : changes) {
+        const TopoDS_Face nf = faceOnSurface(face, surface);
+        if (nf.IsNull()) return fail(error, "A face could not be made on its new surface."), TopoDS_Shape();
+        reshape.Replace(face, nf);
+    }
+    TopoDS_Shape result = reshape.Apply(object);
+    Bnd_Box box;
+    BRepBndLib::Add(result, box);
+    const double size = box.IsVoid() ? 1 : std::sqrt(box.SquareExtent());
+    int faces = 0;
+    for (TopExp_Explorer fx(result, TopAbs_FACE); fx.More(); fx.Next()) ++faces;
+    const bool solid = object.ShapeType() == TopAbs_SOLID;
+    // Sewn again: neighbours share their edges (a face alone: its seams closed).
+    BRepBuilderAPI_Sewing sewing(1e-4 * size);
+    sewing.Add(result);
+    sewing.Perform();
+    result = sewing.SewedShape();
+    if (solid) {
+        for (TopExp_Explorer sx(result, TopAbs_SHELL); sx.More(); sx.Next()) {
+            BRepBuilderAPI_MakeSolid make(TopoDS::Shell(sx.Current()));
+            if (make.IsDone()) {
+                ShapeFix_Solid fix(make.Solid());
+                fix.Perform();
+                return fix.Solid();
+            }
+        }
+    }
+    if (faces == 1)
+        for (TopExp_Explorer fx(result, TopAbs_FACE); fx.More(); fx.Next()) return fx.Current();
+    return result;
+}
+
+}  // namespace
+
+TopoDS_Shape rebuild(const TopoDS_Shape& object, const std::vector<TopoDS_Shape>& subShapes, const RebuildSpec& spec,
+                     double* deviation, QString* error) {
+    try {
+        const int p = std::clamp(spec.degree, 1, 9);
+        const int n = std::max(spec.poles, p + 1);
+        const double smoothing = std::clamp(spec.smoothing, 0.0, 0.999);
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopExp::MapShapesAndAncestors(object, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        std::vector<TopoDS_Face> faces;
+        std::vector<TopoDS_Edge> edges;  // free ones (on no face)
+        auto addFace = [&](const TopoDS_Shape& f) {
+            for (const TopoDS_Face& g : faces)
+                if (g.IsSame(f)) return;
+            faces.push_back(TopoDS::Face(f));
+        };
+        auto addEdge = [&](const TopoDS_Shape& e) {
+            const int k = edgeFaces.FindIndex(e);
+            if (k > 0 && !edgeFaces(k).IsEmpty()) return;  // (an edge of a face follows its face)
+            for (const TopoDS_Edge& g : edges)
+                if (g.IsSame(e)) return;
+            edges.push_back(TopoDS::Edge(e));
+        };
+        const std::vector<TopoDS_Shape> wanted = subShapes.empty() ? std::vector<TopoDS_Shape>{object} : subShapes;
+        for (const TopoDS_Shape& s : wanted) {
+            for (TopExp_Explorer fx(s, TopAbs_FACE); fx.More(); fx.Next()) addFace(fx.Current());
+            for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) addEdge(ex.Current());
+        }
+        if (faces.empty() && edges.empty()) return fail(error, "Nothing to rebuild: give faces or edges."), TopoDS_Shape();
+        std::vector<std::pair<TopoDS_Face, Handle(Geom_Surface)>> changes;
+        double worst = 0;
+        for (const TopoDS_Face& face : faces) {
+            TopLoc_Location loc;
+            const Handle(Geom_Surface) old = BRep_Tool::Surface(face, loc);
+            if (old.IsNull()) continue;
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            const Handle(Geom_BSplineSurface) fitted =
+                fitGrid([&](double u, double v) { return old->Value(u, v); }, u0, u1, v0, v1, p, n, smoothing);
+            if (fitted.IsNull()) return fail(error, "A face could not be rebuilt."), TopoDS_Shape();
+            for (int i = 0; i <= 30; ++i)
+                for (int j = 0; j <= 30; ++j) {
+                    const double u = u0 + (u1 - u0) * i / 30, v = v0 + (v1 - v0) * j / 30;
+                    worst = std::max(worst, old->Value(u, v).Distance(fitted->Value(u, v)));
+                }
+            changes.emplace_back(face, fitted);
+        }
+        // Free edges: their curves replaced (the same ends, the same parameters).
+        BRepBuilderAPI_Copy copy(object, true, false);
+        TopoDS_Shape result = copy.Shape();
+        BRep_Builder builder;
+        for (const TopoDS_Edge& edge : edges) {
+            const TopoDS_Edge ec = TopoDS::Edge(copy.ModifiedShape(edge));
+            TopLoc_Location loc;
+            double f, l;
+            const Handle(Geom_Curve) old = BRep_Tool::Curve(ec, loc, f, l);
+            if (old.IsNull()) continue;
+            const int m = std::max(60, 6 * n);
+            std::vector<double> t(static_cast<size_t>(m));
+            std::vector<gp_XYZ> q(static_cast<size_t>(m));
+            for (int i = 0; i < m; ++i) t[size_t(i)] = f + (l - f) * i / (m - 1), q[size_t(i)] = old->Value(t[size_t(i)]).XYZ();
+            const auto U = clampedKnots(n, p, f, l);
+            const auto c = fitPoles(U, p, n, t, q, smoothing, true);
+            if (c.empty()) return fail(error, "An edge could not be rebuilt."), TopoDS_Shape();
+            TColgp_Array1OfPnt poles(1, n);
+            for (int i = 0; i < n; ++i) poles(i + 1) = gp_Pnt(c[size_t(i)]);
+            TColStd_Array1OfReal knots(1, 2);
+            TColStd_Array1OfInteger mults(1, 2);
+            knotsOf(U, p, n, knots, mults);
+            Handle(Geom_BSplineCurve) fitted = new Geom_BSplineCurve(poles, knots, mults, p);
+            for (int i = 0; i <= 100; ++i) {
+                const double u = f + (l - f) * i / 100;
+                worst = std::max(worst, old->Value(u).Distance(fitted->Value(u)));
+            }
+            builder.UpdateEdge(ec, fitted, loc, BRep_Tool::Tolerance(ec));
+        }
+        if (!changes.empty()) {
+            // (the faces of the copy)
+            std::vector<std::pair<TopoDS_Face, Handle(Geom_Surface)>> copied;
+            for (const auto& [face, surface] : changes) copied.emplace_back(TopoDS::Face(copy.ModifiedShape(face)), surface);
+            result = withFacesReplaced(result, copied, error);
+            if (result.IsNull()) return TopoDS_Shape();
+        }
+        ShapeFix_Shape fix(result);
+        fix.Perform();
+        if (deviation) *deviation = worst;
+        return fix.Shape();
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The rebuild failed: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+// --- Matching a face's side onto another face ---------------------------------------------------------------
+
+TopoDS_Shape matchSurface(const TopoDS_Shape& object, const TopoDS_Shape& faceShape, const TopoDS_Shape& edgeShape,
+                          const TopoDS_Shape& targetEdge, const TopoDS_Shape& targetFace, int continuity, double reach,
+                          QString* report, QString* error) {
+    try {
+        if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Give the face to change."), TopoDS_Shape();
+        if (edgeShape.IsNull() || edgeShape.ShapeType() != TopAbs_EDGE) return fail(error, "Give the side of the face to move."), TopoDS_Shape();
+        if (targetEdge.IsNull() || targetEdge.ShapeType() != TopAbs_EDGE) return fail(error, "Give the target edge."), TopoDS_Shape();
+        const TopoDS_Face face = TopoDS::Face(faceShape);
+        bool onFace = false;
+        for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More() && !onFace; ex.Next()) onFace = ex.Current().IsSame(edgeShape);
+        if (!onFace) return fail(error, "The side must be an edge of the face."), TopoDS_Shape();
+        if (targetFace.IsNull()) continuity = 0;
+        const int rows = continuity + 1;
+
+        TopLoc_Location loc;
+        const Handle(Geom_Surface) original = BRep_Tool::Surface(face, loc);
+        const gp_Trsf toLocal = loc.Transformation().Inverted();
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        Handle(Geom_BSplineSurface) bs =
+            GeomConvert::SurfaceToBSplineSurface(new Geom_RectangularTrimmedSurface(original, u0, u1, v0, v1));
+        // The same parameters as the face (its curves on it stay valid).
+        {
+            double a0, a1, b0, b1;
+            bs->Bounds(a0, a1, b0, b1);
+            if (std::abs(a0 - u0) > 1e-9 || std::abs(a1 - u1) > 1e-9) {
+                TColStd_Array1OfReal k(1, bs->NbUKnots());
+                bs->UKnots(k);
+                for (int i = k.Lower(); i <= k.Upper(); ++i) k(i) = u0 + (k(i) - a0) / (a1 - a0) * (u1 - u0);
+                bs->SetUKnots(k);
+            }
+            if (std::abs(b0 - v0) > 1e-9 || std::abs(b1 - v1) > 1e-9) {
+                TColStd_Array1OfReal k(1, bs->NbVKnots());
+                bs->VKnots(k);
+                for (int i = k.Lower(); i <= k.Upper(); ++i) k(i) = v0 + (k(i) - b0) / (b1 - b0) * (v1 - v0);
+                bs->SetVKnots(k);
+            }
+        }
+        // Which side: the edge's middle on the surface, nearest to which bound.
+        BRepAdaptor_Curve ec(TopoDS::Edge(edgeShape));
+        const gp_Pnt mid = ec.Value((ec.FirstParameter() + ec.LastParameter()) / 2).Transformed(toLocal);
+        GeomAPI_ProjectPointOnSurf onSide(mid, bs);
+        if (onSide.NbPoints() == 0) return fail(error, "The side could not be found on the face."), TopoDS_Shape();
+        double mu, mv;
+        onSide.LowerDistanceParameters(mu, mv);
+        const double gaps[4] = {(mu - u0) / (u1 - u0), (u1 - mu) / (u1 - u0), (mv - v0) / (v1 - v0), (v1 - mv) / (v1 - v0)};
+        const int side = int(std::min_element(gaps, gaps + 4) - gaps);  // 0 u min, 1 u max, 2 v min, 3 v max
+        const bool crossIsU = side < 2, reversed = side == 1 || side == 3;
+        // Enough poles: degree 3 at least across, six poles across and eight along.
+        if (crossIsU && bs->UDegree() < 3) bs->IncreaseDegree(3, bs->VDegree());
+        if (!crossIsU && bs->VDegree() < 3) bs->IncreaseDegree(bs->UDegree(), 3);
+        if (crossIsU && bs->VDegree() < 3) bs->IncreaseDegree(bs->UDegree(), 3);
+        if (!crossIsU && bs->UDegree() < 3) bs->IncreaseDegree(3, bs->VDegree());
+        auto refine = [&](bool alongU, int wanted) {
+            for (int guard = 0; guard < 20 && (alongU ? bs->NbUPoles() : bs->NbVPoles()) < wanted; ++guard) {
+                const int nk = alongU ? bs->NbUKnots() : bs->NbVKnots();
+                double best = -1, at = 0;
+                for (int i = 1; i < nk; ++i) {
+                    const double a = alongU ? bs->UKnot(i) : bs->VKnot(i), b = alongU ? bs->UKnot(i + 1) : bs->VKnot(i + 1);
+                    if (b - a > best) best = b - a, at = (a + b) / 2;
+                }
+                if (alongU) bs->InsertUKnot(at, 1, 1e-12);
+                else bs->InsertVKnot(at, 1, 1e-12);
+            }
+        };
+        refine(crossIsU, 6);
+        refine(!crossIsU, 10);
+        // The poles as P[i][j]: i across (0 on the side), j along.
+        const int nu = bs->NbUPoles(), nv = bs->NbVPoles();
+        const int nc = crossIsU ? nu : nv, na = crossIsU ? nv : nu;
+        const int pc = crossIsU ? bs->UDegree() : bs->VDegree(), pa = crossIsU ? bs->VDegree() : bs->UDegree();
+        auto poleIndex = [&](int i, int j) {
+            const int c = reversed ? nc - 1 - i : i;
+            return crossIsU ? std::make_pair(c + 1, j + 1) : std::make_pair(j + 1, c + 1);
+        };
+        std::vector<std::vector<gp_XYZ>> P(static_cast<size_t>(nc), std::vector<gp_XYZ>(static_cast<size_t>(na)));
+        for (int i = 0; i < nc; ++i)
+            for (int j = 0; j < na; ++j) {
+                const auto [a, b] = poleIndex(i, j);
+                P[size_t(i)][size_t(j)] = bs->Pole(a, b).XYZ();
+            }
+        std::vector<double> UC, UA;  // flat knots: across (from the side), along
+        {
+            TColStd_Array1OfReal fu(1, bs->NbUPoles() + bs->UDegree() + 1), fv(1, bs->NbVPoles() + bs->VDegree() + 1);
+            bs->UKnotSequence(fu);
+            bs->VKnotSequence(fv);
+            std::vector<double> ku(fu.begin(), fu.end()), kv(fv.begin(), fv.end());
+            UC = crossIsU ? ku : kv;
+            UA = crossIsU ? kv : ku;
+            if (reversed) {
+                const double last = UC.back();
+                std::vector<double> r;
+                for (auto it = UC.rbegin(); it != UC.rend(); ++it) r.push_back(last - *it);
+                UC = r;
+            } else {
+                const double first = UC.front();
+                for (double& k : UC) k -= first;
+            }
+        }
+        const double a0 = UA[size_t(pa)], a1 = UA[size_t(na)];
+        // The side now and the target, sampled the same way (by their relative lengths).
+        const int m = 60;
+        std::vector<double> t(static_cast<size_t>(m));
+        for (int k = 0; k < m; ++k) t[size_t(k)] = a0 + (a1 - a0) * k / (m - 1);
+        auto rowCurve = [&](const std::vector<gp_XYZ>& row, double at) {
+            const auto N = basisAt(UA, pa, na, at);
+            gp_XYZ s(0, 0, 0);
+            for (int j = 0; j < na; ++j) s += row[size_t(j)] * N[size_t(j)];
+            return s;
+        };
+        std::vector<double> sideLength(size_t(m), 0.0);
+        for (int k = 1; k < m; ++k)
+            sideLength[size_t(k)] = sideLength[size_t(k - 1)] + (rowCurve(P[0], t[size_t(k)]) - rowCurve(P[0], t[size_t(k - 1)])).Modulus();
+        BRepAdaptor_Curve target(TopoDS::Edge(targetEdge));
+        const double tf = target.FirstParameter(), tl = target.LastParameter();
+        const int mt = 400;
+        std::vector<gp_Pnt> tp(static_cast<size_t>(mt + 1));
+        std::vector<double> tlen(size_t(mt + 1), 0.0);
+        for (int k = 0; k <= mt; ++k) {
+            tp[size_t(k)] = target.Value(tf + (tl - tf) * k / mt);
+            if (k) tlen[size_t(k)] = tlen[size_t(k - 1)] + tp[size_t(k)].Distance(tp[size_t(k - 1)]);
+        }
+        const gp_Pnt sideStart = gp_Pnt(rowCurve(P[0], a0)).Transformed(loc.Transformation());
+        const gp_Pnt sideEnd = gp_Pnt(rowCurve(P[0], a1)).Transformed(loc.Transformation());
+        const bool flip = sideStart.Distance(tp.front()) + sideEnd.Distance(tp.back()) >
+                          sideStart.Distance(tp.back()) + sideEnd.Distance(tp.front());
+        auto targetAt = [&](double fraction, gp_Pnt& point, gp_Vec& tangent) {  // (global coordinates)
+            double want = (flip ? 1 - fraction : fraction) * tlen.back();
+            const auto it = std::lower_bound(tlen.begin(), tlen.end(), want);
+            const size_t i = std::clamp<size_t>(it - tlen.begin(), 1, tlen.size() - 1);
+            const double f = tlen[i] > tlen[i - 1] ? (want - tlen[i - 1]) / (tlen[i] - tlen[i - 1]) : 0;
+            const double param = tf + (tl - tf) * (double(i - 1) + f) / mt;
+            target.D1(param, point, tangent);
+            if (flip) tangent.Reverse();
+        };
+        std::vector<gp_XYZ> goal(static_cast<size_t>(m));
+        std::vector<gp_Pnt> goalGlobal(static_cast<size_t>(m));
+        std::vector<gp_Vec> goalTangent(static_cast<size_t>(m));
+        for (int k = 0; k < m; ++k) {
+            targetAt(sideLength[size_t(k)] / std::max(sideLength.back(), 1e-300), goalGlobal[size_t(k)], goalTangent[size_t(k)]);
+            goal[size_t(k)] = goalGlobal[size_t(k)].Transformed(toLocal).XYZ();
+        }
+        // Row 0 onto the target; the change carried across, fading out (the rows the continuity sets: all of it).
+        const auto row0 = fitPoles(UA, pa, na, t, goal, 0, true);
+        if (row0.empty()) return fail(error, "The side could not be fitted to the target."), TopoDS_Shape();
+        const int fade = std::max(rows, int(std::lround(std::clamp(reach, 0.0, 1.0) * (nc - 1))));
+        for (int j = 0; j < na; ++j) {
+            const gp_XYZ delta = row0[size_t(j)] - P[0][size_t(j)];
+            for (int i = 0; i < nc; ++i) {
+                double w = 0;
+                if (i < rows) w = 1;
+                else if (i < fade) w = 0.5 * (1 + std::cos(M_PI * (i - rows + 1) / (fade - rows + 1)));
+                P[size_t(i)][size_t(j)] += delta * w;
+            }
+        }
+        // The target face's tangent plane and curvature at the goal points.
+        Handle(Geom_Surface) ts;
+        if (continuity > 0) ts = BRep_Tool::Surface(TopoDS::Face(targetFace));
+        auto targetFrame = [&](int k, gp_Vec& normal, double& curvatureAlong, const gp_Vec& across) {
+            GeomAPI_ProjectPointOnSurf on(goalGlobal[size_t(k)], ts);
+            if (on.NbPoints() == 0) return false;
+            double u, v;
+            on.LowerDistanceParameters(u, v);
+            GeomLProp_SLProps props(ts, u, v, 2, 1e-9);
+            if (!props.IsNormalDefined()) return false;
+            normal = gp_Vec(props.Normal());
+            curvatureAlong = 0;
+            if (props.IsCurvatureDefined()) {
+                gp_Dir dmax, dmin;
+                props.CurvatureDirections(dmax, dmin);
+                const double c = across.Normalized().Dot(gp_Vec(dmax));
+                curvatureAlong = props.MaxCurvature() * c * c + props.MinCurvature() * (1 - c * c);
+            }
+            return true;
+        };
+        const double k1 = pc / UC[size_t(pc + 1)];
+        if (continuity >= 1) {
+            // The derivative across the side: in the target's tangent plane, square to the side, its length kept.
+            std::vector<gp_XYZ> d1(static_cast<size_t>(na));
+            for (int j = 0; j < na; ++j) d1[size_t(j)] = (P[1][size_t(j)] - P[0][size_t(j)]) * k1;
+            std::vector<gp_XYZ> want(static_cast<size_t>(m));
+            for (int k = 0; k < m; ++k) {
+                const gp_Vec now(rowCurve(d1, t[size_t(k)]));
+                gp_Vec normal;
+                double kn = 0;
+                const gp_Vec tangent = goalTangent[size_t(k)].Transformed(toLocal);
+                if (!targetFrame(k, normal, kn, now)) return fail(error, "The target face's tangent plane could not be found."), TopoDS_Shape();
+                normal.Transform(toLocal);
+                gp_Vec w = normal.Crossed(tangent);
+                if (w.Magnitude() < 1e-15) return fail(error, "The target edge has no direction somewhere."), TopoDS_Shape();
+                w.Normalize();
+                if (w.Dot(now) < 0) w.Reverse();
+                want[size_t(k)] = (w * now.Magnitude()).XYZ();
+            }
+            const auto d1New = fitPoles(UA, pa, na, t, want, 0, false);
+            if (d1New.empty()) return fail(error, "The tangency could not be set."), TopoDS_Shape();
+            for (int j = 0; j < na; ++j) P[1][size_t(j)] = P[0][size_t(j)] + d1New[size_t(j)] / k1;
+        }
+        if (continuity >= 2) {
+            // The second derivative across: its normal part from the target's curvature along that way.
+            const double A = pc * (pc - 1) / UC[size_t(pc + 1)], u2 = UC[size_t(pc + 2)];
+            std::vector<gp_XYZ> d1(static_cast<size_t>(na)), d2(static_cast<size_t>(na));
+            for (int j = 0; j < na; ++j) {
+                d1[size_t(j)] = (P[1][size_t(j)] - P[0][size_t(j)]) * k1;
+                d2[size_t(j)] = ((P[2][size_t(j)] - P[1][size_t(j)]) / u2 - (P[1][size_t(j)] - P[0][size_t(j)]) / UC[size_t(pc + 1)]) * A;
+            }
+            std::vector<gp_XYZ> want(static_cast<size_t>(m));
+            for (int k = 0; k < m; ++k) {
+                const gp_Vec c1(rowCurve(d1, t[size_t(k)])), c2(rowCurve(d2, t[size_t(k)]));
+                gp_Vec normal;
+                double kn = 0;
+                if (!targetFrame(k, normal, kn, c1.Transformed(loc.Transformation())))
+                    return fail(error, "The target face's curvature could not be found."), TopoDS_Shape();
+                normal.Transform(toLocal);
+                normal.Normalize();
+                const gp_Vec tangential = c2 - normal * c2.Dot(normal);
+                want[size_t(k)] = (tangential + normal * (kn * c1.SquareMagnitude())).XYZ();
+            }
+            const auto d2New = fitPoles(UA, pa, na, t, want, 0, false);
+            if (d2New.empty()) return fail(error, "The curvature could not be set."), TopoDS_Shape();
+            for (int j = 0; j < na; ++j)
+                P[2][size_t(j)] = P[1][size_t(j)] + (d2New[size_t(j)] / A + (P[1][size_t(j)] - P[0][size_t(j)]) / UC[size_t(pc + 1)]) * u2;
+        }
+        for (int i = 0; i < nc; ++i)
+            for (int j = 0; j < na; ++j) {
+                const auto [a, b] = poleIndex(i, j);
+                bs->SetPole(a, b, gp_Pnt(P[size_t(i)][size_t(j)]));
+            }
+        // The face on the new surface, in the object.
+        const TopoDS_Shape result = withFacesReplaced(object, {{face, bs}}, error);
+        if (result.IsNull()) return TopoDS_Shape();
+        // What was reached: the gap to the target edge, the angle with the target face.
+        if (report) {
+            double gap = 0, angle = 0;
+            for (int k = 0; k < m; ++k) {
+                const gp_Pnt s = gp_Pnt(rowCurve(P[0], t[size_t(k)])).Transformed(loc.Transformation());
+                gap = std::max(gap, s.Distance(goalGlobal[size_t(k)]));
+                if (continuity >= 1) {
+                    const double uu = crossIsU ? (reversed ? u1 : u0) : t[size_t(k)];
+                    const double vv = crossIsU ? t[size_t(k)] : (reversed ? v1 : v0);
+                    GeomLProp_SLProps mine(bs, uu, vv, 1, 1e-9);
+                    gp_Vec n2;
+                    double kn;
+                    if (mine.IsNormalDefined() && targetFrame(k, n2, kn, gp_Vec(1, 0, 0))) {
+                        const gp_Vec n1 = gp_Vec(mine.Normal()).Transformed(loc.Transformation());
+                        double a = n1.Angle(n2);
+                        angle = std::max(angle, std::min(a, M_PI - a));
+                    }
+                }
+            }
+            *report = QString("gap %1").arg(gap, 0, 'g', 2);
+            if (continuity >= 1) *report += QString(", angle %1°").arg(angle * 180 / M_PI, 0, 'g', 2);
+        }
+        ShapeFix_Shape fix(result);
+        fix.Perform();
+        return fix.Shape();
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The match failed: %1").arg(e.GetMessageString()));
     }
     return TopoDS_Shape();
 }

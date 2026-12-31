@@ -9454,5 +9454,295 @@
     }
    }
   }
+ },
+ "Rebuild": {
+  "about": "Faces' surfaces and free edges' curves fitted again: B-splines of the degree and number of poles asked (lighter, regular), smoothed if asked. Their trims, ends and corners are kept; the largest distance to the old shape is shown. The objects are changed in place (or a copy is made).",
+  "tabs": {
+   "": {
+    "text": "Click faces, edges or whole objects (all their faces and free edges).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.25,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": -0.2,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.35,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": -0.09999999999999998,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.45,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.5,
+       "y": 0.0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3.0,
+       "y": 0.55,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3.5,
+       "y": 0.10000000000000003,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 4.0,
+       "y": 0.65,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 4.5,
+       "y": 0.2,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 5.0,
+       "y": 0.75,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 5.5,
+       "y": 0.30000000000000004,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12"
+       ]
+      }
+     },
+     {
+      "op": "Rebuild",
+      "inputs": {
+       "shapes": [
+        "$13"
+       ]
+      },
+      "values": {
+       "poles": 6,
+       "smoothing": 0.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "A wavy curve rebuilt with six poles, smoothed.",
+    "fields": {
+     "shapes": "Faces, edges (free ones: an edge of a face follows its face) or whole objects."
+    },
+    "values": {
+     "degree": "The degree of the new curves and surfaces (3: the usual).",
+     "poles": "How many poles (control points) each way: fewer, smoother and lighter; more, closer.",
+     "smoothing": "From 0 (as close as possible) towards 1 (straighter, flatter)."
+    }
+   }
+  }
+ },
+ "Match surface": {
+  "about": "A face's side moved onto a target edge, the face joined to the target's face: G0 (joined), G1 (tangent) or G2 (curvature too, no visible kink in reflections). Only the poles near that side change, the change fading out across the face (Reach). The face's object is changed in place (or a copy is made); the gap and angle reached are shown.",
+  "tabs": {
+   "": {
+    "text": "Click the face, the side to move (one of its edges), then the target edge (on the face to join).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.3,
+       "y": 0,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.3,
+       "y": 1,
+       "z": 0.3
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$6",
+        "$7"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.2,
+       "y": 0,
+       "z": 0.8
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.2,
+       "y": 1,
+       "z": 0.8
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$9",
+        "$10"
+       ]
+      }
+     },
+     {
+      "op": "New filling",
+      "tab": "Edges",
+      "inputs": {
+       "edges": [
+        "$8",
+        "$11"
+       ]
+      }
+     },
+     {
+      "op": "Match surface",
+      "inputs": {
+       "face": [
+        "$12:face_1"
+       ],
+       "edge": [
+        "$12:edge_1"
+       ],
+       "target": [
+        "$5:edge_2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A tilted face brought onto the square's side, tangent and curvature-continuous with it.",
+    "fields": {
+     "face": "The face to change.",
+     "edge": "Its side to move (an edge of the face).",
+     "target": "The edge to move it onto.",
+     "targetFace": "The face the target edge lies on (found by itself when the edge has one face)."
+    },
+    "values": {
+     "continuity": "G2: curvature too; G1: tangent; G0: only joined.",
+     "reach": "How far across the face the change goes (0: the fewest rows of poles; 1: the whole face)."
+    }
+   }
+  }
  }
 }

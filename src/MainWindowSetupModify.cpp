@@ -408,3 +408,33 @@ void MainWindow::setupOpDuplicate(OpSetup& os) {  // Duplicate
         break;
     } while (false);
 }
+
+/// faces / free edges fitted again: degree, poles, smoothing
+void MainWindow::setupOpRebuild(OpSetup& os) {  // Rebuild
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, F{"shapes", "Shapes", "click faces, edges or objects", K::Set, {}, userMode, true, false});
+        p->addInteger(-1, "degree", "Degree", 3);
+        p->addInteger(-1, "poles", "Poles (each way)", 8);
+        p->addNumber(-1, "smoothing", "Smoothing (0..1)", 0, 0, 1, 4, 0.05);
+        break;
+    } while (false);
+}
+
+/// a face's side moved onto a target edge, joined G0 / G1 / G2 to its face
+void MainWindow::setupOpMatch(OpSetup& os) {  // Match
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, single("face", "Face", "click the face to change", TopAbs_FACE));
+        p->addField(-1, single("edge", "Side", "click the side to move (its edge)", TopAbs_EDGE));
+        p->addField(-1, single("target", "Target", "click the target edge", TopAbs_EDGE));
+        {
+            F targetFace = single("targetFace", "Target face", "its face", TopAbs_FACE);
+            targetFace.secondary = true;
+            p->addField(-1, targetFace);
+        }
+        p->addChoice(-1, "continuity", "Continuity", {"G2", "G1", "G0"});
+        p->addNumber(-1, "reach", "Reach (0..1)", 0.5, 0, 1, 4, 0.05);
+        break;
+    } while (false);
+}

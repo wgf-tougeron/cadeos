@@ -66,4 +66,23 @@ TopoDS_Shape boundarySurface(const std::vector<TopoDS_Shape>& edges, const std::
 TopoDS_Shape tangentLoft(const std::vector<TopoDS_Shape>& profiles, const TopoDS_Shape& startFace,
                          const TopoDS_Shape& endFace, QString* error);
 
+/// Rebuilding: faces' surfaces and free edges' curves fitted again (B-splines of the degree and number of
+/// poles asked, on the same parameters: trims kept), smoothed (0: none, towards 1: straighter), ends and
+/// corners kept. The object (a copy) with them; subShapes: its faces / edges to rebuild (empty: all).
+/// deviation: the largest distance to the old geometry.
+struct RebuildSpec {
+    int degree = 3;
+    int poles = 8;
+    double smoothing = 0;
+};
+TopoDS_Shape rebuild(const TopoDS_Shape& object, const std::vector<TopoDS_Shape>& subShapes, const RebuildSpec& spec,
+                     double* deviation, QString* error);
+
+/// A face's side (its edge `edge`) moved onto a target edge, the face joined to the target's face with the
+/// continuity asked (0: G0, 1: G1, 2: G2; null targetFace: G0); its poles changed near that side only, the
+/// change fading out over `reach` (0..1: the part of the face across it). The object (a copy) with it.
+TopoDS_Shape matchSurface(const TopoDS_Shape& object, const TopoDS_Shape& face, const TopoDS_Shape& edge,
+                          const TopoDS_Shape& targetEdge, const TopoDS_Shape& targetFace, int continuity, double reach,
+                          QString* report, QString* error);
+
 }  // namespace surf

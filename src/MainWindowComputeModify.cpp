@@ -1299,3 +1299,111 @@ bool MainWindow::computeOpTranslation(OpCompute& oc) {  // Translation, Rotation
     } while (false);
     return true;
 }
+
+TopoDS_Shape MainWindow::faceOfEdge(const TopoDS_Shape& edge) const {
+    int index = 0;
+    Part* owner = ownerOf(edge, index);
+    if (!owner || owner->shape.IsNull()) return TopoDS_Shape();
+    TopTools_IndexedDataMapOfShapeListOfShape faces;
+    TopExp::MapShapesAndAncestors(owner->shape, TopAbs_EDGE, TopAbs_FACE, faces);
+    const int k = faces.FindIndex(edge);
+    return k > 0 && faces(k).Extent() == 1 ? faces(k).First() : TopoDS_Shape();
+}
+
+bool MainWindow::computeOpRebuild(OpCompute& oc) {  // Rebuild
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] QStringList& extra = oc.extra;
+    [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
+    [[maybe_unused]] PrimKind& kind = oc.kind;
+    do {  // (break: computed)
+        myInPlace.clear();
+        const auto shapes = p->shapes("shapes");
+        if (shapes.empty()) {
+            need = "Click the faces, edges or objects to rebuild.";
+            break;
+        }
+        // By object: its sub-shapes given (a whole object: all its faces and free edges).
+        std::vector<std::pair<Part*, std::vector<TopoDS_Shape>>> byObject;
+        for (const TopoDS_Shape& s : shapes) {
+            int index = 0;
+            Part* owner = wholePartOf(s);
+            const bool whole = owner != nullptr;
+            if (!owner) owner = subShapeOwner(s, index);
+            if (!owner) continue;
+            auto it = std::find_if(byObject.begin(), byObject.end(), [&](const auto& e) { return e.first == owner; });
+            if (it == byObject.end()) {
+                byObject.push_back({owner, {}});
+                it = byObject.end() - 1;
+            }
+            it->second.push_back(whole ? owner->shape : s);
+        }
+        surf::RebuildSpec spec;
+        spec.degree = int(std::lround(p->number("degree")));
+        spec.poles = int(std::lround(p->number("poles")));
+        spec.smoothing = p->number("smoothing");
+        double worst = 0;
+        std::vector<TopoDS_Shape> results;
+        for (const auto& [owner, subs] : byObject) {
+            double deviation = 0;
+            const TopoDS_Shape r = surf::rebuild(owner->shape, subs, spec, &deviation, &error);
+            if (r.IsNull()) break;
+            worst = std::max(worst, deviation);
+            myInPlace.emplace_back(owner, build::simplest(r));
+            results.push_back(build::simplest(r));
+        }
+        if (!error.isEmpty() || results.empty()) break;
+        extra << QString("(deviation %1)").arg(worst, 0, 'g', 3);
+        shape = oneOrCompound(results);
+        kind = kindFor(shape);
+        baseName = "Rebuilt";
+        break;
+    } while (false);
+    return true;
+}
+
+bool MainWindow::computeOpMatch(OpCompute& oc) {  // Match
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] QStringList& extra = oc.extra;
+    [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
+    [[maybe_unused]] PrimKind& kind = oc.kind;
+    do {  // (break: computed)
+        myInPlace.clear();
+        const TopoDS_Shape face = p->shape("face"), edge = p->shape("edge"), target = p->shape("target");
+        if (face.IsNull()) need = "Click the face to change.";
+        else if (edge.IsNull()) need = "Click the side to move (an edge of the face).";
+        else if (target.IsNull()) need = "Click the target edge.";
+        if (!need.isEmpty()) break;
+        int index = 0;
+        Part* owner = subShapeOwner(face, index);
+        if (!owner) owner = wholePartOf(face);
+        if (!owner) {
+            error = "The face must belong to an object.";
+            break;
+        }
+        const int continuity[] = {2, 1, 0};  // (the choice's order: G2, G1, G0)
+        const int wanted = continuity[std::clamp(p->choice("continuity"), 0, 2)];
+        TopoDS_Shape targetFace = p->shape("targetFace");
+        if (targetFace.IsNull()) targetFace = faceOfEdge(target);
+        if (wanted > 0 && targetFace.IsNull()) {
+            error = "The target edge has no single face: click its face (Target face) for G1 / G2.";
+            break;
+        }
+        QString report;
+        const TopoDS_Shape r = surf::matchSurface(owner->shape, face, edge, target, targetFace, wanted, p->number("reach"),
+                                                  &report, &error);
+        if (r.IsNull()) break;
+        if (!report.isEmpty()) extra << "(" + report + ")";
+        myInPlace.emplace_back(owner, build::simplest(r));
+        shape = build::simplest(r);
+        kind = kindFor(shape);
+        baseName = "Matched";
+        break;
+    } while (false);
+    return true;
+}
