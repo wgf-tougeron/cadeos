@@ -268,5 +268,9 @@
     <file>images/offset-middle.png</file>
     <file>images/offset-variable-inputs.png</file>
     <file>images/offset-variable.png</file>
+    <file>images/flatten-inputs.png</file>
+    <file>images/flatten.png</file>
+    <file>images/wrap-inputs.png</file>
+    <file>images/wrap.png</file>
   </qresource>
 </RCC>

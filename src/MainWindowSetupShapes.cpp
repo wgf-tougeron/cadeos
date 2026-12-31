@@ -402,3 +402,25 @@ void MainWindow::setupOpFaceFillet(OpSetup& os) {  // FaceFillet
         break;
     } while (false);
 }
+
+/// flat shapes wrapped onto a face (lengths kept along its directions)
+void MainWindow::setupOpWrap(OpSetup& os) {  // Wrap
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, F{"shapes", "Shapes", "click the flat shapes (edges, wires, faces)", K::Set, {}, userMode, true, false});
+        p->addField(-1, single("face", "Onto", "click the face to wrap onto", TopAbs_FACE));
+        p->addField(-1, single("from", "From", "optional: their point to place (their middle)", TopAbs_VERTEX));
+        p->addField(-1, single("to", "To", "optional: where on the face (its middle)", TopAbs_VERTEX));
+        p->addNumber(-1, "angle", "Angle (\u00b0)", 0, -1e9, 1e9, 3, 5);
+        break;
+    } while (false);
+}
+
+/// a face laid flat (unrolled, lengths kept)
+void MainWindow::setupOpFlatten(OpSetup& os) {  // Flatten
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, single("face", "Face", "click the face to lay flat", TopAbs_FACE));
+        break;
+    } while (false);
+}

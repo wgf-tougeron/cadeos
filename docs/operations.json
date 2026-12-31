@@ -10438,5 +10438,121 @@
     }
    }
   }
+ },
+ "Wrap": {
+  "about": "Flat shapes (edges, wires, faces lying in one plane: a sketch, a text, a logo) wrapped onto a face: lengths in their plane become lengths on the face along its directions, around the points given. Exact on cylinders and cones, close on gently curved faces.",
+  "tabs": {
+   "": {
+    "text": "Click the flat shapes, then the face to wrap them onto; optionally the point of theirs to place, where on the face, and an angle.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 1,
+       "p1": 2
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": -3,
+       "z": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.8,
+       "y": -3,
+       "z": 0.6
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.8,
+       "y": -3,
+       "z": 1.4
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": -3,
+       "z": 1.4
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$2",
+        "$3",
+        "$4",
+        "$5"
+       ]
+      }
+     },
+     {
+      "op": "Wrap",
+      "inputs": {
+       "shapes": [
+        "$6"
+       ],
+       "face": [
+        "$1:face_1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A square wrapped onto a cylinder's side.",
+    "fields": {
+     "shapes": "The flat shapes (all in one plane).",
+     "face": "The face to wrap them onto.",
+     "from": "Optional: the point of theirs placed on the face (default: their middle).",
+     "to": "Optional: where on the face it goes (default: the face's middle)."
+    },
+    "values": {
+     "angle": "Their turn on the face (0: their plane's X along the face's U direction)."
+    }
+   }
+  }
+ },
+ "Flatten": {
+  "about": "A face laid flat in the XY plane: unrolled strip by strip, lengths kept (exact for developable faces: cylinders, cones, bent sheets). The stretch left is shown; a face far from developable (a sphere) is refused.",
+  "tabs": {
+   "": {
+    "text": "Click the face to lay flat.",
+    "example": [
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "p0": 0.5,
+       "topRadius": 0.25,
+       "p1": 1
+      }
+     },
+     {
+      "op": "Flatten",
+      "inputs": {
+       "face": [
+        "$1:face_1"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A cone's side laid flat.",
+    "fields": {
+     "face": "The face to lay flat."
+    }
+   }
+  }
  }
 }

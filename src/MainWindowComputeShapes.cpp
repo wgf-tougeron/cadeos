@@ -742,3 +742,52 @@ bool MainWindow::computeOpFaceFillet(OpCompute& oc) {  // FaceFillet
     } while (false);
     return true;
 }
+
+bool MainWindow::computeOpWrap(OpCompute& oc) {  // Wrap
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
+    [[maybe_unused]] PrimKind& kind = oc.kind;
+    do {  // (break: computed)
+        baseName = "Wrapped";
+        if (p->shapes("shapes").empty()) need = "Click the flat shapes to wrap.";
+        else if (p->shape("face").IsNull()) need = "Click the face to wrap onto.";
+        if (!need.isEmpty()) break;
+        auto point = [&](const char* name) -> std::optional<gp_Pnt> {
+            const TopoDS_Shape v = p->shape(name);
+            return v.IsNull() ? std::nullopt : std::optional<gp_Pnt>(pointOf(v));
+        };
+        shape = surf::wrap(p->shapes("shapes"), p->shape("face"), point("from"), point("to"), p->number("angle"), &error);
+        if (!shape.IsNull()) kind = kindFor(shape);
+        break;
+    } while (false);
+    return true;
+}
+
+bool MainWindow::computeOpFlatten(OpCompute& oc) {  // Flatten
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] QStringList& extra = oc.extra;
+    [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
+    [[maybe_unused]] PrimKind& kind = oc.kind;
+    do {  // (break: computed)
+        baseName = "Flat";
+        if (p->shape("face").IsNull()) {
+            need = "Click the face to lay flat.";
+            break;
+        }
+        double distortion = 0;
+        shape = surf::flatten(p->shape("face"), &distortion, &error);
+        if (shape.IsNull()) break;
+        extra << QString("(stretched up to %1 %)").arg(distortion * 100, 0, 'g', 2);
+        if (distortion > 0.02)
+            myOpWarning = QString("The face is not developable: lengths are stretched up to %1 %.").arg(distortion * 100, 0, 'f', 1);
+        kind = kindFor(shape);
+        break;
+    } while (false);
+    return true;
+}

@@ -2,6 +2,13 @@
 #include "Surfacing.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <GCE2d_MakeSegment.hxx>
+#include <Geom2dAPI_Interpolate.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <TColgp_HArray1OfPnt2d.hxx>
+#include <gp_Pln.hxx>
+#include <gp_XY.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepGProp.hxx>
@@ -1973,6 +1980,225 @@ TopoDS_Shape cutAtLimit(const TopoDS_Shape& extended, const TopoDS_Shape& origin
         return best;
     } catch (const Standard_Failure& e) {
         fail(error, QString("The face could not be cut at the limit: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+// --- Wrapping flat shapes onto a face, flattening a face ------------------------------------------------------
+
+TopoDS_Shape wrap(const std::vector<TopoDS_Shape>& shapes, const TopoDS_Shape& faceShape, std::optional<gp_Pnt> reference,
+                  std::optional<gp_Pnt> at, double angleDeg, QString* error) {
+    try {
+        if (shapes.empty()) return fail(error, "Give the flat shapes to wrap."), TopoDS_Shape();
+        if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Give the face to wrap onto."), TopoDS_Shape();
+        TopoDS_Compound all;
+        BRep_Builder builder;
+        builder.MakeCompound(all);
+        for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
+        Bnd_Box box;
+        BRepBndLib::Add(all, box);
+        const double size = std::sqrt(box.SquareExtent());
+        // The shapes' plane: its normal, an X axis (the world's X, or Y, laid on it), its middle.
+        BRepBuilderAPI_FindPlane findPlane(all, 1e-6 * std::max(size, 1e-9));
+        if (!findPlane.Found()) return fail(error, "The shapes to wrap must lie in one plane."), TopoDS_Shape();
+        const gp_Dir normal = findPlane.Plane()->Axis().Direction();
+        gp_Vec xAxis = std::abs(gp_Vec(normal).Dot(gp_Vec(1, 0, 0))) < 0.9 ? gp_Vec(1, 0, 0) : gp_Vec(0, 1, 0);
+        xAxis = (xAxis - gp_Vec(normal) * xAxis.Dot(gp_Vec(normal))).Normalized();
+        const gp_Vec yAxis = gp_Vec(normal).Crossed(xAxis);
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        const gp_Pnt middle = reference ? *reference : gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+        // The face: its surface (own frame), the point the middle goes to, the lengths per parameter there.
+        const TopoDS_Face face = TopoDS::Face(faceShape);
+        TopLoc_Location loc;
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face, loc);
+        const gp_Trsf toLocal = loc.Transformation().Inverted();
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        double uc = (u0 + u1) / 2, vc = (v0 + v1) / 2;
+        if (at) {
+            GeomAPI_ProjectPointOnSurf on(at->Transformed(toLocal), surface);
+            if (on.NbPoints()) on.LowerDistanceParameters(uc, vc);
+        }
+        gp_Pnt pc;
+        gp_Vec du, dv;
+        surface->D1(uc, vc, pc, du, dv);
+        if (du.Magnitude() < 1e-12 || dv.Magnitude() < 1e-12) return fail(error, "The face has no size there (a pole?)."), TopoDS_Shape();
+        const double a = angleDeg * M_PI / 180, ca = std::cos(a), sa = std::sin(a);
+        auto toUV = [&](const gp_Pnt& p) {
+            const gp_Vec d(middle, p);
+            const double x = d.Dot(xAxis), y = d.Dot(yAxis);
+            const double xr = x * ca - y * sa, yr = x * sa + y * ca;
+            return gp_Pnt2d(uc + xr / du.Magnitude(), vc + yr / dv.Magnitude());
+        };
+        auto edgeOn = [&](const TopoDS_Edge& e) -> TopoDS_Edge {
+            BRepAdaptor_Curve c(e);
+            const bool straight = c.GetType() == GeomAbs_Line;
+            const int n = straight ? 2 : 40;
+            Handle(TColgp_HArray1OfPnt2d) pts = new TColgp_HArray1OfPnt2d(1, n);
+            for (int i = 0; i < n; ++i) pts->SetValue(i + 1, toUV(c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * i / (n - 1))));
+            Handle(Geom2d_Curve) c2d;
+            if (straight) c2d = new Geom2d_TrimmedCurve(GCE2d_MakeSegment(pts->Value(1), pts->Value(2)).Value(), 0, pts->Value(1).Distance(pts->Value(2)));
+            else {
+                Geom2dAPI_Interpolate it(pts, BRep_Tool::IsClosed(e), 1e-12);
+                it.Perform();
+                if (!it.IsDone()) return TopoDS_Edge();
+                c2d = it.Curve();
+            }
+            TopoDS_Edge out = BRepBuilderAPI_MakeEdge(c2d, surface).Edge();
+            BRepLib::BuildCurves3d(out);
+            if (e.Orientation() == TopAbs_REVERSED) out.Reverse();
+            return out;
+        };
+        TopoDS_Compound result;
+        builder.MakeCompound(result);
+        int count = 0;
+        TopoDS_Shape lone;
+        auto add = [&](const TopoDS_Shape& s) {
+            builder.Add(result, s.Moved(loc));
+            ++count, lone = s.Moved(loc);
+        };
+        for (const TopoDS_Shape& s : shapes) {
+            if (TopExp_Explorer(s, TopAbs_FACE).More()) {
+                for (TopExp_Explorer fx(s, TopAbs_FACE); fx.More(); fx.Next()) {
+                    const TopoDS_Face f = TopoDS::Face(fx.Current());
+                    const TopoDS_Wire outer = BRepTools::OuterWire(f);
+                    auto wireOn = [&](const TopoDS_Wire& w) {
+                        BRepBuilderAPI_MakeWire make;
+                        for (BRepTools_WireExplorer ex(w, f); ex.More(); ex.Next()) {
+                            const TopoDS_Edge e = edgeOn(ex.Current());
+                            if (!e.IsNull()) make.Add(e);
+                        }
+                        return make.IsDone() ? make.Wire() : TopoDS_Wire();
+                    };
+                    const TopoDS_Wire w = wireOn(outer);
+                    if (w.IsNull()) return fail(error, "A face's outline could not be wrapped."), TopoDS_Shape();
+                    BRepBuilderAPI_MakeFace make(surface, w, true);
+                    if (!make.IsDone()) return fail(error, "A face could not be wrapped."), TopoDS_Shape();
+                    for (TopExp_Explorer wx(f, TopAbs_WIRE); wx.More(); wx.Next())
+                        if (!wx.Current().IsSame(outer)) {
+                            const TopoDS_Wire hole = wireOn(TopoDS::Wire(wx.Current()));
+                            if (!hole.IsNull()) make.Add(hole);
+                        }
+                    ShapeFix_Face fix(make.Face());
+                    fix.FixOrientation();
+                    fix.Perform();
+                    add(fix.Face());
+                }
+            } else {
+                for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next()) {
+                    const TopoDS_Edge e = edgeOn(TopoDS::Edge(ex.Current()));
+                    if (e.IsNull()) return fail(error, "An edge could not be wrapped."), TopoDS_Shape();
+                    add(e);
+                }
+            }
+        }
+        if (count == 0) return fail(error, "Nothing to wrap."), TopoDS_Shape();
+        return count == 1 ? lone : TopoDS_Shape(result);
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The wrap failed: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+TopoDS_Shape flatten(const TopoDS_Shape& faceShape, double* distortion, QString* error) {
+    try {
+        if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) return fail(error, "Give a face."), TopoDS_Shape();
+        const TopoDS_Face face = TopoDS::Face(faceShape);
+        BRepAdaptor_Surface s(face);
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        const int nu = 40, nv = 40;
+        std::vector<std::vector<gp_Pnt>> P(nu + 1, std::vector<gp_Pnt>(nv + 1));
+        for (int i = 0; i <= nu; ++i)
+            for (int j = 0; j <= nv; ++j) P[size_t(i)][size_t(j)] = s.Value(u0 + (u1 - u0) * i / nu, v0 + (v1 - v0) * j / nv);
+        // The length on the face from grid node (i, j) to (k, l): the curve between them, not the chord.
+        auto along = [&](int i, int j, int k, int l) {
+            double sum = 0;
+            gp_Pnt previous = P[size_t(i)][size_t(j)];
+            for (int q = 1; q <= 8; ++q) {
+                const double f = q / 8.0;
+                const gp_Pnt next = s.Value(u0 + (u1 - u0) * (i + (k - i) * f) / nu, v0 + (v1 - v0) * (j + (l - j) * f) / nv);
+                sum += next.Distance(previous);
+                previous = next;
+            }
+            return sum;
+        };
+        // The first column laid along X by its lengths; each next column placed from the one before, each
+        // point at its true distances from its two neighbours there (the side away from the strip before).
+        std::vector<std::vector<gp_XY>> Q(nu + 1, std::vector<gp_XY>(nv + 1));
+        Q[0][0] = gp_XY(0, 0);
+        for (int j = 1; j <= nv; ++j)
+            Q[0][size_t(j)] = Q[0][size_t(j - 1)] + gp_XY(0, along(0, j - 1, 0, j));
+        auto place = [](const gp_XY& a, const gp_XY& b, double ra, double rb, const gp_XY& away) {
+            const gp_XY ab = b - a;
+            const double d = ab.Modulus();
+            if (d < 1e-15) return a;
+            const double x = (ra * ra - rb * rb + d * d) / (2 * d);
+            const double h = std::sqrt(std::max(0.0, ra * ra - x * x));
+            const gp_XY e = ab / d, n(-e.Y(), e.X());
+            const gp_XY base = a + e * x;
+            const gp_XY c1 = base + n * h, c2 = base - n * h;
+            return (c1 - away).SquareModulus() > (c2 - away).SquareModulus() ? c1 : c2;
+        };
+        for (int i = 1; i <= nu; ++i) {
+            // its first point: from the two first points of the column before (a triangle)
+            // (away from the column before the one before; the first strip goes towards +X)
+            const gp_XY away = i >= 2 ? Q[size_t(i - 2)][0] : Q[0][0] - gp_XY(1, 0);
+            Q[size_t(i)][0] = place(Q[size_t(i - 1)][0], Q[size_t(i - 1)][1], along(i - 1, 0, i, 0), along(i - 1, 1, i, 0), away);
+            for (int j = 1; j <= nv; ++j)
+                Q[size_t(i)][size_t(j)] = place(Q[size_t(i)][size_t(j - 1)], Q[size_t(i - 1)][size_t(j)], along(i, j - 1, i, j),
+                                                along(i - 1, j, i, j), Q[size_t(i - 1)][size_t(j - 1)]);
+        }
+        // What is left: the cells' diagonals, flat against true.
+        double worst = 0;
+        for (int i = 1; i <= nu; ++i)
+            for (int j = 1; j <= nv; ++j) {
+                const double t = along(i - 1, j - 1, i, j);
+                const double f = (Q[size_t(i)][size_t(j)] - Q[size_t(i - 1)][size_t(j - 1)]).Modulus();
+                if (t > 1e-12) worst = std::max(worst, std::abs(f - t) / t);
+            }
+        if (distortion) *distortion = worst;
+        if (worst > 0.2)
+            return fail(error, QString("The face is far from developable (lengths stretched up to %1 %): it cannot be laid flat.")
+                                   .arg(worst * 100, 0, 'f', 0)),
+                   TopoDS_Shape();
+        // The flat map as a planar B-spline surface (z = 0) on the face's parameters: the face's own trims
+        // laid on it, then made planar.
+        TColgp_Array2OfPnt grid(1, nu + 1, 1, nv + 1);
+        for (int i = 0; i <= nu; ++i)
+            for (int j = 0; j <= nv; ++j) grid(i + 1, j + 1) = gp_Pnt(Q[size_t(i)][size_t(j)].X(), Q[size_t(i)][size_t(j)].Y(), 0);
+        GeomAPI_PointsToBSplineSurface approx;
+        approx.Interpolate(grid);
+        if (!approx.IsDone()) return fail(error, "The flat map could not be made."), TopoDS_Shape();
+        Handle(Geom_BSplineSurface) flat = approx.Surface();
+        // (its parameters to the face's)
+        {
+            TColStd_Array1OfReal k(1, flat->NbUKnots());
+            flat->UKnots(k);
+            const double a0 = k(k.Lower()), a1 = k(k.Upper());
+            for (int i = k.Lower(); i <= k.Upper(); ++i) k(i) = u0 + (k(i) - a0) / (a1 - a0) * (u1 - u0);
+            flat->SetUKnots(k);
+            TColStd_Array1OfReal m(1, flat->NbVKnots());
+            flat->VKnots(m);
+            const double b0 = m(m.Lower()), b1 = m(m.Upper());
+            for (int i = m.Lower(); i <= m.Upper(); ++i) m(i) = v0 + (m(i) - b0) / (b1 - b0) * (v1 - v0);
+            flat->SetVKnots(m);
+        }
+        const TopoDS_Face onMap = faceOnSurface(TopoDS::Face(face.Located(TopLoc_Location())), flat);
+        if (onMap.IsNull()) return fail(error, "The flat face could not be made."), TopoDS_Shape();
+        // Planar: the outline's curves are flat already; a plane face on them.
+        TopoDS_Wire outer = BRepTools::OuterWire(onMap);
+        BRepBuilderAPI_MakeFace planar(gp_Pln(gp::XOY()), outer, true);
+        if (!planar.IsDone()) return onMap;
+        for (TopExp_Explorer wx(onMap, TopAbs_WIRE); wx.More(); wx.Next())
+            if (!wx.Current().IsSame(outer)) planar.Add(TopoDS::Wire(wx.Current()));
+        ShapeFix_Face fix(planar.Face());
+        fix.FixOrientation();
+        fix.Perform();
+        return fix.Face();
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The face could not be laid flat: %1").arg(e.GetMessageString()));
     }
     return TopoDS_Shape();
 }

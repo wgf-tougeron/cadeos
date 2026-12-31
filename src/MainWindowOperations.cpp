@@ -1077,7 +1077,7 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
         {Op::Rotation, "Rotation"},     {Op::MoveTo, "Move to"},       {Op::Duplicate, "Duplicate"}, {Op::Scale, "Scale"}, {Op::Mirror, "Mirror"},
         {Op::Split, "Split"}, {Op::Fillet, "Fillet"}, {Op::Chamfer, "Chamfer"}, {Op::Sew, "Sewing"},           {Op::Fuse, "Fuse"},           {Op::Common, "Common"},
         {Op::Cut, "Cut"}, {Op::RemoveSubShapes, "Remove sub-shapes"}, {Op::Detach, "Detach"},
-        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::LoftOutlines, "Loft from outlines"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::MateBelt, "Belt"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::JointHelical, "Helical joint"}, {Op::JointPoint, "Point contact"}, {Op::JointSphereCylinder, "Sphere-cylinder joint"}, {Op::JointLine, "Line contact"}, {Op::JointPin, "Pin-in-sphere joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Touch, "Touch"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"}, {Op::Rebuild, "Rebuild"}, {Op::Match, "Match surface"}, {Op::TrimSurfaces, "Trim surfaces"}, {Op::FaceFillet, "Face fillet"},
+        {Op::AddSubShapes, "Add sub-shapes"}, {Op::Projection, "Projection"}, {Op::Restore, "Restore"}, {Op::ReverseEdges, "Reverse"}, {Op::MergeEdges, "Merge"}, {Op::Path, "New path"}, {Op::Curvature, "Curvature"}, {Op::Continuity, "Continuity"}, {Op::Ruled, "Ruled surface"}, {Op::LoftOutlines, "Loft from outlines"}, {Op::Blend, "Blend"}, {Op::Deform, "Deform face"}, {Op::Draft, "Draft analysis"}, {Op::FitSurface, "Fit surface"}, {Op::Extend, "Extend face"}, {Op::Mate, "Mate"}, {Op::MateCoincident, "Coincident mate"}, {Op::MateParallel, "Parallel mate"}, {Op::MatePerpendicular, "Perpendicular mate"}, {Op::MateConcentric, "Concentric mate"}, {Op::MateDistance, "Distance mate"}, {Op::MateAngle, "Angle mate"}, {Op::MateFix, "Fix part"}, {Op::MateGear, "Gear mate"}, {Op::MateRack, "Rack mate"}, {Op::MateBelt, "Belt"}, {Op::JointRigid, "Rigid joint"}, {Op::JointRevolute, "Revolute joint"}, {Op::JointSlider, "Slider joint"}, {Op::JointCylindrical, "Cylindrical joint"}, {Op::JointPlanar, "Planar joint"}, {Op::JointBall, "Ball joint"}, {Op::JointHelical, "Helical joint"}, {Op::JointPoint, "Point contact"}, {Op::JointSphereCylinder, "Sphere-cylinder joint"}, {Op::JointLine, "Line contact"}, {Op::JointPin, "Pin-in-sphere joint"}, {Op::AssemblyDrag, "Drag assembly"}, {Op::MotorRotation, "Rotation motor"}, {Op::MotorTranslation, "Translation motor"}, {Op::AssemblyPlay, "Play assembly"}, {Op::Touch, "Touch"}, {Op::Flange, "Flange"}, {Op::Unfold, "Unfold"}, {Op::Bend, "Bend"}, {Op::Hollow, "Hollow"}, {Op::Thread, "Thread"}, {Op::Gear, "Gear teeth"}, {Op::Taper, "Taper faces"}, {Op::Text, "New text"}, {Op::Hole, "Holes"}, {Op::MassProps, "Mass properties"}, {Op::Explode, "Exploded view"}, {Op::Interference, "Interferences"}, {Op::Boundary, "Get boundary shapes"}, {Op::Rebuild, "Rebuild"}, {Op::Match, "Match surface"}, {Op::TrimSurfaces, "Trim surfaces"}, {Op::FaceFillet, "Face fillet"}, {Op::Wrap, "Wrap"}, {Op::Flatten, "Flatten"},
         {Op::Normal, "Normal"},         {Op::Tangent, "Tangent"},     {Op::ClosestPoints, "Closest points"},
         {Op::MeasureDistance, "Distance"}, {Op::MeasureAngle, "Angle"}, {Op::MeasureRadius, "Radius"},
         {Op::Primitive, "New primitive"}, {Op::Circle, "New circle"}, {Op::Arc, "New arc"},
@@ -1106,7 +1106,8 @@ QString MainWindow::opBaseName(Op op) {
         {Op::Thread, "Threaded"},     {Op::Gear, "Gear"},             {Op::Taper, "Tapered"},
         {Op::Hole, "Holed"},          {Op::Offset, "Offset"},         {Op::Sweep, "Sweep"},
         {Op::Helix, "Helix"},         {Op::Rebuild, "Rebuilt"},       {Op::Match, "Matched"},
-        {Op::TrimSurfaces, "Trimmed"}, {Op::FaceFillet, "Fillet"}};
+        {Op::TrimSurfaces, "Trimmed"}, {Op::FaceFillet, "Fillet"},  {Op::Wrap, "Wrapped"},
+        {Op::Flatten, "Flat"}};
     const auto it = names.find(op);
     return it == names.end() ? QString() : it->second;
 }
@@ -2616,6 +2617,12 @@ void MainWindow::startOp(Op op) {
         case Op::FaceFillet:
             setupOpFaceFillet(os);
             break;
+        case Op::Wrap:
+            setupOpWrap(os);
+            break;
+        case Op::Flatten:
+            setupOpFlatten(os);
+            break;
         case Op::Thread:
             setupOpThread(os);
             break;
@@ -3532,6 +3539,12 @@ void MainWindow::updateOpNow() {
             break;
         case Op::FaceFillet:
             if (!computeOpFaceFillet(oc)) return;
+            break;
+        case Op::Wrap:
+            if (!computeOpWrap(oc)) return;
+            break;
+        case Op::Flatten:
+            if (!computeOpFlatten(oc)) return;
             break;
         case Op::Thread:
             if (!computeOpThread(oc)) return;

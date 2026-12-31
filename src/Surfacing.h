@@ -117,4 +117,14 @@ TopoDS_Shape midSurface(const TopoDS_Shape& shape, const TopoDS_Shape& other, QS
 TopoDS_Shape cutAtLimit(const TopoDS_Shape& extended, const TopoDS_Shape& original, const TopoDS_Shape& limit,
                         QString* error);
 
+/// Flat shapes (edges, wires, faces lying in a plane) wrapped onto a face: their plane's coordinates around
+/// `reference` (null: their middle) become lengths on the face around `at` (null: the face's middle), along its
+/// U and V directions (turned by angleDeg). Exact on cylinders and cones' sides, close elsewhere.
+TopoDS_Shape wrap(const std::vector<TopoDS_Shape>& shapes, const TopoDS_Shape& face, std::optional<gp_Pnt> reference,
+                  std::optional<gp_Pnt> at, double angleDeg, QString* error);
+
+/// A face laid flat (in the XY plane, at the origin): unrolled strip by strip, lengths kept along its grid
+/// (exact for cylinders, cones and other developable faces). distortion: the largest relative stretch left.
+TopoDS_Shape flatten(const TopoDS_Shape& face, double* distortion, QString* error);
+
 }  // namespace surf
