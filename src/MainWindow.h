@@ -410,6 +410,7 @@ private:
                op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary || op == Op::Path;  // (Triangulate: offered, issue 157)
     }
     static const std::map<Op, QString>& opTitles();
+    static QString opBaseName(Op op);  // what it makes is named after it (Merged_1); empty: its type
     static std::optional<Op> opOfTitle(const QString& title);
     // --- Agents (MainWindowAgent.cpp): the MCP server's tools ---
     void setupAgentServer();

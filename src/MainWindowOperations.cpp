@@ -1088,6 +1088,28 @@ const std::map<MainWindow::Op, QString>& MainWindow::opTitles() {
     return titles;
 }
 
+/// The default name of what an operation makes (Merged_1): after the operation, not the result's type. Empty: the
+/// type's (the New ... operations and the primitives, whose operation is that type).
+QString MainWindow::opBaseName(Op op) {
+    static const std::map<Op, QString> names = {
+        {Op::Block, "Block"},         {Op::Filling, "Filling"},       {Op::Revolution, "Revolution"},
+        {Op::Extrusion, "Extrusion"}, {Op::Translation, "Translated"}, {Op::Rotation, "Rotated"},
+        {Op::MoveTo, "Moved"},        {Op::Scale, "Scaled"},          {Op::Mirror, "Mirrored"},
+        {Op::Split, "Split"},         {Op::Fillet, "Filleted"},       {Op::Chamfer, "Chamfered"},
+        {Op::Sew, "Sewn"},            {Op::Fuse, "Fused"},            {Op::Common, "Common"},
+        {Op::Cut, "Cut"},             {Op::RemoveSubShapes, "Removed"}, {Op::AddSubShapes, "Added"},
+        {Op::Detach, "Detached"},     {Op::Projection, "Projected"},  {Op::Restore, "Restored"},
+        {Op::ReverseEdges, "Reversed"}, {Op::MergeEdges, "Merged"},   {Op::Ruled, "Ruled"},
+        {Op::LoftOutlines, "Loft"},   {Op::Blend, "Blend"},           {Op::Deform, "Deformed"},
+        {Op::FitSurface, "Fitted"},   {Op::Extend, "Extended"},       {Op::Flange, "Flange"},
+        {Op::Unfold, "Unfolded"},     {Op::Bend, "Bent"},             {Op::Hollow, "Hollowed"},
+        {Op::Thread, "Threaded"},     {Op::Gear, "Gear"},             {Op::Taper, "Tapered"},
+        {Op::Hole, "Holed"},          {Op::Offset, "Offset"},         {Op::Sweep, "Sweep"},
+        {Op::Helix, "Helix"}};
+    const auto it = names.find(op);
+    return it == names.end() ? QString() : it->second;
+}
+
 void MainWindow::finishOperation(bool accept) {
     DLOG_SLOW("MainWindow::finishOperation");
     // OK while the panel says an error: the error in the popup (now it counts), the panel kept open.
@@ -2174,7 +2196,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
     if (unseenOperation()) {  // Update, agents: the result only, not drawn
         clearOpResult();
         myOpResult = std::move(part);
-        myOpBaseName = baseName;
+        myOpBaseName = baseName.isEmpty() ? opBaseName(myOp) : baseName;
         return;
     }
     if (myOpResult) {  // reuse the presentations: no flicker
@@ -2185,7 +2207,7 @@ void MainWindow::setOpResult(std::unique_ptr<Part> part, const QString& baseName
         myOpResult.reset();
     }
     myOpResult = std::move(part);
-    myOpBaseName = baseName;
+    myOpBaseName = baseName.isEmpty() ? opBaseName(myOp) : baseName;
     // The preview shows what the panel's Preview buttons ask (its own display
     // comes back on OK, commitOpResult).
     myOpResultDisplay = myOpResult->display;
@@ -2366,7 +2388,7 @@ void MainWindow::commitOpResult() {
                               : myOp == Op::Shell ? PrimKind::Shell
                               : myOp == Op::Solid ? PrimKind::Solid
                                                   : PrimKind::CompSolid;
-        const QString base = myOpSeveral && !myOpBaseName.isEmpty() ? myOpBaseName : prim::kindName(kind);
+        const QString base = !myOpBaseName.isEmpty() ? myOpBaseName : prim::kindName(kind);
         const QString given = myOpPanel ? myOpPanel->resultName() : QString();
         QTreeWidgetItem* coll = addCollection(given.isEmpty() ? nextName(base + "s") : given, true, true,
                                               targetCollection());
@@ -2378,7 +2400,7 @@ void MainWindow::commitOpResult() {
             part->color = defaultColor(part->kind);
             part->inputs = inputs;
             part->setShape(it.Value());
-            part->name = myOpSeveral && !myOpBaseName.isEmpty()
+            part->name = !myOpBaseName.isEmpty()
                              ? nextName(myOpBaseName)
                              : QString("%1_%2").arg(prim::kindName(part->kind)).arg(++myCounters[part->kind]);
             insertPart(std::move(part), coll);
