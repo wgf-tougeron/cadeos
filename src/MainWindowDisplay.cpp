@@ -985,7 +985,12 @@ void MainWindow::updateDrawings(Part* p, QTreeWidgetItem* item) {
         found->views.insert(v->id());
     }
     if (mesh) displayMesh(p, meshViews);
-    if (!p->image.isEmpty() || myImageDrawings.count(p->id)) showImage(p, shownViews);
+    if (!p->image.isEmpty() || myImageDrawings.count(p->id)) {  // a picture: only where its faces are shown
+        std::set<int> faceViews;
+        for (int v : shownViews)
+            if (p->lookIn(v).display & kShowFaces) faceViews.insert(v);
+        showImage(p, faceViews);
+    }
     const bool interactive = isSelectableInView(p);
     for (auto it = drawings.begin(); it != drawings.end();) {
         displayDrawing(it->shadow.get(), it->views, interactive);
