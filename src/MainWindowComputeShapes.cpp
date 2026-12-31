@@ -791,3 +791,29 @@ bool MainWindow::computeOpFlatten(OpCompute& oc) {  // Flatten
     } while (false);
     return true;
 }
+
+bool MainWindow::computeOpFlow(OpCompute& oc) {  // Flow
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
+    [[maybe_unused]] PrimKind& kind = oc.kind;
+    do {  // (break: computed)
+        baseName = "Flowed";
+        if (p->shapes("shapes").empty()) need = "Click the shapes to bend.";
+        else if (p->shape("base").IsNull()) need = "Click the base (a straight edge along the shapes).";
+        else if (p->shapes("curve").empty()) need = "Click the curve to follow.";
+        if (!need.isEmpty()) break;
+        TopoDS_Compound curve;
+        BRep_Builder builder;
+        builder.MakeCompound(curve);
+        for (const TopoDS_Shape& e : p->shapes("curve")) builder.Add(curve, e);
+        shape = oc.eachSource([&](const TopoDS_Shape& src) {
+            return surf::flow(src, p->shape("base"), curve, p->option("stretch"), &error);
+        });
+        if (!shape.IsNull()) kind = kindFor(shape);
+        break;
+    } while (false);
+    return true;
+}

@@ -424,3 +424,15 @@ void MainWindow::setupOpFlatten(OpSetup& os) {  // Flatten
         break;
     } while (false);
 }
+
+/// shapes bent along a curve (from a straight base)
+void MainWindow::setupOpFlow(OpSetup& os) {  // Flow
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, shapesField("click the shapes to bend"));
+        p->addField(-1, single("base", "Base", "click a straight edge (the shapes' axis)", TopAbs_EDGE));
+        p->addField(-1, F{"curve", "Curve", "click the curve to follow (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+        p->addOption(-1, "stretch", "Stretched to the curve's length", true);
+        break;
+    } while (false);
+}

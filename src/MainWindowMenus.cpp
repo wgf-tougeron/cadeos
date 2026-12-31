@@ -630,6 +630,8 @@ void MainWindow::createActions() {
     QAction* mirrorAct = transformMenu->addAction(icons::mirror(), "M&irror", this, [this] { startOp(Op::Mirror); });
     QAction* projectionAct =
         transformMenu->addAction(icons::projection(), "Projection", this, [this] { startOp(Op::Projection); });
+    QAction* flowAct = transformMenu->addAction(icons::pixel(int(pixelicons::Icon::Flow)), "Flow along curve", this,
+                                                [this] { startOp(Op::Flow); });
     // (No "with the mouse" entries: translation, rotation, extrusion, revolution and scale
     // start their mouse mode by themselves, tryStartMouseMode.)
     mySelectionActions = {exportAct};
@@ -795,6 +797,7 @@ void MainWindow::createActions() {
     transformBar->addAction(scaleAct);
     transformBar->addAction(mirrorAct);
     transformBar->addAction(projectionAct);
+    transformBar->addAction(flowAct);
 
     QToolBar* modifyBar = addToolBar("Modify");
     modifyBar->setObjectName("ModifyToolbar");

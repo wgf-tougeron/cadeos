@@ -272,5 +272,7 @@
     <file>images/flatten.png</file>
     <file>images/wrap-inputs.png</file>
     <file>images/wrap.png</file>
+    <file>images/flow-along-curve-inputs.png</file>
+    <file>images/flow-along-curve.png</file>
   </qresource>
 </RCC>

@@ -2582,6 +2582,8 @@ QImage icon(Icon which) {
             return handDrawn(iconpixels::kWrap);
         case Icon::Flatten:
             return handDrawn(iconpixels::kFlatten);
+        case Icon::Flow:
+            return handDrawn(iconpixels::kFlow);
         case Icon::Ruled:  // drawn by hand (tools/png_to_icon_pixels.py)
             return handDrawn(iconpixels::kRuled);
         case Icon::Blend:  // drawn by hand (tools/png_to_icon_pixels.py)

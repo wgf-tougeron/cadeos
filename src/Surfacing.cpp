@@ -2203,4 +2203,119 @@ TopoDS_Shape flatten(const TopoDS_Shape& faceShape, double* distortion, QString*
     return TopoDS_Shape();
 }
 
+// --- Flow along a curve -------------------------------------------------------------------------------------
+
+TopoDS_Shape flow(const TopoDS_Shape& shape, const TopoDS_Shape& base, const TopoDS_Shape& curve, bool stretch,
+                  QString* error) {
+    try {
+        if (base.IsNull() || base.ShapeType() != TopAbs_EDGE || BRepAdaptor_Curve(TopoDS::Edge(base)).GetType() != GeomAbs_Line)
+            return fail(error, "The base must be a straight edge."), TopoDS_Shape();
+        TopoDS_Vertex va, vb;
+        TopExp::Vertices(TopoDS::Edge(base), va, vb, true);
+        const gp_Pnt b0 = BRep_Tool::Pnt(va);
+        const gp_Vec axis(b0, BRep_Tool::Pnt(vb));
+        const double baseLength = axis.Magnitude();
+        if (baseLength < 1e-12) return fail(error, "The base has no length."), TopoDS_Shape();
+        const gp_Vec d = axis / baseLength;
+        Bnd_Box box;
+        BRepBndLib::Add(shape, box);
+        BRepBndLib::Add(curve, box);
+        const double size = std::sqrt(box.SquareExtent());
+        const auto wires = wiresOf(curve, 1e-5 * size);
+        if (wires.size() != 1) return fail(error, "The curve must be connected edges (one wire)."), TopoDS_Shape();
+        Spine spine;
+        if (!spine.init(wires.front())) return fail(error, "The curve has no length."), TopoDS_Shape();
+        // The base's frame (d, e1, e2), and the curve's frames carried from one aligned with it.
+        const gp_Vec ref = std::abs(d.Z()) < 0.9 ? gp_Vec(0, 0, 1) : gp_Vec(1, 0, 0);
+        const gp_Vec e1 = (ref - d * ref.Dot(d)).Normalized(), e2 = d.Crossed(e1);
+        const int nf = 2000;
+        std::vector<gp_Pnt> fp(nf + 1);
+        std::vector<gp_Vec> ft(nf + 1), fr(nf + 1);
+        for (int i = 0; i <= nf; ++i) spine.eval(double(i) / nf, fp[size_t(i)], ft[size_t(i)]);
+        {
+            // the curve's start frame: the base's turned onto the curve's start tangent (the least turn)
+            gp_Vec r = e1;
+            const gp_Vec axisTurn = d.Crossed(ft[0]);
+            if (axisTurn.Magnitude() > 1e-12) r.Rotate(gp_Ax1(gp::Origin(), gp_Dir(axisTurn)), d.AngleWithRef(ft[0], axisTurn));
+            else if (d.Dot(ft[0]) < 0) r.Reverse();
+            fr[0] = (r - ft[0] * r.Dot(ft[0])).Normalized();
+            for (int i = 0; i < nf; ++i) {
+                const gp_Vec v1(fp[size_t(i)], fp[size_t(i + 1)]);
+                const double c1 = v1.SquareMagnitude();
+                gp_Vec rL = fr[size_t(i)], tL = ft[size_t(i)];
+                if (c1 > 1e-30) rL = fr[size_t(i)] - v1 * (2 / c1 * v1.Dot(fr[size_t(i)])), tL = ft[size_t(i)] - v1 * (2 / c1 * v1.Dot(ft[size_t(i)]));
+                const gp_Vec v2 = ft[size_t(i + 1)] - tL;
+                const double c2 = v2.SquareMagnitude();
+                gp_Vec r2 = c2 > 1e-30 ? rL - v2 * (2 / c2 * v2.Dot(rL)) : rL;
+                r2 -= ft[size_t(i + 1)] * r2.Dot(ft[size_t(i + 1)]);
+                fr[size_t(i + 1)] = r2.Magnitude() > 1e-12 ? r2.Normalized() : fr[size_t(i)];
+            }
+        }
+        const double total = spine.length();
+        auto moved = [&](const gp_Pnt& p) {
+            const gp_Vec rel(b0, p);
+            const double s = rel.Dot(d);
+            const gp_Vec offset = rel - d * s;
+            const double a = offset.Dot(e1), b = offset.Dot(e2);
+            const double length = stretch ? s / baseLength * total : s;  // along the curve
+            const double t = length / total;
+            gp_Pnt c;
+            gp_Vec tangent;
+            spine.eval(std::clamp(t, 0.0, 1.0), c, tangent);
+            const double k = std::clamp(t, 0.0, 1.0) * nf;
+            const int i = std::min(int(k), nf - 1);
+            gp_Vec r = fr[size_t(i)] * (i + 1 - k) + fr[size_t(i + 1)] * (k - i);
+            r = (r - tangent * r.Dot(tangent)).Normalized();
+            const gp_Vec bn = tangent.Crossed(r);
+            if (t < 0) c.Translate(tangent * (t * total));  // past the ends: straight on
+            if (t > 1) c.Translate(tangent * ((t - 1) * total));
+            return c.Translated(r * a + bn * b);
+        };
+        if (!facesOf(shape).empty())
+            return remapFaces(shape, [&](const TopoDS_Face& face, const Handle(Geom_Surface)& surface, double u, double v) {
+                const gp_Trsf toWorld = face.Location().Transformation();
+                return moved(surface->Value(u, v).Transformed(toWorld)).Transformed(toWorld.Inverted());
+            }, error);
+        // Edges and points: their vertices moved, their curves fitted again through moved points.
+        BRepBuilderAPI_Copy copy(shape, true, false);
+        const TopoDS_Shape result = copy.Shape();
+        BRep_Builder builder;
+        TopTools_IndexedMapOfShape vertices;
+        TopExp::MapShapes(result, TopAbs_VERTEX, vertices);
+        for (TopExp_Explorer ex(result, TopAbs_EDGE); ex.More(); ex.Next()) {
+            const TopoDS_Edge e = TopoDS::Edge(ex.Current());
+            TopLoc_Location loc;
+            double f, l;
+            const Handle(Geom_Curve) c = BRep_Tool::Curve(e, loc, f, l);
+            if (c.IsNull()) continue;
+            const gp_Trsf toWorld = loc.Transformation();
+            const int m = 80, n = 24;
+            std::vector<double> t(static_cast<size_t>(m));
+            std::vector<gp_XYZ> q(static_cast<size_t>(m));
+            for (int i = 0; i < m; ++i) {
+                t[size_t(i)] = f + (l - f) * i / (m - 1);
+                q[size_t(i)] = moved(c->Value(t[size_t(i)]).Transformed(toWorld)).Transformed(toWorld.Inverted()).XYZ();
+            }
+            const auto U = clampedKnots(n, 3, f, l);
+            const auto poles = fitPoles(U, 3, n, t, q, 0, true);
+            if (poles.empty()) return fail(error, "An edge could not be bent."), TopoDS_Shape();
+            TColgp_Array1OfPnt pa(1, n);
+            for (int i = 0; i < n; ++i) pa(i + 1) = gp_Pnt(poles[size_t(i)]);
+            TColStd_Array1OfReal knots(1, 2);
+            TColStd_Array1OfInteger mults(1, 2);
+            knotsOf(U, 3, n, knots, mults);
+            builder.UpdateEdge(e, new Geom_BSplineCurve(pa, knots, mults, 3), loc, BRep_Tool::Tolerance(e));
+        }
+        for (int i = 1; i <= vertices.Extent(); ++i) {
+            const TopoDS_Vertex v = TopoDS::Vertex(vertices(i));
+            builder.UpdateVertex(v, moved(BRep_Tool::Pnt(v)), BRep_Tool::Tolerance(v));
+        }
+        BRepLib::SameParameter(result, 1e-6 * size, true);
+        return result;
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The flow failed: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
 }  // namespace surf

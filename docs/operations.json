@@ -10554,5 +10554,112 @@
     }
    }
   }
+ },
+ "Flow along curve": {
+  "about": "Shapes bent to follow a curve: their positions along a straight base edge become lengths along the curve, their offsets from the base turn with it (a bar, a text, a pattern laid along a path). Stretched: the base's whole length laid on the whole curve. Faces are fitted again.",
+  "tabs": {
+   "": {
+    "text": "Click the shapes, a straight edge along them (the base), then the curve to follow.",
+    "example": [
+     {
+      "op": "New box",
+      "primitive": "box",
+      "values": {
+       "p0": 4,
+       "p1": 0.4,
+       "p2": 0.4
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0.2,
+       "z": 0.2
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 4,
+       "y": 0.2,
+       "z": 0.2
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$2",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 3,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.8006,
+       "y": 3,
+       "z": 0.7459
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.5465,
+       "y": 3,
+       "z": 2.5465
+      }
+     },
+     {
+      "op": "New arc",
+      "inputs": {
+       "start": [
+        "$5"
+       ],
+       "middle": [
+        "$6"
+       ],
+       "end": [
+        "$7"
+       ]
+      }
+     },
+     {
+      "op": "Flow along curve",
+      "inputs": {
+       "shapes": [
+        "$1"
+       ],
+       "base": [
+        "$4"
+       ],
+       "curve": [
+        "$8"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A bar bent along a quarter circle.",
+    "fields": {
+     "shapes": "The shapes to bend.",
+     "base": "A straight edge along them: where it starts is the curve's start.",
+     "curve": "The curve to follow (edges in order)."
+    },
+    "values": {
+     "stretch": "The base's length laid on the whole curve (otherwise lengths are kept)."
+    }
+   }
+  }
  }
 }

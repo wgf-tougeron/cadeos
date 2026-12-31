@@ -127,4 +127,10 @@ TopoDS_Shape wrap(const std::vector<TopoDS_Shape>& shapes, const TopoDS_Shape& f
 /// (exact for cylinders, cones and other developable faces). distortion: the largest relative stretch left.
 TopoDS_Shape flatten(const TopoDS_Shape& face, double* distortion, QString* error);
 
+/// A shape bent to follow a curve: its coordinates along a straight edge (the base) become lengths along
+/// the curve, its offsets from the base turn with the curve (rotation-minimizing frames). stretch: the base's
+/// length laid on the whole curve (otherwise lengths kept). Faces are fitted again (B-splines).
+TopoDS_Shape flow(const TopoDS_Shape& shape, const TopoDS_Shape& base, const TopoDS_Shape& curve, bool stretch,
+                  QString* error);
+
 }  // namespace surf
