@@ -450,6 +450,7 @@ void MainWindow::createActions() {
     QAction* revolutionAct = generateMenu->addAction(icons::revolution(), "Revolution", this,
                                                      [this] { startOp(Op::Revolution); });
     generateActs.push_back(revolutionAct);
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Sweep)), "Sweep", this, [this] { startOp(Op::Sweep); }));
     generateActs.push_back(generateMenu->addAction(icons::filling(), "Filling", this, [this] { startOp(Op::Filling); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::LoftOutlines)), "Loft from outlines", this, [this] { startOp(Op::LoftOutlines); }));
     generateActs.push_back(generateMenu->addAction(icons::block(), "Block", this, [this] { startOp(Op::Block); }));

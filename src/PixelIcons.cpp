@@ -2568,6 +2568,8 @@ QImage icon(Icon which) {
             return handDrawn(iconpixels::kMotorTranslation);
         case Icon::GearTooth:
             return handDrawn(iconpixels::kGearTooth);
+        case Icon::Sweep:
+            return handDrawn(iconpixels::kSweep);
         case Icon::Ruled:  // drawn by hand (tools/png_to_icon_pixels.py)
             return handDrawn(iconpixels::kRuled);
         case Icon::Blend:  // drawn by hand (tools/png_to_icon_pixels.py)

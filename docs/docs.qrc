@@ -250,5 +250,7 @@
     <file>images/new-edge-combine.png</file>
     <file>images/new-edge-conic-inputs.png</file>
     <file>images/new-edge-conic.png</file>
+    <file>images/sweep-inputs.png</file>
+    <file>images/sweep.png</file>
   </qresource>
 </RCC>

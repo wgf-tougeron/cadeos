@@ -301,9 +301,22 @@ void MainWindow::setupOpOffset(OpSetup& os) {  // Offset
 void MainWindow::setupOpSweep(OpSetup& os) {  // Sweep
     [[maybe_unused]] OpPanel* const p = os.p;
     do {  // (break: set up)
-        p->addField(-1, shapesField("click the profiles to sweep"));
+        // Profiles (alike: blended from one to the next, each at its place along the path), a path, an
+        // optional guide the sections face (touching it: a second rail); scale and turning along the way.
+        p->addField(-1, shapesField("click the profiles (edges, wires or faces)"));
         p->addField(-1, {"path", "Path", "click the path (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
                          TopAbs_EDGE});
+        {
+            F guide{"guide", "Guide", "optional: a curve the sections face", K::List, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE};
+            guide.secondary = true;
+            p->addField(-1, guide);
+        }
+        p->addOption(-1, "touchGuide", "Touch the guide (second rail)");
+        p->addOption(-1, "widthOnly", "Scaled towards it only");
+        p->addOption(-1, "keepOrientation", "Keep orientation");
+        p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
+        p->addNumber(-1, "turn", "Turning (°)", 0, -1e9, 1e9, 3, 5);
+        p->addInteger(-1, "sections", "Sections", 40);
         break;
     } while (false);
 }

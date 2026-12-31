@@ -543,38 +543,56 @@ bool MainWindow::computeOpSweep(OpCompute& oc) {  // Sweep, Helix
             need = "Click the profiles.";
             break;
         }
-        TopoDS_Shape path;
         gp_Ax1 axis(gp::Origin(), gp::DZ());
-        if (myOp == Op::Sweep) {
-            const auto edges = p->shapes("path");
-            if (edges.empty()) {
-                need = "Click the path.";
-                break;
-            }
+        auto compound = [](const std::vector<TopoDS_Shape>& shapes) {
             TopoDS_Compound all;
             BRep_Builder builder;
             builder.MakeCompound(all);
-            for (const TopoDS_Shape& e : edges) builder.Add(all, e);
-            path = edges.size() == 1 ? edges.front() : TopoDS_Shape(all);
-        } else {
-            gp_Pnt origin = p->shape("origin").IsNull() ? gp::Origin() : pointOf(p->shape("origin"));
-            gp_Vec direction(0, 0, 1);
-            if (!p->shape("axis").IsNull()) {
-                gp_Pnt start;
-                if (!edgeVector(p->shape("axis"), start, direction)) {
-                    error = "The axis must be a straight edge.";
-                    break;
-                }
-                if (p->shape("origin").IsNull()) origin = start;  // on the axis
+            for (const TopoDS_Shape& s : shapes) builder.Add(all, s);
+            return shapes.size() == 1 ? shapes.front() : TopoDS_Shape(all);
+        };
+        if (myOp == Op::Sweep) {  // one sweep through all the profiles
+            if (p->shapes("path").empty()) {
+                need = "Click the path.";
+                break;
             }
-            axis = gp_Ax1(origin, gp_Dir(direction));
+            surf::SweepSpec spec;
+            spec.profiles = sources;
+            spec.path = compound(p->shapes("path"));
+            if (!p->shapes("guide").empty()) spec.guide = compound(p->shapes("guide"));
+            spec.touchGuide = p->option("touchGuide");
+            spec.widthOnly = p->option("widthOnly");
+            spec.keepOrientation = p->option("keepOrientation");
+            spec.endScale = p->number("scale");
+            spec.turnDeg = p->number("turn");
+            spec.sections = int(std::lround(p->number("sections")));
+            p->setOptionEnabled("touchGuide", !spec.guide.IsNull());
+            p->setOptionEnabled("widthOnly", !spec.guide.IsNull() && spec.touchGuide);
+            p->setOptionEnabled("keepOrientation", spec.guide.IsNull());
+            if (spec.endScale == 0) {
+                error = "A scale of 0 makes no shape.";
+                break;
+            }
+            shape = surf::sweep(spec, &error);
+            if (!shape.IsNull()) kind = kindFor(shape);
+            break;
         }
+        // Helix: each profile screwed about the axis.
+        gp_Pnt origin = p->shape("origin").IsNull() ? gp::Origin() : pointOf(p->shape("origin"));
+        gp_Vec direction(0, 0, 1);
+        if (!p->shape("axis").IsNull()) {
+            gp_Pnt start;
+            if (!edgeVector(p->shape("axis"), start, direction)) {
+                error = "The axis must be a straight edge.";
+                break;
+            }
+            if (p->shape("origin").IsNull()) origin = start;  // on the axis
+        }
+        axis = gp_Ax1(origin, gp_Dir(direction));
         std::vector<TopoDS_Shape> results;
         for (const TopoDS_Shape& src : sources) {
-            const TopoDS_Shape r = myOp == Op::Sweep
-                                       ? build::sweep(src, path, false, &error)
-                                       : build::helicalSweep(src, axis, p->number("pitch"), p->number("turns"),
-                                                             p->option("leftHanded"), &error);
+            const TopoDS_Shape r = build::helicalSweep(src, axis, p->number("pitch"), p->number("turns"),
+                                                       p->option("leftHanded"), &error);
             if (r.IsNull()) break;
             results.push_back(r);
         }

@@ -34,4 +34,23 @@ TopoDS_Shape conic(const gp_Pnt& start, const gp_Pnt& apex, const gp_Pnt& end, d
 TopoDS_Shape combine(const TopoDS_Shape& first, std::optional<gp_Dir> firstDirection, const TopoDS_Shape& second,
                      std::optional<gp_Dir> secondDirection, QString* error);
 
+/// A sweep through profiles along a path, built as sections placed along it then skinned (B-spline
+/// surfaces): the profiles (edges, wires or faces, all alike: as many wires and edges) are blended from one
+/// to the next; each one is placed where it is nearest to the path. The sections turn with the path
+/// (rotation-minimizing frames), keep their orientation, or face a guide; touching the guide, they are scaled
+/// to reach it all along (a second rail). Along the way: the scale reaching endScale at the end, a turning of
+/// turnDeg in all (both linear). Faces make a solid (closed at its ends).
+struct SweepSpec {
+    std::vector<TopoDS_Shape> profiles;
+    TopoDS_Shape path;
+    TopoDS_Shape guide;        // optional
+    bool touchGuide = false;   // scaled to keep touching the guide (a second rail)
+    bool widthOnly = false;    // touching the guide: scaled towards it only (not across)
+    bool keepOrientation = false;
+    double endScale = 1;
+    double turnDeg = 0;
+    int sections = 40;         // along the path (the profiles' own places added)
+};
+TopoDS_Shape sweep(const SweepSpec& spec, QString* error);
+
 }  // namespace surf

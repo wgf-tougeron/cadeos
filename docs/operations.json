@@ -9259,5 +9259,95 @@
     }
    }
   }
+ },
+ "Sweep": {
+  "about": "A surface (or a solid, from faces) through profiles along a path. The profiles (edges, wires or faces, all alike: as many wires and edges) are blended from one to the next, each one at its place on the path (where it is nearest). The sections turn with the path, keep their orientation, or face a <b>guide</b>; with <b>Touch the guide</b> they are scaled to reach it all along (two rails). <b>Scale</b>: the size reached at the end; <b>Turning</b>: a twist in all (both linear).",
+  "tabs": {
+   "": {
+    "text": "Click the profiles, then the path; optionally a guide (a second rail).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3,
+       "y": 1,
+       "z": 1
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 6,
+       "y": 0,
+       "z": 2
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 9,
+       "y": -1,
+       "z": 2
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New circle",
+      "values": {
+       "radius": 0.5,
+       "filled": true
+      }
+     },
+     {
+      "op": "Sweep",
+      "inputs": {
+       "shapes": [
+        "$6"
+       ],
+       "path": [
+        "$5"
+       ]
+      },
+      "values": {
+       "scale": 0.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "A disk swept along a curve, narrowing to half its size.",
+    "fields": {
+     "shapes": "The profiles: edges, wires or faces (faces: a solid). Several: all alike, blended from one to the next.",
+     "path": "The path (edges in order). Each profile is placed where it is nearest to it.",
+     "guide": "Optional: a curve the sections face (their side towards it)."
+    },
+    "values": {
+     "touchGuide": "The sections are scaled to keep touching the guide: a sweep on two rails.",
+     "widthOnly": "Touching the guide: scaled towards it only, not across.",
+     "keepOrientation": "Without a guide: the sections keep their orientation instead of turning with the path.",
+     "scale": "The size of the sections at the end of the path (1: unchanged), linear along it.",
+     "turn": "The sections turned about the path by this angle in all, linear along it.",
+     "sections": "How many sections along the path (more: closer to the profiles' blend)."
+    }
+   }
+  }
  }
 }

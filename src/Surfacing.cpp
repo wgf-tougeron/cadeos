@@ -2,6 +2,25 @@
 #include "Surfacing.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_CompCurve.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepFill_Filling.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <BRep_Tool.hxx>
+#include <GeomAPI_PointsToBSplineSurface.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <ShapeFix_Face.hxx>
+#include <ShapeFix_Solid.hxx>
+#include <TColgp_Array2OfPnt.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
+#include <TopoDS_Wire.hxx>
+#include <algorithm>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_FindPlane.hxx>
@@ -201,6 +220,501 @@ TopoDS_Shape combine(const TopoDS_Shape& first, std::optional<gp_Dir> firstDirec
         return all;
     } catch (const Standard_Failure& e) {
         fail(error, QString("The two views could not be combined: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+// --- Sweep through sections -------------------------------------------------------------------------------
+
+namespace {
+
+/// Edges (an edge, a wire, a compound...) joined end to end into wires.
+std::vector<TopoDS_Wire> wiresOf(const TopoDS_Shape& shape, double tolerance) {
+    std::vector<TopoDS_Wire> wires;
+    Handle(TopTools_HSequenceOfShape) edges = new TopTools_HSequenceOfShape;
+    for (TopExp_Explorer ex(shape, TopAbs_EDGE); ex.More(); ex.Next()) edges->Append(ex.Current());
+    if (edges->IsEmpty()) return wires;
+    Handle(TopTools_HSequenceOfShape) joined;
+    ShapeAnalysis_FreeBounds::ConnectEdgesToWires(edges, tolerance, false, joined);
+    for (int i = 1; i <= joined->Length(); ++i) wires.push_back(TopoDS::Wire(joined->Value(i)));
+    return wires;
+}
+
+/// A curve (edges joined into one wire) walked by its relative length s in [0, 1].
+class Spine {
+public:
+    bool init(const TopoDS_Wire& wire) {
+        myCurve.Initialize(wire, false);
+        const int n = 2000;
+        myParams.resize(n + 1);
+        myLengths.resize(n + 1);
+        const double a = myCurve.FirstParameter(), b = myCurve.LastParameter();
+        gp_Pnt previous = myCurve.Value(a);
+        for (int i = 0; i <= n; ++i) {
+            myParams[i] = a + (b - a) * i / n;
+            const gp_Pnt q = myCurve.Value(myParams[i]);
+            myLengths[i] = i == 0 ? 0 : myLengths[i - 1] + q.Distance(previous);
+            previous = q;
+        }
+        myTotal = myLengths.back();
+        myClosed = myCurve.Value(a).Distance(myCurve.Value(b)) < 1e-7 * std::max(myTotal, 1e-9);
+        return myTotal > 1e-12;
+    }
+    double length() const { return myTotal; }
+    bool closed() const { return myClosed; }
+    double paramAt(double s) const {
+        const double l = std::clamp(s, 0.0, 1.0) * myTotal;
+        const auto it = std::lower_bound(myLengths.begin(), myLengths.end(), l);
+        const size_t i = std::clamp<size_t>(it - myLengths.begin(), 1, myLengths.size() - 1);
+        const double l0 = myLengths[i - 1], l1 = myLengths[i];
+        const double f = l1 > l0 ? (l - l0) / (l1 - l0) : 0;
+        return myParams[i - 1] + f * (myParams[i] - myParams[i - 1]);
+    }
+    gp_Pnt point(double s) const { return myCurve.Value(paramAt(s)); }
+    void eval(double s, gp_Pnt& p, gp_Vec& tangent) const {
+        gp_Vec d1;
+        myCurve.D1(paramAt(s), p, d1);
+        if (d1.Magnitude() < 1e-15) {  // (a stationary point: the chord around it)
+            const double h = 1e-4;
+            d1 = gp_Vec(myCurve.Value(paramAt(std::max(0.0, s - h))), myCurve.Value(paramAt(std::min(1.0, s + h))));
+        }
+        tangent = d1.Magnitude() > 1e-15 ? d1.Normalized() : gp_Vec(0, 0, 1);
+    }
+    /// The relative length of the point of the curve nearest to q.
+    double project(const gp_Pnt& q) const {
+        const int n = 400;
+        int best = 0;
+        double bestD = 1e300;
+        for (int i = 0; i <= n; ++i) {
+            const double d = point(double(i) / n).SquareDistance(q);
+            if (d < bestD) bestD = d, best = i;
+        }
+        double lo = std::max(0.0, (best - 1.0) / n), hi = std::min(1.0, (best + 1.0) / n);
+        for (int k = 0; k < 60; ++k) {  // golden section
+            const double m1 = lo + (hi - lo) * 0.382, m2 = lo + (hi - lo) * 0.618;
+            if (point(m1).SquareDistance(q) < point(m2).SquareDistance(q)) hi = m2;
+            else lo = m1;
+        }
+        return (lo + hi) / 2;
+    }
+
+private:
+    BRepAdaptor_CompCurve myCurve;
+    std::vector<double> myParams, myLengths;
+    double myTotal = 0;
+    bool myClosed = false;
+};
+
+/// The samples of one profile: wires, each a list of edges, each M points (in the wire's order).
+using EdgeSamples = std::vector<gp_XYZ>;
+using WireSamples = std::vector<EdgeSamples>;
+using ProfileSamples = std::vector<WireSamples>;
+
+WireSamples sampleWire(const TopoDS_Wire& wire, int m) {
+    std::vector<TopoDS_Edge> list;
+    for (BRepTools_WireExplorer ex(wire); ex.More(); ex.Next())
+        if (!BRep_Tool::Degenerated(ex.Current())) list.push_back(ex.Current());
+    // A wire of one closed edge (a circle...): two halves, so that the surfaces close on each other.
+    const int pieces = list.size() == 1 && BRep_Tool::IsClosed(wire) ? 2 : 1;
+    WireSamples edges;
+    for (const TopoDS_Edge& e : list) {
+        BRepAdaptor_Curve c(e);
+        const bool reversed = e.Orientation() == TopAbs_REVERSED;
+        for (int piece = 0; piece < pieces; ++piece) {
+            EdgeSamples pts(m);
+            for (int j = 0; j < m; ++j) {
+                const double f = (piece + double(j) / (m - 1)) / pieces;
+                const double u = reversed ? c.LastParameter() + (c.FirstParameter() - c.LastParameter()) * f
+                                          : c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * f;
+                pts[j] = c.Value(u).XYZ();
+            }
+            edges.push_back(std::move(pts));
+        }
+    }
+    return edges;
+}
+
+/// A wire's samples started at another edge (closed wires) and / or run backwards.
+WireSamples rearranged(const WireSamples& w, int shift, bool backwards) {
+    WireSamples out;
+    const int n = int(w.size());
+    for (int k = 0; k < n; ++k) {
+        const int i = backwards ? ((shift - k) % n + n) % n : (shift + k) % n;
+        EdgeSamples e = w[i];
+        if (backwards) std::reverse(e.begin(), e.end());
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+double distance2(const WireSamples& a, const WireSamples& b) {
+    double sum = 0;
+    for (size_t i = 0; i < a.size(); ++i)
+        for (size_t j = 0; j < a[i].size(); ++j) sum += (a[i][j] - b[i][j]).SquareModulus();
+    return sum;
+}
+
+/// A frame along the path: origin, the section's axes (x, y) and the path's tangent (z).
+struct Frame {
+    gp_Pnt o;
+    gp_Vec x, y, z;
+    double width = 1;  // the distance to the guide across the path (touching it)
+};
+
+/// Second derivatives of the natural cubic spline through (t[i], v[i]).
+std::vector<double> splineSecond(const std::vector<double>& t, const std::vector<double>& v) {
+    const size_t n = t.size();
+    std::vector<double> m(n, 0.0);
+    if (n < 3) return m;
+    std::vector<double> a(n, 0.0), b(n, 0.0), c(n, 0.0), d(n, 0.0);
+    for (size_t i = 1; i + 1 < n; ++i) {
+        const double h0 = t[i] - t[i - 1], h1 = t[i + 1] - t[i];
+        a[i] = h0, b[i] = 2 * (h0 + h1), c[i] = h1;
+        d[i] = 6 * ((v[i + 1] - v[i]) / h1 - (v[i] - v[i - 1]) / h0);
+    }
+    for (size_t i = 2; i + 1 < n; ++i) {  // Thomas algorithm on rows 1..n-2
+        const double w = a[i] / b[i - 1];
+        b[i] -= w * c[i - 1];
+        d[i] -= w * d[i - 1];
+    }
+    for (size_t i = n - 2; i >= 1; --i) {
+        m[i] = (d[i] - c[i] * m[i + 1]) / b[i];
+        if (i == 1) break;
+    }
+    return m;
+}
+
+double splineAt(const std::vector<double>& t, const std::vector<double>& v, const std::vector<double>& m, double x) {
+    const size_t n = t.size();
+    if (n == 1 || x <= t.front()) return v.front();
+    if (x >= t.back()) return v.back();
+    size_t i = 1;
+    while (i < n - 1 && t[i] < x) ++i;
+    const double h = t[i] - t[i - 1];
+    const double A = (t[i] - x) / h, B = (x - t[i - 1]) / h;
+    return A * v[i - 1] + B * v[i] + ((A * A * A - A) * m[i - 1] + (B * B * B - B) * m[i]) * h * h / 6;
+}
+
+TopoDS_Face capOf(const std::vector<TopoDS_Wire>& wires) {
+    // The outer wire: the biggest one; the others are holes.
+    size_t outer = 0;
+    double biggest = -1;
+    for (size_t i = 0; i < wires.size(); ++i) {
+        Bnd_Box box;
+        BRepBndLib::Add(wires[i], box);
+        const double d = box.IsVoid() ? 0 : box.SquareExtent();
+        if (d > biggest) biggest = d, outer = i;
+    }
+    TopoDS_Face face;
+    BRepBuilderAPI_MakeFace planar(wires[outer], true);
+    if (planar.IsDone()) {
+        for (size_t i = 0; i < wires.size(); ++i)
+            if (i != outer) planar.Add(wires[i]);
+        face = planar.Face();
+    } else {
+        BRepFill_Filling filling;
+        for (TopExp_Explorer ex(wires[outer], TopAbs_EDGE); ex.More(); ex.Next())
+            filling.Add(TopoDS::Edge(ex.Current()), GeomAbs_C0);
+        filling.Build();
+        if (!filling.IsDone()) return TopoDS_Face();
+        face = filling.Face();
+    }
+    ShapeFix_Face fix(face);
+    fix.Perform();
+    return fix.Face();
+}
+
+}  // namespace
+
+TopoDS_Shape sweep(const SweepSpec& spec, QString* error) {
+    try {
+        if (spec.profiles.empty()) return fail(error, "Give the profiles."), TopoDS_Shape();
+        Bnd_Box box;
+        for (const TopoDS_Shape& s : spec.profiles) BRepBndLib::Add(s, box);
+        BRepBndLib::Add(spec.path, box);
+        if (box.IsVoid()) return fail(error, "Give the profiles and the path."), TopoDS_Shape();
+        const double size = std::sqrt(box.SquareExtent());
+        const double tolerance = 1e-6 * size;
+
+        const auto pathWires = wiresOf(spec.path, 1e-5 * size);
+        if (pathWires.size() != 1) return fail(error, "The path must be connected edges (one wire)."), TopoDS_Shape();
+        Spine path;
+        if (!path.init(pathWires.front())) return fail(error, "The path has no length."), TopoDS_Shape();
+        Spine guide;
+        const bool guided = !spec.guide.IsNull();
+        if (guided) {
+            const auto gw = wiresOf(spec.guide, 1e-5 * size);
+            if (gw.size() != 1 || !guide.init(gw.front()))
+                return fail(error, "The guide must be connected edges (one wire)."), TopoDS_Shape();
+        }
+
+        // Rotation-minimizing frames along the path (double reflection), on a fine grid.
+        const int nf = 1000;
+        std::vector<gp_Pnt> fp(nf + 1);
+        std::vector<gp_Vec> ft(nf + 1), fr(nf + 1);
+        for (int i = 0; i <= nf; ++i) path.eval(double(i) / nf, fp[i], ft[i]);
+        {
+            gp_Vec a = std::abs(ft[0].Z()) < 0.9 ? gp_Vec(0, 0, 1) : gp_Vec(1, 0, 0);
+            fr[0] = (a - ft[0] * a.Dot(ft[0])).Normalized();
+            for (int i = 0; i < nf; ++i) {
+                const gp_Vec v1(fp[i], fp[i + 1]);
+                const double c1 = v1.SquareMagnitude();
+                gp_Vec rL = fr[i], tL = ft[i];
+                if (c1 > 1e-30) {
+                    rL = fr[i] - v1 * (2 / c1 * v1.Dot(fr[i]));
+                    tL = ft[i] - v1 * (2 / c1 * v1.Dot(ft[i]));
+                }
+                const gp_Vec v2 = ft[i + 1] - tL;
+                const double c2 = v2.SquareMagnitude();
+                gp_Vec r = c2 > 1e-30 ? rL - v2 * (2 / c2 * v2.Dot(rL)) : rL;
+                r = r - ft[i + 1] * r.Dot(ft[i + 1]);
+                fr[i + 1] = r.Magnitude() > 1e-12 ? r.Normalized() : fr[i];
+            }
+        }
+        // The guide's point in the plane normal to the path at s (the nearest crossing to the last one).
+        double lastGuide = 0;
+        std::vector<gp_Pnt> guideSamples;
+        if (guided)
+            for (int i = 0; i <= 400; ++i) guideSamples.push_back(guide.point(i / 400.0));
+        auto guidePoint = [&](const gp_Pnt& o, const gp_Vec& t, double s) -> gp_Pnt {
+            auto f = [&](double g) { return gp_Vec(o, guide.point(g)).Dot(t); };
+            int bestI = -1;
+            double bestGap = 1e300;
+            for (int i = 0; i < 400; ++i) {
+                const double f0 = gp_Vec(o, guideSamples[i]).Dot(t), f1 = gp_Vec(o, guideSamples[i + 1]).Dot(t);
+                if ((f0 <= 0 && f1 >= 0) || (f0 >= 0 && f1 <= 0)) {
+                    const double gap = std::abs((i + 0.5) / 400.0 - lastGuide);
+                    if (gap < bestGap) bestGap = gap, bestI = i;
+                }
+            }
+            double g = s;  // (no crossing: the same relative length)
+            if (bestI >= 0) {
+                double lo = bestI / 400.0, hi = (bestI + 1) / 400.0;
+                const bool rising = f(lo) < f(hi);
+                for (int k = 0; k < 50; ++k) {
+                    const double mid = (lo + hi) / 2;
+                    if ((f(mid) < 0) == rising) lo = mid;
+                    else hi = mid;
+                }
+                g = (lo + hi) / 2;
+            }
+            lastGuide = g;
+            return guide.point(g);
+        };
+        auto frameAt = [&](double s) {
+            Frame fr0;
+            path.eval(s, fr0.o, fr0.z);
+            if (spec.keepOrientation && !guided) {
+                fr0.x = gp_Vec(1, 0, 0), fr0.y = gp_Vec(0, 1, 0), fr0.z = gp_Vec(0, 0, 1);
+                return fr0;
+            }
+            const double k = std::clamp(s, 0.0, 1.0) * nf;
+            const int i = std::min(int(k), nf - 1);
+            gp_Vec r = fr[i] * (i + 1 - k) + fr[i + 1] * (k - i);
+            if (guided) {
+                const gp_Vec toGuide(fr0.o, guidePoint(fr0.o, fr0.z, s));
+                const gp_Vec across = toGuide - fr0.z * toGuide.Dot(fr0.z);
+                if (across.Magnitude() > 1e-9 * size) r = across, fr0.width = across.Magnitude();
+            }
+            r = r - fr0.z * r.Dot(fr0.z);
+            fr0.x = r.Magnitude() > 1e-12 ? r.Normalized() : gp_Vec(1, 0, 0);
+            fr0.y = fr0.z.Crossed(fr0.x);
+            return fr0;
+        };
+
+        // The profiles: their wires sampled, their place along the path, in the frame there.
+        const int m = 24;
+        struct Profile {
+            double s = 0;
+            ProfileSamples local;
+            bool closedWires = false;
+        };
+        std::vector<Profile> profiles;
+        bool solid = true;
+        for (const TopoDS_Shape& shape : spec.profiles) {
+            std::vector<TopoDS_Wire> wires;
+            TopExp_Explorer faces(shape, TopAbs_FACE);
+            if (faces.More()) {
+                const TopoDS_Face face = TopoDS::Face(faces.Current());
+                faces.Next();
+                if (faces.More()) return fail(error, "A profile has several faces: give one face each."), TopoDS_Shape();
+                const TopoDS_Wire outer = BRepTools::OuterWire(face);
+                wires.push_back(outer);
+                for (TopExp_Explorer wx(face, TopAbs_WIRE); wx.More(); wx.Next())
+                    if (!wx.Current().IsSame(outer)) wires.push_back(TopoDS::Wire(wx.Current()));
+            } else {
+                solid = false;
+                wires = wiresOf(shape, 1e-5 * size);
+            }
+            if (wires.empty()) return fail(error, "A profile has no edge."), TopoDS_Shape();
+            BRepExtrema_DistShapeShape nearest(shape, pathWires.front());
+            if (!nearest.IsDone() || nearest.NbSolution() < 1)
+                return fail(error, "A profile could not be placed on the path."), TopoDS_Shape();
+            Profile pr;
+            pr.s = path.project(nearest.PointOnShape2(1));
+            lastGuide = pr.s;
+            const Frame f = frameAt(pr.s);
+            for (const TopoDS_Wire& w : wires) {
+                WireSamples ws = sampleWire(w, m);
+                for (EdgeSamples& e : ws)
+                    for (gp_XYZ& q : e) {
+                        const gp_Vec d(f.o, gp_Pnt(q));
+                        gp_XYZ l(d.Dot(f.x), d.Dot(f.y), d.Dot(f.z));
+                        if (guided && spec.touchGuide) {
+                            l.SetX(l.X() / f.width);
+                            if (!spec.widthOnly) l.SetY(l.Y() / f.width), l.SetZ(l.Z() / f.width);
+                        }
+                        q = l;
+                    }
+                pr.local.push_back(std::move(ws));
+            }
+            pr.closedWires = BRep_Tool::IsClosed(wires.front());
+            profiles.push_back(std::move(pr));
+        }
+        std::stable_sort(profiles.begin(), profiles.end(), [](const Profile& a, const Profile& b) { return a.s < b.s; });
+        for (size_t i = 1; i < profiles.size(); ++i) {
+            ProfileSamples& now = profiles[i].local;
+            const ProfileSamples& before = profiles[i - 1].local;
+            if (now.size() != before.size())
+                return fail(error, "The profiles must be alike: as many wires each."), TopoDS_Shape();
+            if (profiles[i].s - profiles[i - 1].s < 1e-6)
+                return fail(error, "Two profiles are at the same place on the path."), TopoDS_Shape();
+            for (size_t w = 0; w < now.size(); ++w) {
+                if (now[w].size() != before[w].size())
+                    return fail(error, "The profiles must be alike: as many edges in each wire."), TopoDS_Shape();
+                // The same start and direction as the profile before (closed wires: any edge may start).
+                const int n = int(now[w].size());
+                const bool closed = profiles[i].closedWires;
+                WireSamples best = now[w];
+                double bestD = distance2(now[w], before[w]);
+                for (int shift = 0; shift < (closed ? n : 1); ++shift)
+                    for (int back = 0; back < 2; ++back) {
+                        if (!closed && back && shift) continue;
+                        WireSamples c = rearranged(now[w], back ? (closed ? shift : n - 1) : shift, back);
+                        const double d = distance2(c, before[w]);
+                        if (d < bestD - 1e-12) bestD = d, best = std::move(c);
+                    }
+                now[w] = std::move(best);
+            }
+        }
+
+        // The stations: evenly along the path, plus the profiles' own places.
+        const int sections = std::clamp(spec.sections, 4, 1000);
+        std::vector<double> stations;
+        for (int i = 0; i <= sections; ++i) stations.push_back(double(i) / sections);
+        for (const Profile& pr : profiles) {
+            auto it = std::min_element(stations.begin(), stations.end(),
+                                       [&](double a, double b) { return std::abs(a - pr.s) < std::abs(b - pr.s); });
+            if (std::abs(*it - pr.s) < 0.5 / sections && it != stations.begin() && it + 1 != stations.end()) *it = pr.s;
+            else stations.push_back(pr.s);
+        }
+        std::sort(stations.begin(), stations.end());
+        stations.erase(std::unique(stations.begin(), stations.end(), [](double a, double b) { return b - a < 1e-9; }),
+                       stations.end());
+
+        // Each sample's coordinates blended from profile to profile (a cubic spline through them).
+        std::vector<double> knots;
+        for (const Profile& pr : profiles) knots.push_back(pr.s);
+        const ProfileSamples& shapeOf = profiles.front().local;
+        struct Series {
+            std::vector<double> v[3], m[3];
+        };
+        std::vector<std::vector<std::vector<Series>>> series(shapeOf.size());
+        for (size_t w = 0; w < shapeOf.size(); ++w) {
+            series[w].resize(shapeOf[w].size());
+            for (size_t e = 0; e < shapeOf[w].size(); ++e) {
+                series[w][e].resize(m);
+                for (int j = 0; j < m; ++j) {
+                    Series& sr = series[w][e][j];
+                    for (int c = 0; c < 3; ++c) {
+                        for (const Profile& pr : profiles) sr.v[c].push_back(pr.local[w][e][j].Coord(c + 1));
+                        sr.m[c] = splineSecond(knots, sr.v[c]);
+                    }
+                }
+            }
+        }
+
+        // The sections placed, then skinned: one surface per edge of the profiles.
+        const int ns = int(stations.size());
+        std::vector<Frame> frames;
+        lastGuide = 0;
+        for (double s : stations) frames.push_back(frameAt(s));
+        BRepBuilderAPI_Sewing sewing(1e-4 * size);
+        int faceCount = 0;
+        for (size_t w = 0; w < shapeOf.size(); ++w)
+            for (size_t e = 0; e < shapeOf[w].size(); ++e) {
+                TColgp_Array2OfPnt grid(1, ns, 1, m);
+                for (int k = 0; k < ns; ++k) {
+                    const double s = stations[k];
+                    const Frame& f = frames[k];
+                    const double scale = 1 + (spec.endScale - 1) * s;
+                    const double turn = spec.turnDeg * M_PI / 180 * s;
+                    const double wide = guided && spec.touchGuide ? f.width : 1;
+                    const double deep = guided && spec.touchGuide && !spec.widthOnly ? f.width : 1;
+                    for (int j = 0; j < m; ++j) {
+                        const Series& sr = series[w][e][j];
+                        double l[3];
+                        for (int c = 0; c < 3; ++c) l[c] = splineAt(knots, sr.v[c], sr.m[c], s);
+                        const double x = l[0] * wide * scale, y = l[1] * deep * scale, z = l[2] * deep * scale;
+                        const double xc = x * std::cos(turn) - y * std::sin(turn);
+                        const double yc = x * std::sin(turn) + y * std::cos(turn);
+                        grid(k + 1, j + 1) = f.o.Translated(f.x * xc + f.y * yc + f.z * z);
+                    }
+                }
+                Handle(Geom_BSplineSurface) surface;
+                GeomAPI_PointsToBSplineSurface approx(grid, 3, 8, GeomAbs_C2, 1e-5 * size);
+                if (approx.IsDone()) surface = approx.Surface();
+                else {
+                    GeomAPI_PointsToBSplineSurface exact;
+                    exact.Interpolate(grid);
+                    if (exact.IsDone()) surface = exact.Surface();
+                }
+                if (surface.IsNull()) return fail(error, "A surface of the sweep could not be made."), TopoDS_Shape();
+                BRepBuilderAPI_MakeFace face(surface, tolerance);
+                if (!face.IsDone()) return fail(error, "A face of the sweep could not be made."), TopoDS_Shape();
+                sewing.Add(face.Face());
+                ++faceCount;
+            }
+        sewing.Perform();
+        TopoDS_Shape result = sewing.SewedShape();
+        if (faceCount == 1 && !solid) {
+            TopExp_Explorer one(result, TopAbs_FACE);
+            if (one.More()) return one.Current();
+        }
+        if (!solid || path.closed()) return result;
+        // Faces swept: closed at both ends into a solid.
+        ShapeAnalysis_FreeBounds bounds(result, 1e-4 * size, false, false);
+        std::vector<TopoDS_Wire> start, end;
+        const gp_Pnt first = path.point(0), last = path.point(1);
+        for (TopExp_Explorer wx(bounds.GetClosedWires(), TopAbs_WIRE); wx.More(); wx.Next()) {
+            const TopoDS_Wire wire = TopoDS::Wire(wx.Current());
+            Bnd_Box wb;
+            BRepBndLib::Add(wire, wb);
+            double x0, y0, z0, x1, y1, z1;
+            wb.Get(x0, y0, z0, x1, y1, z1);
+            const gp_Pnt c((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+            (c.Distance(first) <= c.Distance(last) ? start : end).push_back(wire);
+        }
+        if (start.empty() || end.empty()) return result;
+        BRepBuilderAPI_Sewing closing(1e-4 * size);
+        closing.Add(result);
+        for (const auto* group : {&start, &end}) {
+            const TopoDS_Face cap = capOf(*group);
+            if (cap.IsNull()) return result;
+            closing.Add(cap);
+        }
+        closing.Perform();
+        TopoDS_Shell shell;
+        for (TopExp_Explorer sx(closing.SewedShape(), TopAbs_SHELL); sx.More(); sx.Next())
+            if (shell.IsNull()) shell = TopoDS::Shell(sx.Current());
+        if (shell.IsNull()) return closing.SewedShape();
+        BRepBuilderAPI_MakeSolid makeSolid(shell);
+        if (!makeSolid.IsDone()) return closing.SewedShape();
+        ShapeFix_Solid fix(makeSolid.Solid());
+        fix.Perform();
+        return fix.Solid();
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The sweep failed: %1").arg(e.GetMessageString()));
     }
     return TopoDS_Shape();
 }

@@ -3304,7 +3304,7 @@ void MainWindow::updateOpNow() {
     clearOpMarks();
     const auto redraw = qScopeGuard([this] { myViewer->context()->UpdateCurrentViewer(); });
     // Several shapes processed one by one: one result each (into a collection).
-    myOpSeveral = ((myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate || myOp == Op::Sweep ||
+    myOpSeveral = ((myOp == Op::Extrusion || myOp == Op::Revolution || myOp == Op::Duplicate ||
                     myOp == Op::Offset || myOp == Op::Boundary || myOp == Op::Helix || myOp == Op::Projection ||
                     myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo ||
                     myOp == Op::Explode) &&
