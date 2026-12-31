@@ -45,6 +45,7 @@ add_executable(cadeos
   src/Sketch.cpp     src/Sketch.h
   src/Study.cpp      src/Study.h
   src/Build.cpp      src/Build.h
+  src/Surfacing.cpp  src/Surfacing.h
   src/ShapeIO.cpp    src/ShapeIO.h
   src/KeyboardLayout.cpp src/KeyboardLayout.h
   src/OpPanel.cpp src/OpPanel.h

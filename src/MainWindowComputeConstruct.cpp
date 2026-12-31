@@ -50,6 +50,51 @@ bool MainWindow::computeOpEdge(OpCompute& oc) {  // Edge
     [[maybe_unused]] PrimKind& kind = oc.kind;
     do {  // (break: computed)
         kind = PrimKind::Edge;
+        if (tab == 4) {  // a blend curve between two edges' ends
+            if (p->shape("blendEdge1").IsNull()) need = "Click the first edge.";
+            else if (p->shape("blendEdge2").IsNull()) need = "Click the second edge.";
+            else {
+                auto end = [&](const QString& n) {
+                    return surf::BlendEnd{p->shape("blendEdge" + n), p->option("blendOther" + n),
+                                          2 - p->choice("blendContinuity" + n), p->number("blendTension" + n)};
+                };
+                shape = surf::blendCurve(end("1"), end("2"), &error);
+            }
+            break;
+        }
+        if (tab == 5) {  // a conic arc
+            if (p->shape("conicStart").IsNull()) need = "Click the start point.";
+            else if (p->shape("conicApex").IsNull()) need = "Click the apex (where the tangents meet).";
+            else if (p->shape("conicEnd").IsNull()) need = "Click the end point.";
+            else
+                shape = surf::conic(pointOf(p->shape("conicStart")), pointOf(p->shape("conicApex")),
+                                    pointOf(p->shape("conicEnd")), p->number("rho"), &error);
+            break;
+        }
+        if (tab == 6) {  // a 3D curve from two views
+            auto curves = [&](const char* name) {
+                TopoDS_Compound all;
+                BRep_Builder builder;
+                builder.MakeCompound(all);
+                for (const TopoDS_Shape& s : p->shapes(name)) builder.Add(all, s);
+                return all;
+            };
+            auto direction = [&](const char* name) -> std::optional<gp_Dir> {
+                const TopoDS_Shape e = p->shape(name);
+                if (e.IsNull()) return std::nullopt;
+                gp_Pnt start;
+                gp_Vec vector;
+                if (!edgeVector(e, start, vector)) return std::nullopt;
+                return gp_Dir(vector);
+            };
+            if (p->shapes("combine1").empty()) need = "Click the curve of the first view.";
+            else if (p->shapes("combine2").empty()) need = "Click the curve of the second view.";
+            else
+                shape = surf::combine(curves("combine1"), direction("combineDir1"), curves("combine2"),
+                                      direction("combineDir2"), &error);
+            if (!shape.IsNull() && shape.ShapeType() == TopAbs_WIRE) kind = PrimKind::Wire;
+            break;
+        }
         if (tab == 3) {  // the silhouette lines for a direction
             const auto shapes = p->shapes("silhouetteShapes");
             const gp_Vec d(p->number("silX"), p->number("silY"), p->number("silZ"));

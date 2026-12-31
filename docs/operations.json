@@ -2750,6 +2750,277 @@
      "silZ": "Z component.",
      "silGrid": "How finely each face is sampled to find the outline (more: closer, slower)."
     }
+   },
+   "Blend": {
+    "text": "A curve from an end of an edge to an end of another one, joined to each: G0 (only joined), G1 (tangent) or G2 (same curvature, no visible kink). The ends taken: the two nearest to each other (Other end: the far one). Use it to bridge two curves smoothly, then build surfaces on it.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 0.3,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0.2,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 3.5,
+       "y": 1,
+       "z": 0.4
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 4.5,
+       "y": 1.5,
+       "z": 0.4
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 5.5,
+       "y": 1.2,
+       "z": 0.2
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$5",
+        "$6",
+        "$7"
+       ]
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Blend",
+      "inputs": {
+       "blendEdge1": [
+        "$4"
+       ],
+       "blendEdge2": [
+        "$8"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A G2 blend between two curves.",
+    "fields": {
+     "blendEdge1": "The first edge.",
+     "blendEdge2": "The second edge."
+    },
+    "values": {
+     "blendContinuity1": "How the blend joins the first edge: G2 (same curvature), G1 (tangent) or G0 (only joined).",
+     "blendTension1": "How far the tangency to the first edge reaches (1: a third of the gap or so; more: fuller).",
+     "blendOther1": "Start from the first edge's far end instead.",
+     "blendContinuity2": "The same for the second edge.",
+     "blendTension2": "The same for the second edge.",
+     "blendOther2": "The same for the second edge."
+    }
+   },
+   "Conic": {
+    "text": "A conic arc (ellipse, parabola or hyperbola) from a start to an end, tangent there to the lines going to the apex (where the two tangents meet). Rho: how full it is, from 0 (towards the chord) to 1 (towards the apex); 0.5 a parabola. The classic curve of fuselages and fairings.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Conic",
+      "inputs": {
+       "conicStart": [
+        "$1"
+       ],
+       "conicApex": [
+        "$2"
+       ],
+       "conicEnd": [
+        "$3"
+       ]
+      },
+      "values": {
+       "rho": 0.7
+      },
+      "open": true
+     }
+    ],
+    "caption": "A conic of rho 0.7.",
+    "fields": {
+     "conicStart": "Where it starts.",
+     "conicApex": "Where the tangents at the start and at the end meet.",
+     "conicEnd": "Where it ends."
+    },
+    "values": {
+     "rho": "Fullness, between 0 and 1: below 0.5 an ellipse, 0.5 a parabola, above a hyperbola."
+    }
+   },
+   "Combine": {
+    "text": "A 3D curve from two of its views: for example its outline seen from above and seen from the side. Each curve is pushed along its direction (by default the normal of its plane), the new curve is where the two meet. Draw the views over imported pictures, combine them.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0.6,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 4,
+       "y": 0.8,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 6,
+       "y": 0.3,
+       "z": 0
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.5,
+       "y": 2,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 2,
+       "z": 0.5
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 4,
+       "y": 2,
+       "z": 0.8
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 6.5,
+       "y": 2,
+       "z": 0.2
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$6",
+        "$7",
+        "$8",
+        "$9"
+       ]
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Combine",
+      "inputs": {
+       "combine1": [
+        "$5"
+       ],
+       "combine2": [
+        "$10"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "A curve seen from above (in XY) and from the side (in a vertical plane), combined.",
+    "fields": {
+     "combine1": "The curve of the first view (edges or wires).",
+     "combineDir1": "The direction it is seen along (a straight edge); empty: the normal of its plane.",
+     "combine2": "The curve of the second view.",
+     "combineDir2": "The direction it is seen along; empty: the normal of its plane."
+    }
    }
   }
  },

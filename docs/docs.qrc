@@ -244,5 +244,11 @@
     <file>images/triangulate-uniform.png</file>
     <file>images/unfold-inputs.png</file>
     <file>images/unfold.png</file>
+    <file>images/new-edge-blend-inputs.png</file>
+    <file>images/new-edge-blend.png</file>
+    <file>images/new-edge-combine-inputs.png</file>
+    <file>images/new-edge-combine.png</file>
+    <file>images/new-edge-conic-inputs.png</file>
+    <file>images/new-edge-conic.png</file>
   </qresource>
 </RCC>

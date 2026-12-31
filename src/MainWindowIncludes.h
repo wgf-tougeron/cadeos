@@ -24,6 +24,7 @@
 #include <limits>
 #include <queue>
 #include "Build.h"
+#include "Surfacing.h"
 #include "Icons.h"
 #include "KeyboardLayout.h"
 #include "ShapeIO.h"

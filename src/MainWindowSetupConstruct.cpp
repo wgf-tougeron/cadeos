@@ -74,6 +74,26 @@ void MainWindow::setupOpEdge(OpSetup& os) {  // Edge
         p->addNumber(outline, "silY", "DY", 0, -1e12, 1e12, 6, 1);
         p->addNumber(outline, "silZ", "DZ", 1, -1e12, 1e12, 6, 1);
         p->addInteger(outline, "silGrid", "Grid (per face, each way)", 60);
+        // Blend: from an end of an edge to an end of another, G0 / G1 / G2 with each.
+        const int blend = p->addTab("Blend");
+        for (int i = 1; i <= 2; ++i) {
+            const QString n = QString::number(i);
+            p->addField(blend, single("blendEdge" + n, i == 1 ? "First edge" : "Second edge", "click an edge", TopAbs_EDGE));
+            p->addChoice(blend, "blendContinuity" + n, "Continuity " + n, {"G2", "G1", "G0"});
+            p->addNumberAndOption(blend, "blendTension" + n, "Tension " + n, 1, 0.1, "blendOther" + n, "Other end");
+        }
+        // Conic: from a start to an end, tangent to the lines towards the apex; rho its fullness.
+        const int conic = p->addTab("Conic");
+        p->addField(conic, single("conicStart", "Start", "click the start point", TopAbs_VERTEX));
+        p->addField(conic, single("conicApex", "Apex", "click where the two tangents meet", TopAbs_VERTEX));
+        p->addField(conic, single("conicEnd", "End", "click the end point", TopAbs_VERTEX));
+        p->addNumber(conic, "rho", "Rho (0..1)", 0.5, 0, 1, 4, 0.05);
+        // Combine: a 3D curve from two views (each curve pushed along its direction, where they meet).
+        const int views = p->addTab("Combine");
+        p->addField(views, {"combine1", "First view", "click its edges", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+        p->addField(views, single("combineDir1", "Direction 1", "its plane's normal", TopAbs_EDGE));
+        p->addField(views, {"combine2", "Second view", "click its edges", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+        p->addField(views, single("combineDir2", "Direction 2", "its plane's normal", TopAbs_EDGE));
         break;
     } while (false);
 }
