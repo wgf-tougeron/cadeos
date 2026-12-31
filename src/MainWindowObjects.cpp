@@ -285,6 +285,14 @@ void MainWindow::pasteClipboard() {
                 if (node.part) {
                     auto part = std::make_unique<Part>(*node.part);
                     part->parents = liveParents({node.part->uid});  // a copy: made from the original
+                    // Its recipe: Duplicate of the original (the original changed: stale; Update: like it again).
+                    part->remake = QJsonObject();
+                    if (partByUid(node.part->uid))
+                        part->remake = QJsonObject{{"op", "Duplicate"}, {"tab", -1}, {"tabLabel", QString()},
+                                                   {"inputs", QJsonObject{{"shapes", QJsonArray{QJsonObject{{"uid", node.part->uid}}}}}},
+                                                   {"values", QJsonArray()}};
+                    part->stale = false;
+                    part->remakeError.clear();
                     part->uid = 0;
                     const auto subColors = part->subColors;
                     const auto subDisplay = part->subDisplay;
