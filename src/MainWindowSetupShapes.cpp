@@ -196,6 +196,11 @@ void MainWindow::setupOpExtend(OpSetup& os) {  // Extend
         p->addField(-1, single("edge", "Side", "click the edge of the side to extend", TopAbs_EDGE));
         p->addNumber(-1, "length", "Length", prim::baseSize() / 4, 0, 1e12, 6, prim::baseSize() / 20);
         p->addChoice(-1, "continuity", "Continuity", {"The same surface", "Curvature (G2)", "Tangent (G1)"});
+        {  // up to a surface: extended far, cut back on it
+            F until{"until", "Up to", "optional: a surface to reach", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE};
+            until.secondary = true;
+            p->addField(-1, until);
+        }
         break;
     } while (false);
 }

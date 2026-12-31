@@ -1955,4 +1955,26 @@ TopoDS_Shape midSurface(const TopoDS_Shape& shape, const TopoDS_Shape& other, QS
     return TopoDS_Shape();
 }
 
+TopoDS_Shape cutAtLimit(const TopoDS_Shape& extended, const TopoDS_Shape& original, const TopoDS_Shape& limit,
+                        QString* error) {
+    try {
+        const TopoDS_Shape pieces = splitBy(extended, limit);
+        const auto faces = pieces.IsNull() ? std::vector<TopoDS_Face>() : facesOf(pieces);
+        if (faces.size() < 2) return fail(error, "The limit does not cut the extended face (too far, or a longer length?)."), TopoDS_Shape();
+        const auto originals = facesOf(original);
+        if (originals.empty()) return fail(error, "Give the face."), TopoDS_Shape();
+        const TopoDS_Vertex inside = BRepBuilderAPI_MakeVertex(pointInside(originals.front())).Vertex();
+        TopoDS_Face best;
+        double nearest = 1e300;
+        for (const TopoDS_Face& f : faces) {
+            BRepExtrema_DistShapeShape d(f, inside);
+            if (d.IsDone() && d.Value() < nearest) nearest = d.Value(), best = f;
+        }
+        return best;
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The face could not be cut at the limit: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
 }  // namespace surf

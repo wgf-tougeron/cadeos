@@ -5911,7 +5911,7 @@
   }
  },
  "Extend face": {
-  "about": "A face made longer beyond one of its sides (the edge given), by a length: the same surface (its bounds widened: a cylinder stays a cylinder), or going on with its curvature (G2) or tangent (G1).",
+  "about": "A face made longer beyond one of its sides (the edge given), by a length: the same surface (its bounds widened: a cylinder stays a cylinder), or going on with its curvature (G2) or tangent (G1). <b>Up to</b>: extended until it reaches another surface, cut there (the length is then not used).",
   "tabs": {
    "": {
     "text": "The face, the edge of the side to extend, the length and how it goes on.",
@@ -6168,7 +6168,10 @@
       "open": true
      }
     ],
-    "caption": "A wavy face (fitted to points) extended by 0.6, going on with its curvature."
+    "caption": "A wavy face (fitted to points) extended by 0.6, going on with its curvature.",
+    "fields": {
+     "until": "Optional: a surface to reach; the face is extended past it and cut on it."
+    }
    }
   },
   "fields": {

@@ -112,4 +112,9 @@ TopoDS_Shape variableOffset(const TopoDS_Shape& shape, bool alongV, double start
 /// nearest point on the other one); the faces keep their trims, a shell is sewn again.
 TopoDS_Shape midSurface(const TopoDS_Shape& shape, const TopoDS_Shape& other, QString* error);
 
+/// A face extended past a limit cut back on it: the piece of `extended` holding `original`'s middle, cut by
+/// `limit` (a surface); null and why if the limit does not cut it.
+TopoDS_Shape cutAtLimit(const TopoDS_Shape& extended, const TopoDS_Shape& original, const TopoDS_Shape& limit,
+                        QString* error);
+
 }  // namespace surf

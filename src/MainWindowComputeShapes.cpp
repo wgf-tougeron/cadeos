@@ -374,8 +374,21 @@ bool MainWindow::computeOpExtend(OpCompute& oc) {  // Extend
         baseName = "Extended";
         if (p->shape("face").IsNull()) need = "Click the face to extend.";
         else if (p->shape("edge").IsNull()) need = "Click the edge of the side to extend.";
-        else shape = build::extendFace(p->shape("face"), p->shape("edge"), p->number("length"),
-                                       p->choice("continuity") == 0 ? 0 : p->choice("continuity") == 1 ? 2 : 1, &error);
+        else {
+            const int continuity = p->choice("continuity") == 0 ? 0 : p->choice("continuity") == 1 ? 2 : 1;
+            const TopoDS_Shape until = p->shape("until");
+            double length = p->number("length");
+            if (!until.IsNull()) {  // far enough to cross it, then cut back
+                Bnd_Box box;
+                BRepBndLib::Add(p->shape("face"), box);
+                BRepBndLib::Add(until, box);
+                length = 1.5 * std::sqrt(box.SquareExtent());
+                p->setValueEnabled("length", false);
+            } else
+                p->setValueEnabled("length", true);
+            shape = build::extendFace(p->shape("face"), p->shape("edge"), length, continuity, &error);
+            if (!shape.IsNull() && !until.IsNull()) shape = surf::cutAtLimit(shape, p->shape("face"), until, &error);
+        }
         break;
     } while (false);
     return true;
