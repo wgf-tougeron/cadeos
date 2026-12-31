@@ -184,6 +184,8 @@ public:
     int fieldTab(const QString& field) const;
     /// The field holds these shapes (a Single field: the first); false if the field
     /// does not exist or does not take one of them (why in `error`).
+    /// Every field holding `from` holds `to` instead (a point made on the fly, moved); false: none held it.
+    bool replaceShape(const TopoDS_Shape& from, const TopoDS_Shape& to);
     bool setFieldShapes(const QString& field, const std::vector<std::pair<TopoDS_Shape, QString>>& shapes,
                         QString* error);
     /// Values by name: numbers (or their text), choices (text or index), options

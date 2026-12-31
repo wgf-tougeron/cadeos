@@ -96,7 +96,7 @@ void MainWindow::setupOpWire(OpSetup& os) {  // Wire
 void MainWindow::setupOpPath(OpSetup& os) {  // Path
     [[maybe_unused]] OpPanel* const p = os.p;
     do {  // (break: set up)
-        p->addField(-1, {"points", "Nodes", "click the nodes (points, in order; G: made on the fly)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
+        p->addField(-1, {"points", "Nodes", "click points (in order)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
         for (F f : {F{"tangents", "Tangent to", "", K::List, {TopAbs_EDGE, TopAbs_FACE}, TopAbs_EDGE},
                     single("edgePick", "Edge", "", TopAbs_EDGE), single("facePick", "Face", "", TopAbs_FACE)}) {
             f.secondary = true;

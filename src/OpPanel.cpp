@@ -1313,12 +1313,36 @@ void OpPanel::refresh() {
                 item->setFlags(Qt::NoItemFlags);
                 item->setForeground(f->list->palette().color(QPalette::PlaceholderText));
                 f->list->addItem(item);
+                if (f->spec.selectionMode == TopAbs_VERTEX && !f->spec.manual) {  // points: G makes them (and how to)
+                    auto* gap = new QListWidgetItem;
+                    gap->setFlags(Qt::NoItemFlags);
+                    f->list->addItem(gap);
+                    auto* g = new QListWidgetItem("[G] to create on-the-fly");
+                    g->setFlags(Qt::NoItemFlags);
+                    g->setForeground(item->foreground());
+                    QFont bold = f->list->font();
+                    bold.setBold(true);
+                    g->setFont(bold);
+                    f->list->addItem(g);
+                }
             }
             const QString style = fieldStyle(f.get(), active);
             f->list->setStyleSheet(style.isEmpty() ? QString() : QString("QListWidget { %1 }").arg(style));
         }
     }
     myRefreshing = false;
+}
+
+bool OpPanel::replaceShape(const TopoDS_Shape& from, const TopoDS_Shape& to) {
+    bool any = false;
+    for (const auto& f : myFields)
+        for (TopoDS_Shape& s : f->shapes)
+            if (s.IsSame(from)) s = to, any = true;
+    if (any) {
+        refresh();
+        emitAllChanged();
+    }
+    return any;
 }
 
 void OpPanel::removeSelectedItems(Field* f) {

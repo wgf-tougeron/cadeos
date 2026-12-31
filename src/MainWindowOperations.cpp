@@ -4232,6 +4232,80 @@ bool MainWindow::pathHandleEvent(QObject* watched, QEvent* event) {
     return true;
 }
 
+bool MainWindow::ghostPointDragEvent(QObject* watched, QEvent* event) {
+    auto* view = qobject_cast<Viewer*>(watched);
+    if (!view || view != myViewer || !myOpPanel || myPointPick || myGrabbing) return false;
+    const auto type = event->type();
+    if (type != QEvent::MouseButtonPress && type != QEvent::MouseMove && type != QEvent::MouseButtonRelease) return false;
+    auto* e = static_cast<QMouseEvent*>(event);
+    const double dpr = view->devicePixelRatioF();
+    const QPoint pixel = (e->position() * dpr).toPoint();
+    if (type == QEvent::MouseButtonPress) {
+        if (e->button() != Qt::LeftButton || e->modifiers() != Qt::NoModifier) return false;
+        Part* best = nullptr;
+        double bestDistance = 9 * dpr;
+        for (const OpPanel::FieldInputs& f : myOpPanel->visibleInputs())
+            for (const TopoDS_Shape& s : f.shapes) {
+                if (s.ShapeType() != TopAbs_VERTEX) continue;
+                Part* owner = wholePartOf(s);
+                if (!owner || !owner->ghost || owner->kind != PrimKind::Point) continue;  // (made on the fly only)
+                const QPoint at = view->pixelOf(BRep_Tool::Pnt(TopoDS::Vertex(s)));
+                const double d = std::hypot(at.x() - pixel.x(), at.y() - pixel.y());
+                if (d < bestDistance) bestDistance = d, best = owner;
+            }
+        if (!best) return false;
+        myGhostDragUid = best->uid;
+        myGhostDragFrom = BRep_Tool::Pnt(TopoDS::Vertex(best->shape));
+        std::vector<const AIS_InteractiveObject*> moving;  // (never snapped to itself)
+        for (const Handle(AIS_Shape)& o : allPresentations(best))
+            if (!o.IsNull()) moving.push_back(o.get());
+        view->setProbeExcluded(moving);
+        return true;
+    }
+    if (myGhostDragUid == 0) return false;
+    Part* ghost = partByUid(myGhostDragUid);
+    if (type == QEvent::MouseButtonRelease) {
+        view->setProbeExcluded({});
+        if (ghost) markDescendantsStale({ghost->uid});  // (made from it before: out of date)
+        myGhostDragUid = 0;
+        return true;
+    }
+    if (!ghost) return true;
+    // Like when it was made: on a face (none), an edge (Shift), a vertex (Ctrl); in the void, on the plane facing
+    // the screen through where it was.
+    gp_Pnt at;
+    QJsonObject ref;
+    if (view->snapAt(pixel, gSnapPixels * dpr, at)) {
+        ref = snapRef(view);
+    } else {
+        const gp_Lin ray = view->rayAt(pixel);
+        const gp_Vec normal(ray.Direction());
+        at = ray.Location().Translated(normal * gp_Vec(ray.Location(), myGhostDragFrom).Dot(normal));
+    }
+    moveGhostPoint(ghost, at, ref);
+    return true;
+}
+
+/// A point made on the fly put at `at`: its recipe (and parent) follow what it is snapped to now.
+void MainWindow::moveGhostPoint(Part* ghost, const gp_Pnt& at, const QJsonObject& ref) {
+    const TopoDS_Shape before = ghost->shape;
+    QJsonObject remake = pointRemake(at);
+    std::vector<qint64> parents;
+    if (!ref.isEmpty() && ref["uid"].toInteger() != 0) {
+        parents = {ref["uid"].toInteger()};
+        if (const QJsonObject snap = snapRecipe(ref, at); !snap.isEmpty()) remake["snap"] = snap;
+    }
+    refreshGeometry(ghost, [ghost, at, remake, parents] {
+        ghost->base = {at.X(), at.Y(), at.Z()};
+        ghost->setShape(ghost->buildShape());
+        ghost->remake = remake;
+        ghost->parents = parents;
+    });
+    myOpPanel->replaceShape(before, ghost->shape);
+    updateOp();
+    updateInputMarker();
+}
+
 void MainWindow::updatePathTable(const QStringList& nodeNames, const QStringList& tangentNames) {
     if (!myPathTable) return;
     // Rebuilt only when what it shows changes.

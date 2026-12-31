@@ -1166,6 +1166,7 @@ bool MainWindow::handleKeypadView(QKeyEvent* event) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (myOp == Op::Path && myOpPanel && pathHandleEvent(watched, event)) return true;  // (its handles dragged)
+    if (myOpPanel && ghostPointDragEvent(watched, event)) return true;  // (its points made on the fly dragged)
     DLOG_SLOW("MainWindow::eventFilter");
     if (myAgentWorking && agentInputBlocked(watched, event)) return true;  // an agent at work
     if (event->type() == QEvent::Wheel) myLastWheelMs = QDateTime::currentMSecsSinceEpoch();  // (camera history)

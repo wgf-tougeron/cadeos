@@ -204,7 +204,7 @@ void MainWindow::setupOpDeform(OpSetup& os) {  // Deform
     [[maybe_unused]] OpPanel* const p = os.p;
     do {  // (break: set up)
         p->addField(-1, single("face", "Face", "click the face to deform", TopAbs_FACE));
-        p->addField(-1, {"points", "Pulled points", "click points on the face (G: made on the fly)", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
+        p->addField(-1, {"points", "Pulled points", "click points on the face", K::List, {TopAbs_VERTEX}, TopAbs_VERTEX});
         p->addOption(-1, "keepBorder", "Keep its border", true);
         p->addInteger(-1, "detail", "Detail", 4);
         p->addNumberAndOption(-1, "radius", "Radius", 0, 0.05, "radiusRelative", "Relative", true);

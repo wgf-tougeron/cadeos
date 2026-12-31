@@ -1119,6 +1119,11 @@ private:
     bool myPathDragIn = false;   // its in handle (otherwise its out one)
     gp_Pnt myPathDragFrom;       // where the handle was when pressed
     bool pathHandleEvent(QObject* watched, QEvent* event);  // a handle pressed / dragged / released in the view
+    // A point made on the fly, in a field of the open operation, dragged in the view (snapped like when it was made).
+    qint64 myGhostDragUid = 0;
+    gp_Pnt myGhostDragFrom;
+    bool ghostPointDragEvent(QObject* watched, QEvent* event);
+    void moveGhostPoint(Part* ghost, const gp_Pnt& at, const QJsonObject& snapRef);
     std::vector<PathNodeChoice> myPathNodesAtGrab;
     std::vector<PathNodeChoice> myPathNodes;
     /// Deform face: per pulled point, along its normal and / or by a vector (its table).
