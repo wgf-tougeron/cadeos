@@ -1301,7 +1301,10 @@ void MainWindow::finishOperation(bool accept) {
     if (accept)
         for (const Part* d : myInPlaceDeleted) deletedRefs.append(journalRef(d));
     if (accept && myRemakeEdited) {  // Edit (parametric): the object itself changes
-        applyRemakeEdit(record);
+        for (const Part* t : applyRemakeEdit(record)) {  // (all the operation made: their descendants stale)
+            changed.insert(t->id);
+            reshaped.insert(t->id);
+        }
         if (copyChange) changeCopyKind(partByUid(myRemakeEdited), copyChange > 0, record);
         if (const Part* edited = partByUid(myRemakeEdited)) {  // (a ghost: nothing in the tree)
             changed.insert(edited->id);

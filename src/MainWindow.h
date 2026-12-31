@@ -557,7 +557,7 @@ private:
     QString myInstantValue;            // the value last applied (or found at the opening)
     std::set<int> myInstantChanged;    // the objects changed since the panel opened (journal, selection)
     void updateInstantOp();  // Update: operations computed unseen (no preview, marks, hidden sources)
-    void applyRemakeEdit(const OpRecord& record);
+    std::vector<Part*> applyRemakeEdit(const OpRecord& record);  // the objects it changed (all the operation made)
     /// Dissociate: the selected parametric objects whose parent is selected too become ordinary; they keep their
     /// shape.
     void dissociateSelection();

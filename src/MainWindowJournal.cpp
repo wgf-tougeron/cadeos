@@ -2,6 +2,7 @@
 // following undo / redo) and the lineage of objects (their closest existing parents).
 #include "LineageGutter.h"
 #include "Log.h"
+#include <QUuid>
 #include "MainWindow.h"
 
 #include <QTextCursor>
@@ -200,7 +201,7 @@ MainWindow::OpRecord MainWindow::recordOperation() const {
     // The remake (the operation again, by field and uid): always in the journal (Make parametric takes it
     // later), on the objects made only when parametric.
     QJsonObject r{{"op", e["op"]}, {"tab", p->currentTab()}, {"tabLabel", p->currentTabLabel()}, {"inputs", remakeInputs},
-                  {"values", values}};
+                  {"values", values}, {"group", QUuid::createUuid().toString(QUuid::WithoutBraces)}};  // (all it makes)
     if (myOp == Op::Primitive) r["prim"] = prim::kindId(myPrimKind);
     // Fillet (variable radius), chamfer: each contour's table, in the contours' order.
     if (myOp == Op::Fillet && p->currentTab() == 1) {

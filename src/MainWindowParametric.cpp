@@ -560,7 +560,7 @@ void MainWindow::editGhost(qint64 uid) {  // (a ghost is an object: Edit as any)
 }
 
 /// OK on an object's parameters: its new shape and remake (its parents: the inputs now).
-void MainWindow::applyRemakeEdit(const OpRecord& record) {
+std::vector<Part*> MainWindow::applyRemakeEdit(const OpRecord& record) {
     Part* part = partByUid(myRemakeEdited);
     // Its name changed in the panel: renamed (as in the tree: checked and journaled there).
     if (part && myOpPanel) {
@@ -568,31 +568,63 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
         if (!name.isEmpty() && name != part->name)
             if (QTreeWidgetItem* it = itemFor(part)) it->setText(0, name);
     }
-    // Changed in place: its recipe takes the new sources and values (still in place: made from its state
-    // before); its shape is made again by an Update, just after.
-    if (part && part->remake["inPlace"].toBool()) {
-        QJsonObject r = record.remake;
-        r["inPlace"] = true;
-        r["self"] = part->remake["self"];
-        part->remake = r;
-        part->parents.clear();
-        for (qint64 uid : liveParents(record.inputs))
-            if (uid != part->uid) part->parents.push_back(uid);
-        part->stale = true;
-        clearOpResult();
-        QJsonObject e = record.entry;
-        e["title"] = "Edit (" + e["title"].toString() + ")";
-        e["changed"] = QJsonArray{journalRef(part)};
-        addJournal(e);
-        const qint64 uid = part->uid;
-        QTimer::singleShot(0, this, [this, uid] { updateParametric(partByUid(uid)); });
-        return;
+    if (!part) return {};
+    // Everything the operation made (its recipe's group), in the order of its pieces: all of it changes.
+    const QString group = part->remake["group"].toString();
+    std::vector<Part*> family;
+    if (!group.isEmpty()) {
+        for (const auto& up : myParts)
+            if (up->remake["group"].toString() == group) family.push_back(up.get());
+        std::stable_sort(family.begin(), family.end(), [](const Part* x, const Part* y) {
+            return x->remake["piece"].toInt(-1) < y->remake["piece"].toInt(-1);
+        });
     }
-    if (!part || !myOpResult || myOpResult->shape.IsNull()) return;
-    const TopoDS_Shape shape = ownPiece(part->remake, myOpResult->shape);
-    if (shape.IsNull()) return;
+    if (family.empty()) family = {part};
+    QJsonObject r = record.remake;
+    if (!group.isEmpty()) r["group"] = group;
+    QJsonObject e = record.entry;
+    e.remove("inPlace");
+    e["title"] = "Edit (" + e["title"].toString() + ")";
+    // Changed in place: each one's recipe takes the new sources and values (still in place: made from its state
+    // before); their shapes are made again by an Update, just after.
+    if (part->remake["inPlace"].toBool()) {
+        QJsonArray changedRefs;
+        std::vector<qint64> uids;
+        for (Part* s : family) {
+            if (!s->remake["inPlace"].toBool()) continue;
+            QJsonObject own = r;
+            own["inPlace"] = true;
+            own["self"] = s->remake["self"];
+            s->remake = own;
+            s->parents.clear();
+            for (qint64 uid : liveParents(record.inputs))
+                if (uid != s->uid) s->parents.push_back(uid);
+            s->stale = true;
+            changedRefs.append(journalRef(s));
+            uids.push_back(s->uid);
+        }
+        clearOpResult();
+        e["changed"] = changedRefs;
+        addJournal(e);
+        QTimer::singleShot(0, this, [this, uids] {
+            std::vector<Part*> targets;
+            for (qint64 uid : uids)
+                if (Part* p = partByUid(uid)) targets.push_back(p);
+            remakeInOrder(targets);
+        });
+        return family;
+    }
+    if (!myOpResult || myOpResult->shape.IsNull()) return {};
+    // The pieces made now: one object each (more than before: new ones next to them; fewer: the rest deleted).
+    std::vector<TopoDS_Shape> pieces;
+    if (myOpSeveral)
+        for (TopoDS_Iterator it(myOpResult->shape); it.More(); it.Next()) pieces.push_back(it.Value());
+    else
+        pieces = {ownPiece(part->remake, myOpResult->shape)};
+    if (pieces.empty() || pieces.front().IsNull()) return {};
+    if (!myOpSeveral) family = {part};
     Part made;  // a primitive: its parameters follow; a mate: its parts and values
-    const bool isPrimitive = myOp == Op::Primitive;
+    const bool isPrimitive = myOp == Op::Primitive && !myOpSeveral;
     if (myOpResult->kind == PrimKind::Mate) made.mate = myOpResult->mate;
     if (isPrimitive) {
         made.kind = myOpResult->kind;
@@ -601,23 +633,8 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
         made.placement = myOpResult->placement;
         made.geometry = myOpResult->geometry;
     }
+    const QString base = myOpBaseName.isEmpty() ? prim::kindName(kindFor(pieces.front())) : myOpBaseName;
     clearOpResult();
-    refreshGeometry(part, [part, shape, made, isPrimitive] {
-        if (!made.mate.isEmpty()) part->mate = made.mate;
-        if (isPrimitive) {
-            part->kind = made.kind;
-            part->params = made.params;
-            part->base = made.base;
-            part->placement = made.placement;
-            part->setShape(made.geometry);
-        } else {
-            part->placement = gp_Trsf();
-            part->setShape(shape);
-        }
-        part->stale = false;
-        part->remakeError.clear();
-    });
-    const int piece = part->remake["piece"].toInt(-1);
     // Sources it no longer takes, deleted when it was made ("Delete the sources" / "Delete tools"): no longer
     // consumed, they are objects again (else forgotten as ghosts nothing is made from).
     std::vector<qint64> released;
@@ -650,18 +667,63 @@ void MainWindow::applyRemakeEdit(const OpRecord& record) {
         refreshGhostTree();
         updateVisibility();
     }
-    part->remake = record.remake;
-    if (piece >= 0) part->remake["piece"] = piece;
-    part->parents.clear();
-    for (qint64 uid : liveParents(record.inputs))
-        if (uid != part->uid) part->parents.push_back(uid);
-    QJsonObject e = record.entry;
-    e.remove("inPlace");
-    e["title"] = "Edit (" + e["title"].toString() + ")";
+    std::vector<qint64> parents = liveParents(record.inputs);
+    QJsonArray changedRefs, madeRefs;
+    std::vector<Part*> touched;
+    QTreeWidgetItem* folder = itemFor(family.back()) ? itemFor(family.back())->parent() : nullptr;
+    for (size_t k = 0; k < pieces.size(); ++k) {
+        Part* target = k < family.size() ? family[k] : nullptr;
+        const TopoDS_Shape shape = ownGeometry(pieces[k], target);
+        if (!target) {  // a piece more: a new object like the others
+            auto fresh = std::make_unique<Part>(*family.back());
+            fresh->nullifyPresentations();
+            fresh->id = 0;
+            fresh->uid = 0;
+            fresh->name = nextName(base);
+            fresh->placement = gp_Trsf();
+            fresh->setShape(shape);
+            target = partOf(insertPart(std::move(fresh), folder));
+            if (!target) continue;
+            madeRefs.append(journalRef(target));
+        } else {
+            refreshGeometry(target, [target, shape, made, isPrimitive] {
+                if (!made.mate.isEmpty()) target->mate = made.mate;
+                if (isPrimitive) {
+                    target->kind = made.kind;
+                    target->params = made.params;
+                    target->base = made.base;
+                    target->placement = made.placement;
+                    target->setShape(made.geometry);
+                } else {
+                    target->placement = gp_Trsf();
+                    target->setShape(shape);
+                }
+            });
+            changedRefs.append(journalRef(target));
+        }
+        target->stale = false;
+        target->remakeError.clear();
+        target->remake = r;
+        if (myOpSeveral) target->remake["piece"] = int(k);
+        target->parents.clear();
+        for (qint64 uid : parents)
+            if (uid != target->uid) target->parents.push_back(uid);
+        touched.push_back(target);
+    }
+    if (family.size() > pieces.size()) {  // fewer pieces: the others go
+        std::vector<Part*> extra(family.begin() + std::ptrdiff_t(pieces.size()), family.end());
+        QJsonArray deletedRefs;
+        for (const Part* d : extra) deletedRefs.append(journalRef(d));
+        e["deleted"] = deletedRefs;
+        removeParts(extra);
+    }
     pruneGhosts();  // (its inputs may no longer be ghosts)
-    e["changed"] = QJsonArray{journalRef(part)};
+    e["changed"] = changedRefs;
+    if (!madeRefs.isEmpty()) e["made"] = madeRefs;
     addJournal(e);
+    updateVisibility();
     updateRemakeStyles();
+    return touched;
 }
 
 void MainWindow::updateParametric(Part* target) {
