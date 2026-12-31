@@ -550,7 +550,15 @@ bool MainWindow::computeOpOffset(OpCompute& oc) {  // Offset
             need = "Click faces or shells.";
             break;
         }
+        const int tab = oc.tab;
+        if (tab == 2 && p->shape("other").IsNull()) {
+            need = "Click the other surface.";
+            break;
+        }
         shape = oc.eachSource([&](const TopoDS_Shape& src) {
+            if (tab == 1)
+                return surf::variableOffset(src, p->choice("along") == 1, p->number("startDistance"), p->number("endDistance"), &error);
+            if (tab == 2) return surf::midSurface(src, p->shape("other"), &error);
             return build::offset(src, p->number("distance"), p->option("fill"), &error);
         });
         if (!shape.IsNull()) kind = kindFor(shape);

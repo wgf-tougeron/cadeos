@@ -1846,7 +1846,6 @@ TopoDS_Shape faceFillet(const TopoDS_Shape& first, const TopoDS_Shape& second, c
         bool cut = true;
         for (int which = 0; which < 2; ++which) {
             const TopoDS_Shape& shape = which == 0 ? first : second;
-            const TopoDS_Shape& other = which == 0 ? second : first;
             const TopoDS_Shape tool = contactCurve(which == 0 ? contact1 : contact2);
             const TopoDS_Shape pieces = tool.IsNull() ? TopoDS_Shape() : splitBy(shape, tool);
             const auto faces = pieces.IsNull() ? std::vector<TopoDS_Face>() : facesOf(pieces);
@@ -1871,6 +1870,87 @@ TopoDS_Shape faceFillet(const TopoDS_Shape& first, const TopoDS_Shape& second, c
         return sewn(all, 1e-4 * size);
     } catch (const Standard_Failure& e) {
         fail(error, QString("The fillet failed: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+// --- Variable offset, mid-surface ---------------------------------------------------------------------------
+
+namespace {
+
+/// Each face of a shape on a new surface fitted to f(face, u, v) (in the surface's frame, same parameters).
+TopoDS_Shape remapFaces(const TopoDS_Shape& shape,
+                        const std::function<gp_Pnt(const TopoDS_Face&, const Handle(Geom_Surface)&, double, double)>& f,
+                        QString* error) {
+    std::vector<std::pair<TopoDS_Face, Handle(Geom_Surface)>> changes;
+    for (const TopoDS_Face& face : facesOf(shape)) {
+        TopLoc_Location loc;
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face, loc);
+        if (surface.IsNull()) continue;
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        const Handle(Geom_BSplineSurface) fitted =
+            fitGrid([&](double u, double v) { return f(face, surface, u, v); }, u0, u1, v0, v1, 3, 16, 0);
+        if (fitted.IsNull()) return fail(error, "A face could not be made."), TopoDS_Shape();
+        changes.emplace_back(face, fitted);
+    }
+    if (changes.empty()) return fail(error, "Give faces or shells."), TopoDS_Shape();
+    return withFacesReplaced(shape, changes, error);  // (a new shape: the given one stays as it is)
+}
+
+}  // namespace
+
+TopoDS_Shape variableOffset(const TopoDS_Shape& shape, bool alongV, double start, double end, QString* error) {
+    try {
+        return remapFaces(shape, [&](const TopoDS_Face& face, const Handle(Geom_Surface)& s, double u, double v) {
+            double u0, u1, v0, v1;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            const double t = alongV ? (v - v0) / std::max(v1 - v0, 1e-300) : (u - u0) / std::max(u1 - u0, 1e-300);
+            gp_Pnt p;
+            gp_Vec du, dv;
+            s->D1(u, v, p, du, dv);
+            gp_Vec n = du.Crossed(dv);
+            if (n.Magnitude() < 1e-15) return p;
+            n.Normalize();
+            if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+            return p.Translated(n * (start + (end - start) * t));
+        }, error);
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The offset failed: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+TopoDS_Shape midSurface(const TopoDS_Shape& shape, const TopoDS_Shape& other, QString* error) {
+    try {
+        const auto others = facesOf(other);
+        if (others.empty()) return fail(error, "Give the other surface."), TopoDS_Shape();
+        std::vector<Handle(Geom_Surface)> surfaces;
+        std::vector<TopLoc_Location> locations;
+        for (const TopoDS_Face& f : others) {
+            TopLoc_Location l;
+            surfaces.push_back(BRep_Tool::Surface(f, l));
+            locations.push_back(l);
+        }
+        bool missed = false;
+        const TopoDS_Shape result = remapFaces(shape, [&](const TopoDS_Face& face, const Handle(Geom_Surface)& s, double u, double v) {
+            const gp_Trsf toWorld = face.Location().Transformation();
+            const gp_Pnt p = s->Value(u, v).Transformed(toWorld);
+            double best = 1e300;
+            gp_Pnt q = p;
+            for (size_t i = 0; i < surfaces.size(); ++i) {
+                const gp_Trsf toLocal = locations[i].Transformation().Inverted();
+                GeomAPI_ProjectPointOnSurf on(p.Transformed(toLocal), surfaces[i]);
+                if (on.NbPoints() == 0) continue;
+                if (on.LowerDistance() < best) best = on.LowerDistance(), q = on.NearestPoint().Transformed(locations[i].Transformation());
+            }
+            if (best > 1e299) missed = true;
+            return gp_Pnt(0.5 * (p.XYZ() + q.XYZ())).Transformed(toWorld.Inverted());
+        }, error);
+        if (missed && error && error->isEmpty() && result.IsNull()) *error = "The other surface could not be reached.";
+        return result;
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The mid-surface failed: %1").arg(e.GetMessageString()));
     }
     return TopoDS_Shape();
 }

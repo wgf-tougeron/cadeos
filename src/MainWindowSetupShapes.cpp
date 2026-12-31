@@ -304,8 +304,17 @@ void MainWindow::setupOpOffset(OpSetup& os) {  // Offset
         // between the shape and its offset (later: the face or shell between edges / wires).
         F shapes{"shapes", "Shapes", "click faces or shells", K::Set, {TopAbs_FACE, TopAbs_SHELL}, userMode, true};
         p->addField(-1, shapes);
-        p->addNumber(-1, "distance", "Distance", prim::baseSize() / 10, -1e9, 1e9, 4, prim::baseSize() / 20);
-        p->addOption(-1, "fill", "Fill");
+        const int constant = p->addTab("Constant");
+        p->addNumber(constant, "distance", "Distance", prim::baseSize() / 10, -1e9, 1e9, 4, prim::baseSize() / 20);
+        p->addOption(constant, "fill", "Fill");
+        // Variable: from a distance to another along the faces' U or V (a tapering skin).
+        const int variable = p->addTab("Variable");
+        p->addChoice(variable, "along", "Along", {"U", "V"});
+        p->addNumber(variable, "startDistance", "Start distance", prim::baseSize() / 10, -1e9, 1e9, 4, prim::baseSize() / 20);
+        p->addNumber(variable, "endDistance", "End distance", prim::baseSize() / 20, -1e9, 1e9, 4, prim::baseSize() / 20);
+        // Middle: half way to another surface.
+        const int middle = p->addTab("Middle");
+        p->addField(middle, F{"other", "Other surface", "click the other face or shell", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
         break;
     } while (false);
 }

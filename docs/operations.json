@@ -9990,5 +9990,450 @@
     }
    }
   }
+ },
+ "Offset": {
+  "about": "Surfaces moved along their normals: by a constant distance (Fill: the solid between), by a distance varying from a value to another along the faces (a tapering skin), or half way to another surface (a mid-surface). Faces keep their trims; one result per shape.",
+  "tabs": {
+   "Constant": {
+    "text": "Each face moved along its normal by the distance (negative: the other way). Fill: the solid between the shape and its offset (a thickened skin).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "Offset",
+      "tab": "Constant",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ]
+      },
+      "values": {
+       "distance": 0.3
+      },
+      "open": true
+     }
+    ],
+    "caption": "A face offset by 0.3.",
+    "fields": {
+     "shapes": "Faces or shells."
+    },
+    "values": {
+     "distance": "The distance along the normal.",
+     "fill": "The solid between the shape and its offset."
+    }
+   },
+   "Variable": {
+    "text": "Each face moved along its normal by a distance going linearly from the start value to the end value along its U or V direction.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "Offset",
+      "tab": "Variable",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ]
+      },
+      "values": {
+       "startDistance": 0.1,
+       "endDistance": 0.5
+      },
+      "open": true
+     }
+    ],
+    "caption": "From 0.1 to 0.5 across the face.",
+    "values": {
+     "along": "The face's direction the distance varies along (U or V).",
+     "startDistance": "The distance at the start of that direction.",
+     "endDistance": "The distance at its end."
+    }
+   },
+   "Middle": {
+    "text": "The surface half way between each face and another surface (each point and its nearest point on the other one): a mid-surface, for thin parts.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": -0.2,
+       "z": 1.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": 0.15,
+       "z": 1.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": 0.5,
+       "z": 1.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": 0.85,
+       "z": 1.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": -0.2,
+       "y": 1.2,
+       "z": 1.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.4,
+       "y": -0.2,
+       "z": 1.1556
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.4,
+       "y": 0.15,
+       "z": 1.1556
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.4,
+       "y": 0.5,
+       "z": 1.1556
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.4,
+       "y": 0.85,
+       "z": 1.1556
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.4,
+       "y": 1.2,
+       "z": 1.1556
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": -0.2,
+       "z": 0.8045
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.15,
+       "z": 0.8045
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.8045
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.85,
+       "z": 0.8045
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.2,
+       "z": 0.8045
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.6,
+       "y": -0.2,
+       "z": 1.09
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.6,
+       "y": 0.15,
+       "z": 1.09
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.6,
+       "y": 0.5,
+       "z": 1.09
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.6,
+       "y": 0.85,
+       "z": 1.09
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.6,
+       "y": 1.2,
+       "z": 1.09
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.2,
+       "y": -0.2,
+       "z": 1.0824
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.2,
+       "y": 0.15,
+       "z": 1.0824
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.2,
+       "y": 0.5,
+       "z": 1.0824
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.2,
+       "y": 0.85,
+       "z": 1.0824
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.2,
+       "y": 1.2,
+       "z": 1.0824
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25",
+        "$26",
+        "$27",
+        "$28",
+        "$29",
+        "$30"
+       ]
+      },
+      "values": {
+       "grid": 6
+      }
+     },
+     {
+      "op": "Offset",
+      "tab": "Middle",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ],
+       "other": [
+        "$31"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "Half way between a flat face and a wavy one.",
+    "fields": {
+     "other": "The other surface (a face or a shell)."
+    }
+   }
+  }
  }
 }

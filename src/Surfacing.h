@@ -104,4 +104,12 @@ struct FaceFilletSpec {
 TopoDS_Shape faceFillet(const TopoDS_Shape& first, const TopoDS_Shape& second, const FaceFilletSpec& spec,
                         QString* warning, QString* error);
 
+/// Each face of a shape offset by a distance going linearly from `start` to `end` along its U (or V)
+/// parameter (a tapering skin); the faces keep their trims, a shell is sewn again.
+TopoDS_Shape variableOffset(const TopoDS_Shape& shape, bool alongV, double start, double end, QString* error);
+
+/// The surface half way between each face of a shape and another shape (the middle of each point and its
+/// nearest point on the other one); the faces keep their trims, a shell is sewn again.
+TopoDS_Shape midSurface(const TopoDS_Shape& shape, const TopoDS_Shape& other, QString* error);
+
 }  // namespace surf

@@ -407,7 +407,7 @@ private:
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Helix ||
-               op == Op::Offset || op == Op::ReverseEdges || op == Op::Boundary || op == Op::Path;  // (Triangulate: offered, issue 157)
+               op == Op::ReverseEdges || op == Op::Boundary || op == Op::Path;  // (Triangulate: offered, issue 157)
     }
     /// Operations reshaping their objects in place (their shapes replaced on OK, or a copy made).
     static bool reshapesInPlace(Op op) {

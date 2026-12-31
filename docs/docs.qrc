@@ -262,5 +262,11 @@
     <file>images/face-fillet.png</file>
     <file>images/trim-surfaces-inputs.png</file>
     <file>images/trim-surfaces.png</file>
+    <file>images/offset-constant-inputs.png</file>
+    <file>images/offset-constant.png</file>
+    <file>images/offset-middle-inputs.png</file>
+    <file>images/offset-middle.png</file>
+    <file>images/offset-variable-inputs.png</file>
+    <file>images/offset-variable.png</file>
   </qresource>
 </RCC>
