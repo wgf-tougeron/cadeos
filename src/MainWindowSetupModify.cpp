@@ -438,3 +438,14 @@ void MainWindow::setupOpMatch(OpSetup& os) {  // Match
         break;
     } while (false);
 }
+
+/// faces removed, their holes filled again (G1 / G2 with the faces around)
+void MainWindow::setupOpPatch(OpSetup& os) {  // Patch
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, F{"faces", "Faces", "click the faces to replace (one object)", K::Set, {TopAbs_FACE}, TopAbs_FACE, true});
+        p->addChoice(-1, "continuity", "With the faces", {"G1", "G2", "G0"});
+        p->addInteger(-1, "detail", "Detail (1..5)", 3);
+        break;
+    } while (false);
+}

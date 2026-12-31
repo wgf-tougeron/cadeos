@@ -53,7 +53,7 @@ enum class Icon {
     ConstraintTangent, ConstraintEqual, ConstraintDistance, ConstraintHorizontalDistance, ConstraintVerticalDistance,
     ConstraintRadius, ConstraintAngle, ConstraintAnchor, SketchMeasure, SketchAuxiliary, SketchProject, EditSketch, SketchEllipse, SketchSpline, SketchBSpline, SketchRectangle, SketchFace, SaveView, Plane, SelectInContact, BringToFront, Fillet, Chamfer,
     MateConcentric, Mate, Interferences, Explode, Flange, Bend, Unfold, Hollow, Thread, Gear, Curve, Undo, Redo, DragAssembly, TimePlay, TimePause, TimeBackward, TimeReset, JointRigid, JointRevolute, JointSlider, JointCylindrical, JointPlanar, JointBall, Rack, Taper, Holes, Text, MassProps, DraftAnalysis, Ruled, Blend, Deform, FitSurface, ExtendFace, Touch, JointHelical, JointPoint, JointPin, JointSphereCylinder, JointLine, Belt,
-    LoftOutlines, MotorRotation, MotorTranslation, GearTooth, Sweep, Rebuild, Match, TrimSurfaces, FaceFillet, Wrap, Flatten, Flow, Deviation,
+    LoftOutlines, MotorRotation, MotorTranslation, GearTooth, Sweep, Rebuild, Match, TrimSurfaces, FaceFillet, Wrap, Flatten, Flow, Deviation, Patch,
 };
 QImage icon(Icon which);
 /// The same, the sketch constraints' and dimensions' part in that color.

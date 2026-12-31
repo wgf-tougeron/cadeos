@@ -136,4 +136,9 @@ TopoDS_Shape flow(const TopoDS_Shape& shape, const TopoDS_Shape& base, const Top
 /// Each point's distance to a shape (its faces; without faces, its edges and vertices).
 std::vector<double> distancesTo(const TopoDS_Shape& shape, const std::vector<gp_Pnt>& points);
 
+/// Faces of an object removed and each hole they leave filled again (New face > Continuity's surface),
+/// joined to the faces around with the continuity asked; the object sewn again (a solid stays a solid).
+TopoDS_Shape patchFaces(const TopoDS_Shape& object, const std::vector<TopoDS_Shape>& faces, int continuity, int detail,
+                        QString* report, QString* warning, QString* error);
+
 }  // namespace surf

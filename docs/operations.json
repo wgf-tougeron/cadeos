@@ -1715,8 +1715,8 @@
       },
       "values": {
        "axisAngle": 60,
-       "repetitions": 3,
-       "copy": true
+       "series": true,
+       "count": 4
       }
      }
     ],
@@ -4276,7 +4276,8 @@
        ]
       },
       "values": {
-       "radius": 0.2
+       "radius": 0.2,
+       "copy": true
       }
      },
      {
@@ -6319,7 +6320,8 @@
       "values": {
        "length": 0.5,
        "angle": 90,
-       "radius": 0.1
+       "radius": 0.1,
+       "copy": true
       }
      },
      {
@@ -6979,7 +6981,8 @@
    "hideTools": "Hide the tools while the operation is open and after it.",
    "tolerance": "How far apart two pieces may be and still be taken as touching (in the model's length unit).",
    "bothSides": "As much on the other side too: the result starts from the shape moved (or turned) back by the same amount.",
-   "repetitions": "How many results: 1 = the shapes moved once; n = n copies, each one step further."
+   "series": "A series: the shapes and their copies, Nb. of them in all (the original included), each one step further.",
+   "count": "How many shapes in the series (2: the original and one copy)."
   }
  },
  "New shell": {
@@ -10951,6 +10954,294 @@
     "values": {
      "tolerance": "Points farther than this are counted (0: none).",
      "colormap": "The colors from the nearest to the farthest."
+    }
+   }
+  }
+ },
+ "Patch": {
+  "about": "Faces removed from their object and each hole they leave filled again, joined to the faces around: G1 (tangent), G2 (curvature too, when it can be reached: the errors are shown) or G0. The object is changed in place (or a copy is made); a solid stays a solid.",
+  "tabs": {
+   "": {
+    "text": "Click the faces to replace (of one object).",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 0.5,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.0,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 1.5,
+       "z": -0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.0,
+       "y": 2.0,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.0,
+       "z": 0.1496
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 0.5,
+       "z": 0.0542
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.0,
+       "z": -0.1103
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 1.5,
+       "z": -0.1342
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.5,
+       "y": 2.0,
+       "z": 0.0131
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.0,
+       "z": 0.0212
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 0.5,
+       "z": 0.0077
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.0,
+       "z": -0.0156
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 1.5,
+       "z": -0.019
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.0,
+       "y": 2.0,
+       "z": 0.0019
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.0,
+       "z": -0.1466
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 0.5,
+       "z": -0.0531
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.0,
+       "z": 0.1081
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 1.5,
+       "z": 0.1315
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.5,
+       "y": 2.0,
+       "z": -0.0128
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.0,
+       "z": -0.0419
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 0.5,
+       "z": -0.0152
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.0,
+       "z": 0.0309
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 1.5,
+       "z": 0.0376
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2.0,
+       "y": 2.0,
+       "z": -0.0037
+      }
+     },
+     {
+      "op": "Fit surface",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4",
+        "$5",
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25"
+       ]
+      },
+      "values": {
+       "grid": 6
+      }
+     },
+     {
+      "op": "New primitive",
+      "primitive": "cylinder",
+      "values": {
+       "x": 1,
+       "y": 1,
+       "z": -1,
+       "p0": 0.4,
+       "p1": 2
+      }
+     },
+     {
+      "op": "Split",
+      "inputs": {
+       "shapes": [
+        "$26"
+       ],
+       "tools": [
+        "$27"
+       ]
+      },
+      "values": {
+       "copy": true,
+       "deleteTools": true
+      }
+     },
+     {
+      "op": "Patch",
+      "inputs": {
+       "faces": [
+        "$28:face_2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The round piece in the middle of a wavy face replaced, tangent to the rest.",
+    "fields": {
+     "faces": "The faces to remove and patch (of one object)."
+    },
+    "values": {
+     "continuity": "How the patches join the faces around: G1, G2 or G0.",
+     "detail": "From 1 (fast) to 5 (finer)."
     }
    }
   }

@@ -482,6 +482,7 @@ void MainWindow::createActions() {
     modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Taper)), "Taper faces", this, [this] { startOp(Op::Taper); }));
     modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Rebuild)), "Rebuild", this, [this] { startOp(Op::Rebuild); }));
     modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Match)), "Match surface", this, [this] { startOp(Op::Match); }));
+    modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Patch)), "Patch", this, [this] { startOp(Op::Patch); }));
     modifyActs.push_back(modifyMenu->addAction(icons::pixel(int(pixelicons::Icon::Holes)), "Holes", this, [this] { startOp(Op::Hole); }));
     modifyActs.push_back(modifyMenu->addAction(icons::restore(), "Restore", this, [this] { startOp(Op::Restore); }));
     modifyActs.push_back(modifyMenu->addAction(icons::reverseEdges(), "Reverse", this,

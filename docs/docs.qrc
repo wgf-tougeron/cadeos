@@ -276,5 +276,7 @@
     <file>images/flow-along-curve.png</file>
     <file>images/deviation-inputs.png</file>
     <file>images/deviation.png</file>
+    <file>images/patch-inputs.png</file>
+    <file>images/patch.png</file>
   </qresource>
 </RCC>

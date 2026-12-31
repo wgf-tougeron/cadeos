@@ -830,7 +830,8 @@ TopoDS_Shape boundarySurface(const std::vector<TopoDS_Shape>& edges, const std::
         }
         return face;
     } catch (const Standard_Failure& e) {
-        fail(error, QString("The contour could not be filled: %1").arg(e.GetMessageString()));
+        fail(error, QString("The contour could not be filled (%1)%2.")
+                        .arg(e.GetMessageString(), continuity > 0 ? ": try G0, or a point inside" : ""));
     }
     return TopoDS_Shape();
 }
@@ -2366,6 +2367,91 @@ std::vector<double> distancesTo(const TopoDS_Shape& shape, const std::vector<gp_
         }
     }
     return result;
+}
+
+// --- Faces removed and their holes patched -----------------------------------------------------------------
+
+TopoDS_Shape patchFaces(const TopoDS_Shape& object, const std::vector<TopoDS_Shape>& faces, int continuity, int detail,
+                        QString* report, QString* warning, QString* error) {
+    try {
+        if (faces.empty()) return fail(error, "Give the faces to patch."), TopoDS_Shape();
+        Bnd_Box box;
+        BRepBndLib::Add(object, box);
+        const double size = std::sqrt(box.SquareExtent());
+        const double tol = 1e-5 * size;
+        // What stays, sewn.
+        std::vector<TopoDS_Face> kept;
+        for (const TopoDS_Face& f : facesOf(object)) {
+            bool removed = false;
+            for (const TopoDS_Shape& r : faces) removed = removed || f.IsSame(r);
+            if (!removed) kept.push_back(f);
+        }
+        if (kept.empty()) return fail(error, "Nothing would be left around the holes."), TopoDS_Shape();
+        BRepBuilderAPI_Sewing sewing(tol);
+        for (const TopoDS_Face& f : kept) sewing.Add(f);
+        sewing.Perform();
+        const TopoDS_Shape rest = sewing.SewedShape();
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopExp::MapShapesAndAncestors(rest, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        // The holes: free wires lying on the removed faces' borders.
+        TopoDS_Compound removedFaces;
+        BRep_Builder builder;
+        builder.MakeCompound(removedFaces);
+        for (const TopoDS_Shape& r : faces) builder.Add(removedFaces, r);
+        // (the free edges: on one face only, joined into wires)
+        Handle(TopTools_HSequenceOfShape) freeEdges = new TopTools_HSequenceOfShape;
+        for (int i = 1; i <= edgeFaces.Extent(); ++i)
+            if (edgeFaces(i).Extent() == 1 && !BRep_Tool::Degenerated(TopoDS::Edge(edgeFaces.FindKey(i))))
+                freeEdges->Append(edgeFaces.FindKey(i));
+        Handle(TopTools_HSequenceOfShape) freeWires;
+        ShapeAnalysis_FreeBounds::ConnectEdgesToWires(freeEdges, 10 * tol, false, freeWires);
+        TopoDS_Compound holes;
+        builder.MakeCompound(holes);
+        for (int i = 1; i <= freeWires->Length(); ++i) builder.Add(holes, freeWires->Value(i));
+        std::vector<TopoDS_Face> patches;
+        QStringList reports;
+        for (TopExp_Explorer wx(holes, TopAbs_WIRE); wx.More(); wx.Next()) {
+            std::vector<TopoDS_Shape> edges, supports;
+            bool onRemoved = true;
+            for (TopExp_Explorer ex(wx.Current(), TopAbs_EDGE); ex.More(); ex.Next()) {
+                const TopoDS_Edge e = TopoDS::Edge(ex.Current());
+                BRepAdaptor_Curve c(e);
+                const gp_Pnt mid = c.Value((c.FirstParameter() + c.LastParameter()) / 2);
+                BRepExtrema_DistShapeShape d(removedFaces, BRepBuilderAPI_MakeVertex(mid).Vertex());
+                if (!d.IsDone() || d.Value() > 100 * tol) onRemoved = false;
+                edges.push_back(e);
+                const int k = edgeFaces.FindIndex(e);
+                supports.push_back(k > 0 && edgeFaces(k).Extent() == 1 ? edgeFaces(k).First() : TopoDS_Shape());
+            }
+            if (!onRemoved) continue;  // (an open border the object had: left as it is)
+            QString rep, warn;
+            const TopoDS_Shape patch = boundarySurface(edges, supports, continuity, {}, detail, &rep, &warn, error);
+            if (patch.IsNull()) return TopoDS_Shape();
+            patches.push_back(TopoDS::Face(patch));
+            reports << rep;
+            if (warning && !warn.isEmpty()) *warning = warn;
+        }
+        if (patches.empty()) return fail(error, "No hole to fill (were the faces bordered by others?)."), TopoDS_Shape();
+        BRepBuilderAPI_Sewing closing(10 * tol);
+        closing.Add(rest);
+        for (const TopoDS_Face& f : patches) closing.Add(f);
+        closing.Perform();
+        TopoDS_Shape result = closing.SewedShape();
+        if (report) *report = reports.join("; ");
+        if (object.ShapeType() == TopAbs_SOLID || object.ShapeType() == TopAbs_COMPSOLID)
+            for (TopExp_Explorer sx(result, TopAbs_SHELL); sx.More(); sx.Next()) {
+                BRepBuilderAPI_MakeSolid make(TopoDS::Shell(sx.Current()));
+                if (make.IsDone()) {
+                    ShapeFix_Solid fix(make.Solid());
+                    fix.Perform();
+                    return fix.Solid();
+                }
+            }
+        return result;
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The patch failed: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
 }
 
 }  // namespace surf

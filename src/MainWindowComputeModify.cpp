@@ -1407,3 +1407,44 @@ bool MainWindow::computeOpMatch(OpCompute& oc) {  // Match
     } while (false);
     return true;
 }
+
+bool MainWindow::computeOpPatch(OpCompute& oc) {  // Patch
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] QStringList& extra = oc.extra;
+    [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
+    [[maybe_unused]] PrimKind& kind = oc.kind;
+    do {  // (break: computed)
+        myInPlace.clear();
+        const auto faces = p->shapes("faces");
+        if (faces.empty()) {
+            need = "Click the faces to replace.";
+            break;
+        }
+        int index = 0;
+        Part* owner = subShapeOwner(faces.front(), index);
+        if (!owner) owner = wholePartOf(faces.front());
+        for (const TopoDS_Shape& f : faces) {
+            int i = 0;
+            if (owner && subShapeOwner(f, i) != owner && wholePartOf(f) != owner) owner = nullptr;
+        }
+        if (!owner) {
+            error = "The faces must be of one object.";
+            break;
+        }
+        const int continuity[] = {1, 2, 0};  // (the choice's order: G1, G2, G0)
+        QString report;
+        const TopoDS_Shape r = surf::patchFaces(owner->shape, faces, continuity[std::clamp(p->choice("continuity"), 0, 2)],
+                                                int(std::lround(p->number("detail"))), &report, &myOpWarning, &error);
+        if (r.IsNull()) break;
+        if (!report.isEmpty()) extra << "(" + report + ")";
+        myInPlace.emplace_back(owner, build::simplest(r));
+        shape = build::simplest(r);
+        kind = kindFor(shape);
+        baseName = "Patched";
+        break;
+    } while (false);
+    return true;
+}
