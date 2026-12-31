@@ -109,6 +109,9 @@ public:
     /// A number with an option on the same row, right of it (e.g. Turning + Continuous rotation).
     void addNumberAndOption(int tab, const QString& name, const QString& label, double value, double step,
                             const QString& option, const QString& text, bool checked = false);
+    /// An option with a number right of it, on one row; the number grayed while the option is unchecked (Series + Nb.).
+    void addOptionAndNumber(int tab, const QString& option, const QString& text, bool checked, const QString& name,
+                            const QString& label, double value, double step);
     void addButton(int tab, const QString& name, const QString& text, std::function<void()> onClick);
     /// Any widget as a row (label may be empty).
     void addRow(int tab, const QString& label, QWidget* widget, const QString& name = QString());  // name: where it goes

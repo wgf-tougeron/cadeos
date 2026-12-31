@@ -1316,7 +1316,8 @@ void MainWindow::finishOperation(bool accept) {
         commitOpResult();
         if (!myInPlace.empty()) applyInPlace();
     } else if (accept && (myOp == Op::Detach || myOp == Op::Wire || myOp == Op::Shell || myOp == Op::CompSolid ||
-                          myOp == Op::Compound) && (!myInPlace.empty() || !myInPlaceDeleted.empty())) {
+                          myOp == Op::Compound || myOp == Op::Translation || myOp == Op::Rotation) &&
+               (!myInPlace.empty() || !myInPlaceDeleted.empty())) {
         commitOpResult();  // the new object first (applyInPlace drops the preview)
         applyInPlace();
     } else if (accept && !myInPlace.empty())
@@ -2506,9 +2507,7 @@ void MainWindow::startOp(Op op) {
         const bool changes = op == Op::Split || op == Op::Fillet || op == Op::Flange || op == Op::Bend || op == Op::Hollow || op == Op::Thread || op == Op::Gear || op == Op::Taper || op == Op::Hole || op == Op::Chamfer || op == Op::Sew || op == Op::RemoveSubShapes ||
                              op == Op::ReverseEdges ||
                              op == Op::AddSubShapes || op == Op::Detach || op == Op::ChangeColor;
-        const bool copies = gOptions.copy && op != Op::Detach &&
-                            op != Op::ChangeColor;  // "Make a copy" checked at start
-        if ((moves || changes) && !copies) {
+        if (moves || changes) {
             std::vector<Part*> touched = selectedObjects();
             if (changes)
                 for (const SubShape& sub : selectedSubShapes())
@@ -2868,7 +2867,7 @@ void MainWindow::startOp(Op op) {
         p->addOption(-1, "copy", "Make a copy",
                      op == Op::AddSubShapes || op == Op::RemoveSubShapes ? false  // (Split: the default, issue 203)
                      : op == Op::Cut                                                        ? true  // as before (issue 169)
-                                                                                            : gOptions.copy);
+                                                                                            : false);
     // Split / Cut: the tools can go too (they were only there to cut), or be hidden meanwhile (issue 162).
     if (op == Op::Split || op == Op::Cut) p->addOption(-1, "deleteTools", "Delete tools", false);
     // Hide sources: the objects of Shapes hidden while the operation is open, as if hidden in the tree (the
@@ -3307,6 +3306,7 @@ void MainWindow::updateOpNow() {
                     myOp == Op::Restore || myOp == Op::Translation || myOp == Op::Rotation || myOp == Op::MoveTo ||
                     myOp == Op::Explode) &&
                    p->shapes("shapes").size() > 1) ||
+                  ((myOp == Op::Translation || myOp == Op::Rotation) && p->hasOption("series") && p->option("series")) ||
                   (myOp == Op::Plane && p->currentTab() == 1 && p->shapes("faces").size() > 1);
     myInPlace.clear();
     myInPlaceDeleted.clear();
@@ -3853,20 +3853,20 @@ void MainWindow::updateTransformOp() {
     }
     if (p->shapes("shapes").empty())
         need = myOp == Op::Rotation ? "Click the shapes to rotate." : "Click the shapes to move.";
-    // Repetitions n: the movement done 1, 2... n times; the objects go to the
-    // first position, copies of them to the others (sub-shapes: copies at all).
-    int repetitions = 1;
-    if (!position) {
-        const double r = p->number("repetitions");
-        if (r < 1 || r != std::round(r)) error = "Repetitions: a whole number, 1 or more.";
-        else repetitions = int(r);
+    // Series of Nb. shapes: copies of the shapes moved 0 (in place), 1... Nb. - 1 times; the originals go (ghosts).
+    const bool series = !position && p->hasOption("series") && p->option("series");
+    int count = 1;
+    if (series) {
+        const double n = p->number("count");
+        if (n < 2 || n != std::round(n)) error = "Nb.: a whole number, 2 or more.";
+        else count = int(n);
     }
 
-    // Whole objects of "Shapes" are the moved objects; the others go back. Make a
-    // copy: nothing moves, everything is copied.
+    // Whole objects of "Shapes" are the moved objects; the others go back. A series (or Make a copy, older
+    // recipes): nothing moves, everything is copied.
     std::vector<Part*> parts;
     std::vector<TopoDS_Shape> subShapes;
-    const bool copy = p->hasOption("copy") && p->option("copy");
+    const bool copy = series || (p->hasOption("copy") && p->option("copy"));
     for (const TopoDS_Shape& s : p->shapes("shapes")) {
         Part* whole = nullptr;
         if (!copy)
@@ -3905,11 +3905,11 @@ void MainWindow::updateTransformOp() {
             myTransformed.emplace_back(part, part->placement);
     previewTransform(trsf);  // identity while something is missing
 
-    if (!need.isEmpty() || !error.isEmpty() || (subShapes.empty() && (parts.empty() || repetitions == 1))) {
+    if (!need.isEmpty() || !error.isEmpty() || subShapes.empty()) {
         clearOpResult();
     } else {
         std::vector<TopoDS_Shape> moved;
-        for (int k = 1; k <= repetitions; ++k) {
+        for (int k = series ? 0 : 1; k <= (series ? count - 1 : 1); ++k) {
             pollStop();  // (thousands of copies: Stop)
             if (myStopAsked) {
                 clearOpResult();
@@ -3917,13 +3917,16 @@ void MainWindow::updateTransformOp() {
             }
             const gp_Trsf t = trsf.Powered(k);
             for (const TopoDS_Shape& s : subShapes) moved.push_back(BRepBuilderAPI_Transform(s, t, Standard_True).Shape());
-            if (k > 1)
-                for (const Part* part : parts) moved.push_back(BRepBuilderAPI_Transform(part->shape, t, Standard_True).Shape());
         }
         const TopoDS_Shape result = oneOrCompound(moved);
         setOpResult(kindFor(result),
                     myOp == Op::Translation ? "Translation" : myOp == Op::MoveTo ? "Moved" : "Rotation", result,
                     p->inputNames());
+        if (series) {  // the originals go on OK (their shapes: ghosts, what the series is made from)
+            myInPlace.clear();
+            myInPlaceDeleted.clear();
+            removeSources(p->shapes("shapes"), nullptr);
+        }
     }
     p->setStatus(error.isEmpty() ? need : error, !error.isEmpty());
 }

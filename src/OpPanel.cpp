@@ -450,7 +450,9 @@ void OpPanel::addOption(int tab, const QString& name, const QString& text, bool 
         else emit changed();
     });
     static const QStringList general{"showOriginal", "preview", "onTop", "copy", "deleteSources", "deleteTools", "hideTools", "hideSources", "hideParents", "deleteParents"};
-    if (name == "onTop" || name == "hideParents" || name == "deleteParents") {  // shown by commands of their own (Above all, under OK): no place here
+    // onTop, hideParents, deleteParents: shown by commands of their own (Above all, under OK); copy, copyEdges: "Make a
+    // copy" is gone (Duplicate first), kept unseen for the recipes that still have it.
+    if (name == "onTop" || name == "hideParents" || name == "deleteParents" || name == "copy" || name == "copyEdges") {
         box->setParent(this);
         box->hide();
     } else if (tab < 0 && general.contains(name)) {  // the general options side by side, two per row
@@ -491,6 +493,37 @@ void OpPanel::addNumberAndOption(int tab, const QString& name, const QString& la
     valueForm(tab, name)->addRow(label, row);
     myValues.push_back({name, tab, edit, value, label});
     myValues.push_back({option, tab, box, checked ? 1.0 : 0.0, text});
+}
+
+void OpPanel::addOptionAndNumber(int tab, const QString& option, const QString& text, bool checked, const QString& name,
+                                 const QString& label, double value, double step) {
+    auto* row = new QWidget;
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 0, 0, 0);
+    auto* box = new QCheckBox(text);
+    box->setObjectName(option);
+    box->setChecked(checked);
+    h->addWidget(box);
+    auto* caption = new QLabel(label);
+    h->addWidget(caption);
+    auto* edit = new NumberEdit(value);
+    edit->setObjectName(name);
+    edit->setStep(step);
+    h->addWidget(edit, 1);
+    auto gray = [caption, edit](bool on) {
+        caption->setEnabled(on);
+        edit->setEnabled(on);
+    };
+    gray(checked);
+    connect(box, &QCheckBox::toggled, this, [this, box, gray](bool on) {
+        box->setProperty("touched", true);
+        gray(on);
+        emit changed();
+    });
+    connect(edit, &NumberEdit::edited, this, &OpPanel::changed);
+    valueForm(tab, option)->addRow(row);
+    myValues.push_back({option, tab, box, checked ? 1.0 : 0.0, text});
+    myValues.push_back({name, tab, edit, value, label});
 }
 
 void OpPanel::addRow(int tab, const QString& label, QWidget* widget, const QString& name) {

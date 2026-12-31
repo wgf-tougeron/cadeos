@@ -198,7 +198,6 @@ void applyRemakeStyle(QTreeWidgetItem* it, const Part* p);
 
 // Preferences > Operations: how the options of the operation panels start.
 struct OperationOptions {
-    bool copy = false;
     bool deleteSources = false;
     bool hideParents = false;  // (always for the operations whose result lies over its sources)
     bool showOriginal = true;

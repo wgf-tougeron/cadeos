@@ -360,7 +360,7 @@ void MainWindow::setupOpTranslation(OpSetup& os) {  // Translation
         p->addNumber(position, "y", "Y", 0, -1e9, 1e9, 4, b / 10);
         p->addNumber(position, "z", "Z", 0, -1e9, 1e9, 4, b / 10);
         myMoveToKey.clear();
-        p->addInteger(-1, "repetitions", "Repetitions", 1);
+        p->addOptionAndNumber(-1, "series", "Series", false, "count", "Nb.", 2, 1);  // (Nb.: shapes, the original's copy included)
         break;
     } while (false);
 }
@@ -396,7 +396,7 @@ void MainWindow::setupOpRotation(OpSetup& os) {  // Rotation
         p->addNumber(typed, "dirY", "DY", 0, -1e6, 1e6, 3, 1);
         p->addNumber(typed, "dirZ", "DZ", 1, -1e6, 1e6, 3, 1);
         p->addNumber(typed, "dirAngle", "Angle (°)", 0, -360, 360, 3, 1);
-        p->addInteger(-1, "repetitions", "Repetitions", 1);
+        p->addOptionAndNumber(-1, "series", "Series", false, "count", "Nb.", 2, 1);  // (Nb.: shapes, the original's copy included)
         break;
     } while (false);
 }

@@ -292,7 +292,6 @@ void MainWindow::restoreLayout() {
     }
     gSnapPixels = s->value("view/snapPixels", 10.0).toDouble();
     gPreviewLimit = s->value("view/previewLimit", 20000.0).toDouble();
-    gOptions.copy = s->value("operations/copy", false).toBool();
     gOptions.deleteSources = s->value("operations/deleteSources", false).toBool();
     gOptions.hideParents = s->value("operations/hideParents", false).toBool();
     gOptions.showOriginal = s->value("operations/showOriginal", true).toBool();
@@ -752,7 +751,6 @@ void MainWindow::showPreferences(const QString& openTab) {
         form->addRow(QString(), box);
     };
     form->addRow(new QLabel("Operation panels start with:"));
-    optionBox("Make a copy", gOptions.copy, "operations/copy");
     optionBox("Delete the sources", gOptions.deleteSources, "operations/deleteSources");
     optionBox("Hide parents (always where the result lies over them: fillet, split, fuse...)", gOptions.hideParents,
               "operations/hideParents");
