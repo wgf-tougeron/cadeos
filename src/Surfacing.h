@@ -53,4 +53,17 @@ struct SweepSpec {
 };
 TopoDS_Shape sweep(const SweepSpec& spec, QString* error);
 
+/// A face on a closed contour of edges, joined to the faces along it with the continuity asked (0: G0,
+/// 1: G1, 2: G2) where an edge has one (supports[i], null: none, joined only), passing through the inner
+/// curves and points given. detail: 1 (fast, rough) to 5 (fine). The errors reached are said in `report`;
+/// `warning`: what was clearly not reached (an angle above 1 degree, a curvature off by more than 10 %).
+TopoDS_Shape boundarySurface(const std::vector<TopoDS_Shape>& edges, const std::vector<TopoDS_Shape>& supports,
+                             int continuity, const std::vector<TopoDS_Shape>& through, int detail, QString* report,
+                             QString* warning, QString* error);
+
+/// A surface through profiles (edges or wires, alike), smooth through all of them, leaving the first one
+/// tangent to startFace and reaching the last one tangent to endFace (either may be null: free there).
+TopoDS_Shape tangentLoft(const std::vector<TopoDS_Shape>& profiles, const TopoDS_Shape& startFace,
+                         const TopoDS_Shape& endFace, QString* error);
+
 }  // namespace surf

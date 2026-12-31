@@ -252,5 +252,7 @@
     <file>images/new-edge-conic.png</file>
     <file>images/sweep-inputs.png</file>
     <file>images/sweep.png</file>
+    <file>images/new-face-continuity-inputs.png</file>
+    <file>images/new-face-continuity.png</file>
   </qresource>
 </RCC>

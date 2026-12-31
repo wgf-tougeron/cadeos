@@ -6,10 +6,38 @@ bool MainWindow::computeOpFace(OpCompute& oc) {  // Face
     [[maybe_unused]] const int tab = oc.tab;
     [[maybe_unused]] QString& need = oc.need;
     [[maybe_unused]] QString& error = oc.error;
+    [[maybe_unused]] QStringList& extra = oc.extra;
     [[maybe_unused]] TopoDS_Shape& shape = oc.shape;
     [[maybe_unused]] PrimKind& kind = oc.kind;
     do {  // (break: computed)
         kind = PrimKind::Face;
+        if (tab == 4) {  // Continuity: joined to the faces along the contour
+            const auto edges = p->shapes("joinEdges");
+            if (edges.empty()) {
+                need = "Click the edges of a closed contour.";
+                break;
+            }
+            // Each edge's face: the one face of its object holding it (none, or two: joined only).
+            std::vector<TopoDS_Shape> supports;
+            for (const TopoDS_Shape& e : edges) {
+                int index = 0;
+                Part* owner = ownerOf(e, index);
+                TopoDS_Shape support;
+                if (owner && !owner->shape.IsNull()) {
+                    TopTools_IndexedDataMapOfShapeListOfShape faces;
+                    TopExp::MapShapesAndAncestors(owner->shape, TopAbs_EDGE, TopAbs_FACE, faces);
+                    const int k = faces.FindIndex(e);
+                    if (k > 0 && faces(k).Extent() == 1) support = faces(k).First();
+                }
+                supports.push_back(support);
+            }
+            QString report;
+            const int continuity[] = {1, 2, 0};  // (the choice's order: G1, G2, G0)
+            shape = surf::boundarySurface(edges, supports, continuity[std::clamp(p->choice("joinContinuity"), 0, 2)], p->shapes("through"),
+                                          int(std::lround(p->number("joinDetail"))), &report, &myOpWarning, &error);
+            if (!report.isEmpty()) extra << "(" + report + ")";
+            break;
+        }
         if (tab == 1) {  // Tangent
             const auto edges = p->shapes("contour");
             QStringList names;
@@ -124,8 +152,10 @@ bool MainWindow::computeOpFilling(OpCompute& oc) {  // Filling
         else if (!startFace.IsNull() || !endFace.IsNull()) {  // tangent to faces at its ends
             extra.clear();
             extra << "(tangent at its ends)";
-            if (profiles.size() != 2 || tab != 0) error = "Tangent at the ends: two profiles (edges), for now.";
-            else shape = build::tangentLoft(profiles[0], profiles[1], startFace, endFace, &error, &myOpWarning);
+            if (profiles.size() == 2 && tab == 0)
+                shape = build::tangentLoft(profiles[0], profiles[1], startFace, endFace, &error, &myOpWarning);
+            else if (!guides.empty()) error = "Tangent at the ends: without guides.";
+            else shape = surf::tangentLoft(profiles, startFace, endFace, &error);
         } else if (!guides.empty()) {
             // A network (two guides or more, each crossing every profile): a Gordon surface, exactly through all the
             // curves; otherwise (or if it cannot be made) the filling following the guides.

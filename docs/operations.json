@@ -1169,7 +1169,9 @@
     ],
     "caption": "A smooth surface through three curves.",
     "fields": {
-     "edges": "The profiles: edges, in order."
+     "edges": "The profiles: edges, in order.",
+     "startTangent": "Optional: a face along the first profile: the surface leaves it tangent to the face.",
+     "endTangent": "Optional: a face along the last profile: the surface reaches it tangent to the face."
     }
    },
    "Wires": {
@@ -2126,6 +2128,109 @@
      }
     ],
     "caption": "A circle projected onto a cylinder's wall bounds a piece of it."
+   },
+   "Continuity": {
+    "text": "A face on a closed contour of edges, joined to the faces the edges lie on: G1 (tangent) or G2 (curvature too) where an edge lies on one face of its object, only joined elsewhere. Through: curves and points inside the face must pass. The gap, angle and curvature errors reached are shown; a contour too steep for one surface over it (a vertical wall all around) cannot be tangent: add a point inside.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 1
+      }
+     },
+     {
+      "op": "New edge",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.85,
+       "y": 0,
+       "z": 0.77
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.41,
+       "y": 0,
+       "z": 1.41
+      }
+     },
+     {
+      "op": "New arc",
+      "inputs": {
+       "start": [
+        "$4"
+       ],
+       "middle": [
+        "$5"
+       ],
+       "end": [
+        "$6"
+       ]
+      }
+     },
+     {
+      "op": "Revolution",
+      "tab": "Axis",
+      "inputs": {
+       "shapes": [
+        "$7"
+       ],
+       "axis": [
+        "$3"
+       ]
+      },
+      "values": {
+       "axisAngle": 360
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Continuity",
+      "inputs": {
+       "joinEdges": [
+        "$8:edge_2"
+       ]
+      },
+      "open": true
+     }
+    ],
+    "caption": "The hole at the top of a band of sphere filled, tangent to it.",
+    "fields": {
+     "joinEdges": "The edges of a closed contour, in any order.",
+     "through": "Optional: curves and points the face must pass through."
+    },
+    "values": {
+     "joinContinuity": "How the face joins the faces along the contour: G1 (tangent), G2 (curvature too) or G0 (only joined).",
+     "joinDetail": "From 1 (fast, rough) to 5 (finer, slower)."
+    }
    }
   }
  },

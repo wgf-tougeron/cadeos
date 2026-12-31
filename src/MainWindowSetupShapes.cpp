@@ -46,6 +46,18 @@ void MainWindow::setupOpFace(OpSetup& os) {  // Face
         p->addField(onFace, single("surfaceFace", "Face", "click the face (its surface)", TopAbs_FACE));
         p->addField(onFace, {"boundary", "Contour", "click edges or wires (closed; several: holes)", K::List,
                              {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
+        // Continuity: a closed contour filled, joined G0 / G1 / G2 to the faces its edges lie on, through
+        // inner curves and points.
+        const int join = p->addTab("Continuity");
+        p->addField(join, {"joinEdges", "Edges", "click the edges (a closed contour)", K::List, {TopAbs_EDGE}, TopAbs_EDGE});
+        p->addChoice(join, "joinContinuity", "With the faces", {"G1", "G2", "G0"});
+        {
+            F through{"through", "Through", "optional: curves and points inside", K::Set, {TopAbs_EDGE, TopAbs_VERTEX},
+                      TopAbs_EDGE};
+            through.secondary = true;
+            p->addField(join, through);
+        }
+        p->addInteger(join, "joinDetail", "Detail (1..5)", 3);
         break;
     } while (false);
 }

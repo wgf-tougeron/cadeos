@@ -2,6 +2,17 @@
 #include "Surfacing.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepLProp_SLProps.hxx>
+#include <BRepOffsetAPI_MakeFilling.hxx>
+#include <GeomAPI_Interpolate.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <GeomLProp_SLProps.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <TColStd_HArray1OfBoolean.hxx>
+#include <TColStd_HArray1OfReal.hxx>
+#include <TColgp_Array1OfVec.hxx>
+#include <TColgp_HArray1OfPnt.hxx>
 #include <BRepAdaptor_CompCurve.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
@@ -715,6 +726,197 @@ TopoDS_Shape sweep(const SweepSpec& spec, QString* error) {
         return fix.Solid();
     } catch (const Standard_Failure& e) {
         fail(error, QString("The sweep failed: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+// --- Boundary surface, tangent loft ------------------------------------------------------------------------
+
+TopoDS_Shape boundarySurface(const std::vector<TopoDS_Shape>& edges, const std::vector<TopoDS_Shape>& supports,
+                             int continuity, const std::vector<TopoDS_Shape>& through, int detail, QString* report,
+                             QString* warning, QString* error) {
+    if (edges.empty()) return fail(error, "Give the edges of a closed contour."), TopoDS_Shape();
+    try {
+        detail = std::clamp(detail, 1, 5);
+        // (degree, points on the curves, iterations, max degree, max segments) by detail
+        const int points[] = {8, 12, 16, 24, 32}, iterations[] = {1, 2, 2, 3, 4}, segments[] = {5, 7, 9, 12, 16};
+        BRepOffsetAPI_MakeFilling filling(3, points[detail - 1], iterations[detail - 1], false, 1e-5, 1e-4, 1e-2, 0.1,
+                                          8, segments[detail - 1]);
+        const GeomAbs_Shape wanted = continuity >= 2 ? GeomAbs_G2 : continuity == 1 ? GeomAbs_G1 : GeomAbs_C0;
+        int joined = 0;
+        for (size_t i = 0; i < edges.size(); ++i)
+            for (TopExp_Explorer ex(edges[i], TopAbs_EDGE); ex.More(); ex.Next()) {
+                const TopoDS_Edge e = TopoDS::Edge(ex.Current());
+                if (BRep_Tool::Degenerated(e)) continue;
+                const TopoDS_Shape& support = i < supports.size() ? supports[i] : TopoDS_Shape();
+                if (!support.IsNull() && support.ShapeType() == TopAbs_FACE && wanted != GeomAbs_C0) {
+                    filling.Add(e, TopoDS::Face(support), wanted, true);
+                    ++joined;
+                } else
+                    filling.Add(e, GeomAbs_C0, true);
+            }
+        for (const TopoDS_Shape& s : through) {
+            if (s.ShapeType() == TopAbs_VERTEX) filling.Add(BRep_Tool::Pnt(TopoDS::Vertex(s)));
+            else
+                for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More(); ex.Next())
+                    filling.Add(TopoDS::Edge(ex.Current()), GeomAbs_C0, false);
+        }
+        filling.Build();
+        if (!filling.IsDone()) return fail(error, "The contour could not be filled (is it closed?)."), TopoDS_Shape();
+        TopoDS_Shape face;
+        for (TopExp_Explorer fx(filling.Shape(), TopAbs_FACE); fx.More(); fx.Next())
+            if (face.IsNull()) face = fx.Current();
+        if (face.IsNull()) return fail(error, "The contour could not be filled."), TopoDS_Shape();
+        if (report) {
+            QStringList parts;
+            parts << QString("gap %1").arg(filling.G0Error(), 0, 'g', 2);
+            if (joined && wanted != GeomAbs_C0) parts << QString("angle %1°").arg(filling.G1Error() * 180 / M_PI, 0, 'g', 2);
+            if (joined && wanted == GeomAbs_G2) parts << QString("curvature %1").arg(filling.G2Error(), 0, 'g', 2);
+            if (!joined && wanted != GeomAbs_C0) parts << "no edge on a face: joined only";
+            *report = parts.join(", ");
+        }
+        if (warning && joined && wanted != GeomAbs_C0) {
+            // The faces' curvature along the contour, to compare the curvature error with.
+            double curvature = 0;
+            if (wanted == GeomAbs_G2)
+                for (size_t i = 0; i < supports.size(); ++i)
+                    if (!supports[i].IsNull() && supports[i].ShapeType() == TopAbs_FACE) {
+                        BRepAdaptor_Surface s(TopoDS::Face(supports[i]));
+                        BRepLProp_SLProps props(s, (s.FirstUParameter() + s.LastUParameter()) / 2,
+                                                (s.FirstVParameter() + s.LastVParameter()) / 2, 2, 1e-9);
+                        if (props.IsCurvatureDefined())
+                            curvature = std::max({curvature, std::abs(props.MaxCurvature()), std::abs(props.MinCurvature())});
+                    }
+            const double angle = filling.G1Error() * 180 / M_PI;
+            if (angle > 1)
+                *warning = QString("Not tangent everywhere (up to %1°): the contour may be too steep for one surface "
+                                   "over it; add a point inside, or split the contour.").arg(angle, 0, 'f', 1);
+            else if (wanted == GeomAbs_G2 && curvature > 0 && filling.G2Error() > 0.1 * curvature)
+                *warning = QString("Tangent, but the curvature is not matched (off by %1 for %2): G2 is not reached.")
+                               .arg(filling.G2Error(), 0, 'g', 2).arg(curvature, 0, 'g', 2);
+        }
+        return face;
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The contour could not be filled: %1").arg(e.GetMessageString()));
+    }
+    return TopoDS_Shape();
+}
+
+TopoDS_Shape tangentLoft(const std::vector<TopoDS_Shape>& profileShapes, const TopoDS_Shape& startFace,
+                         const TopoDS_Shape& endFace, QString* error) {
+    if (profileShapes.size() < 2) return fail(error, "Give two profiles or more."), TopoDS_Shape();
+    try {
+        Bnd_Box box;
+        for (const TopoDS_Shape& s : profileShapes) BRepBndLib::Add(s, box);
+        const double size = std::sqrt(box.SquareExtent());
+        const int m = 24;
+        std::vector<WireSamples> profiles;
+        bool closed = false;
+        for (const TopoDS_Shape& s : profileShapes) {
+            const auto wires = wiresOf(s, 1e-5 * size);
+            if (wires.size() != 1) return fail(error, "Each profile must be connected edges (one wire)."), TopoDS_Shape();
+            closed = BRep_Tool::IsClosed(wires.front());
+            profiles.push_back(sampleWire(wires.front(), m));
+        }
+        for (size_t i = 1; i < profiles.size(); ++i) {  // alike, started and run like the one before
+            if (profiles[i].size() != profiles[i - 1].size())
+                return fail(error, "The profiles must be alike: as many edges each."), TopoDS_Shape();
+            const int n = int(profiles[i].size());
+            WireSamples best = profiles[i];
+            double bestD = distance2(profiles[i], profiles[i - 1]);
+            for (int shift = 0; shift < (closed ? n : 1); ++shift)
+                for (int back = 0; back < 2; ++back) {
+                    WireSamples c = rearranged(profiles[i], back ? (closed ? shift : n - 1) : shift, back);
+                    const double d = distance2(c, profiles[i - 1]);
+                    if (d < bestD - 1e-12) bestD = d, best = std::move(c);
+                }
+            profiles[i] = std::move(best);
+        }
+        // Common parameters: the mean distances from profile to profile.
+        const size_t np = profiles.size(), ne = profiles.front().size();
+        std::vector<double> t(np, 0.0);
+        for (size_t i = 1; i < np; ++i) {
+            double sum = 0;
+            int count = 0;
+            for (size_t e = 0; e < ne; ++e)
+                for (int j = 0; j < m; ++j, ++count) sum += (profiles[i][e][j] - profiles[i - 1][e][j]).Modulus();
+            t[i] = t[i - 1] + std::max(sum / count, 1e-9 * size);
+        }
+        for (double& x : t) x /= t.back();
+        // The way the surface leaves a profile lying along a face: in its tangent plane, square to the profile,
+        // towards the next profile.
+        auto tangentAt = [&](const TopoDS_Shape& faceShape, const gp_XYZ& p, const gp_XYZ& along, const gp_XYZ& next,
+                             double scale, gp_Vec& out) {
+            Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(faceShape));
+            GeomAPI_ProjectPointOnSurf on(gp_Pnt(p), surface);
+            if (on.NbPoints() == 0) return false;
+            double u, v;
+            on.LowerDistanceParameters(u, v);
+            GeomLProp_SLProps props(surface, u, v, 1, 1e-9);
+            if (!props.IsNormalDefined()) return false;
+            gp_Vec w = gp_Vec(props.Normal()).Crossed(gp_Vec(along));
+            if (w.Magnitude() < 1e-12) return false;
+            w.Normalize();
+            if (w.Dot(gp_Vec(next - p)) < 0) w.Reverse();
+            out = w * scale;
+            return true;
+        };
+        // The stations: dense, the profiles' own places among them.
+        std::vector<double> stations;
+        const int ns0 = std::max(30, int(10 * np));
+        for (int k = 0; k <= ns0; ++k) stations.push_back(double(k) / ns0);
+        for (double x : t) stations.push_back(x);
+        std::sort(stations.begin(), stations.end());
+        stations.erase(std::unique(stations.begin(), stations.end(), [](double a, double b) { return b - a < 1e-7; }),
+                       stations.end());
+        BRepBuilderAPI_Sewing sewing(1e-4 * size);
+        int faces = 0;
+        for (size_t e = 0; e < ne; ++e) {
+            TColgp_Array2OfPnt grid(1, int(stations.size()), 1, m);
+            for (int j = 0; j < m; ++j) {
+                Handle(TColgp_HArray1OfPnt) pts = new TColgp_HArray1OfPnt(1, int(np));
+                Handle(TColStd_HArray1OfReal) params = new TColStd_HArray1OfReal(1, int(np));
+                for (size_t i = 0; i < np; ++i) pts->SetValue(int(i) + 1, gp_Pnt(profiles[i][e][j])), params->SetValue(int(i) + 1, t[i]);
+                GeomAPI_Interpolate interpolate(pts, params, false, 1e-9 * size);
+                TColgp_Array1OfVec tangents(1, int(np));
+                Handle(TColStd_HArray1OfBoolean) flags = new TColStd_HArray1OfBoolean(1, int(np));
+                for (int i = 1; i <= int(np); ++i) tangents(i) = gp_Vec(0, 0, 0), flags->SetValue(i, false);
+                auto along = [&](size_t i) {
+                    const EdgeSamples& es = profiles[i][e];
+                    return j == 0 ? es[1] - es[0] : j == m - 1 ? es[m - 1] - es[m - 2] : es[j + 1] - es[j - 1];
+                };
+                bool any = false;
+                gp_Vec w;
+                if (!startFace.IsNull() &&
+                    tangentAt(startFace, profiles[0][e][j], along(0), profiles[1][e][j],
+                              (profiles[1][e][j] - profiles[0][e][j]).Modulus() / (t[1] - t[0]), w))
+                    tangents(1) = w, flags->SetValue(1, true), any = true;
+                if (!endFace.IsNull() &&
+                    tangentAt(endFace, profiles[np - 1][e][j], along(np - 1), profiles[np - 2][e][j],
+                              (profiles[np - 1][e][j] - profiles[np - 2][e][j]).Modulus() / (t[np - 1] - t[np - 2]), w))
+                    tangents(int(np)) = w.Reversed(), flags->SetValue(int(np), true), any = true;
+                if (any) interpolate.Load(tangents, flags, false);
+                interpolate.Perform();
+                if (!interpolate.IsDone()) return fail(error, "The profiles could not be joined."), TopoDS_Shape();
+                const Handle(Geom_BSplineCurve) c = interpolate.Curve();
+                for (size_t k = 0; k < stations.size(); ++k) grid(int(k) + 1, j + 1) = c->Value(stations[k]);
+            }
+            Handle(Geom_BSplineSurface) surface;
+            GeomAPI_PointsToBSplineSurface approx(grid, 3, 8, GeomAbs_C2, 1e-5 * size);
+            if (approx.IsDone()) surface = approx.Surface();
+            if (surface.IsNull()) return fail(error, "A surface of the loft could not be made."), TopoDS_Shape();
+            sewing.Add(BRepBuilderAPI_MakeFace(surface, 1e-6 * size).Face());
+            ++faces;
+        }
+        sewing.Perform();
+        const TopoDS_Shape result = sewing.SewedShape();
+        if (faces == 1) {
+            TopExp_Explorer one(result, TopAbs_FACE);
+            if (one.More()) return one.Current();
+        }
+        return result;
+    } catch (const Standard_Failure& e) {
+        fail(error, QString("The loft failed: %1").arg(e.GetMessageString()));
     }
     return TopoDS_Shape();
 }
