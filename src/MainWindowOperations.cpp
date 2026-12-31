@@ -1826,6 +1826,13 @@ void MainWindow::showPickPreview(const std::optional<gp_Pnt>& at) {
     ctx->UpdateCurrentViewer();
 }
 
+/// The recipe of a point at `at`: New point with its coordinates.
+QJsonObject MainWindow::pointRemake(const gp_Pnt& at) {
+    const QJsonArray values{QJsonObject{{"name", "x"}, {"value", at.X()}}, QJsonObject{{"name", "y"}, {"value", at.Y()}},
+                            QJsonObject{{"name", "z"}, {"value", at.Z()}}};
+    return QJsonObject{{"op", "New point"}, {"tab", 0}, {"inputs", QJsonObject()}, {"values", values}};
+}
+
 /// A point made on the fly: a ghost (out of the tree's sight), what the operation's result is made from.
 Part* MainWindow::createGhostPoint(const gp_Pnt& at) {
     auto part = std::make_unique<Part>();
@@ -1834,14 +1841,12 @@ Part* MainWindow::createGhostPoint(const gp_Pnt& at) {
     part->color = defaultColor(PrimKind::Point);
     part->base = {at.X(), at.Y(), at.Z()};
     part->setShape(part->buildShape());
-    // Its parent: what it is snapped to (like New point's); its recipe: New point on it (it follows it on Update).
+    // Its recipe: New point there (Edit moves it); snapped, its parent is what it is snapped to and it follows it on
+    // Update.
+    part->remake = pointRemake(at);
     if (const QJsonObject ref = snapRef(myViewer); !ref.isEmpty() && ref["uid"].toInteger() != 0) {
         part->parents = {ref["uid"].toInteger()};
-        const QJsonArray values{QJsonObject{{"name", "x"}, {"value", at.X()}}, QJsonObject{{"name", "y"}, {"value", at.Y()}},
-                                QJsonObject{{"name", "z"}, {"value", at.Z()}}};
-        QJsonObject remake{{"op", "New point"}, {"tab", 0}, {"inputs", QJsonObject()}, {"values", values}};
-        if (const QJsonObject snap = snapRecipe(ref, at); !snap.isEmpty()) remake["snap"] = snap;
-        part->remake = remake;
+        if (const QJsonObject snap = snapRecipe(ref, at); !snap.isEmpty()) part->remake["snap"] = snap;
     }
     QTreeWidgetItem* item = insertPart(std::move(part), nullptr);
     Part* p = partOf(item);

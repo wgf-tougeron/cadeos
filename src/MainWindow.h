@@ -1098,6 +1098,7 @@ private:
     void setPointPick(bool on);
     Handle(AIS_Shape) myPickPreview;  // the point the next click makes, and the side to it
     void showPickPreview(const std::optional<gp_Pnt>& at);
+    static QJsonObject pointRemake(const gp_Pnt& at);  // New point there (a recipe)
     Part* createGhostPoint(const gp_Pnt& at);
     QJsonObject snapRecipe(const QJsonObject& ref, const gp_Pnt& point) const;  // a snapped point's place on its shape
     bool snappedPoint(const QJsonObject& snap, gp_Pnt& point, QString& error);

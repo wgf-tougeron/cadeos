@@ -256,6 +256,9 @@ bool MainWindow::readStudy(const QString& path, QJsonObject* appData, QString* e
     giveUids();
     myJournal = content.app["journal"].toArray();
     readGhosts(content.app["ghosts"].toArray());
+    for (const auto& up : myParts)  // (a point made on the fly in the void before it got a recipe: one, so that Edit moves it)
+        if (up->ghost && up->kind == PrimKind::Point && !up->hasRemake())
+            up->remake = pointRemake(gp_Pnt(up->base[0], up->base[1], up->base[2]));
     readParameters(content.app["parameters"].toArray());
     for (const auto& up : myParts)  // (a Part's shape: its pieces', not saved)
         if (up->kind == PrimKind::PartFile) syncPartFileShape(up.get());
