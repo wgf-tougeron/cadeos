@@ -274,5 +274,7 @@
     <file>images/wrap.png</file>
     <file>images/flow-along-curve-inputs.png</file>
     <file>images/flow-along-curve.png</file>
+    <file>images/deviation-inputs.png</file>
+    <file>images/deviation.png</file>
   </qresource>
 </RCC>

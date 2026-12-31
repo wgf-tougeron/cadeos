@@ -2,6 +2,8 @@
 #include "Surfacing.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepExtrema_ExtPF.hxx>
+#include <ShapeAnalysis_Surface.hxx>
 #include <GCE2d_MakeSegment.hxx>
 #include <Geom2dAPI_Interpolate.hxx>
 #include <Geom2d_BSplineCurve.hxx>
@@ -2316,6 +2318,54 @@ TopoDS_Shape flow(const TopoDS_Shape& shape, const TopoDS_Shape& base, const Top
         fail(error, QString("The flow failed: %1").arg(e.GetMessageString()));
     }
     return TopoDS_Shape();
+}
+
+// --- Distances from points to a shape (deviation) -----------------------------------------------------------
+
+std::vector<double> distancesTo(const TopoDS_Shape& shape, const std::vector<gp_Pnt>& points) {
+    std::vector<double> result(points.size(), 1e300);
+    const auto faces = facesOf(shape);
+    if (faces.empty()) {
+        for (size_t i = 0; i < points.size(); ++i) {
+            BRepExtrema_DistShapeShape d(shape, BRepBuilderAPI_MakeVertex(points[i]).Vertex());
+            if (d.IsDone()) result[i] = d.Value();
+        }
+        return result;
+    }
+    for (const TopoDS_Face& face : faces) {
+        TopLoc_Location loc;
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face, loc);
+        if (surface.IsNull()) continue;
+        const gp_Trsf toLocal = loc.Transformation().Inverted();
+        ShapeAnalysis_Surface sas(surface);
+        BRepTopAdaptor_FClass2d inside(face, 1e-7);
+        BRepExtrema_ExtPF onFace;
+        bool onFaceReady = false;
+        for (size_t i = 0; i < points.size(); ++i) {
+            const gp_Pnt local = points[i].Transformed(toLocal);
+            const gp_Pnt2d uv = sas.ValueOfUV(local, 1e-9);
+            if (inside.Perform(uv) == TopAbs_IN) {
+                result[i] = std::min(result[i], sas.Gap());
+                continue;
+            }
+            // Out of the trims: the nearest point of the face (its border).
+            if (!onFaceReady) {
+                onFace.Initialize(face, Extrema_ExtFlag_MIN);
+                onFaceReady = true;
+            }
+            const TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(points[i]).Vertex();
+            onFace.Perform(v, face);
+            if (onFace.IsDone() && onFace.NbExt() > 0) {
+                double best = 1e300;
+                for (int k = 1; k <= onFace.NbExt(); ++k) best = std::min(best, std::sqrt(onFace.SquareDistance(k)));
+                result[i] = std::min(result[i], best);
+            } else {
+                BRepExtrema_DistShapeShape d(face, v);
+                if (d.IsDone()) result[i] = std::min(result[i], d.Value());
+            }
+        }
+    }
+    return result;
 }
 
 }  // namespace surf

@@ -133,4 +133,7 @@ TopoDS_Shape flatten(const TopoDS_Shape& face, double* distortion, QString* erro
 TopoDS_Shape flow(const TopoDS_Shape& shape, const TopoDS_Shape& base, const TopoDS_Shape& curve, bool stretch,
                   QString* error);
 
+/// Each point's distance to a shape (its faces; without faces, its edges and vertices).
+std::vector<double> distancesTo(const TopoDS_Shape& shape, const std::vector<gp_Pnt>& points);
+
 }  // namespace surf

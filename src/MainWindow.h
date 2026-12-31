@@ -403,7 +403,7 @@ private:
                     MeasureDistance, MeasureAngle, MeasureRadius, Primitive, Circle, Arc, Disk,
                     Rectangle, ChangeColor, Detach, Transparency, Deflection, CompSolid, MoveTo, Sketch, Plane, Fillet, Chamfer, Mirror, Sew, Restore,
                     Ellipse, EllipseArc, Sweep, Helix, Triangulate, Offset, ReverseEdges, Boundary, Tangent, MergeEdges, CutPlane, MergeFaces, Path, Curvature, Continuity, Ruled, Blend, Deform, Draft, FitSurface, Extend, Mate, Flange, Unfold, Bend, Hollow, Interference, Thread, Gear, Curve, LibraryImport, MateCoincident, MateParallel, MatePerpendicular, MateConcentric, MateDistance, MateAngle, MateFix, MateGear, MateRack, JointRigid, JointRevolute, JointSlider, JointCylindrical, JointPlanar, JointBall, AssemblyDrag, MotorRotation, MotorTranslation, AssemblyPlay, Taper, Text, Hole, MassProps, Explode, Touch,
-                    JointHelical, JointPoint, JointSphereCylinder, JointLine, JointPin, MateBelt, LoftOutlines, Rebuild, Match, TrimSurfaces, FaceFillet, Wrap, Flatten, Flow };
+                    JointHelical, JointPoint, JointSphereCylinder, JointLine, JointPin, MateBelt, LoftOutlines, Rebuild, Match, TrimSurfaces, FaceFillet, Wrap, Flatten, Flow, Deviation };
     /// Not offered to agents yet (being validated by the user).
     static bool agentHidden(Op op) {
         return op == Op::Ellipse || op == Op::EllipseArc || op == Op::Helix ||
@@ -740,6 +740,7 @@ private:
     void setupOpWrap(OpSetup& os);
     void setupOpFlatten(OpSetup& os);
     void setupOpFlow(OpSetup& os);
+    void setupOpDeviation(OpSetup& os);
     void setupOpThread(OpSetup& os);
     void setupOpGear(OpSetup& os);
     void setupOpHollow(OpSetup& os);
@@ -861,6 +862,7 @@ private:
     bool computeOpWrap(OpCompute& oc);
     bool computeOpFlatten(OpCompute& oc);
     bool computeOpFlow(OpCompute& oc);
+    bool computeOpDeviation(OpCompute& oc);
     /// The one face of its object holding an edge (none, or several: null).
     TopoDS_Shape faceOfEdge(const TopoDS_Shape& edge) const;
     bool computeOpThread(OpCompute& oc);

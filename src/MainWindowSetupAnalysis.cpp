@@ -134,3 +134,17 @@ void MainWindow::setupOpClosestPoints(OpSetup& os) {  // ClosestPoints
         break;
     } while (false);
 }
+
+/// points (vertices, a point cloud, an imported mesh) colored by their distance to surfaces
+void MainWindow::setupOpDeviation(OpSetup& os) {  // Deviation
+    [[maybe_unused]] OpPanel* const p = os.p;
+    do {  // (break: set up)
+        p->addField(-1, {"shapes", "Shapes", "click the surfaces (faces or objects)", K::Set, {}, userMode, true, false});
+        F reference{"reference", "Points", "click the points, a point cloud or an imported mesh", K::Set, {}, userMode, false, false};
+        reference.secondary = true;
+        p->addField(-1, reference);
+        p->addNumber(-1, "tolerance", "Tolerance", 0, 0, 1e12, 6, prim::baseSize() / 1000);
+        p->addChoice(-1, "colormap", "Colors", {"Cool to warm", "Rainbow", "Viridis"});
+        break;
+    } while (false);
+}

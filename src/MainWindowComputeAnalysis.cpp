@@ -408,3 +408,56 @@ bool MainWindow::computeOpClosestPoints(OpCompute& oc) {  // ClosestPoints
     } while (false);
     return true;
 }
+
+bool MainWindow::computeOpDeviation(OpCompute& oc) {  // Deviation
+    [[maybe_unused]] OpPanel* const p = oc.p;
+    [[maybe_unused]] QString& need = oc.need;
+    [[maybe_unused]] QString& baseName = oc.baseName;
+    [[maybe_unused]] auto& analysisLines = oc.analysisLines;
+    [[maybe_unused]] std::unique_ptr<Part>& custom = oc.custom;
+    do {  // (break: computed)
+        const auto shapes = p->shapes("shapes");
+        if (shapes.empty()) {
+            need = "Click the surfaces.";
+            break;
+        }
+        // The reference points: vertices, or an imported mesh's nodes (at most 20000: evenly taken).
+        std::vector<gp_Pnt> points;
+        for (const TopoDS_Shape& s : p->shapes("reference")) {
+            if (const Part* part = wholePartOf(s); part && !part->deadMesh.isEmpty()) {
+                if (MeshState* m = freshMesh(const_cast<Part*>(part)))
+                    for (const meshview::Mesh::Face& f : m->mesh->faces)
+                        for (int i = 1; i <= f.triangulation->NbNodes(); ++i)
+                            points.push_back(f.triangulation->Node(i).Transformed(part->placement));
+                continue;
+            }
+            TopTools_IndexedMapOfShape vertices;
+            TopExp::MapShapes(s, TopAbs_VERTEX, vertices);
+            for (int i = 1; i <= vertices.Extent(); ++i) points.push_back(BRep_Tool::Pnt(TopoDS::Vertex(vertices(i))));
+        }
+        if (points.empty()) {
+            need = "Click the points to compare (vertices, a point cloud, an imported mesh).";
+            break;
+        }
+        const size_t stride = points.size() / 20000 + 1;
+        TopoDS_Compound analyzed, reference, both;
+        BRep_Builder builder;
+        builder.MakeCompound(analyzed);
+        builder.MakeCompound(reference);
+        builder.MakeCompound(both);
+        for (const TopoDS_Shape& sh : shapes) builder.Add(analyzed, sh);
+        for (size_t i = 0; i < points.size(); i += stride) builder.Add(reference, BRepBuilderAPI_MakeVertex(points[i]).Vertex());
+        builder.Add(both, analyzed);
+        builder.Add(both, reference);
+        custom = std::make_unique<Part>();  // (kept as an object on OK, like Curvature)
+        custom->kind = PrimKind::Analysis;
+        custom->color = defaultColor(PrimKind::Analysis);
+        custom->analysis = QJsonObject{{"op", "Deviation"}, {"tolerance", p->number("tolerance")}, {"colormap", p->choice("colormap")}};
+        custom->setShape(both);
+        custom->kind = PrimKind::Analysis;
+        analysisMarks(*custom, previewColor(), &analysisLines);
+        baseName = "Deviation";
+        break;
+    } while (false);
+    return true;
+}

@@ -10661,5 +10661,298 @@
     }
    }
   }
+ },
+ "Deviation": {
+  "about": "An analysis, kept in the tree on OK: reference points (vertices, an imported point cloud or mesh: a scan, a measured part) colored by their distance to surfaces, with the largest, mean and RMS distances and how many are beyond the tolerance. Check a fitted or rebuilt surface against what it should follow.",
+  "tabs": {
+   "": {
+    "text": "Click the surfaces, then the reference points.",
+    "example": [
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 0,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 2,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0,
+       "y": 1,
+       "z": 0
+      }
+     },
+     {
+      "op": "New face",
+      "tab": "Points",
+      "inputs": {
+       "points": [
+        "$1",
+        "$2",
+        "$3",
+        "$4"
+       ]
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.1,
+       "y": 0.1,
+       "z": 0.0
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.1,
+       "y": 0.367,
+       "z": 0.011
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.1,
+       "y": 0.633,
+       "z": -0.022
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.1,
+       "y": 0.9,
+       "z": 0.033
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.46,
+       "y": 0.1,
+       "z": -0.077
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.46,
+       "y": 0.367,
+       "z": 0.079
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.46,
+       "y": 0.633,
+       "z": -0.08
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.46,
+       "y": 0.9,
+       "z": 0.079
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.82,
+       "y": 0.1,
+       "z": -0.044
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.82,
+       "y": 0.367,
+       "z": 0.034
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.82,
+       "y": 0.633,
+       "z": -0.023
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 0.82,
+       "y": 0.9,
+       "z": 0.012
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.18,
+       "y": 0.1,
+       "z": 0.052
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.18,
+       "y": 0.367,
+       "z": -0.06
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.18,
+       "y": 0.633,
+       "z": 0.067
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.18,
+       "y": 0.9,
+       "z": -0.072
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.54,
+       "y": 0.1,
+       "z": 0.073
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.54,
+       "y": 0.367,
+       "z": -0.068
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.54,
+       "y": 0.633,
+       "z": 0.061
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.54,
+       "y": 0.9,
+       "z": -0.053
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.9,
+       "y": 0.1,
+       "z": -0.011
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.9,
+       "y": 0.367,
+       "z": 0.022
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.9,
+       "y": 0.633,
+       "z": -0.032
+      }
+     },
+     {
+      "op": "New point",
+      "values": {
+       "x": 1.9,
+       "y": 0.9,
+       "z": 0.042
+      }
+     },
+     {
+      "op": "Deviation",
+      "inputs": {
+       "shapes": [
+        "$5"
+       ],
+       "reference": [
+        "$6",
+        "$7",
+        "$8",
+        "$9",
+        "$10",
+        "$11",
+        "$12",
+        "$13",
+        "$14",
+        "$15",
+        "$16",
+        "$17",
+        "$18",
+        "$19",
+        "$20",
+        "$21",
+        "$22",
+        "$23",
+        "$24",
+        "$25",
+        "$26",
+        "$27",
+        "$28",
+        "$29"
+       ]
+      },
+      "values": {
+       "tolerance": 0.05
+      },
+      "open": true
+     }
+    ],
+    "caption": "Points around a face, colored by their distance to it.",
+    "fields": {
+     "shapes": "The surfaces (faces or objects).",
+     "reference": "The points: vertices, a point cloud, an imported mesh (at most 20000 points taken)."
+    },
+    "values": {
+     "tolerance": "Points farther than this are counted (0: none).",
+     "colormap": "The colors from the nearest to the farthest."
+    }
+   }
+  }
  }
 }

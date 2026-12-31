@@ -520,6 +520,7 @@ void MainWindow::createActions() {
     measureActs.push_back(measureMenu->addAction(icons::curvature(), "Curvature", this, [this] { startOp(Op::Curvature); }));
     measureActs.push_back(measureMenu->addAction(icons::zebra(), "Continuity", this, [this] { startOp(Op::Continuity); }));
     measureActs.push_back(measureMenu->addAction(icons::pixel(int(pixelicons::Icon::MassProps)), "Mass properties", this, [this] { startOp(Op::MassProps); }));
+    measureActs.push_back(measureMenu->addAction(icons::pixel(int(pixelicons::Icon::Deviation)), "Deviation", this, [this] { startOp(Op::Deviation); }));
     measureActs.push_back(measureMenu->addAction(icons::pixel(int(pixelicons::Icon::DraftAnalysis)), "Draft analysis", this, [this] { startOp(Op::Draft); }));
     measureActs.push_back(
         measureMenu->addAction(icons::closestPoints(), "Closest points", this, [this] { startOp(Op::ClosestPoints); }));
