@@ -46,6 +46,9 @@ Optional: `./install.sh` installs the built Cadeos for the current user: `~/.loc
 a menu entry (`--prefix DIR`: into `DIR/bin`; `--uninstall` removes them). It builds nothing: run
 `./build.sh` first.
 
+After an update that changed the buttons: `./reset-buttons.sh` (Cadeos closed) puts the buttons, their tabs and
+their labels back to the new defaults, keeping every other setting (keyboard shortcuts, colors, preferences).
+
 Other distributions: install CMake, a C++17 compiler, Qt 6 (Widgets, Sql with its SQLite driver), X11 and
 Open CASCADE 7.6 or later, with their development files (see `dependencies.txt`), then run `./build.sh`.
 
