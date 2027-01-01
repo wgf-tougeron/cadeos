@@ -345,6 +345,22 @@ std::map<QString, QColor> MainWindow::helpFieldColors(const QJsonObject& describ
     return result;
 }
 
+void MainWindow::hideOtherPoints() {
+    // The points an example is built from are scaffolding: only those its last step takes stay seen.
+    std::set<Part*> inputs;
+    for (const QJsonValue& field : myLastExampleStep["inputs"].toObject())
+        for (const QJsonValue& ref : field.isArray() ? field.toArray() : QJsonArray{field}) {
+            std::pair<TopoDS_Shape, QString> found;
+            QString ignored;
+            if (agentRef(ref, found, ignored))
+                if (Part* whole = wholePartOf(found.first)) inputs.insert(whole);
+        }
+    for (const QJsonValue& m : myLastExampleResult["made"].toArray())
+        if (Part* made = partByUid(m.toObject()["uid"].toInteger())) inputs.insert(made);
+    for (const auto& up : myParts)
+        if (up->kind == PrimKind::Point && !inputs.count(up.get()) && !isOriginPart(up.get())) setPartVisible(up.get(), false);
+}
+
 void MainWindow::colorExampleInputs(const std::map<QString, QColor>& colors) {
     const QJsonObject inputs = myLastExampleStep["inputs"].toObject();
     std::set<Part*> changed;
@@ -521,8 +537,16 @@ void MainWindow::makeDocImages(const QString& dir) {
     // CADEOS_DOC_ONLY="Op" or "Op/Tab", several separated by ";": only those images made again (the others kept).
     const QString only = qEnvironmentVariable("CADEOS_DOC_ONLY");
     const QJsonArray catalog = operationCatalog();  // (the panels: their fields' order, for the colors)
-    const double edgeWidth = gEdgeWidth;
-    setLineStyle(gPointSize, 2.5, gIsoWidth);  // (the colored edges seen)
+    const double edgeWidth = gEdgeWidth, deflection = gDefaultDeflection;
+    const int pointSize = gPointSize;
+    setLineStyle(15, 2.5, gIsoWidth);  // (the colored edges and the points seen)
+    setDefaultPrecision(1e-5);         // (curves drawn smooth)
+    // What the examples of these operations show: a result lying over its inputs (they are hidden), or the objects'
+    // own looks (nothing colored).
+    static const QStringList overInputs{"New shell", "New solid", "New compound", "New compsolid", "Fuse", "Cut",
+                                        "Common", "Sewing", "Merge", "Duplicate"};
+    static const QStringList ownLooks{"Change color", "Transparency", "Display precision", "Draft analysis", "Triangulate",
+                                      "Cutting plane"};
     auto freshStudy = [this] {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // (the panels closed by the last example)
         myModified = false;
@@ -564,6 +588,8 @@ void MainWindow::makeDocImages(const QString& dir) {
                         colors = helpFieldColors(c.toObject(), index);
                     }
                 for (const QJsonValue& plain : ex["plainInputs"].toArray()) colors.erase(plain.toString());  // (their own colors)
+                const bool ownLook = ownLooks.contains(lastOp);
+                if (ownLook) colors.clear();
                 // The result: the example made (its last step done, not a preview), in magenta; its inputs still there in
                 // their fields' colors.
                 QElapsedTimer clock;
@@ -572,7 +598,8 @@ void MainWindow::makeDocImages(const QString& dir) {
                     if (qEnvironmentVariableIsSet("CADEOS_DOC_TIMING"))
                         std::fprintf(stderr, "doc timing %s / %s %d: %s %lld ms\n", qPrintable(op.key()), qPrintable(tab.key()), k + 1, what, clock.restart());
                 };
-                if (!tryExample(op.key(), tab.key(), error, false, false, k)) {
+                static const QStringList openAnalyses{"Draft analysis", "Interferences"};  // (their colors: while open)
+                if (!tryExample(op.key(), tab.key(), error, openAnalyses.contains(lastOp), false, k)) {
                     std::fprintf(stderr, "doc image %s / %s %d: %s\n", qPrintable(op.key()), qPrintable(tab.key()), k + 1, qPrintable(error));
                     ++failed;
                     finishOperation(false);
@@ -583,7 +610,7 @@ void MainWindow::makeDocImages(const QString& dir) {
                 stage("colored");
                 // The inputs stay seen, unless the result lies over them ("hideInputs": a split, a trimmed fillet...).
                 // ("hideInputs": true, all of them; or the fields' names: those only.)
-                const QJsonValue hide = ex["hideInputs"];
+                const QJsonValue hide = ex.contains("hideInputs") ? ex["hideInputs"] : QJsonValue(overInputs.contains(lastOp));
                 if (hide.toBool() || hide.isArray()) {
                     const QJsonObject inputs = myLastExampleStep["inputs"].toObject();
                     for (auto it = inputs.begin(); it != inputs.end(); ++it) {
@@ -607,10 +634,12 @@ void MainWindow::makeDocImages(const QString& dir) {
                 for (qint64 uid : results)
                     if (Part* part = partByUid(uid)) {
                         setPartVisible(part, true);
+                        if (ownLook) continue;
                         part->color = previewColor();
                         part->subColors.clear();
                         refreshGeometry(part, [] {}, false);
                     }
+                hideOtherPoints();
                 updateVisibility();
                 myViewer->context()->ClearSelected(Standard_False);
                 clearSelectionNow();
@@ -634,6 +663,8 @@ void MainWindow::makeDocImages(const QString& dir) {
                     freshStudy();
                     if (tryExample(op.key(), tab.key(), error, true, true, k)) {
                         colorExampleInputs(colors);
+                        hideOtherPoints();
+                        updateVisibility();
                         myViewer->context()->ClearSelected(Standard_False);  // (the last object made: not highlighted)
                         clearSelectionNow();
                         myViewer->view()->Camera()->Copy(camera);
@@ -665,6 +696,7 @@ void MainWindow::makeDocImages(const QString& dir) {
     QFile list(QFileInfo(images.absolutePath()).dir().filePath("docs.qrc"));
     if (list.open(QIODevice::WriteOnly | QIODevice::Truncate)) list.write(qrc.toUtf8());
     std::fprintf(stderr, "doc images: %d made, %d failed, in %s\n", made, failed, qPrintable(dir));
-    setLineStyle(gPointSize, edgeWidth, gIsoWidth);
+    setLineStyle(pointSize, edgeWidth, gIsoWidth);
+    setDefaultPrecision(deflection);
     myModified = false;
 }

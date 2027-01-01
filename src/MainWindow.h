@@ -488,6 +488,7 @@ private:
     QJsonObject myLastExampleStep;    // tryExample: the last step as run (its references made uids)
     QJsonObject myLastExampleResult;  // tryExample: what that step answered (empty: not run)
     void colorExampleInputs(const std::map<QString, QColor>& colors);  // the last step's inputs, a color per field
+    void hideOtherPoints();  // the points the example was built from, but the last step's inputs and results
 public:
     /// --make-doc-images <dir>: every example run, its view (the preview open) saved as <dir>/<slug>.png; quits.
     void makeDocImages(const QString& dir);

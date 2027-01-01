@@ -51,8 +51,6 @@
     <file>images/duplicate.png</file>
     <file>images/exploded-view-inputs.png</file>
     <file>images/exploded-view.png</file>
-    <file>images/extend-face-2-inputs.png</file>
-    <file>images/extend-face-2.png</file>
     <file>images/extend-face-inputs.png</file>
     <file>images/extend-face.png</file>
     <file>images/extrusion-along-path-inputs.png</file>
@@ -236,6 +234,8 @@
     <file>images/patch-2.png</file>
     <file>images/patch-inputs.png</file>
     <file>images/patch.png</file>
+    <file>images/projection-on-a-face-inputs.png</file>
+    <file>images/projection-on-a-face.png</file>
     <file>images/projection-on-an-edge-inputs.png</file>
     <file>images/projection-on-an-edge.png</file>
     <file>images/radius-inputs.png</file>
