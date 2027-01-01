@@ -415,8 +415,8 @@ void MainWindow::setupOpRebuild(OpSetup& os) {  // Rebuild
     do {  // (break: set up)
         p->addField(-1, F{"shapes", "Shapes", "click faces, edges or objects", K::Set, {}, userMode, true, false});
         p->addInteger(-1, "degree", "Degree", 3);
-        p->addInteger(-1, "poles", "Poles (each way)", 8);
-        p->addNumber(-1, "smoothing", "Smoothing (0..1)", 0, 0, 1, 4, 0.05);
+        p->addInteger(-1, "poles", "Poles", 8);
+        p->addNumber(-1, "smoothing", "Smoothing", 0, 0, 1, 4, 0.05);
         break;
     } while (false);
 }
@@ -434,7 +434,7 @@ void MainWindow::setupOpMatch(OpSetup& os) {  // Match
             p->addField(-1, targetFace);
         }
         p->addChoice(-1, "continuity", "Continuity", {"G2", "G1", "G0"});
-        p->addNumber(-1, "reach", "Reach (0..1)", 0.5, 0, 1, 4, 0.05);
+        p->addNumber(-1, "reach", "Reach", 0.5, 0, 1, 4, 0.05);
         break;
     } while (false);
 }
@@ -444,8 +444,8 @@ void MainWindow::setupOpPatch(OpSetup& os) {  // Patch
     [[maybe_unused]] OpPanel* const p = os.p;
     do {  // (break: set up)
         p->addField(-1, F{"faces", "Faces", "click the faces to replace (one object)", K::Set, {TopAbs_FACE}, TopAbs_FACE, true});
-        p->addChoice(-1, "continuity", "With the faces", {"G1", "G2", "G0"});
-        p->addInteger(-1, "detail", "Detail (1..5)", 3);
+        p->addChoice(-1, "continuity", "Continuity", {"G1", "G2", "G0"});
+        p->addInteger(-1, "detail", "Detail", 3);
         break;
     } while (false);
 }

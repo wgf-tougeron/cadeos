@@ -50,14 +50,14 @@ void MainWindow::setupOpFace(OpSetup& os) {  // Face
         // inner curves and points.
         const int join = p->addTab("Continuity");
         p->addField(join, {"joinEdges", "Edges", "click the edges (a closed contour)", K::List, {TopAbs_EDGE}, TopAbs_EDGE});
-        p->addChoice(join, "joinContinuity", "With the faces", {"G1", "G2", "G0"});
+        p->addChoice(join, "joinContinuity", "Continuity", {"G1", "G2", "G0"});
         {
             F through{"through", "Through", "optional: curves and points inside", K::Set, {TopAbs_EDGE, TopAbs_VERTEX},
                       TopAbs_EDGE};
             through.secondary = true;
             p->addField(join, through);
         }
-        p->addInteger(join, "joinDetail", "Detail (1..5)", 3);
+        p->addInteger(join, "joinDetail", "Detail", 3);
         break;
     } while (false);
 }
@@ -315,11 +315,11 @@ void MainWindow::setupOpOffset(OpSetup& os) {  // Offset
         // Variable: from a distance to another along the faces' U or V (a tapering skin).
         const int variable = p->addTab("Variable");
         p->addChoice(variable, "along", "Along", {"U", "V"});
-        p->addNumber(variable, "startDistance", "Start distance", prim::baseSize() / 10, -1e9, 1e9, 4, prim::baseSize() / 20);
-        p->addNumber(variable, "endDistance", "End distance", prim::baseSize() / 20, -1e9, 1e9, 4, prim::baseSize() / 20);
+        p->addNumber(variable, "startDistance", "Start", prim::baseSize() / 10, -1e9, 1e9, 4, prim::baseSize() / 20);
+        p->addNumber(variable, "endDistance", "End", prim::baseSize() / 20, -1e9, 1e9, 4, prim::baseSize() / 20);
         // Middle: half way to another surface.
         const int middle = p->addTab("Middle");
-        p->addField(middle, F{"other", "Other surface", "click the other face or shell", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
+        p->addField(middle, F{"other", "Other", "click the other face or shell", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
         break;
     } while (false);
 }
@@ -337,8 +337,8 @@ void MainWindow::setupOpSweep(OpSetup& os) {  // Sweep
             guide.secondary = true;
             p->addField(-1, guide);
         }
-        p->addOption(-1, "touchGuide", "Touch the guide (second rail)");
-        p->addOption(-1, "widthOnly", "Scaled towards it only");
+        p->addOption(-1, "touchGuide", "Second rail");
+        p->addOption(-1, "widthOnly", "Width only");
         p->addOption(-1, "keepOrientation", "Keep orientation");
         p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
         p->addNumber(-1, "turn", "Turning (°)", 0, -1e9, 1e9, 3, 5);
@@ -380,8 +380,8 @@ void MainWindow::setupOpTrimSurfaces(OpSetup& os) {  // TrimSurfaces
     do {  // (break: set up)
         p->addField(-1, F{"first", "First", "click a face or a surface object", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
         p->addField(-1, F{"second", "Second", "click the other one", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
-        p->addOption(-1, "flipFirst", "The other side of the first");
-        p->addOption(-1, "flipSecond", "The other side of the second");
+        p->addOption(-1, "flipFirst", "Flip first");
+        p->addOption(-1, "flipSecond", "Flip second");
         break;
     } while (false);
 }
@@ -394,11 +394,11 @@ void MainWindow::setupOpFaceFillet(OpSetup& os) {  // FaceFillet
         p->addField(-1, F{"second", "Second", "click the other one", K::Single, {TopAbs_FACE, TopAbs_SHELL}, TopAbs_FACE});
         p->addNumber(-1, "radius", "Radius", prim::baseSize() / 10, 0, 1e12, 6, prim::baseSize() / 50);
         p->addChoice(-1, "section", "Section", {"Circular", "Curvature (G2)", "Conic"});
-        p->addNumber(-1, "rho", "Rho (conic)", 0.5, 0, 1, 4, 0.05);
-        p->addNumber(-1, "tension", "Tension (G2)", 1, 0, 1e6, 4, 0.1);
-        p->addOption(-1, "flipFirst", "The other side of the first");
-        p->addOption(-1, "flipSecond", "The other side of the second");
-        p->addOption(-1, "trimFaces", "Cut the surfaces along it (one shell)", true);
+        p->addNumber(-1, "rho", "Rho", 0.5, 0, 1, 4, 0.05);
+        p->addNumber(-1, "tension", "Tension", 1, 0, 1e6, 4, 0.1);
+        p->addOption(-1, "flipFirst", "Flip first");
+        p->addOption(-1, "flipSecond", "Flip second");
+        p->addOption(-1, "trimFaces", "Trim", true);
         break;
     } while (false);
 }
@@ -432,7 +432,7 @@ void MainWindow::setupOpFlow(OpSetup& os) {  // Flow
         p->addField(-1, shapesField("click the shapes to bend"));
         p->addField(-1, single("base", "Base", "click a straight edge (the shapes' axis)", TopAbs_EDGE));
         p->addField(-1, F{"curve", "Curve", "click the curve to follow (edges, in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
-        p->addOption(-1, "stretch", "Stretched to the curve's length", true);
+        p->addOption(-1, "stretch", "Stretch", true);
         break;
     } while (false);
 }

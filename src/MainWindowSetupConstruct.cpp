@@ -87,7 +87,7 @@ void MainWindow::setupOpEdge(OpSetup& os) {  // Edge
         p->addField(conic, single("conicStart", "Start", "click the start point", TopAbs_VERTEX));
         p->addField(conic, single("conicApex", "Apex", "click where the two tangents meet", TopAbs_VERTEX));
         p->addField(conic, single("conicEnd", "End", "click the end point", TopAbs_VERTEX));
-        p->addNumber(conic, "rho", "Rho (0..1)", 0.5, 0, 1, 4, 0.05);
+        p->addNumber(conic, "rho", "Rho", 0.5, 0, 1, 4, 0.05);
         // Combine: a 3D curve from two views (each curve pushed along its direction, where they meet).
         const int views = p->addTab("Combine");
         p->addField(views, {"combine1", "First view", "click its edges", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
