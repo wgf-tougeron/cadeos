@@ -199,7 +199,7 @@ void MainWindow::setupOpMergeFaces(OpSetup& os) {  // MergeFaces
     [[maybe_unused]] OpPanel* const p = os.p;
     do {  // (break: set up)
         p->addField(-1, {"shapes", "Shapes", "click the objects", K::Set, {}, userMode, true});
-        p->addOption(-1, "mergeEdges", "Merge edges too (those on one curve)", true);
+        p->addOption(-1, "mergeEdges", "Edges too", true);
         break;
     } while (false);
 }
@@ -237,7 +237,7 @@ void MainWindow::setupOpMergeEdges(OpSetup& os) {  // MergeEdges
         p->addOption(edgesTab, "copyEdges", "Make a copy", false);  // (edges of one object: merged in place)
         const int faces = p->addTab("Faces");
         p->addField(faces, {"faces", "Faces", "click the faces (or objects: all of theirs)", K::Set, {TopAbs_FACE}, TopAbs_FACE});
-        p->addOption(faces, "mergeEdges", "Merge edges too (those on one curve)", true);
+        p->addOption(faces, "mergeEdges", "Edges too", true);
         p->addOption(faces, "copy", "Make a copy", false);
         break;
     } while (false);
@@ -288,7 +288,7 @@ void MainWindow::setupOpAddSubShapes(OpSetup& os) {  // AddSubShapes
         added.explode = false;
         p->addField(-1, added);
         p->addOption(-1, "removeOriginals",
-                     "Remove the added shapes from where they were (a moved object is deleted)",
+                     "Move them",
                      true);
         break;
     } while (false);

@@ -474,7 +474,20 @@ private:
     /// The example of an operation's tab made in a folder of its own ("Examples/<title>"), its last step left
     /// open in the panel (the user sees how it is filled, then OK); one undo step. False with `error`.
     /// withoutLast: every step but the last (the doc's image of the inputs only).
-    bool tryExample(const QString& title, const QString& tab, QString& error, bool open = true, bool withoutLast = false);
+    bool tryExample(const QString& title, const QString& tab, QString& error, bool open = true, bool withoutLast = false,
+                    int which = 0);
+    /// A tab's examples: [{steps, caption, view}] ("examples", or the old single "example" + "caption").
+    static QJsonArray helpExamples(const QJsonObject& entry);
+    static QString exampleSlug(const QString& title, const QString& tab, int which);  // its pictures' name
+    /// A field's / value's explanation: its tab's, else any tab's, else the operation's, else the common one.
+    static QString helpText(const QString& title, const QString& tab, const QString& kind, const QString& name);
+    void applyHelpTooltips(OpPanel* p, const QString& title);  // the explanations as the labels' tooltips
+    /// The doc's color of each input field of a panel's tab (described: OpPanel::describe; tab -1: no tabs), in the
+    /// fields' order: the same in the pictures (the inputs) and in the help (the fields' names).
+    static std::map<QString, QColor> helpFieldColors(const QJsonObject& described, int tab);
+    QJsonObject myLastExampleStep;    // tryExample: the last step as run (its references made uids)
+    QJsonObject myLastExampleResult;  // tryExample: what that step answered (empty: not run)
+    void colorExampleInputs(const std::map<QString, QColor>& colors);  // the last step's inputs, a color per field
 public:
     /// --make-doc-images <dir>: every example run, its view (the preview open) saved as <dir>/<slug>.png; quits.
     void makeDocImages(const QString& dir);

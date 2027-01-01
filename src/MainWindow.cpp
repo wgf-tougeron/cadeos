@@ -1103,7 +1103,7 @@ const std::map<QString, QString>& defaultToolbarLabels() {
     {"menu/Generate/Loft from outlines", "Loft outl."},
     {"menu/Generate/Sweep", "Sweep"},
     {"menu/Generate/Trim surfaces", "Trim"},
-    {"menu/Generate/Face fillet", "F.fil."},
+    {"menu/Generate/Rolling fillet", "Roll"},
     {"menu/Generate/Wrap", "Wrap"},
     {"menu/Generate/Flatten", "Flat."},
     {"menu/Modify/Rebuild", "Rebld."},

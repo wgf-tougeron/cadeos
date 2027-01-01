@@ -704,6 +704,10 @@ void MainWindow::addAgentWorkTools() {
                 {"folder", QJsonObject{{"type", "string"}, {"description", "folder path for the new objects (made if missing)"}}},
                 {"edit", QJsonObject{{"description", "instead of op: an object made by an operation (uid or name, a ghost "
                                      "too), its operation opened again (Edit); the inputs given replace its fields' content"}}},
+                {"contours", QJsonObject{{"type", "array"}, {"description", "Fillet (Variable radius): per contour, rows "
+                                         "[position 0..1, radius]; Chamfer: per contour {distance, distance1, distance2, "
+                                         "distanceA, angle, otherFace}"}}},
+                {"pulls", QJsonObject{{"type", "array"}, {"description", "Deform face: per point, [along the normal, dx, dy, dz]"}}},
                 {"parametric", QJsonObject{{"type", "boolean"}, {"description", "made as with the Parametric button down: "
                                            "remade by Update when its inputs or the parameters it uses change"}}}},
                {}),
@@ -1786,6 +1790,16 @@ QJsonObject MainWindow::runAgentOperation(const QJsonObject& args, QString& erro
         if (tab >= 0 && tab != p->currentTab()) return fail(QString("The field %1 is in another tab (%2).").arg(field).arg(tab));
         QString why;
         if (!p->setFieldShapes(field, shapes, &why)) return fail(why);
+    }
+    // Fillet (variable radius), chamfer: each contour's table (as in the journal's recipe), taken by the next compute.
+    if (args.contains("contours")) myContourRestore = args["contours"].toArray();
+    if (args.contains("pulls")) {  // Deform face: each point's pull [along the normal, dx, dy, dz]
+        myPulls.clear();
+        for (const QJsonValue& v : args["pulls"].toArray()) {
+            const QJsonArray a = v.toArray();
+            myPulls.push_back({a.at(0).toDouble(), a.at(1).toDouble(), a.at(2).toDouble(), a.at(3).toDouble()});
+        }
+        myPullTableKey.clear();
     }
     QString why;
     if (!p->setValues(args["values"].toObject(), &why)) return fail(why);

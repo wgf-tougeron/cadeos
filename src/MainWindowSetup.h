@@ -59,7 +59,7 @@ inline void vectorTabs(OpPanel* p) {
     p->addNumber(components, "dz", "DZ", 0, -1e6, 1e6, 3, 1);
     const int vector = p->addTab("Vector");
     p->addField(vector, single("vector", "Vector", "click a straight edge", TopAbs_EDGE));
-    p->addNumber(vector, "distance", "Distance (0: its length)", 0, -1e6, 1e6, 3, 1);
+    p->addNumber(vector, "distance", "Distance", 0, -1e6, 1e6, 3, 1);
     const int points = p->addTab("Two points");
     p->addField(points, single("from", "From", "click a point", TopAbs_VERTEX));
     p->addField(points, single("to", "To", "click a point", TopAbs_VERTEX));

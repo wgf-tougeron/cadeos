@@ -85,9 +85,9 @@ void MainWindow::setupOpChangeColor(OpSetup& os) {  // ChangeColor
         const auto targets = lookTargets();
         const Part* first = targets.empty() ? nullptr : targets.front();
         auto initial = [first](int i) { return first ? materialValue(*first, i) : gDefaultMaterial[i]; };
-        p->addNumber(-1, "reflection", "Reflection (0 matte, 1 mirror)", initial(0), 0, 1, 2, 0.05);
-        p->addNumber(-1, "ambient", "Ambient (faces away from the light)", initial(1), 0, 1, 2, 0.05);
-        p->addNumber(-1, "diffuse", "Diffuse (added facing the light)", initial(2), 0, 1, 2, 0.05);
+        p->addNumber(-1, "reflection", "Reflection", initial(0), 0, 1, 2, 0.05);
+        p->addNumber(-1, "ambient", "Ambient", initial(1), 0, 1, 2, 0.05);
+        p->addNumber(-1, "diffuse", "Diffuse", initial(2), 0, 1, 2, 0.05);
         myColorOriginals.clear();
         break;
     } while (false);

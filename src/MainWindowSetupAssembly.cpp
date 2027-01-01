@@ -25,7 +25,7 @@ void MainWindow::setupOpMate(OpSetup& os) {  // Mate
             myMateKind = -1;
         }
         p->addNumber(-1, "value", "Value", 0, -1e12, 1e12, 6, prim::baseSize() / 10);
-        p->addOption(-1, "flip", "Flip (aligned / the other side)");
+        p->addOption(-1, "flip", "Flip");
         break;
     } while (false);
 }

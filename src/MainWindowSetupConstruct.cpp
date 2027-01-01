@@ -25,11 +25,11 @@ void MainWindow::setupOpPoint(OpSetup& os) {  // Point
         const int onEdge = p->addTab("On edge");
         p->addField(onEdge, {"edges", "Edges", "click connected edges (in order)", K::List, {TopAbs_EDGE, TopAbs_WIRE},
                              TopAbs_EDGE});
-        p->addNumber(onEdge, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
+        p->addNumber(onEdge, "position", "Position", 0.5, 0, 1, 4, 0.05);
         const int onFace = p->addTab("On face");
         p->addField(onFace, single("face", "Face", "click a face", TopAbs_FACE));
-        p->addNumber(onFace, "u", "U (0..1)", 0.5, 0, 1, 4, 0.05);
-        p->addNumber(onFace, "v", "V (0..1)", 0.5, 0, 1, 4, 0.05);
+        p->addNumber(onFace, "u", "U", 0.5, 0, 1, 4, 0.05);
+        p->addNumber(onFace, "v", "V", 0.5, 0, 1, 4, 0.05);
         myProbeFound = false;
         myProbePoint = gp::Origin();
         // A point selected before: its coordinates in X, Y, Z, not live (issue 120).
@@ -58,13 +58,13 @@ void MainWindow::setupOpEdge(OpSetup& os) {  // Edge
         p->addField(fromFace, {"faces", "Faces", "click faces", K::Set, {TopAbs_FACE}, TopAbs_FACE});
         p->addField(fromFace, single("through", "Through point", "optional", TopAbs_VERTEX));
         p->addChoice(fromFace, "iso", "Iso-line", {"U constant", "V constant"});
-        p->addNumber(fromFace, "position", "Position (0..1)", 0.5, 0, 1, 4, 0.05);
+        p->addNumber(fromFace, "position", "Position", 0.5, 0, 1, 4, 0.05);
         p->addOption(fromFace, "trim", "Trim to the face", true);
         // Offset on a face: a curve at a constant distance from an edge, measured on the surface.
         const int offset = p->addTab("Offset on face");
         p->addField(offset, single("offsetEdge", "Edge", "click the edge to offset", TopAbs_EDGE));
         p->addField(offset, single("offsetFace", "Face", "click the face it lies on", TopAbs_FACE));
-        p->addNumber(offset, "offsetDistance", "Distance (on the surface)", prim::baseSize() / 10, -1e12, 1e12, 6,
+        p->addNumber(offset, "offsetDistance", "Distance", prim::baseSize() / 10, -1e12, 1e12, 6,
                      prim::baseSize() / 50);
         p->addOption(offset, "offsetFlip", "The other side");
         // Silhouette: the parting lines of faces for a direction (where the surface is parallel to it).
@@ -73,7 +73,7 @@ void MainWindow::setupOpEdge(OpSetup& os) {  // Edge
         p->addNumber(outline, "silX", "DX", 0, -1e12, 1e12, 6, 1);
         p->addNumber(outline, "silY", "DY", 0, -1e12, 1e12, 6, 1);
         p->addNumber(outline, "silZ", "DZ", 1, -1e12, 1e12, 6, 1);
-        p->addInteger(outline, "silGrid", "Grid (per face, each way)", 60);
+        p->addInteger(outline, "silGrid", "Grid", 60);
         // Blend: from an end of an edge to an end of another, G0 / G1 / G2 with each.
         const int blend = p->addTab("Blend");
         for (int i = 1; i <= 2; ++i) {
@@ -107,7 +107,7 @@ void MainWindow::setupOpWire(OpSetup& os) {  // Wire
         p->addNote(-1, "pieces");
         const int points = p->addTab("Points");
         p->addField(points, pointsList);
-        p->addOption(points, "closed", "Closed (back to the first point)");
+        p->addOption(points, "closed", "Closed");
         break;
     } while (false);
 }
@@ -123,7 +123,7 @@ void MainWindow::setupOpPath(OpSetup& os) {  // Path
             f.hidden = true;  // (the table's: journal, Update)
             p->addField(-1, f);
         }
-        p->addOption(-1, "closed", "Closed (back to the first node)");
+        p->addOption(-1, "closed", "Closed");
         myPathNodes.clear();
         myPathPickRow = -1;
         myPathTableKey.clear();
@@ -452,7 +452,7 @@ void MainWindow::setupOpRectangle(OpSetup& os) {  // Rectangle
         p->addChoice(dims, "plane", "Plane", {"XY", "YZ", "ZX"});
         p->addNumber(dims, "width", "Width", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
         p->addNumber(dims, "height", "Height", prim::baseSize(), 1e-9, 1e9, 4, prim::baseSize() / 10);
-        p->addOption(dims, "centered", "Centered on the point");
+        p->addOption(dims, "centered", "Centered");
         // Two opposite corners (like the box): the rectangle in the axis plane they share (same Z: XY...).
         const int corners = p->addTab("Two points");
         p->addField(corners, single("corner1", "Corner 1", "click a point", TopAbs_VERTEX));

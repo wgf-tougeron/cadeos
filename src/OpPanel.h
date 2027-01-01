@@ -215,6 +215,8 @@ public:
     /// Grays an option out (its value is then ignored by the operation) or back.
     void setOptionEnabled(const QString& name, bool enabled);
     void setValueEnabled(const QString& name, bool enabled);  // any value (a number grayed while unused)
+    /// A field's or value's explanation: the tooltip of its label and of the field / value itself.
+    void setHelp(const QString& name, const QString& text);
     /// The user clicked this option at least once.
     bool optionTouched(const QString& name) const;
     bool hasOption(const QString& name) const;

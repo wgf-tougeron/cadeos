@@ -2,6 +2,9 @@
 
 #include "MainWindow.h"
 #include "OpPanel.h"
+#include "MainWindowShared.h"
+#include <AIS_Shape.hxx>
+#include <AIS_InteractiveContext.hxx>
 #include "Viewer.h"
 
 #include <Graphic3d_Camera.hxx>
@@ -27,6 +30,10 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QToolButton>
+#include <QFrame>
+#include <QImage>
+#include <QElapsedTimer>
 #include <QVBoxLayout>
 
 const QJsonObject& MainWindow::operationHelp() {
@@ -208,16 +215,26 @@ void MainWindow::showDemos() {
     dialog->show();
 }
 
-bool MainWindow::tryExample(const QString& title, const QString& tab, QString& error, bool open, bool withoutLast) {
+QJsonArray MainWindow::helpExamples(const QJsonObject& entry) {
+    if (entry.contains("examples")) return entry["examples"].toArray();
+    if (entry["example"].toArray().isEmpty()) return QJsonArray();
+    return QJsonArray{QJsonObject{{"steps", entry["example"]}, {"caption", entry["caption"]}}};  // (one example, the old way)
+}
+
+QString MainWindow::exampleSlug(const QString& title, const QString& tab, int which) {
+    return helpSlug(title, tab) + (which > 0 ? QString("-%1").arg(which + 1) : QString());
+}
+
+bool MainWindow::tryExample(const QString& title, const QString& tab, QString& error, bool open, bool withoutLast, int which) {
     const QJsonObject entry = operationHelp()[title].toObject()["tabs"].toObject()[tab].toObject();
-    const QJsonArray steps = entry["example"].toArray();
+    const QJsonArray steps = helpExamples(entry)[which].toObject()["steps"].toArray();
     if (steps.isEmpty()) {
         error = "No example for " + title + (tab.isEmpty() ? QString() : ", " + tab) + " yet.";
         return false;
     }
     finishOperation(false);
     // A folder of its own: Examples/<title> (a second one: "<title> 2"...).
-    QString name = title + (tab.isEmpty() ? QString() : " - " + tab);
+    QString name = title + (tab.isEmpty() ? QString() : " - " + tab) + (which > 0 ? QString(" %1").arg(which + 1) : QString());
     QString path = "Examples/" + name;
     QString why;
     for (int n = 2; agentFolder(path, false, why); ++n) path = QString("Examples/%1 %2").arg(name).arg(n);
@@ -226,6 +243,8 @@ bool MainWindow::tryExample(const QString& title, const QString& tab, QString& e
     std::vector<qint64> made;
     bool ok = true;
     const int count = withoutLast ? int(steps.size()) - 1 : int(steps.size());
+    myLastExampleStep = QJsonObject();
+    myLastExampleResult = QJsonObject();
     for (int i = 0; i < count && ok; ++i) {
         QJsonObject args = substitute(steps[i], made).toObject();
         args["folder"] = path;
@@ -253,7 +272,9 @@ bool MainWindow::tryExample(const QString& title, const QString& tab, QString& e
             break;
         }
         made.push_back(stepResult(result));
+        if (i + 1 == int(steps.size())) myLastExampleStep = args, myLastExampleResult = result;
     }
+    if (withoutLast && !steps.isEmpty()) myLastExampleStep = substitute(steps.last(), made).toObject();  // (its inputs known)
     endUndoGroup();
     resumeViews();
     if (!ok) return false;
@@ -277,6 +298,83 @@ bool MainWindow::tryExample(const QString& title, const QString& tab, QString& e
     return true;
 }
 
+/// The options every operation has (shown nowhere in the help: it is about the operation itself).
+static bool generalOption(const QString& name) {
+    static const QStringList names{"showOriginal", "preview", "onTop", "copy", "deleteSources", "hideSources",
+                                   "hideParents", "deleteParents", "hideTools", "deleteTools", "previewLevel", "name", "folder", "copyEdges"};
+    return names.contains(name);
+}
+
+QString MainWindow::helpText(const QString& title, const QString& tab, const QString& kind, const QString& name) {
+    const QJsonObject help = operationHelp()[title].toObject();
+    QList<QJsonObject> from;
+    if (!tab.isEmpty()) from << help["tabs"].toObject()[tab].toObject();
+    const QJsonObject tabs = help["tabs"].toObject();
+    for (auto it = tabs.begin(); it != tabs.end(); ++it) from << it.value().toObject();  // (a common field: any tab's)
+    from << help << operationHelp()["_common"].toObject();
+    for (const QJsonObject& o : from)
+        if (const QString text = o[kind].toObject()[name].toString(); !text.isEmpty()) return text;
+    return QString();
+}
+
+void MainWindow::applyHelpTooltips(OpPanel* p, const QString& title) {
+    const QJsonObject d = p->describe();
+    const QJsonArray tabs = d["tabs"].toArray();
+    for (const char* kind : {"fields", "values"})
+        for (const QJsonValue& v : d[kind].toArray()) {
+            const QJsonObject o = v.toObject();
+            const int tab = o["tab"].toInt();
+            if (generalOption(o["name"].toString())) continue;
+            const QString text = helpText(title, tab >= 0 && tab < tabs.size() ? tabs[tab].toString() : QString(), kind,
+                                          o["name"].toString());
+            if (!text.isEmpty()) p->setHelp(o["name"].toString(), text);
+        }
+}
+
+std::map<QString, QColor> MainWindow::helpFieldColors(const QJsonObject& described, int tab) {
+    // Clear, distinct, never the result's magenta.
+    static const QColor colors[] = {QColor("#1f6fd1"), QColor("#2a9d3a"), QColor("#e67e00"), QColor("#0fa3b1"),
+                                    QColor("#7b4bd6"), QColor("#8c5a2b")};
+    std::map<QString, QColor> result;
+    int next = 0;
+    for (const QJsonValue& f : described["fields"].toArray()) {
+        const QJsonObject o = f.toObject();
+        if (o["tab"].toInt() != -1 && o["tab"].toInt() != tab) continue;
+        result[o["name"].toString()] = colors[next++ % 6];
+    }
+    return result;
+}
+
+void MainWindow::colorExampleInputs(const std::map<QString, QColor>& colors) {
+    const QJsonObject inputs = myLastExampleStep["inputs"].toObject();
+    std::set<Part*> changed;
+    for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+        const auto color = colors.find(it.key());
+        if (color == colors.end()) continue;
+        const QJsonArray refs = it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()};
+        for (const QJsonValue& ref : refs) {
+            std::pair<TopoDS_Shape, QString> found;
+            QString ignored;
+            if (!agentRef(ref, found, ignored)) continue;
+            if (Part* whole = wholePartOf(found.first)) {
+                whole->color = fromRgb(color->second.rgb() & 0xFFFFFF);
+                whole->subColors.clear();
+                if (!whole->ghost) setPartVisible(whole, true);  // (inputs hidden after the operation: seen here)
+                changed.insert(whole);
+                continue;
+            }
+            int index = 0;
+            if (Part* owner = subShapeOwner(found.first, index)) {
+                owner->subColors[{found.first.ShapeType(), index}] = color->second.rgb() & 0xFFFFFF;
+                if (!owner->ghost) setPartVisible(owner, true);
+                changed.insert(owner);
+            }
+        }
+    }
+    for (Part* p : changed) refreshGeometry(p, [] {}, false);
+    updateVisibility();
+}
+
 void MainWindow::showOperationHelp(int current) {
     if (!myOpPanel) return;
     const QString title = myOpTitle;
@@ -285,8 +383,7 @@ void MainWindow::showOperationHelp(int current) {
     const QJsonObject help = operationHelp()[title].toObject();
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle("Help: " + title);
-    dialog->resize(560, 640);
+    dialog->setWindowTitle(title);
     auto* layout = new QVBoxLayout(dialog);
     if (const QString about = help["about"].toString(); !about.isEmpty()) {
         auto* label = new QLabel(about);
@@ -294,80 +391,89 @@ void MainWindow::showOperationHelp(int current) {
         label->setTextFormat(Qt::RichText);
         layout->addWidget(label);
     }
-    // One page per tab (one without tabs): what it is for, its fields and values, the example's image, Try it.
-    // A field's / value's description: its tab's, else the operation's, else the common one ("_common").
-    const QJsonObject common = operationHelp()["_common"].toObject();
-    auto describedAs = [&](const QJsonObject& entry, const char* kind, const QString& name) {
-        for (const QJsonObject& from : {entry, help, common})
-            if (const QString text = from[kind].toObject()[name].toString(); !text.isEmpty()) return text;
-        return QString();
-    };
+    // One page per tab: its few words, "More" (the details: every field and value), its examples (before / after,
+    // what it shows, Try it).
     auto page = [&](const QString& tab, int index) {
         const QJsonObject entry = help["tabs"].toObject()[tab].toObject();
         auto* content = new QWidget;
         auto* v = new QVBoxLayout(content);
-        QString html;
-        const QString text = entry["text"].toString();
-        html += text.isEmpty() ? QString("<p><i>No description yet.</i></p>") : "<p>" + text + "</p>";
+        auto* top = new QHBoxLayout;
+        const QString brief = entry.contains("brief") ? entry["brief"].toString() : entry["text"].toString();
+        auto* briefLabel = new QLabel("<b>" + brief + "</b>");
+        briefLabel->setWordWrap(true);
+        briefLabel->setTextFormat(Qt::RichText);
+        top->addWidget(briefLabel, 1);
+        // The details: the text (when there is a brief), each field and value of this tab (not the general options).
+        QString details = entry.contains("brief") ? "<p>" + entry["text"].toString() + "</p>" : QString();
         QString rows;
-        for (const QJsonValue& f : described["fields"].toArray()) {
-            const QJsonObject o = f.toObject();
-            if (o["tab"].toInt() != -1 && o["tab"].toInt() != index) continue;
-            const QString more = describedAs(entry, "fields", o["name"].toString());
-            rows += QString("<tr><td><b>%1</b></td><td>%2%3</td></tr>").arg(o["label"].toString().toHtmlEscaped(),
-                     o["hint"].toString().toHtmlEscaped(), more.isEmpty() ? QString() : "<br>" + more);
-        }
-        for (const QJsonValue& f : described["values"].toArray()) {
-            const QJsonObject o = f.toObject();
-            if (o["tab"].toInt() != -1 && o["tab"].toInt() != index) continue;
-            const QString more = describedAs(entry, "values", o["name"].toString());
-            if (more.isEmpty() && o["tab"].toInt() == -1) continue;  // (the common options: only when explained)
-            rows += QString("<tr><td><b>%1</b></td><td>%2</td></tr>").arg(o["label"].toString().toHtmlEscaped(), more);
-        }
-        if (!rows.isEmpty()) html += "<table cellspacing=4>" + rows + "</table>";
-        auto* label = new QLabel(html);
-        label->setWordWrap(true);
-        label->setTextFormat(Qt::RichText);
-        v->addWidget(label);
-        QPixmap inputs(":/docs/images/" + helpSlug(title, tab) + "-inputs.png");
-        if (!inputs.isNull()) {  // the inputs alone first (the result may hide them), "Before:" above them
-            auto* c = new QLabel("<i>Before:</i>");
-            c->setAlignment(Qt::AlignCenter);
-            v->addWidget(c);
-            auto* picture = new QLabel;
-            picture->setPixmap(inputs.scaledToWidth(std::min(inputs.width(), 520), Qt::SmoothTransformation));
-            picture->setAlignment(Qt::AlignCenter);
-            v->addWidget(picture);
-        }
-        QPixmap image(":/docs/images/" + helpSlug(title, tab) + ".png");
-        if (!image.isNull()) {
-            if (!inputs.isNull()) {
-                auto* c = new QLabel("<i>After:</i>");
-                c->setAlignment(Qt::AlignCenter);
-                v->addWidget(c);
+        const auto colors = helpFieldColors(described, index);  // (the inputs' colors in the pictures)
+        for (const char* kind : {"fields", "values"})
+            for (const QJsonValue& f : described[kind].toArray()) {
+                const QJsonObject o = f.toObject();
+                if (o["tab"].toInt() != -1 && o["tab"].toInt() != index) continue;
+                if (generalOption(o["name"].toString())) continue;
+                const QString text = helpText(title, tab, kind, o["name"].toString());
+                if (text.isEmpty()) continue;
+                const auto color = colors.find(o["name"].toString());
+                const QString name = o["label"].toString().remove('&').toHtmlEscaped();
+                rows += QString("<tr><td valign=top><b>%1</b></td><td>%2</td></tr>")
+                            .arg(color == colors.end() ? name : QString("<span style=\"color:%1\">%2</span>").arg(color->second.name(), name), text);
             }
-            auto* picture = new QLabel;
-            picture->setPixmap(image.scaledToWidth(std::min(image.width(), 520), Qt::SmoothTransformation));
-            picture->setAlignment(Qt::AlignCenter);
-            v->addWidget(picture);
-            if (const QString caption = entry["caption"].toString(); !caption.isEmpty()) {
-                auto* c = new QLabel("<i>" + caption + "</i>");
-                c->setWordWrap(true);
-                c->setAlignment(Qt::AlignCenter);
-                v->addWidget(c);
-            }
+        if (!rows.isEmpty()) details += "<table cellspacing=4>" + rows + "</table>";
+        auto* detailsLabel = new QLabel(details);
+        detailsLabel->setWordWrap(true);
+        detailsLabel->setTextFormat(Qt::RichText);
+        detailsLabel->hide();
+        if (details.trimmed() != "<p></p>" && !details.isEmpty()) {
+            auto* more = new QToolButton;
+            more->setText("More");
+            more->setCheckable(true);
+            connect(more, &QToolButton::toggled, detailsLabel, &QWidget::setVisible);
+            top->addWidget(more, 0, Qt::AlignTop);
         }
-        if (!entry["example"].toArray().isEmpty()) {
+        v->addLayout(top);
+        v->addWidget(detailsLabel);
+        const QJsonArray examples = helpExamples(entry);
+        for (int k = 0; k < examples.size(); ++k) {
+            const QJsonObject ex = examples[k].toObject();
+            if (k > 0) {
+                auto* line = new QFrame;
+                line->setFrameShape(QFrame::HLine);
+                line->setFrameShadow(QFrame::Sunken);
+                v->addWidget(line);
+            }
+            const QString slug = exampleSlug(title, tab, k);
+            const QPixmap before(":/docs/images/" + slug + "-inputs.png"), after(":/docs/images/" + slug + ".png");
+            auto* pictures = new QHBoxLayout;
+            pictures->addStretch();
+            const int width = before.isNull() ? 520 : 250;
+            auto picture = [&](const QPixmap& pm) {
+                auto* l = new QLabel;
+                l->setPixmap(pm.width() > width ? pm.scaledToWidth(width, Qt::SmoothTransformation) : pm);
+                l->setAlignment(Qt::AlignCenter);
+                pictures->addWidget(l);
+            };
+            if (!before.isNull()) {
+                picture(before);
+                auto* arrow = new QLabel(QString::fromUtf8("\u2192"));
+                arrow->setStyleSheet("font-size: 20pt; color: gray;");
+                pictures->addWidget(arrow);
+            }
+            if (!after.isNull()) picture(after);
+            pictures->addStretch();
+            v->addLayout(pictures);
             auto* row = new QHBoxLayout;
-            row->addStretch();
+            auto* caption = new QLabel("<i>" + ex["caption"].toString() + "</i>");
+            caption->setWordWrap(true);
+            row->addWidget(caption, 1);
             auto* tryIt = new QPushButton("Try it");
-            tryIt->setToolTip("Make this example in a folder of its own, the operation left open: then OK");
-            connect(tryIt, &QPushButton::clicked, dialog, [this, dialog, title, tab] {
+            tryIt->setToolTip("This example made in a folder of its own, the operation left open");
+            connect(tryIt, &QPushButton::clicked, dialog, [this, dialog, title, tab, k] {
                 QString error;
-                if (!tryExample(title, tab, error)) showError(error);
+                if (!tryExample(title, tab, error, true, false, k)) showError(error);
                 else dialog->close();
             });
-            row->addWidget(tryIt);
+            row->addWidget(tryIt, 0, Qt::AlignTop);
             v->addLayout(row);
         }
         v->addStretch();
@@ -388,69 +494,166 @@ void MainWindow::showOperationHelp(int current) {
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
     layout->addWidget(buttons);
+    dialog->resize(600, 700);
     dialog->show();
+}
+
+/// The part of a picture that is not transparent (the union over several pictures of the same size), with a margin.
+static QRect usefulArea(const std::vector<QImage>& images, int margin) {
+    QRect area;
+    for (const QImage& im : images) {
+        int x0 = im.width(), y0 = im.height(), x1 = -1, y1 = -1;
+        for (int y = 0; y < im.height(); ++y) {
+            const QRgb* line = reinterpret_cast<const QRgb*>(im.constScanLine(y));
+            for (int x = 0; x < im.width(); ++x)
+                if (qAlpha(line[x]) > 8) x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        }
+        if (x1 >= 0) area = area.united(QRect(QPoint(x0, y0), QPoint(x1, y1)));
+    }
+    if (area.isEmpty() || images.empty()) return images.empty() ? QRect() : images.front().rect();
+    return area.adjusted(-margin, -margin, margin, margin).intersected(images.front().rect());
 }
 
 void MainWindow::makeDocImages(const QString& dir) {
     QDir().mkpath(dir);
     const QJsonObject help = operationHelp();
     int made = 0, failed = 0;
-    // CADEOS_DOC_ONLY="Op" or "Op/Tab": only those images made again (the others kept).
+    // CADEOS_DOC_ONLY="Op" or "Op/Tab", several separated by ";": only those images made again (the others kept).
     const QString only = qEnvironmentVariable("CADEOS_DOC_ONLY");
+    const QJsonArray catalog = operationCatalog();  // (the panels: their fields' order, for the colors)
+    const double edgeWidth = gEdgeWidth;
+    setLineStyle(gPointSize, 2.5, gIsoWidth);  // (the colored edges seen)
+    auto freshStudy = [this] {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // (the panels closed by the last example)
+        myModified = false;
+        newStudy();
+        resize(1400, 900);  // (a panel grown tall must not make the window, and the view, taller)
+        setViewSize(myViewer, QSize(900, 560));  // (every picture the same size and shape, cropped afterwards)
+        QApplication::processEvents();
+        // The origin's planes and vectors out of the picture (the example only).
+        for (const auto& up : myParts)
+            if (isViewAid(up->kind) || up->name.startsWith("O")) setPartVisible(up.get(), false);
+        updateVisibility();
+    };
+    auto picture = [this] { return myViewer->image(false, Viewer::ImageBackground::Transparent, false).convertToFormat(QImage::Format_ARGB32); };
     for (auto op = help.begin(); op != help.end(); ++op) {
         const QJsonObject tabs = op.value().toObject()["tabs"].toObject();
         for (auto tab = tabs.begin(); tab != tabs.end(); ++tab) {
-            if (tab.value().toObject()["example"].toArray().isEmpty()) continue;
-            if (!only.isEmpty() && only != op.key() && only != op.key() + "/" + tab.key()) continue;
-            myModified = false;
-            newStudy();
-            setViewSize(myViewer, QSize(900, 560));  // (every image the same size and shape)
-            QApplication::processEvents();
-            // The origin's planes and vectors out of the picture (the example only).
-            for (const auto& up : myParts)
-                if (isViewAid(up->kind) || up->name.startsWith("O")) setPartVisible(up.get(), false);
-            updateVisibility();
-            QString error;
-            myViewer->setStandardView(V3d_XnegYnegZpos);
-            if (!tryExample(op.key(), tab.key(), error)) {
-                std::fprintf(stderr, "doc image %s / %s: %s\n", qPrintable(op.key()), qPrintable(tab.key()), qPrintable(error));
-                ++failed;
-                finishOperation(false);
+            if (!only.isEmpty() && !only.split(';').contains(op.key()) && !only.split(';').contains(op.key() + "/" + tab.key()))
                 continue;
-            }
-            QApplication::processEvents();
-            // The result alone: the inputs' highlight off, the objects changed in place hidden (the preview is them).
-            myViewer->context()->ClearSelected(Standard_False);
-            for (const auto& [part, ignored] : myInPlace) setPartVisible(part, false);
-            if (!myInPlace.empty()) updateVisibility();
-            myViewer->view()->Redraw();
-            QApplication::processEvents();
-            // No axes, no orientation cube, a transparent background (the user's choice for the doc).
-            const QString slug = helpSlug(op.key(), tab.key());
-            myViewer->image(false, Viewer::ImageBackground::Transparent, false).save(QDir(dir).filePath(slug + ".png"));
-            ++made;
-            finishOperation(false);
-            // The inputs alone (every step but the last), framed the same: seen before the result hides them.
-            if (tab.value().toObject()["example"].toArray().size() > 1) {
-                Handle(Graphic3d_Camera) camera = new Graphic3d_Camera();
-                camera->Copy(myViewer->view()->Camera());
-                myModified = false;
-                newStudy();
-                setViewSize(myViewer, QSize(900, 560));
-                QApplication::processEvents();
-                for (const auto& up : myParts)
-                    if (isViewAid(up->kind) || up->name.startsWith("O")) setPartVisible(up.get(), false);
-                updateVisibility();
-                if (tryExample(op.key(), tab.key(), error, true, true)) {
-                    myViewer->view()->Camera()->Copy(camera);
-                    myViewer->view()->Redraw();
-                    QApplication::processEvents();
-                    myViewer->image(false, Viewer::ImageBackground::Transparent, false).save(QDir(dir).filePath(slug + "-inputs.png"));
+            const QJsonArray examples = helpExamples(tab.value().toObject());
+            for (int k = 0; k < examples.size(); ++k) {
+                const QJsonObject ex = examples[k].toObject();
+                freshStudy();
+                QString error;
+                // A view of its own (default: iso): "view" = front / back / left / right / top / bottom / iso.
+                static const std::map<QString, V3d_TypeOfOrientation> views{
+                    {"front", V3d_Xneg}, {"back", V3d_Xpos}, {"left", V3d_Ypos}, {"right", V3d_Yneg},
+                    {"top", V3d_Zpos},   {"bottom", V3d_Zneg}, {"iso", V3d_XnegYnegZpos}, {"iso2", V3d_XposYnegZpos}};
+                const auto view = views.find(ex["view"].toString("iso"));
+                myViewer->setStandardView(view != views.end() ? view->second : V3d_XnegYnegZpos);
+                // The fields' colors: this operation's panel, this tab.
+                std::map<QString, QColor> colors;
+                const QString lastOp = ex["steps"].toArray().last().toObject()["op"].toString();
+                for (const QJsonValue& c : catalog)
+                    if (c.toObject()["op"].toString() == lastOp) {
+                        const QJsonArray labels = c.toObject()["tabs"].toArray();
+                        int index = -1;
+                        for (int i = 0; i < labels.size(); ++i)
+                            if (labels[i].toString() == tab.key()) index = i;
+                        colors = helpFieldColors(c.toObject(), index);
+                    }
+                for (const QJsonValue& plain : ex["plainInputs"].toArray()) colors.erase(plain.toString());  // (their own colors)
+                // The result: the example made (its last step done, not a preview), in magenta; its inputs still there in
+                // their fields' colors.
+                QElapsedTimer clock;
+                clock.start();
+                auto stage = [&](const char* what) {
+                    if (qEnvironmentVariableIsSet("CADEOS_DOC_TIMING"))
+                        std::fprintf(stderr, "doc timing %s / %s %d: %s %lld ms\n", qPrintable(op.key()), qPrintable(tab.key()), k + 1, what, clock.restart());
+                };
+                if (!tryExample(op.key(), tab.key(), error, false, false, k)) {
+                    std::fprintf(stderr, "doc image %s / %s %d: %s\n", qPrintable(op.key()), qPrintable(tab.key()), k + 1, qPrintable(error));
+                    ++failed;
+                    finishOperation(false);
+                    continue;
                 }
+                stage("example made");
+                colorExampleInputs(colors);
+                stage("colored");
+                // The inputs stay seen, unless the result lies over them ("hideInputs": a split, a trimmed fillet...).
+                // ("hideInputs": true, all of them; or the fields' names: those only.)
+                const QJsonValue hide = ex["hideInputs"];
+                if (hide.toBool() || hide.isArray()) {
+                    const QJsonObject inputs = myLastExampleStep["inputs"].toObject();
+                    for (auto it = inputs.begin(); it != inputs.end(); ++it) {
+                        if (hide.isArray() && !hide.toArray().contains(it.key())) continue;
+                        const QJsonValue field = it.value();
+                        for (const QJsonValue& ref : field.isArray() ? field.toArray() : QJsonArray{field}) {
+                            std::pair<TopoDS_Shape, QString> found;
+                            QString ignored;
+                            if (!agentRef(ref, found, ignored)) continue;
+                            int index = 0;
+                            Part* owner = wholePartOf(found.first);
+                            if (!owner) owner = subShapeOwner(found.first, index);
+                            if (owner) setPartVisible(owner, false);
+                        }
+                    }
+                }
+                std::set<qint64> results;
+                for (const QJsonValue& m : myLastExampleResult["made"].toArray()) results.insert(m.toObject()["uid"].toInteger());
+                for (const QJsonValue& m : myLastExampleResult["journal"].toObject()["changed"].toArray())
+                    results.insert(m.toObject()["uid"].toInteger());
+                for (qint64 uid : results)
+                    if (Part* part = partByUid(uid)) {
+                        setPartVisible(part, true);
+                        part->color = previewColor();
+                        part->subColors.clear();
+                        refreshGeometry(part, [] {}, false);
+                    }
+                updateVisibility();
+                myViewer->context()->ClearSelected(Standard_False);
+                clearSelectionNow();
+                clearOpMarks();  // (a fillet's contours and arrows)
+                for (Handle(AIS_Shape)* m : {&myInputMarker, &myHighlightMarker, &mySecondaryMarker})  // (the panel's marks)
+                    if (!m->IsNull()) {
+                        myViewer->context()->Remove(*m, Standard_False);
+                        m->Nullify();
+                    }
+                myViewer->view()->Redraw();
+                QApplication::processEvents();
+                stage("shown");
+                const QImage result = picture();  // (no axes, no cube, a transparent background)
+                stage("picture");
                 finishOperation(false);
+                // The inputs alone (every step but the last), framed the same, in their fields' colors.
+                QImage inputs;
+                if (ex["steps"].toArray().size() > 1) {
+                    Handle(Graphic3d_Camera) camera = new Graphic3d_Camera();
+                    camera->Copy(myViewer->view()->Camera());
+                    freshStudy();
+                    if (tryExample(op.key(), tab.key(), error, true, true, k)) {
+                        colorExampleInputs(colors);
+                        myViewer->context()->ClearSelected(Standard_False);  // (the last object made: not highlighted)
+                        clearSelectionNow();
+                        myViewer->view()->Camera()->Copy(camera);
+                        myViewer->view()->Redraw();
+                        QApplication::processEvents();
+                        inputs = picture();
+                    }
+                    finishOperation(false);
+                    stage("inputs picture");
+                }
+                // Both cropped the same way to what they show (with a small margin).
+                std::vector<QImage> both{result};
+                if (!inputs.isNull()) both.push_back(inputs);
+                const QRect area = usefulArea(both, 12);
+                const QString slug = exampleSlug(op.key(), tab.key(), k);
+                result.copy(area).save(QDir(dir).filePath(slug + ".png"));
+                if (!inputs.isNull()) inputs.copy(area).save(QDir(dir).filePath(slug + "-inputs.png"));
+                else QFile::remove(QDir(dir).filePath(slug + "-inputs.png"));
+                ++made;
             }
-            continue;
-            finishOperation(false);
         }
     }
     // The resources: the texts and every image there (docs/docs.qrc, next to the images' folder).
@@ -462,5 +665,6 @@ void MainWindow::makeDocImages(const QString& dir) {
     QFile list(QFileInfo(images.absolutePath()).dir().filePath("docs.qrc"));
     if (list.open(QIODevice::WriteOnly | QIODevice::Truncate)) list.write(qrc.toUtf8());
     std::fprintf(stderr, "doc images: %d made, %d failed, in %s\n", made, failed, qPrintable(dir));
+    setLineStyle(gPointSize, edgeWidth, gIsoWidth);
     myModified = false;
 }

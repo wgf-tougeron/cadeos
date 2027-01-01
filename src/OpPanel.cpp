@@ -1,4 +1,5 @@
 #include "OpPanel.h"
+#include <functional>
 #include "Icons.h"
 #include "NumberEdit.h"
 
@@ -546,6 +547,31 @@ void OpPanel::setOptionEnabled(const QString& name, bool enabled) {
     for (const Value& v : myValues)
         if (v.name == name)
             if (auto* c = qobject_cast<QCheckBox*>(v.widget)) c->setEnabled(enabled);
+}
+
+void OpPanel::setHelp(const QString& name, const QString& text) {
+    QWidget* target = nullptr;
+    for (const auto& f : myFields)
+        if (f->spec.name == name) target = f->line ? static_cast<QWidget*>(f->line) : static_cast<QWidget*>(f->list);
+    for (const Value& v : myValues)
+        if (v.name == name) target = v.widget;
+    if (!target) return;
+    const QString tip = "<p>" + text + "</p>";  // (rich text: wrapped)
+    target->setToolTip(tip);
+    // Its label: the form row holding it (directly or in the row's own layout).
+    std::function<bool(QLayoutItem*)> holds = [&](QLayoutItem* item) {
+        if (!item) return false;
+        if (item->widget() == target) return true;
+        if (QLayout* l = item->layout())
+            for (int i = 0; i < l->count(); ++i)
+                if (holds(l->itemAt(i))) return true;
+        return false;
+    };
+    for (QFormLayout* form : findChildren<QFormLayout*>())
+        for (int r = 0; r < form->rowCount(); ++r)
+            if (holds(form->itemAt(r, QFormLayout::FieldRole)) || holds(form->itemAt(r, QFormLayout::SpanningRole)))
+                if (QLayoutItem* label = form->itemAt(r, QFormLayout::LabelRole); label && label->widget())
+                    label->widget()->setToolTip(tip);
 }
 
 void OpPanel::setValueEnabled(const QString& name, bool enabled) {

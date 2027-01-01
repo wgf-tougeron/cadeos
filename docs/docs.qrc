@@ -7,6 +7,8 @@
     <file>images/angle.png</file>
     <file>images/bend-inputs.png</file>
     <file>images/bend.png</file>
+    <file>images/blend-2-inputs.png</file>
+    <file>images/blend-2.png</file>
     <file>images/blend-inputs.png</file>
     <file>images/blend.png</file>
     <file>images/chamfer-distance-and-angle-inputs.png</file>
@@ -37,6 +39,8 @@
     <file>images/deform-face.png</file>
     <file>images/detach-inputs.png</file>
     <file>images/detach.png</file>
+    <file>images/deviation-inputs.png</file>
+    <file>images/deviation.png</file>
     <file>images/display-precision-inputs.png</file>
     <file>images/display-precision.png</file>
     <file>images/distance-inputs.png</file>
@@ -47,6 +51,8 @@
     <file>images/duplicate.png</file>
     <file>images/exploded-view-inputs.png</file>
     <file>images/exploded-view.png</file>
+    <file>images/extend-face-2-inputs.png</file>
+    <file>images/extend-face-2.png</file>
     <file>images/extend-face-inputs.png</file>
     <file>images/extend-face.png</file>
     <file>images/extrusion-along-path-inputs.png</file>
@@ -67,6 +73,14 @@
     <file>images/fit-surface.png</file>
     <file>images/flange-inputs.png</file>
     <file>images/flange.png</file>
+    <file>images/flatten-2-inputs.png</file>
+    <file>images/flatten-2.png</file>
+    <file>images/flatten-inputs.png</file>
+    <file>images/flatten.png</file>
+    <file>images/flow-along-curve-2-inputs.png</file>
+    <file>images/flow-along-curve-2.png</file>
+    <file>images/flow-along-curve-inputs.png</file>
+    <file>images/flow-along-curve.png</file>
     <file>images/fuse-inputs.png</file>
     <file>images/fuse.png</file>
     <file>images/gear-teeth-gear-inputs.png</file>
@@ -81,8 +95,14 @@
     <file>images/hollow.png</file>
     <file>images/interferences-inputs.png</file>
     <file>images/interferences.png</file>
+    <file>images/loft-from-outlines-inputs.png</file>
+    <file>images/loft-from-outlines.png</file>
     <file>images/mass-properties-inputs.png</file>
     <file>images/mass-properties.png</file>
+    <file>images/match-surface-2-inputs.png</file>
+    <file>images/match-surface-2.png</file>
+    <file>images/match-surface-inputs.png</file>
+    <file>images/match-surface.png</file>
     <file>images/mate-inputs.png</file>
     <file>images/mate.png</file>
     <file>images/merge-edges-inputs.png</file>
@@ -126,6 +146,20 @@
     <file>images/new-disk-center-radius.png</file>
     <file>images/new-disk-three-points-inputs.png</file>
     <file>images/new-disk-three-points.png</file>
+    <file>images/new-edge-blend-2-inputs.png</file>
+    <file>images/new-edge-blend-2.png</file>
+    <file>images/new-edge-blend-inputs.png</file>
+    <file>images/new-edge-blend.png</file>
+    <file>images/new-edge-combine-2-inputs.png</file>
+    <file>images/new-edge-combine-2.png</file>
+    <file>images/new-edge-combine-inputs.png</file>
+    <file>images/new-edge-combine.png</file>
+    <file>images/new-edge-conic-2-inputs.png</file>
+    <file>images/new-edge-conic-2.png</file>
+    <file>images/new-edge-conic-3-inputs.png</file>
+    <file>images/new-edge-conic-3.png</file>
+    <file>images/new-edge-conic-inputs.png</file>
+    <file>images/new-edge-conic.png</file>
     <file>images/new-edge-from-face-inputs.png</file>
     <file>images/new-edge-from-face.png</file>
     <file>images/new-edge-offset-on-face-inputs.png</file>
@@ -134,6 +168,10 @@
     <file>images/new-edge-points.png</file>
     <file>images/new-edge-silhouette-inputs.png</file>
     <file>images/new-edge-silhouette.png</file>
+    <file>images/new-face-continuity-2-inputs.png</file>
+    <file>images/new-face-continuity-2.png</file>
+    <file>images/new-face-continuity-inputs.png</file>
+    <file>images/new-face-continuity.png</file>
     <file>images/new-face-edges-inputs.png</file>
     <file>images/new-face-edges.png</file>
     <file>images/new-face-on-a-face-inputs.png</file>
@@ -142,6 +180,10 @@
     <file>images/new-face-points.png</file>
     <file>images/new-face-tangent-inputs.png</file>
     <file>images/new-face-tangent.png</file>
+    <file>images/new-filling-edges-2-inputs.png</file>
+    <file>images/new-filling-edges-2.png</file>
+    <file>images/new-filling-edges-3-inputs.png</file>
+    <file>images/new-filling-edges-3.png</file>
     <file>images/new-filling-edges-inputs.png</file>
     <file>images/new-filling-edges.png</file>
     <file>images/new-filling-wires-inputs.png</file>
@@ -184,18 +226,40 @@
     <file>images/normal-at-a-point.png</file>
     <file>images/normal-at-the-center-inputs.png</file>
     <file>images/normal-at-the-center.png</file>
+    <file>images/offset-constant-inputs.png</file>
+    <file>images/offset-constant.png</file>
+    <file>images/offset-middle-inputs.png</file>
+    <file>images/offset-middle.png</file>
+    <file>images/offset-variable-inputs.png</file>
+    <file>images/offset-variable.png</file>
+    <file>images/patch-2-inputs.png</file>
+    <file>images/patch-2.png</file>
+    <file>images/patch-inputs.png</file>
+    <file>images/patch.png</file>
     <file>images/projection-on-an-edge-inputs.png</file>
     <file>images/projection-on-an-edge.png</file>
     <file>images/radius-inputs.png</file>
     <file>images/radius.png</file>
+    <file>images/rebuild-2-inputs.png</file>
+    <file>images/rebuild-2.png</file>
+    <file>images/rebuild-inputs.png</file>
+    <file>images/rebuild.png</file>
     <file>images/remove-sub-shapes-inputs.png</file>
     <file>images/remove-sub-shapes.png</file>
     <file>images/restore-inputs.png</file>
     <file>images/restore.png</file>
+    <file>images/revolution-axis-2-inputs.png</file>
+    <file>images/revolution-axis-2.png</file>
     <file>images/revolution-axis-inputs.png</file>
     <file>images/revolution-axis.png</file>
     <file>images/revolution-point-direction-inputs.png</file>
     <file>images/revolution-point-direction.png</file>
+    <file>images/rolling-fillet-2-inputs.png</file>
+    <file>images/rolling-fillet-2.png</file>
+    <file>images/rolling-fillet-3-inputs.png</file>
+    <file>images/rolling-fillet-3.png</file>
+    <file>images/rolling-fillet-inputs.png</file>
+    <file>images/rolling-fillet.png</file>
     <file>images/rotation-axis-inputs.png</file>
     <file>images/rotation-axis.png</file>
     <file>images/rotation-point-direction-inputs.png</file>
@@ -218,6 +282,12 @@
     <file>images/split-between-their-parts.png</file>
     <file>images/split-with-tools-inputs.png</file>
     <file>images/split-with-tools.png</file>
+    <file>images/sweep-2-inputs.png</file>
+    <file>images/sweep-2.png</file>
+    <file>images/sweep-3-inputs.png</file>
+    <file>images/sweep-3.png</file>
+    <file>images/sweep-inputs.png</file>
+    <file>images/sweep.png</file>
     <file>images/tangent-at-a-point-inputs.png</file>
     <file>images/tangent-at-a-point.png</file>
     <file>images/tangent-at-a-position-inputs.png</file>
@@ -242,41 +312,15 @@
     <file>images/triangulate-opencascade.png</file>
     <file>images/triangulate-uniform-inputs.png</file>
     <file>images/triangulate-uniform.png</file>
-    <file>images/unfold-inputs.png</file>
-    <file>images/unfold.png</file>
-    <file>images/new-edge-blend-inputs.png</file>
-    <file>images/new-edge-blend.png</file>
-    <file>images/new-edge-combine-inputs.png</file>
-    <file>images/new-edge-combine.png</file>
-    <file>images/new-edge-conic-inputs.png</file>
-    <file>images/new-edge-conic.png</file>
-    <file>images/sweep-inputs.png</file>
-    <file>images/sweep.png</file>
-    <file>images/new-face-continuity-inputs.png</file>
-    <file>images/new-face-continuity.png</file>
-    <file>images/match-surface-inputs.png</file>
-    <file>images/match-surface.png</file>
-    <file>images/rebuild-inputs.png</file>
-    <file>images/rebuild.png</file>
-    <file>images/face-fillet-inputs.png</file>
-    <file>images/face-fillet.png</file>
+    <file>images/trim-surfaces-2-inputs.png</file>
+    <file>images/trim-surfaces-2.png</file>
     <file>images/trim-surfaces-inputs.png</file>
     <file>images/trim-surfaces.png</file>
-    <file>images/offset-constant-inputs.png</file>
-    <file>images/offset-constant.png</file>
-    <file>images/offset-middle-inputs.png</file>
-    <file>images/offset-middle.png</file>
-    <file>images/offset-variable-inputs.png</file>
-    <file>images/offset-variable.png</file>
-    <file>images/flatten-inputs.png</file>
-    <file>images/flatten.png</file>
+    <file>images/unfold-inputs.png</file>
+    <file>images/unfold.png</file>
+    <file>images/wrap-2-inputs.png</file>
+    <file>images/wrap-2.png</file>
     <file>images/wrap-inputs.png</file>
     <file>images/wrap.png</file>
-    <file>images/flow-along-curve-inputs.png</file>
-    <file>images/flow-along-curve.png</file>
-    <file>images/deviation-inputs.png</file>
-    <file>images/deviation.png</file>
-    <file>images/patch-inputs.png</file>
-    <file>images/patch.png</file>
   </qresource>
 </RCC>

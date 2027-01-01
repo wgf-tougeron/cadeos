@@ -461,7 +461,7 @@ void MainWindow::createActions() {
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::FitSurface)), "Fit surface", this, [this] { startOp(Op::FitSurface); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::ExtendFace)), "Extend face", this, [this] { startOp(Op::Extend); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::TrimSurfaces)), "Trim surfaces", this, [this] { startOp(Op::TrimSurfaces); }));
-    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::FaceFillet)), "Face fillet", this, [this] { startOp(Op::FaceFillet); }));
+    generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::FaceFillet)), "Rolling fillet", this, [this] { startOp(Op::FaceFillet); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Wrap)), "Wrap", this, [this] { startOp(Op::Wrap); }));
     generateActs.push_back(generateMenu->addAction(icons::pixel(int(pixelicons::Icon::Flatten)), "Flatten", this, [this] { startOp(Op::Flatten); }));
 

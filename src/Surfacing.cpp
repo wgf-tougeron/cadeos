@@ -1695,22 +1695,28 @@ TopoDS_Shape faceFillet(const TopoDS_Shape& first, const TopoDS_Shape& second, c
         BRepBndLib::Add(second, box);
         const double size = std::sqrt(box.SquareExtent());
         const double r = spec.radius;
-        // Each surface's side towards the other (where the ball rolls), unless flipped.
+        // Each surface's side towards the other (where the ball rolls), unless flipped: the side most of the other
+        // surface lies on (points of it, each on one side of the nearest point's tangent plane).
         auto sideOf = [&](const TopoDS_Shape& shape, const TopoDS_Shape& other, bool flip) {
-            BRepExtrema_DistShapeShape d(shape, other);
-            double sign = 1;
-            if (d.IsDone() && d.NbSolution() > 0) {
-                gp_Pnt at;
-                gp_Vec n;
-                const gp_Pnt toward = d.PointOnShape2(1);
-                if (normalNear(shape, d.PointOnShape1(1), at, n) && gp_Vec(at, toward).Magnitude() > 1e-9 * size)
-                    sign = gp_Vec(at, toward).Dot(n) >= 0 ? 1 : -1;
-                else {  // (they touch there: the middle of the other one)
-                    const auto faces = facesOf(other);
-                    const gp_Pnt c = pointInside(faces.front());
-                    if (normalNear(shape, c, at, n)) sign = gp_Vec(at, c).Dot(n) >= 0 ? 1 : -1;
-                }
+            double votes = 0;
+            for (const TopoDS_Face& f : facesOf(other)) {
+                BRepAdaptor_Surface os(f);
+                double u0, u1, v0, v1;
+                BRepTools::UVBounds(f, u0, u1, v0, v1);
+                BRepTopAdaptor_FClass2d inside(f, 1e-7);
+                for (int i = 1; i < 8; ++i)
+                    for (int j = 1; j < 8; ++j) {
+                        const gp_Pnt2d uv(u0 + (u1 - u0) * i / 8, v0 + (v1 - v0) * j / 8);
+                        if (inside.Perform(uv) != TopAbs_IN) continue;
+                        const gp_Pnt p = os.Value(uv.X(), uv.Y());
+                        gp_Pnt at;
+                        gp_Vec n;
+                        if (!normalNear(shape, p, at, n)) continue;
+                        const gp_Vec to(at, p);
+                        if (to.Magnitude() > 1e-9 * size) votes += to.Dot(n) / to.Magnitude();
+                    }
             }
+            const double sign = votes >= 0 ? 1 : -1;
             return flip ? -sign : sign;
         };
         const double s1 = sideOf(first, second, spec.flipFirst), s2 = sideOf(second, first, spec.flipSecond);
@@ -2004,10 +2010,13 @@ TopoDS_Shape wrap(const std::vector<TopoDS_Shape>& shapes, const TopoDS_Shape& f
         // The shapes' plane: its normal, an X axis (the world's X, or Y, laid on it), its middle.
         BRepBuilderAPI_FindPlane findPlane(all, 1e-6 * std::max(size, 1e-9));
         if (!findPlane.Found()) return fail(error, "The shapes to wrap must lie in one plane."), TopoDS_Shape();
-        const gp_Dir normal = findPlane.Plane()->Axis().Direction();
-        gp_Vec xAxis = std::abs(gp_Vec(normal).Dot(gp_Vec(1, 0, 0))) < 0.9 ? gp_Vec(1, 0, 0) : gp_Vec(0, 1, 0);
-        xAxis = (xAxis - gp_Vec(normal) * xAxis.Dot(gp_Vec(normal))).Normalized();
-        const gp_Vec yAxis = gp_Vec(normal).Crossed(xAxis);
+        // Their plane's axes as one reads it: "up" = the world's Z laid on it (a flat plane: Y), x to the right.
+        gp_Vec normal(findPlane.Plane()->Axis().Direction());
+        gp_Vec up = std::abs(normal.Z()) < 0.9 ? gp_Vec(0, 0, 1) : gp_Vec(0, 1, 0);
+        up = (up - normal * up.Dot(normal)).Normalized();
+        gp_Vec right = up.Crossed(normal);
+        if (right.X() < -1e-9 || (std::abs(right.X()) <= 1e-9 && right.Y() < 0)) right.Reverse();
+        const gp_Vec xAxis = right.Normalized(), yAxis = up;
         double x0, y0, z0, x1, y1, z1;
         box.Get(x0, y0, z0, x1, y1, z1);
         const gp_Pnt middle = reference ? *reference : gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);

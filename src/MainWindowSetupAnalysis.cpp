@@ -35,7 +35,7 @@ void MainWindow::setupOpDraft(OpSetup& os) {  // Draft
         p->addNumber(-1, "dirX", "DX", 0, -1e12, 1e12, 6, 1);
         p->addNumber(-1, "dirY", "DY", 0, -1e12, 1e12, 6, 1);
         p->addNumber(-1, "dirZ", "DZ", 1, -1e12, 1e12, 6, 1);
-        p->addNumber(-1, "minDraft", "Draft at least (\u00b0)", 1, 0, 90, 3, 0.5);
+        p->addNumber(-1, "minDraft", "Min. draft (\u00b0)", 1, 0, 90, 3, 0.5);
         break;
     } while (false);
 }
@@ -66,8 +66,8 @@ void MainWindow::setupOpContinuity(OpSetup& os) {  // Continuity
         p->addField(-1, {"shapes", "Shapes", "click the objects (all their shared edges) or edges", K::Set, {}, userMode, true, false});
         p->addInteger(-1, "samples", "Samples per edge", 20);
         p->addNumber(-1, "gapTolerance", "G0: gap at most", prim::baseSize() * 1e-5, 0, 1e9, 8, prim::baseSize() * 1e-5);
-        p->addNumber(-1, "angleTolerance", "G1: angle at most (\u00b0)", 0.5, 0, 180, 3, 0.1);
-        p->addNumber(-1, "curvatureTolerance", "G2: curvature jump at most (%)", 10, 0, 1e9, 2, 1);
+        p->addNumber(-1, "angleTolerance", "G1 max (\u00b0)", 0.5, 0, 180, 3, 0.1);
+        p->addNumber(-1, "curvatureTolerance", "G2 max (%)", 10, 0, 1e9, 2, 1);
         p->addChoice(-1, "measure", "Colors by", {"Angle", "Curvature jump", "Gap"});
         p->addChoice(-1, "colormap", "Colors", {"Cool to warm", "Rainbow", "Viridis"});
         break;
@@ -80,7 +80,7 @@ void MainWindow::setupOpTangent(OpSetup& os) {  // Tangent
     do {  // (break: set up)
         p->addField(-1, single("edge", "Edge", "click an edge", TopAbs_EDGE));
         const int along = p->addTab("At a position");
-        p->addNumber(along, "position", "Position (0 start, 1 end)", 0.5, -1e9, 1e9, 4, 0.1);
+        p->addNumber(along, "position", "Position", 0.5, -1e9, 1e9, 4, 0.1);
         const int at = p->addTab("At a point");
         p->addField(at, single("point", "Point", "click a point", TopAbs_VERTEX));
         break;

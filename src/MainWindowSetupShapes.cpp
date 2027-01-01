@@ -112,9 +112,7 @@ void MainWindow::setupOpFilling(OpSetup& os) {  // Filling
                                          {TopAbs_EDGE}, TopAbs_EDGE, false, false});
         p->addField(p->addTab("Wires"), {"wires", "Profiles", "click wires (in order)", K::List,
                                          {TopAbs_WIRE}, TopAbs_SHAPE, false, false});
-        p->addOption(-1, "broken",
-                     "A surface between each pair of profiles (otherwise one surface "
-                     "through all of them)");
+        p->addOption(-1, "broken", "Broken");
         {  // Guides (a surface loft): curves the surface follows, from profile to profile
             F guides{"guides", "Guides", "optional: curves the surface follows", K::List, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE};
             guides.secondary = true;
@@ -147,7 +145,7 @@ void MainWindow::setupOpRevolution(OpSetup& os) {  // Revolution
         p->addOption(-1, "bothSides", "Both sides");
         // Pitch: the distance along the axis per turn (0: a plain revolution); the angle gives the
         // turns (720: two), its sign the hand (the former Helical extrusion).
-        p->addNumber(-1, "pitch", "Pitch (per turn)", 0, -1e9, 1e9, 4, prim::baseSize() / 20);
+        p->addNumber(-1, "pitch", "Pitch", 0, -1e9, 1e9, 4, prim::baseSize() / 20);
         // Like the extrusion: the section scaled to this factor at the end, and turning about its own
         // center by this angle in all (both linear along the revolution).
         p->addNumber(-1, "scale", "Scale", 1, -1e6, 1e6, 4, 0.05);
@@ -182,7 +180,7 @@ void MainWindow::setupOpExtrusion(OpSetup& os) {  // Extrusion
                 guide.secondary = true;
                 p->addField(path, guide);
             }
-            p->addOption(path, "scaleToGuide", "The section touches the guide (scaled)");
+            p->addOption(path, "scaleToGuide", "Touch guide");
         }
         break;
     } while (false);
@@ -272,7 +270,7 @@ void MainWindow::setupOpRuled(OpSetup& os) {  // Ruled
         p->addTab("Normal");
         p->addTab("Tangent");
         const int angled = p->addTab("Angle");
-        p->addNumber(angled, "angle", "Angle from the face (\u00b0)", 45, -180, 180, 3, 5);
+        p->addNumber(angled, "angle", "Angle (\u00b0)", 45, -180, 180, 3, 5);
         p->addNumber(-1, "length", "Length", prim::baseSize() / 4, -1e12, 1e12, 6, prim::baseSize() / 20);
         p->addOption(-1, "flip", "The other side");
         p->addOption(-1, "bothSides", "Both sides");
@@ -353,7 +351,7 @@ void MainWindow::setupOpHelix(OpSetup& os) {  // Helix
         p->addField(-1, shapesField("click the profiles"));
         p->addField(-1, single("origin", "Origin", "origin", TopAbs_VERTEX));
         p->addField(-1, single("axis", "Axis", "Z", TopAbs_EDGE));
-        p->addNumber(-1, "pitch", "Pitch (per turn)", prim::baseSize() / 5, -1e9, 1e9, 4, prim::baseSize() / 20);
+        p->addNumber(-1, "pitch", "Pitch", prim::baseSize() / 5, -1e9, 1e9, 4, prim::baseSize() / 20);
         p->addNumber(-1, "turns", "Turns", 3, 0, 1e6, 3, 1);
         p->addOption(-1, "leftHanded", "Left-handed");
         break;
@@ -368,9 +366,9 @@ void MainWindow::setupOpLoftOutlines(OpSetup& os) {
     p->addField(-1, {"upper", "Top", "click its top line seen from the side", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
     p->addField(-1, {"lower", "Bottom", "click its bottom line seen from the side", K::Set, {TopAbs_EDGE, TopAbs_WIRE}, TopAbs_EDGE});
     p->addInteger(-1, "sections", "Sections", 24);
-    p->addNumber(-1, "roundTop", "Upper half: 2 round, more square", 2.3, 0.5, 20, 2, 0.1);
-    p->addNumber(-1, "roundBottom", "Lower half: 2 round, more square", 3, 0.5, 20, 2, 0.1);
-    p->addNumber(-1, "widest", "Widest at (from the bottom, 0 to 1)", 0.45, 0, 1, 2, 0.05);
+    p->addNumber(-1, "roundTop", "Top shape", 2.3, 0.5, 20, 2, 0.1);
+    p->addNumber(-1, "roundBottom", "Bottom shape", 3, 0.5, 20, 2, 0.1);
+    p->addNumber(-1, "widest", "Widest at", 0.45, 0, 1, 2, 0.05);
     p->addOption(-1, "closed", "Closed (a solid)", true);
 }
 

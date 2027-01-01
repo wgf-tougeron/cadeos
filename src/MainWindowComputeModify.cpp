@@ -773,8 +773,9 @@ bool MainWindow::computeOpFillet(OpCompute& oc) {  // Fillet
         for (int i = 0; i < keys.size() && i < myContourRestore.size(); ++i) {
             auto& rows = myFilletRows[keys[i]];
             rows.clear();
+            auto text = [](const QJsonValue& v) { return v.isString() ? v.toString() : NumberEdit::format(v.toDouble()); };
             for (const QJsonValue& row : myContourRestore[i].toArray())
-                rows.push_back({row.toArray().at(0).toString(), row.toArray().at(1).toString()});
+                rows.push_back({text(row.toArray().at(0)), text(row.toArray().at(1))});
             myFilletEdited.insert(keys[i]);
             rebuild = true;
         }
