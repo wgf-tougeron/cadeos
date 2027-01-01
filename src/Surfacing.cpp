@@ -545,9 +545,24 @@ TopoDS_Shape sweep(const SweepSpec& spec, QString* error) {
             lastGuide = g;
             return guide.point(g);
         };
-        auto frameAt = [&](double s) {
+        // (at: the guide's point to use there, when known: a profile's own point on the guide)
+        auto frameAt = [&](double s, std::optional<gp_Pnt> at = std::nullopt) {
             Frame fr0;
             path.eval(s, fr0.o, fr0.z);
+            if (guided && spec.touchGuide) {
+                // Two rails: the section's x axis goes from the path straight to the guide (the chord), so that the
+                // profile's point on the guide stays on it all along; z the path's tangent made square to it. The rails
+                // matched by their relative lengths: their ends together.
+                const gp_Vec chord(fr0.o, at ? *at : guide.point(s));
+                if (chord.Magnitude() > 1e-9 * size) {
+                    fr0.width = chord.Magnitude();
+                    fr0.x = chord / fr0.width;
+                    gp_Vec z = fr0.z - fr0.x * fr0.z.Dot(fr0.x);
+                    fr0.z = z.Magnitude() > 1e-12 ? z.Normalized() : fr0.z;
+                    fr0.y = fr0.z.Crossed(fr0.x);
+                    return fr0;
+                }
+            }
             if (spec.keepOrientation && !guided) {
                 fr0.x = gp_Vec(1, 0, 0), fr0.y = gp_Vec(0, 1, 0), fr0.z = gp_Vec(0, 0, 1);
                 return fr0;
@@ -597,7 +612,13 @@ TopoDS_Shape sweep(const SweepSpec& spec, QString* error) {
             Profile pr;
             pr.s = path.project(nearest.PointOnShape2(1));
             lastGuide = pr.s;
-            const Frame f = frameAt(pr.s);
+            // (two rails: the guide's point the profile itself touches)
+            std::optional<gp_Pnt> onGuide;
+            if (guided && spec.touchGuide) {
+                BRepExtrema_DistShapeShape touch(shape, spec.guide);
+                if (touch.IsDone() && touch.NbSolution() > 0) onGuide = touch.PointOnShape2(1);
+            }
+            const Frame f = frameAt(pr.s, onGuide);
             for (const TopoDS_Wire& w : wires) {
                 WireSamples ws = sampleWire(w, m);
                 for (EdgeSamples& e : ws)
